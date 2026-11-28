@@ -834,9 +834,9 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: 2.115.0
-      - name: Owned hosted stack and exactly two field cases
-        id: field_workload
-        timeout-minutes: 42
+      - name: Prepare private native supervisor source
+        id: field_supervisor
+        timeout-minutes: 2
         shell: bash
         run: |
           set -euo pipefail
@@ -1172,6 +1172,13 @@ jobs:
           if __name__ == "__main__":
               sys.exit(main())
           FIELD_NATIVE_SUPERVISOR
+      - name: Owned hosted stack and exactly two field cases
+        id: field_workload
+        timeout-minutes: 42
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
           node <<'FIELD_WORKLOAD'
           const fs = require('node:fs'), path = require('node:path'), { spawnSync, spawn } = require('node:child_process');
           const temp = process.env.RUNNER_TEMP, out = path.join(temp, 'shared-field-stages.json');

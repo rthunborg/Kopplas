@@ -104,16 +104,16 @@ The dedicated production config and strict fixture select exactly two viewports 
 
 Source-owned projection rejects unknown/private metadata and binds each original PNG to its fixed case/ordinal/measurement receipt. Native failures/unrun and cleanup outcomes remain separate; lifecycle invocation is not physical shutdown or Auth absence.
 
-- `.github/workflows/auto-bmad-parallel.yml:1355` — `observation`: admits only closed bounded field facts.
-- `.github/workflows/auto-bmad-parallel.yml:1393` — `projectNative`: preserves native identities and approved originals without raw errors.
-- `.github/workflows/auto-bmad-parallel.yml:1321` — `intent`: binds stack cleanup to this job and source config.
+- `.github/workflows/auto-bmad-parallel.yml:1362` — `observation`: admits only closed bounded field facts.
+- `.github/workflows/auto-bmad-parallel.yml:1400` — `projectNative`: preserves native identities and approved originals without raw errors.
+- `.github/workflows/auto-bmad-parallel.yml:1328` — `intent`: binds stack cleanup to this job and source config.
 
 ### Native descendants settle before their dependencies
 
 Playwright creates detached Next sessions. The native-only Linux subreaper tracks owned ancestry/birth identities and uses pidfds across detached groups; bounded pipe drain/disposal receipts gate both dependency stops. Static fakes do not qualify actual Linux capability.
 
 - `.github/workflows/auto-bmad-parallel.yml:1042` — `supervise`: enforces300s and bounded owned termination/drain.
-- `.github/workflows/auto-bmad-parallel.yml:1304` — `nativeDisposalState`: holds dependency cleanup while native custody is unverified.
+- `.github/workflows/auto-bmad-parallel.yml:1311` — `nativeDisposalState`: holds dependency cleanup while native custody is unverified.
 
 ### Shared field paint with unchanged behavior
 
@@ -262,3 +262,13 @@ Actual focused checks: updated71 existing source/default/E09/privacy/admission p
 Current contract05 SHA `6797550f31416b35bca67b2b589353dcb4e48e7557ea3d98c053c02a7a327518` freezes revised runtime nested nativeScope/cleanup fields and per-entry focus meaning. Old80f controller/intake bindings remain HOLD, not silently compatible. Publication sourceproof05 is refreshed against current workflow bytes: the isolated codex ref matches none of12 workflow push filters; PR creation can trigger general cohorts. Remote PR absence/default-provider settings still need Root's fresh readback; normal automatic Preview is possible and approved but unobserved. No provider/Git/publication/runtime/SQL action occurred here.
 
 Author STOP after final source/profile freeze for targeted High/Low latest-fix review, preserving the three-round broad-review cap. Root alone owns commit, publication/current bindings and the single hosted run. All frontend/full25/canonical/human/physical/AT/final-base/security/release holds remain.
+
+## Workflow Run-Length Split — Local Source Only
+
+Fresh local two-path allocation SHA `fae3f24ebd0bc48d4ec4a804c61860bc6992b10c451b8c8b4eeb0d847b04ea20`, coordinator workflow consent6ecee7fa and author before-write ACK `4805c7ff15cb6a7550fd0c9b51c70afdacbc08c99abf843b7ce38fee402ec716` bind clean base801ac310560bd3b35dc83a84d9094702be9d0de6. The exact platform blocker was the full decoded combined field run script22853 characters, exceeding GitHub Actions'21000-character run limit. Prior binding checks did not establish that platform limit; source05/runtime evidence and the old held12a/ce208 binding remain preserved and unexecuted.
+
+The only workflow change splits quoted supervisor-file creation into `field_supervisor` immediately before unchanged `field_workload`. The Python and JavaScript payload bytes are identical. Both shells explicitly use `set -euo pipefail` and `umask077` so the separate shell does not lose the native step's original private permissions. RUNNER_TEMP path and job environment are unchanged. Default success sequencing means failed preparation skips native execution; existing always-cleanup/source disposal gates remain unchanged. No selector/default/E09, native identity, fixture, process lifetime, schema, timeout, retry, artifact or capability semantics changed. Test/config/Form bytes are untouched.
+
+Pinned js-yaml4.3.2 and independent Python literal-block/plain-scalar extraction agreed on all25 full decoded run strings. Preparation14155, native8726, and maximum19445 characters/UTF8 bytes are each<=21000.19 finite checks cover exact reverse reconstruction of the previous workflow, program bytes, inherited env/path, ordering, failure/default/E09 behavior and negative size/sequence/env/permission/program-drift cases. This is static validation only. Unchanged source/script syntax and existing lint/TypeScript/list results are reused by exact byte equality; all37 named controls still match. No duplicate app cohort or runtime test was run.
+
+Current profile06 SHA `87b0ea0108c27c73bf340381cf3cf5b99fb5fd4b14755ed008daab15ddb376d9` records new source hashes and split sizes; its runtime/native/capture schemas are unchanged from profile05. It is a local candidate only, awaiting focused latest-diff High review and Root commit. Second publication/possible Preview requires the separately held precise owner extension; the one hosted POST is unused. No source author Git/provider/managed runtime/SQL/browser/build/fixture/artifact read occurred. Original Preview801ac metadata readiness gives no field/UI acceptance. All previous security/local115/122/frontend/full25/canonical/human/physical/AT/final-base/release holds remain.
