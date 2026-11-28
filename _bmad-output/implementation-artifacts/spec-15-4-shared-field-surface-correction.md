@@ -44,7 +44,7 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [x] `src/components/time-reports/TimeReportForm.tsx` — replace only timeReportFieldClass value with `min-h-12 w-full rounded-md border border-transparent bg-sunken px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ink`.
+- [x] `src/components/time-reports/TimeReportForm.tsx` — replace only timeReportFieldClass value with `min-h-12 w-full rounded-md border border-transparent bg-sunken px-3 py-2 text-sm focus-visible:outline-none focus-visible:inset-ring-1 focus-visible:inset-ring-ink`.
 - [ ] `_bmad-output/implementation-artifacts/spec-15-4-shared-field-surface-correction.md` — maintain this separately allocated correction record and author its actual review trail after evidence exists.
 - [ ] `_bmad-output/implementation-artifacts/epic-15-context.md` — normal generated context in new owned checkout only, if its actual cache-validity check fails; follow context-boundary/context-boundary.md. Preserve old checkout cache/history.
 
@@ -75,12 +75,12 @@ Runtime requires candidate-bound production server, fixture/browser custody and 
 
 Author `/root/e15_shared_field_author_low`, Sol Low. Source activation binds actual baseline `db72f963c2c07d9ef759ecdaa84a426d29a0179c`. Only the approved class value changed; exact replacement reversal reproduces every original source byte including CRLF. Min-height/width/padding/font/radius/border width and all nonliteral code are unchanged. This is source evidence, not rendered geometry or contrast acceptance.
 
-Normal sprint sync is a no-op: original Story15.4 is already done, later than in-progress; the sync substep prohibits regression. No old story/sprint/state/context/delivery edit was made. This correction remains in-progress and incomplete. Step03 cannot exit until its actual acceptance requirements are met. Dependency-qualified ESLint and TypeScript passed; generated CSS, candidate-bound production renders/Tab states, frontend acceptance, narrow independent review and applicable final gates remain unrun/pending. No delivery/status completion or Step04 broad review is invoked.
+Normal sprint sync is a no-op: original Story15.4 is already done, later than in-progress; the sync substep prohibits regression. No old story/sprint/state/context/delivery edit was made. This correction remains in-progress and incomplete. Step03 cannot exit until its actual acceptance requirements are met. Dependency-qualified ESLint and TypeScript passed; generated CSS, candidate-bound production renders/Tab states, frontend acceptance and applicable final gates remain unrun/pending; the narrow latest-source review is recorded below. No delivery/status completion or Step04 broad review is invoked.
 
 ## Suggested Review Order
 
 Author: `/root/e15_shared_field_author_low` (implementation author).
-Refreshed against the working-tree one-export correction over `db72f963c2c07d9ef759ecdaa84a426d29a0179c`; not a completed frontend handoff.
+Refreshed against the latest focus-only working-tree fix over `181d7418f058e39cf970bb80369d7d0299963d05`; original implementation baseline remains db72. Not a completed frontend handoff.
 
 ### Shared field paint with unchanged behavior
 
@@ -100,3 +100,17 @@ Exact pre/post replacement-reversal check demonstrates all bytes outside the all
 Static evidence: admitted direct Node argv and complete empty stdout/stderr are frozen privately under static-check-execution/two-check-results-01.json and postflight-01.json. No package-manager/install/build/server/browser/fixture/provider action occurred. The focused source change remains unchanged; frontend completion and Step03 exit remain blocked.
 
 Review-order checker: direct Node scripts/verify/check-review-order.mjs on this correction spec passed exit0, one section and five references, zero errors; this validates references, not design acceptance. git diff --check passed.
+
+
+## Latest Compiled Focus Fix
+
+Actual production CSS for181d exposed a token collision: ring-inset emitted both inset geometry and a pale color selector after ring-ink. Earlier static checks passed but did not detect that visual regression. Corrected only the focus utilities to focus-visible:inset-ring-1 and focus-visible:inset-ring-ink. Actual installed Tailwind4.3.1 compiler, using current globals.css and its installed full theme/preflight, emits `--tw-inset-ring-shadow: inset 0 0 0 1px var(--tw-inset-ring-color, currentcolor)` and `--tw-inset-ring-color: #0d0d0f`; no competing pale focus color occurs for these candidates. No global tokens changed. Exact byte reversal reproduces the181d Form source; sizing,6px radius, disabled/validation and behavioral code remain unchanged.
+
+Evidence is the private author-compiled-focus-fix/compiler-proof-01.json with old/corrected emitted CSS and exact installed compiler/input hashes; child-only compile cache was disabled. This is actual compiler evidence, not corrected production UI acceptance. The retained181d build and earlier ESLint/tsc results remain historical to their exact source; Corrected-source direct Node ESLint passed exit0 in2.18s and TypeScript passed exit0 in23.85s with no diagnostics; final reference checker passed exit0 in0.06s (five references, zero errors). Exact commands/results and37 unchanged before/after pins are retained in current-static-final-handback-01.json. Source and spec were frozen throughout that static pass; no generated Next types existed. Corrected production build/render/keyboard/visual gates remain pending. Preserve all broader human/physical/AT/final-base holds, the three broad-review cap and in-progress status. This correction's independent review targets latest-fix regressions only.
+
+
+## Current Corrected-Source Review and Static Evidence
+
+The independent latest-source review completed under the original three-round cap, targeting this focus correction only (Root-bound receipt68b36a and freezedbbb133). It does not establish frontend visual acceptance. The installed compiler proof remains the exact isolated candidate-utility evidence: 1px inset ring and ink color, no competing pale selector. The181d production CSS pale-ring regression remains retained; its production build cannot prove the corrected source.
+
+Corrected-source ESLint and TypeScript both passed with empty stdout/stderr; reference checker passed. The static handback SHA256 is cb6eaa321d2b3fa5f09d8f5e60b8e6b1e02c9f136355d69db72170e0fa0fb543. All37 named controls matched afterward, cache/buildinfo/next-env/.next/types stayed absent, and the junction was preserved. This is source/static evidence with no generated-route coverage or transient-write attestation. Author refreshes the same Suggested Review Order against frozen Form blob57a36f55874784bcb2365d78f8104035c82c54d2; its source/consumer stops remain unchanged. Corrected production build, current-head rendered field states, keyboard checks, frontend gate and broader human/physical/AT/final-base gates remain pending; in-progress/Step03 incomplete persists.
