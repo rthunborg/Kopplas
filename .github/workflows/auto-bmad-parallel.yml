@@ -1,4 +1,5 @@
 name: Auto-BMAD parallel contracts
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.field_surface_observation && !inputs.my_day_e09_observation && format('checkpoint:field:{0}:{1}', inputs.checkpoint_id, inputs.expected_sha) || '' }}
 
 on:
   pull_request:
@@ -18,18 +19,23 @@ on:
       - "tests/maintenance/test_admit_story35_6_runtime.py"
   workflow_dispatch:
     inputs:
+      field_surface_observation:
+        description: Isolated nonqualifying shared-field evidence only; ordinary and E09 cells stay skipped
+        type: boolean
+        required: false
+        default: false
       my_day_e09_observation:
         description: Nonqualifying E09 observation only; ordinary contract cells stay skipped
         type: boolean
         required: false
         default: false
       expected_sha:
-        description: Exact lowercase source SHA required only for E09 mode
+        description: Exact lowercase source SHA required for a selected diagnostic mode
         type: string
         required: false
         default: ""
       checkpoint_id:
-        description: Persisted UUIDv4 required only for the single authorized E09 dispatch
+        description: Persisted UUIDv4 required for the single authorized selected diagnostic dispatch
         type: string
         required: false
         default: ""
@@ -38,12 +44,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && inputs.my_day_e09_observation && format('auto-bmad-e09-{0}', inputs.checkpoint_id) || format('auto-bmad-parallel-{0}', github.ref) }}
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.field_surface_observation && !inputs.my_day_e09_observation && format('auto-bmad-field-{0}', inputs.checkpoint_id) || github.event_name == 'workflow_dispatch' && inputs.my_day_e09_observation && format('auto-bmad-e09-{0}', inputs.checkpoint_id) || format('auto-bmad-parallel-{0}', github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   runtime-admission:
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.my_day_e09_observation }}
+    if: ${{ github.event_name != 'workflow_dispatch' || (!inputs.my_day_e09_observation && !inputs.field_surface_observation) }}
     strategy:
       fail-fast: false
       matrix:
@@ -454,7 +460,7 @@ jobs:
               main()
           # ADMISSION_GUARD_END
   contracts:
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.my_day_e09_observation }}
+    if: ${{ github.event_name != 'workflow_dispatch' || (!inputs.my_day_e09_observation && !inputs.field_surface_observation) }}
     needs: runtime-admission
     strategy:
       fail-fast: false
@@ -521,10 +527,12 @@ jobs:
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           CHECKPOINT_ID: ${{ inputs.checkpoint_id }}
+          FIELD_SELECTED: ${{ inputs.field_surface_observation }}
         shell: bash
         run: |
           set -euo pipefail
           test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$FIELD_SELECTED" = false
           [[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$CHECKPOINT_ID" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$ ]]
           test "$EXPECTED_SHA" = "$GITHUB_SHA"
@@ -534,7 +542,7 @@ jobs:
   # Explicitly nonqualifying: even a passing E09 case must end this run in failure.
   my-day-e09-observation:
     name: e09-diagnostic-observation
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.my_day_e09_observation }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.my_day_e09_observation && !inputs.field_surface_observation }}
     needs: [e09-admission]
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -766,3 +774,697 @@ jobs:
         run: |
           printf 'E09_DIAGNOSTIC_NOT_QUALIFICATION\n'
           exit 77
+
+  # Separate default-OFF field mode. No ordinary application/contract cohort or E09 backend.
+  field-admission:
+    name: field-diagnostic-admission
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.field_surface_observation }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Bind exclusive field selection before any workload backend
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          CHECKPOINT_ID: ${{ inputs.checkpoint_id }}
+          E09_SELECTED: ${{ inputs.my_day_e09_observation }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$E09_SELECTED" = false
+          [[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$CHECKPOINT_ID" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$ ]]
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_REF_TYPE" = branch
+
+  shared-field-observation:
+    name: field-diagnostic-observation
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.field_surface_observation && !inputs.my_day_e09_observation }}
+    needs: [field-admission]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SUPABASE_TEST_REQUIRED: "1"
+      NODE_DISABLE_COMPILE_CACHE: "1"
+      NEXT_TELEMETRY_DISABLED: "1"
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+      CHECKPOINT_ID: ${{ inputs.checkpoint_id }}
+    steps:
+      - name: Checkout exact field candidate
+        id: field_checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.expected_sha }}
+          persist-credentials: false
+      - name: Verify exact head and immutable product
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD:src/components/time-reports/TimeReportForm.tsx)" = 57a36f55874784bcb2365d78f8104035c82c54d2
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install frozen dependencies
+        run: pnpm install --frozen-lockfile
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.115.0
+      - name: Owned hosted stack and exactly two field cases
+        id: field_workload
+        timeout-minutes: 42
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cat > "$RUNNER_TEMP/shared-field-native-supervisor.py" <<'FIELD_NATIVE_SUPERVISOR'
+          # Native-only hosted Linux session/subreaper supervisor. No PID/name/port/global inventory.
+          import ctypes
+          import errno
+          import json
+          import os
+          import selectors
+          import signal
+          import subprocess
+          import sys
+          import time
+
+          INTERRUPTED = False
+
+          def interrupt(_signal, _frame):
+              global INTERRUPTED
+              INTERRUPTED = True
+
+          CAP = 8 * 1024 * 1024
+          COMMAND = ["pnpm", "exec", "playwright", "test", "tests/e2e/shared-field-surfaces.e2e.spec.ts", "--config=playwright.shared-fields.config.ts", "--project=chromium", "--workers=1", "--retries=0", "--reporter=list,json", "--trace=off"]
+
+          def hosted(env, platform):
+              return (platform == "linux" and env.get("CI") == "true" and env.get("GITHUB_ACTIONS") == "true"
+                      and env.get("RUNNER_ENVIRONMENT") == "github-hosted"
+                      and env.get("GITHUB_JOB") == "shared-field-observation" and env.get("GITHUB_RUN_ATTEMPT") == "1")
+
+          def parse_stat(raw):
+              tail = raw[raw.rfind(")") + 2:].split()
+              if len(tail) < 20:
+                  raise ValueError("STAT_UNAVAILABLE")
+              return {"state": tail[0], "parent": int(tail[1]), "group": int(tail[2]), "session": int(tail[3]), "birth": int(tail[19])}
+
+          class Kernel:
+              def __init__(self):
+                  self.pid = os.getpid()
+              def prepare(self):
+                  if not hosted(os.environ, sys.platform) or not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+                      raise RuntimeError("CAPABILITY_UNAVAILABLE")
+                  libc = ctypes.CDLL(None, use_errno=True)
+                  value = ctypes.c_int()
+                  if libc.prctl(36, 1, 0, 0, 0) != 0 or libc.prctl(37, ctypes.byref(value), 0, 0, 0) != 0 or value.value != 1:
+                      raise RuntimeError("SUBREAPER_UNAVAILABLE")
+                  if self.children(self.pid):
+                      raise RuntimeError("INITIAL_CHILDREN_UNAVAILABLE")
+              def children(self, pid):
+                  with open(f"/proc/{pid}/task/{pid}/children", "r", encoding="ascii") as stream:
+                      raw = stream.read(8193)
+                  if len(raw) > 8192:
+                      raise RuntimeError("CHILD_LIST_BOUND")
+                  return [int(x) for x in raw.split()]
+              def info(self, pid):
+                  with open(f"/proc/{pid}/stat", "r", encoding="utf-8", errors="replace") as stream:
+                      raw = stream.read(8193)
+                  if len(raw) > 8192:
+                      raise RuntimeError("STAT_BOUND")
+                  return parse_stat(raw)
+              def open(self, pid):
+                  return os.pidfd_open(pid, 0)
+              def send(self, fd, sig):
+                  signal.pidfd_send_signal(fd, sig, None, 0)
+              def close(self, fd):
+                  os.close(fd)
+              def reap(self, pid):
+                  os.waitpid(pid, os.WNOHANG)
+
+          class OwnedScope:
+              def __init__(self, kernel, root):
+                  self.kernel, self.root = kernel, root
+                  self.records, self.groups = {}, set()
+                  self.coverage = True
+              def scan(self):
+                  queue, seen = [self.kernel.pid], set()
+                  while queue:
+                      parent = queue.pop()
+                      if parent in seen:
+                          continue
+                      seen.add(parent)
+                      if len(seen) > 129:
+                          self.coverage = False
+                          return
+                      try:
+                          children = self.kernel.children(parent)
+                      except (FileNotFoundError, ProcessLookupError):
+                          continue
+                      except Exception:
+                          self.coverage = False
+                          continue
+                      for pid in children:
+                          try:
+                              info = self.kernel.info(pid)
+                              if info["parent"] != parent:
+                                  continue  # Reparent race is rescanned from the subreaper root.
+                              identity = (pid, info["birth"])
+                              if identity not in self.records:
+                                  if len(self.records) >= 128:
+                                      self.coverage = False
+                                      return
+                                  fd = self.kernel.open(pid)
+                                  try:
+                                      again = self.kernel.info(pid)
+                                  except Exception:
+                                      self.kernel.close(fd)
+                                      raise
+                                  if again["birth"] != info["birth"] or again["parent"] != parent:
+                                      self.kernel.close(fd)
+                                      continue
+                                  self.records[identity] = fd
+                              self.groups.add((info["session"], info["group"]))
+                              queue.append(pid)
+                          except (FileNotFoundError, ProcessLookupError):
+                              continue
+                          except Exception:
+                              self.coverage = False
+              def signal_owned(self, sig):
+                  sent = False
+                  for (pid, birth), fd in list(self.records.items()):
+                      try:
+                          info = self.kernel.info(pid)
+                          if info["birth"] == birth and info["state"] != "Z":
+                              self.kernel.send(fd, sig)  # pidfd, not a racy PID or unowned process-group number.
+                              sent = True
+                      except (FileNotFoundError, ProcessLookupError):
+                          pass
+                      except OSError as error:
+                          if error.errno != errno.ESRCH:
+                              self.coverage = False
+                      except Exception:
+                          self.coverage = False
+                  return sent
+              def reap_adopted(self):
+                  try:
+                      for pid in self.kernel.children(self.kernel.pid):
+                          if pid != self.root:
+                              try:
+                                  self.kernel.reap(pid)
+                              except (ChildProcessError, ProcessLookupError):
+                                  pass
+                  except Exception:
+                      self.coverage = False
+              def empty(self):
+                  try:
+                      return self.coverage and not self.kernel.children(self.kernel.pid)
+                  except Exception:
+                      self.coverage = False
+                      return False
+              def close(self):
+                  closed = True
+                  for fd in self.records.values():
+                      try:
+                          self.kernel.close(fd)
+                      except Exception:
+                          self.coverage = False
+                          closed = False
+                  return closed
+
+          class Pipes:
+              def __init__(self, child):
+                  self.selector = selectors.DefaultSelector()
+                  self.streams = [child.stdout, child.stderr]
+                  self.counts, self.overflow, self.eof = [0, 0], [False, False], [False, False]
+                  for index, stream in enumerate(self.streams):
+                      os.set_blocking(stream.fileno(), False)
+                      self.selector.register(stream, selectors.EVENT_READ, index)
+              def pump(self, wait):
+                  if not self.selector.get_map():
+                      time.sleep(wait)
+                      return
+                  for key, _ in self.selector.select(wait):
+                      index = key.data
+                      amount = 65536 if self.overflow[index] else max(1, min(65536, CAP - self.counts[index] + 1))
+                      try:
+                          chunk = os.read(key.fileobj.fileno(), amount)
+                      except BlockingIOError:
+                          continue
+                      if not chunk:
+                          self.selector.unregister(key.fileobj)
+                          key.fileobj.close()
+                          self.eof[index] = True
+                      else:
+                          if self.counts[index] + len(chunk) > CAP:
+                              self.overflow[index] = True
+                          self.counts[index] = min(CAP, self.counts[index] + len(chunk))
+                          # Raw output discarded after this bounded chunk; never forwarded or retained.
+              def drained(self):
+                  return all(self.eof)
+              def close(self):
+                  closed = True
+                  for stream in self.streams:
+                      try:
+                          stream.close()
+                      except Exception:
+                          closed = False
+                  try:
+                      self.selector.close()
+                  except Exception:
+                      closed = False
+                  return closed
+
+          def supervise(kernel, launch, pipes_factory=Pipes, clock=time.monotonic):
+              receipt = {"schemaVersion": 1, "mechanism": "LINUX_SESSION_SUBREAPER_PIDFD_V1", "subreaperEnabled": False,
+                         "nativeLaunched": False, "ownSessionVerified": False, "rootReaped": False,
+                         "nativeExitCode": None, "nativeSignal": None, "nativeTimedOut": False,
+                         "stdoutOverflow": False, "stderrOverflow": False, "stdoutBytes": 0, "stderrBytes": 0,
+                         "terminationRequested": False, "killEscalated": False, "residualAtNativeExit": False,
+                         "ownedGroupsObserved": 0, "birthIdentitiesObserved": 0, "coverageComplete": False,
+                         "ownedDescendantsSettled": False, "pipesDrained": False, "handlesClosed": False,
+                         "failure": "NONE"}
+              child = pipes = scope = None
+              try:
+                  kernel.prepare()
+                  receipt["subreaperEnabled"] = True
+                  start = clock()
+                  child = launch()
+                  receipt["nativeLaunched"] = True
+                  scope = OwnedScope(kernel, child.pid)
+                  pipes = pipes_factory(child)
+                  first = kernel.info(child.pid)
+                  receipt["ownSessionVerified"] = first["session"] == child.pid and first["group"] == child.pid
+                  if not receipt["ownSessionVerified"]:
+                      raise RuntimeError("CONTAINMENT_UNAVAILABLE")
+                  while True:
+                      scope.scan()
+                      scope.reap_adopted()
+                      status = child.poll()
+                      if clock() - start >= 300:
+                          receipt["nativeTimedOut"] = True
+                          receipt["failure"] = "TIMEOUT"
+                          break
+                      if status is not None:
+                          receipt["residualAtNativeExit"] = not scope.empty()
+                          break
+                      if INTERRUPTED:
+                          receipt["failure"] = "SUPERVISOR_INTERRUPTED"
+                          break
+                      if not scope.coverage:
+                          receipt["failure"] = "CONTAINMENT_UNAVAILABLE"
+                          break
+                      if any(pipes.overflow):
+                          receipt["failure"] = "STDIO_LIMIT"
+                          break
+                      if clock() - start >= 300:
+                          receipt["nativeTimedOut"] = True
+                          receipt["failure"] = "TIMEOUT"
+                          break
+                      pipes.pump(min(0.02, max(0, 300 - (clock() - start))))
+              except Exception:
+                  receipt["failure"] = "CONTAINMENT_UNAVAILABLE" if child else "CAPABILITY_OR_SPAWN_UNAVAILABLE"
+              finally:
+                  if child is not None:
+                      if scope is None:
+                          scope = OwnedScope(kernel, child.pid)
+                      end, quiet = clock() + 6, 0
+                      term_end = end - 4
+                      while clock() < end:
+                          scope.scan()
+                          scope.reap_adopted()
+                          status = child.poll()
+                          if clock() < term_end:
+                              receipt["terminationRequested"] = scope.signal_owned(signal.SIGTERM) or receipt["terminationRequested"]
+                          else:
+                              receipt["killEscalated"] = scope.signal_owned(signal.SIGKILL) or receipt["killEscalated"]
+                          if pipes is not None:
+                              try:
+                                  pipes.pump(0.02)
+                              except Exception:
+                                  receipt["failure"] = "DRAIN_UNAVAILABLE"
+                          else:
+                              time.sleep(0.02)
+                          if status is not None and scope.empty() and pipes is not None and pipes.drained():
+                              quiet += 1
+                              if quiet >= 2:
+                                  break
+                          else:
+                              quiet = 0
+                      status = child.poll()
+                      receipt["rootReaped"] = status is not None
+                      receipt["nativeExitCode"] = status if status is not None and status >= 0 else None
+                      receipt["nativeSignal"] = ("SIGTERM" if status == -15 else "SIGKILL" if status == -9 else "OTHER") if status is not None and status < 0 else None
+                      receipt["ownedDescendantsSettled"] = receipt["rootReaped"] and scope.empty()
+                      receipt["ownedGroupsObserved"] = len(scope.groups)
+                      receipt["birthIdentitiesObserved"] = len(scope.records)
+                      if pipes is not None:
+                          receipt["stdoutBytes"], receipt["stderrBytes"] = pipes.counts
+                          receipt["stdoutOverflow"], receipt["stderrOverflow"] = pipes.overflow
+                          receipt["pipesDrained"] = pipes.drained()
+                          pipes_closed = pipes.close()
+                      else:
+                          pipes_closed = True
+                          for stream in [child.stdout, child.stderr]:
+                              try:
+                                  stream.close()
+                              except Exception:
+                                  pipes_closed = False
+                      scope_closed = scope.close()
+                      receipt["coverageComplete"] = scope.coverage
+                      receipt["handlesClosed"] = pipes_closed and scope_closed
+                  if receipt["nativeTimedOut"]:
+                      receipt["failure"] = "TIMEOUT"
+                  elif receipt["stdoutOverflow"] or receipt["stderrOverflow"]:
+                      receipt["failure"] = "STDIO_LIMIT"
+                  elif INTERRUPTED:
+                      receipt["failure"] = "SUPERVISOR_INTERRUPTED"
+                  elif receipt["failure"] == "NONE":
+                      if not receipt["ownedDescendantsSettled"]:
+                          receipt["failure"] = "DESCENDANTS_UNSETTLED"
+                      elif not receipt["pipesDrained"]:
+                          receipt["failure"] = "DRAIN_UNAVAILABLE"
+                      elif not receipt["handlesClosed"]:
+                          receipt["failure"] = "HANDLE_CLOSURE_UNAVAILABLE"
+                      elif receipt["nativeExitCode"] != 0:
+                          receipt["failure"] = "ROOT_NONZERO"
+              return receipt
+
+          def main():
+              if len(sys.argv) == 2 and sys.argv[1] == "--capability":
+                  try:
+                      Kernel().prepare()
+                      print(json.dumps({"supported": True}))
+                      return 0
+                  except Exception:
+                      print(json.dumps({"supported": False}))
+                      return 1
+              signal.signal(signal.SIGTERM, interrupt)
+              receipt = supervise(Kernel(), lambda: subprocess.Popen(COMMAND, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                                                   stderr=subprocess.PIPE, start_new_session=True, close_fds=True, bufsize=0))
+              print(json.dumps(receipt))
+              return 0 if receipt["failure"] == "NONE" else 1
+
+          if __name__ == "__main__":
+              sys.exit(main())
+          FIELD_NATIVE_SUPERVISOR
+          node <<'FIELD_WORKLOAD'
+          const fs = require('node:fs'), path = require('node:path'), { spawnSync, spawn } = require('node:child_process');
+          const temp = process.env.RUNNER_TEMP, out = path.join(temp, 'shared-field-stages.json');
+          const stages = [], env = { ...process.env, NODE_DISABLE_COMPILE_CACHE: '1' };
+          for (const key of ['NODE_OPTIONS', 'NODE_PATH', 'NODE_COMPILE_CACHE']) delete env[key];
+          const write = () => fs.writeFileSync(out, JSON.stringify({ schemaVersion: 1, stages }) + '\n');
+          function run(stage, command, args, timeout) {
+            const result = spawnSync(command, args, { env, shell: false, timeout, maxBuffer: 8 * 1024 * 1024 });
+            const fact = { stage, exitCode: result.status, signal: result.signal ?? null,
+              error: result.error ? (result.error.code === 'ETIMEDOUT' ? 'TIMEOUT' : 'SPAWN_OR_OUTPUT_BOUND') : 'NONE',
+              stdoutBytes: result.stdout?.length ?? 0, stderrBytes: result.stderr?.length ?? 0 };
+            stages.push(fact); write(); return !result.error && result.status === 0;
+          }
+          function scopeReceipt(v) {
+            const keys = ['schemaVersion','mechanism','subreaperEnabled','nativeLaunched','ownSessionVerified','rootReaped','nativeExitCode','nativeSignal','nativeTimedOut','stdoutOverflow','stderrOverflow','stdoutBytes','stderrBytes','terminationRequested','killEscalated','residualAtNativeExit','ownedGroupsObserved','birthIdentitiesObserved','coverageComplete','ownedDescendantsSettled','pipesDrained','handlesClosed','failure'];
+            if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).length !== keys.length || Object.keys(v).some(k => !keys.includes(k)) || v.schemaVersion !== 1 || v.mechanism !== 'LINUX_SESSION_SUBREAPER_PIDFD_V1') throw Error('NATIVE_SCOPE_UNAVAILABLE');
+            for (const k of ['subreaperEnabled','nativeLaunched','ownSessionVerified','rootReaped','nativeTimedOut','stdoutOverflow','stderrOverflow','terminationRequested','killEscalated','residualAtNativeExit','coverageComplete','ownedDescendantsSettled','pipesDrained','handlesClosed']) if (typeof v[k] !== 'boolean') throw Error('NATIVE_SCOPE_UNAVAILABLE');
+            for (const k of ['stdoutBytes','stderrBytes']) if (!Number.isInteger(v[k]) || v[k] < 0 || v[k] > 8388608) throw Error('NATIVE_SCOPE_UNAVAILABLE');
+            for (const k of ['ownedGroupsObserved','birthIdentitiesObserved']) if (!Number.isInteger(v[k]) || v[k] < 0 || v[k] > 128) throw Error('NATIVE_SCOPE_UNAVAILABLE');
+            if (!(v.nativeExitCode === null || Number.isInteger(v.nativeExitCode) && v.nativeExitCode >= 0 && v.nativeExitCode <= 255) || ![null,'SIGTERM','SIGKILL','OTHER'].includes(v.nativeSignal)) throw Error('NATIVE_SCOPE_UNAVAILABLE');
+            if (!['NONE','TIMEOUT','STDIO_LIMIT','ROOT_NONZERO','CONTAINMENT_UNAVAILABLE','CAPABILITY_OR_SPAWN_UNAVAILABLE','DESCENDANTS_UNSETTLED','DRAIN_UNAVAILABLE','HANDLE_CLOSURE_UNAVAILABLE','SUPERVISOR_INTERRUPTED'].includes(v.failure)) throw Error('NATIVE_SCOPE_UNAVAILABLE');
+            return v;
+          }
+          function scopeDisposed(v) {
+            return v !== null && v.subreaperEnabled && v.nativeLaunched && v.ownSessionVerified && v.rootReaped && v.coverageComplete && v.ownedDescendantsSettled && v.pipesDrained && v.handlesClosed;
+          }
+          async function supervisorTransport(spawnOwned, timer = { set: setTimeout, clear: clearTimeout }) {
+            return await new Promise(resolve => {
+              let child, status = null, signal = null, failure = null, done = false, outBytes = 0, errBytes = 0;
+              const output = [], errors = [], timers = [];
+              const later = (fn, ms) => { const id = timer.set(fn, ms); timers.push(id); };
+              function finish() {
+                if (done) return; done = true; for (const id of timers) timer.clear(id);
+                child?.stdout?.removeAllListeners(); child?.stderr?.removeAllListeners(); child?.removeAllListeners();
+                resolve({ status, signal, failure, stdout: Buffer.concat(output), stderr: Buffer.concat(errors) });
+              }
+              function terminate(reason) {
+                if (failure) return; failure = reason;
+                try { child?.kill('SIGTERM'); } catch { /* Failure remains sticky; disposal is unverified. */ }
+                later(() => { try { child?.kill('SIGKILL'); } catch { /* No successful disposal claim. */ } }, 8000);
+                later(() => { child?.stdout?.destroy(); child?.stderr?.destroy(); child?.unref(); finish(); }, 10000);
+              }
+              try {
+                child = spawnOwned();
+                child.stdout.on('data', b => { const room = 65536 - outBytes; if (b.length > room) { if (room) output.push(b.subarray(0, room)); outBytes = 65536; terminate('SUPERVISOR_STDIO_LIMIT'); } else { output.push(b); outBytes += b.length; } });
+                child.stderr.on('data', b => { const room = 65536 - errBytes; if (b.length > room) { if (room) errors.push(b.subarray(0, room)); errBytes = 65536; terminate('SUPERVISOR_STDIO_LIMIT'); } else { errors.push(b); errBytes += b.length; } });
+                child.on('error', () => terminate('SUPERVISOR_SPAWN_FAILURE'));
+                child.on('exit', (code, sig) => { status = code; signal = sig ?? null; });
+                child.on('close', (code, sig) => { status = code; signal = sig ?? null; finish(); });
+                later(() => terminate('NATIVE_SUPERVISOR_TIMEOUT'), 310000);
+              } catch { failure = 'SUPERVISOR_SPAWN_FAILURE'; finish(); }
+            });
+          }
+          async function runNative() {
+            const identity = { schemaVersion: 1, head: process.env.GITHUB_SHA, runId: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT, job: process.env.GITHUB_JOB };
+            fs.writeFileSync(path.join(temp, 'shared-field-native-intent.json'), JSON.stringify(identity) + '\n', { flag: 'wx' });
+            const stage = { stage: 'native-two-cases', exitCode: null, signal: null, error: 'NATIVE_SCOPE_PENDING', stdoutBytes: null, stderrBytes: null, nativeScope: null, supervisorStdoutBytes: null, supervisorStderrBytes: null };
+            stages.push(stage); write();
+            const r = await supervisorTransport(() => spawn('python3', [path.join(temp, 'shared-field-native-supervisor.py')], { env, shell: false, stdio: ['ignore','pipe','pipe'] }));
+            let scope = null;
+            try { if (!r.failure && r.stdout && r.stdout.length <= 32768) scope = scopeReceipt(JSON.parse(r.stdout.toString('utf8'))); } catch { scope = null; }
+            fs.writeFileSync(path.join(temp, 'shared-field-native-scope.json'), JSON.stringify({ ...identity, receipt: scope }) + '\n', { flag: 'wx' });
+            Object.assign(stage, { exitCode: Number.isInteger(r.status) && r.status >= 0 ? r.status : null, signal: r.signal ?? null,
+              error: r.failure ? r.failure : scope?.nativeTimedOut ? 'TIMEOUT' : scope?.stdoutOverflow || scope?.stderrOverflow ? 'STDIO_LIMIT' : !r.failure && r.status === 0 && scopeDisposed(scope) && scope.failure === 'NONE' ? 'NONE' : 'NATIVE_SCOPE_FAILURE',
+              stdoutBytes: scope?.stdoutBytes ?? null, stderrBytes: scope?.stderrBytes ?? null, nativeScope: scope,
+              supervisorStdoutBytes: r.stdout?.length ?? 0, supervisorStderrBytes: r.stderr?.length ?? 0 });
+            write(); return stage.error === 'NONE';
+          }
+          async function main() {
+          let good = false;
+          try {
+            if (!run('native-capability', 'python3', [path.join(temp, 'shared-field-native-supervisor.py'), '--capability'], 5000)) throw Error();
+            if (!run('browser-start', process.execPath, ['scripts/ci/browser-runtime.mjs', 'start'], 360000)) throw Error();
+            // The helper exports this same source-pinned loopback endpoint; GITHUB_ENV applies only to later steps.
+            env.PW_TEST_CONNECT_WS_ENDPOINT = 'ws://127.0.0.1:33171/';
+            fs.writeFileSync(path.join(temp, 'shared-field-stack-intent.json'), JSON.stringify({
+              runId: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT, job: process.env.GITHUB_JOB,
+              head: process.env.GITHUB_SHA,
+              configSHA256: require('node:crypto').createHash('sha256').update(fs.readFileSync('supabase/config.toml')).digest('hex'),
+            }) + '\n', { flag: 'wx' });
+            if (!run('stack-start', 'supabase', ['start'], 480000)) throw Error();
+            // Existing bounded reset recovery semantics. Every path MUST pass the same exact ledger/seed/Auth verifier.
+            let complete = false;
+            for (let attempt = 0; attempt < 3; attempt++) {
+              run('reset-' + attempt, 'supabase', ['db', 'reset'], 360000);
+              if (run('full-schema-seed-auth-' + attempt, process.execPath, ['scripts/verify/check-local-supabase-reset.mjs'], 90000)) { complete = true; break; }
+              if (attempt < 2) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15000);
+            }
+            if (!complete) throw Error();
+            env.PLAYWRIGHT_JSON_OUTPUT_NAME = 'test-results/shared-fields-native.private.json';
+            good = await runNative();
+          } catch { good = false; }
+          write(); console.log(JSON.stringify({ stage: 'field-workload', status: good ? 'NATIVE_COMMAND_SUCCESS' : 'FAILED_OR_UNAVAILABLE', acceptance: 0 }));
+          if (!good) process.exitCode = 1;
+          }
+          main().catch(() => { console.error('FIELD_WORKLOAD_UNAVAILABLE'); process.exitCode = 1; });
+          FIELD_WORKLOAD
+      - name: Stop only field job resources and retain closed cleanup outcomes
+        id: field_cleanup
+        if: ${{ always() && steps.field_checkout.outcome == 'success' }}
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          node <<'FIELD_CLEANUP'
+          const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), { spawnSync } = require('node:child_process');
+          const temp = process.env.RUNNER_TEMP, stages = [], env = { ...process.env, NODE_DISABLE_COMPILE_CACHE: '1' };
+          for (const key of ['NODE_OPTIONS', 'NODE_PATH', 'NODE_COMPILE_CACHE']) delete env[key];
+          let failed = false;
+          function scopeReceipt(v) {
+            const keys = ['schemaVersion','mechanism','subreaperEnabled','nativeLaunched','ownSessionVerified','rootReaped','nativeExitCode','nativeSignal','nativeTimedOut','stdoutOverflow','stderrOverflow','stdoutBytes','stderrBytes','terminationRequested','killEscalated','residualAtNativeExit','ownedGroupsObserved','birthIdentitiesObserved','coverageComplete','ownedDescendantsSettled','pipesDrained','handlesClosed','failure'];
+            if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).length !== keys.length || Object.keys(v).some(k => !keys.includes(k)) || v.schemaVersion !== 1 || v.mechanism !== 'LINUX_SESSION_SUBREAPER_PIDFD_V1') throw Error('NATIVE_SCOPE_UNAVAILABLE');
+            for (const k of ['subreaperEnabled','nativeLaunched','ownSessionVerified','rootReaped','nativeTimedOut','stdoutOverflow','stderrOverflow','terminationRequested','killEscalated','residualAtNativeExit','coverageComplete','ownedDescendantsSettled','pipesDrained','handlesClosed']) if (typeof v[k] !== 'boolean') throw Error('NATIVE_SCOPE_UNAVAILABLE');
+            for (const k of ['stdoutBytes','stderrBytes']) if (!Number.isInteger(v[k]) || v[k] < 0 || v[k] > 8388608) throw Error('NATIVE_SCOPE_UNAVAILABLE');
+            for (const k of ['ownedGroupsObserved','birthIdentitiesObserved']) if (!Number.isInteger(v[k]) || v[k] < 0 || v[k] > 128) throw Error('NATIVE_SCOPE_UNAVAILABLE');
+            if (!(v.nativeExitCode === null || Number.isInteger(v.nativeExitCode) && v.nativeExitCode >= 0 && v.nativeExitCode <= 255) || ![null,'SIGTERM','SIGKILL','OTHER'].includes(v.nativeSignal)) throw Error('NATIVE_SCOPE_UNAVAILABLE');
+            if (!['NONE','TIMEOUT','STDIO_LIMIT','ROOT_NONZERO','CONTAINMENT_UNAVAILABLE','CAPABILITY_OR_SPAWN_UNAVAILABLE','DESCENDANTS_UNSETTLED','DRAIN_UNAVAILABLE','HANDLE_CLOSURE_UNAVAILABLE','SUPERVISOR_INTERRUPTED'].includes(v.failure)) throw Error('NATIVE_SCOPE_UNAVAILABLE');
+            return v;
+          }
+          function scopeDisposed(v) {
+            return v !== null && v.subreaperEnabled && v.nativeLaunched && v.ownSessionVerified && v.rootReaped && v.coverageComplete && v.ownedDescendantsSettled && v.pipesDrained && v.handlesClosed;
+          }
+          function stop(stage, command, args) {
+            const r = spawnSync(command, args, { env, shell: false, timeout: 60000, maxBuffer: 8 * 1024 * 1024 });
+            stages.push({ stage, exitCode: r.status, signal: r.signal ?? null, error: r.error ? 'STOP_UNAVAILABLE' : 'NONE' });
+            if (r.error || r.status !== 0) failed = true;
+          }
+          const browserReceiptPresent = fs.existsSync(path.join(temp, `browser-runtime-${process.env.GITHUB_JOB}.json`));
+          const intentPath = path.join(temp, 'shared-field-stack-intent.json'), stackIntentPresent = fs.existsSync(intentPath);
+          const nativeScopeIntentPresent = fs.existsSync(path.join(temp, 'shared-field-native-intent.json'));
+          let nativeDisposalState = 'PRE_NATIVE_BOUNDARY', nativeScope = null;
+          if (nativeScopeIntentPresent) {
+            nativeDisposalState = 'UNAVAILABLE';
+            try {
+              const native = JSON.parse(fs.readFileSync(path.join(temp, 'shared-field-native-scope.json'), 'utf8'));
+              if (native.schemaVersion !== 1 || native.head !== process.env.GITHUB_SHA || native.runId !== process.env.GITHUB_RUN_ID || native.attempt !== process.env.GITHUB_RUN_ATTEMPT || native.job !== process.env.GITHUB_JOB) throw Error();
+              nativeScope = scopeReceipt(native.receipt);
+              if (scopeDisposed(nativeScope)) nativeDisposalState = 'VERIFIED';
+            } catch { nativeDisposalState = 'UNAVAILABLE'; }
+          }
+          // An unverified native scope may still own Next/worker pipes. Never stop its dependencies first.
+          if (nativeDisposalState === 'UNAVAILABLE') {
+            failed = true; stages.push({ stage: 'native-scope-gate', exitCode: null, signal: null, error: 'NATIVE_DISPOSAL_UNVERIFIED' });
+          } else {
+            stop('browser-stop', process.execPath, ['scripts/ci/browser-runtime.mjs', 'stop']);
+            if (stackIntentPresent) {
+              try {
+                const intent = JSON.parse(fs.readFileSync(intentPath, 'utf8'));
+                const config = crypto.createHash('sha256').update(fs.readFileSync('supabase/config.toml')).digest('hex');
+                if (intent.runId !== process.env.GITHUB_RUN_ID || intent.attempt !== process.env.GITHUB_RUN_ATTEMPT || intent.job !== process.env.GITHUB_JOB || intent.head !== process.env.GITHUB_SHA || intent.configSHA256 !== config) throw Error();
+                stop('stack-stop', 'supabase', ['stop']);
+              } catch { failed = true; stages.push({ stage: 'stack-stop', exitCode: null, signal: null, error: 'OWNERSHIP_UNAVAILABLE' }); }
+            }
+          }
+          fs.writeFileSync(path.join(temp, 'shared-field-cleanup.json'), JSON.stringify({ schemaVersion: 1, browserReceiptPresent, stackIntentPresent, nativeScopeIntentPresent, nativeDisposalState, nativeScope, stages, physicalShutdown: 'UNKNOWN', physicalAuthAbsence: 'UNKNOWN' }) + '\n', { flag: 'wx' });
+          console.log(JSON.stringify({ stage: 'field-cleanup', status: failed ? 'FAILED_OR_UNAVAILABLE' : 'STOP_CALLS_COMPLETED', nativeDisposalState, physicalShutdown: 'UNKNOWN' }));
+          if (failed) process.exitCode = 1;
+          FIELD_CLEANUP
+      - name: Project exact native identities and approved original bodies only
+        if: ${{ always() && !cancelled() && steps.field_checkout.outcome == 'success' }}
+        timeout-minutes: 2
+        env:
+          FIELD_PROJECT_RUN: "true"
+        shell: bash
+        run: |
+          node <<'FIELD_PROJECT'
+          const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), { execFileSync } = require('node:child_process');
+          const sha = b => crypto.createHash('sha256').update(b).digest('hex');
+          const fact = v => { if (!v) throw Error('FIELD_PROJECTION_UNAVAILABLE'); };
+          const keys = (v, names) => { fact(v && typeof v === 'object' && !Array.isArray(v)); fact(Object.keys(v).length === names.length && Object.keys(v).sort().join('|') === [...names].sort().join('|')); };
+          const array = (v, max) => fact(Array.isArray(v) && v.length <= max);
+          const num = (v, min = 0, max = 65536) => fact(typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max);
+          const bool = v => fact(typeof v === 'boolean');
+          const one = (v, values) => fact(values.includes(v));
+          const list = ['my-day-linked-job','workspace-week','form-date','form-mode','form-hours-required-invalid','form-optional-job','form-note','form-booking-select','form-datetime-start','form-datetime-end','scheduling-booking-block-linked-job','resources-booking-entry-job-host-linked-job','review-week','review-person-filter','review-job-filter','review-note'];
+          const entries = ['my-day','workspace','scheduling-booking-block','resources-booking-entry-job-host'];
+          const cases = [
+           { id:'15.4-FIELD-001', title:'[P0] 15.4-FIELD-001 shared field surfaces at 1280x800', width:1280, height:800 },
+           { id:'15.4-FIELD-002', title:'[P0] 15.4-FIELD-002 shared field surfaces at 360x640', width:360, height:640 },
+          ];
+          const imageAliases = new Set([...list.map(x => x + '-focus'), 'my-day-open','workspace-form-open','scheduling-booking-block-open','resources-booking-entry-job-host-open','review-open']);
+          function observation(v, selected) {
+           keys(v,['schemaVersion','evidence','caseId','viewport','status','fields','keyboard','journeys','images','gaps','noWrites','cleanup','acceptance']);
+           fact(v.schemaVersion === 1 && v.evidence === 'shared-field-surfaces-v1' && v.caseId === selected.id && v.acceptance === 0);
+           keys(v.viewport,['width','height']); fact(v.viewport.width === selected.width && v.viewport.height === selected.height); one(v.status,['PASSED','FAILED']);
+           array(v.fields,32); const seen = new Set();
+           for (const f of v.fields) {
+            keys(f,['alias','state','sample']); one(f.alias,list); one(f.state,['rest','keyboard-focus']); fact(!seen.has(f.alias+f.state)); seen.add(f.alias+f.state);
+            const m=f.sample; keys(m,['kind','bounds','minHeight','fontSize','padding','radius','borderBox','transparentBorder','sunken','inkInset1px','outerOpaqueShadow','disabled','required','invalid','valueMissing','focused','focusVisible','viewportContained','centerHit']);
+            one(m.kind,['INPUT','SELECT','TEXTAREA','OTHER']); array(m.bounds,4); fact(m.bounds.length===4); m.bounds.forEach((x,i)=>num(x,i<2?-65536:0,65536));
+            for(const k of ['minHeight','fontSize','radius'])num(m[k],0,256); array(m.padding,4);fact(m.padding.length===4);m.padding.forEach(x=>num(x,0,256));
+            for(const k of ['borderBox','transparentBorder','sunken','inkInset1px','outerOpaqueShadow','disabled','required','invalid','valueMissing','focused','focusVisible','viewportContained','centerHit'])bool(m[k]);
+           }
+           array(v.keyboard,16); const keySeen=new Set();
+           for(const k of v.keyboard){keys(k,['alias','restUnfocused','departedByShiftTab','focusedByTab','leftByShiftTab','disabledSkipped']);one(k.alias,list);fact(!keySeen.has(k.alias));keySeen.add(k.alias);for(const name of ['restUnfocused','departedByShiftTab','focusedByTab','leftByShiftTab','disabledSkipped'])bool(k[name]);}
+           array(v.journeys,4);const journeySeen=new Set();for(const j of v.journeys){keys(j,['alias','opened','closed','focusReturned']);one(j.alias,entries);fact(!journeySeen.has(j.alias));journeySeen.add(j.alias);for(const k of ['opened','closed','focusReturned'])bool(j[k]);}
+           array(v.gaps,3);fact(new Set(v.gaps).size===v.gaps.length);for(const g of v.gaps)one(g,['pending-locked-fieldset-unexercised','loading-error-empty-not-captured','form-booking-select-not-rendered']);
+           keys(v.noWrites,['entryAndForm','review']);for(const x of Object.values(v.noWrites))fact(x===null||typeof x==='boolean');
+           keys(v.cleanup,['fixture','fixtureFailure','strictCleanupFailed','adminPoolClosed','physicalAuthAbsence']);one(v.cleanup.fixture,['UNKNOWN','COMPLETED','FAILED']);one(v.cleanup.fixtureFailure,['NONE','UNKNOWN','setup','scenario','cleanup']);fact(v.cleanup.strictCleanupFailed===null||typeof v.cleanup.strictCleanupFailed==='boolean');bool(v.cleanup.adminPoolClosed);fact(v.cleanup.physicalAuthAbsence==='UNKNOWN');
+           array(v.images,20);const imageSeen=new Set();let bytes=0;
+           for(const image of v.images){keys(image,['name','bytes','sha256','width','height']);const prefix=`shared-field-${selected.id.slice(-3)}-${selected.width}x${selected.height}-${String(imageSeen.size).padStart(2,'0')}-`;fact(typeof image.name==='string'&&image.name.startsWith(prefix)&&imageAliases.has(image.name.slice(prefix.length))&&!imageSeen.has(image.name));imageSeen.add(image.name);num(image.bytes,1,4194304);fact(Number.isInteger(image.bytes)&&/^[a-f0-9]{64}$/.test(image.sha256)&&image.width===selected.width&&image.height===selected.height);bytes+=image.bytes;}
+           fact(bytes<=16777216);
+           if(v.status==='PASSED'){
+            fact(v.images.length===5+v.fields.filter(f=>f.state==='keyboard-focus').length);
+            for(const alias of ['my-day-open','workspace-form-open','scheduling-booking-block-open','resources-booking-entry-job-host-open','review-open'])fact(v.images.some(i=>i.name.endsWith('-'+alias)));
+            for(const f of v.fields.filter(f=>f.state==='keyboard-focus'))fact(v.images.some(i=>i.name.endsWith('-'+f.alias+'-focus')));
+            fact(v.cleanup.fixture==='COMPLETED'&&v.cleanup.fixtureFailure==='NONE'&&v.cleanup.strictCleanupFailed===false&&v.cleanup.adminPoolClosed&&v.noWrites.entryAndForm===true&&v.noWrites.review===true&&v.journeys.length===4&&v.journeys.every(j=>j.opened&&j.closed&&j.focusReturned));
+            for(const alias of list){if(alias==='form-booking-select'&&v.gaps.includes('form-booking-select-not-rendered'))continue;const rest=v.fields.find(f=>f.alias===alias&&f.state==='rest');fact(rest);const m=rest.sample;fact(!m.focused&&m.kind!=='OTHER'&&m.sunken&&m.transparentBorder&&m.borderBox&&m.minHeight===48&&m.fontSize===14&&m.radius===6&&m.padding.join(',')==='8,12,8,12'&&m.viewportContained&&m.centerHit);const k=v.keyboard.find(k=>k.alias===alias);fact(k&&k.restUnfocused);if(m.disabled){fact(k.disabledSkipped);}else{const active=v.fields.find(f=>f.alias===alias&&f.state==='keyboard-focus');fact(active&&active.sample.focused&&active.sample.focusVisible&&active.sample.inkInset1px&&!active.sample.outerOpaqueShadow&&active.sample.viewportContained&&active.sample.centerHit&&active.sample.bounds.slice(2).join(',')===m.bounds.slice(2).join(',')&&k.focusedByTab&&k.leftByShiftTab);}}
+            const invalid=v.fields.find(f=>f.alias==='form-hours-required-invalid'&&f.state==='rest');fact(invalid&&invalid.sample.required&&invalid.sample.invalid&&invalid.sample.valueMissing);
+           }
+           return v;
+          }
+          function boundedRead(file, cap) {
+           const st=fs.lstatSync(file);fact(st.isFile()&&!st.isSymbolicLink()&&st.size<=cap);const raw=fs.readFileSync(file);fact(raw.length<=cap&&raw.length===st.size);return raw;
+          }
+          function attachment(a, cap) {
+           if(typeof a.body==='string'){fact(a.body.length<=Math.ceil(cap/3)*4);const b=Buffer.from(a.body,'base64');fact(b.length<=cap&&b.toString('base64')===a.body);return b;}
+           fact(typeof a.path==='string');const root=fs.realpathSync('test-results/shared-fields-private'),target=fs.realpathSync(a.path);fact(target.startsWith(root+path.sep));return boundedRead(target,cap);
+          }
+          function projectNative(report) {
+           fact(report&&Array.isArray(report.suites)&&Array.isArray(report.errors));
+           const all=[];let suites=0;function walk(s,depth=0){fact(++suites<=8&&depth<=3&&s&&Array.isArray(s.specs)&&(s.suites===undefined||Array.isArray(s.suites)));for(const spec of s.specs){all.push(spec);fact(all.length<=2);}for(const child of s.suites??[])walk(child,depth+1);}for(const s of report.suites)walk(s);fact(report.errors.length<=8);
+           const output=cases.map(c=>({id:c.id,viewport:{width:c.width,height:c.height},selectionPresent:false,attempts:[]}));
+           for(const spec of all){const index=cases.findIndex(c=>c.title===spec.title);fact(index>=0&&!output[index].selectionPresent);one(spec.file,['shared-field-surfaces.e2e.spec.ts','tests/e2e/shared-field-surfaces.e2e.spec.ts']);array(spec.tests,1);fact(spec.tests.length===1);const t=spec.tests[0];fact(t.projectName==='chromium'&&t.expectedStatus==='passed');one(t.status,['expected','unexpected','flaky','skipped']);array(t.results,1);output[index].selectionPresent=true;output[index].nativeOutcome=t.status;
+            for(const r of t.results){fact(r.retry===0);one(r.status,['passed','failed','timedOut','skipped','interrupted']);num(r.duration,0,300000);array(r.attachments,21);let obs=null;const pngs=[];
+             for(const a of r.attachments){fact(a&&typeof a.name==='string');if(a.name==='shared-fields-observation-v1'){fact(obs===null&&a.contentType==='application/json');obs=observation(JSON.parse(attachment(a,32768)),cases[index]);}else{fact(a.contentType==='image/png');const bytes=attachment(a,4194304);fact(bytes.length>=24&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))&&bytes.readUInt32BE(16)===cases[index].width&&bytes.readUInt32BE(20)===cases[index].height);pngs.push({name:a.name,bytes:bytes.length,sha256:sha(bytes),width:cases[index].width,height:cases[index].height,body:bytes.toString('base64')});}}
+             fact(pngs.length<=20);if(obs){fact(obs.images.length===pngs.length);for(const image of obs.images){const p=pngs.find(p=>p.name===image.name);fact(p&&p.bytes===image.bytes&&p.sha256===image.sha256);}}else fact(pngs.length===0);
+             if(r.status==='passed')fact(obs&&obs.status==='PASSED');
+             output[index].attempts.push({retry:0,status:r.status,durationMs:r.duration,errorPresent:!!r.error||(Array.isArray(r.errors)&&r.errors.length>0),observation:obs,originals:pngs});
+            }
+           }
+           const stats={};for(const k of ['expected','unexpected','flaky','skipped']){num(report.stats?.[k],0,2);fact(Number.isInteger(report.stats[k]));stats[k]=report.stats[k];}fact(Object.values(stats).reduce((a,b)=>a+b,0)<=2);
+           return {identitySetComplete:output.every(x=>x.selectionPresent),globalErrorCount:report.errors.length,nativeStats:stats,cases:output};
+          }
+          function metadata(file, blob=true){const raw=boundedRead(file,1048576),lf=Buffer.from(raw.toString('utf8').replaceAll('\r\n','\n'));const result={sha256:sha(raw),lfSHA256:sha(lf)};if(blob)result.gitBlob=execFileSync('git',['rev-parse',`HEAD:${file}`],{encoding:'utf8',timeout:5000,maxBuffer:1024}).trim();return result;}
+          function optionalJSON(file, cap=32768){if(!fs.existsSync(file))return null;return JSON.parse(boundedRead(file,cap));}
+          function scopeReceipt(v) {
+            const keys = ['schemaVersion','mechanism','subreaperEnabled','nativeLaunched','ownSessionVerified','rootReaped','nativeExitCode','nativeSignal','nativeTimedOut','stdoutOverflow','stderrOverflow','stdoutBytes','stderrBytes','terminationRequested','killEscalated','residualAtNativeExit','ownedGroupsObserved','birthIdentitiesObserved','coverageComplete','ownedDescendantsSettled','pipesDrained','handlesClosed','failure'];
+            if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).length !== keys.length || Object.keys(v).some(k => !keys.includes(k)) || v.schemaVersion !== 1 || v.mechanism !== 'LINUX_SESSION_SUBREAPER_PIDFD_V1') throw Error('NATIVE_SCOPE_UNAVAILABLE');
+            for (const k of ['subreaperEnabled','nativeLaunched','ownSessionVerified','rootReaped','nativeTimedOut','stdoutOverflow','stderrOverflow','terminationRequested','killEscalated','residualAtNativeExit','coverageComplete','ownedDescendantsSettled','pipesDrained','handlesClosed']) if (typeof v[k] !== 'boolean') throw Error('NATIVE_SCOPE_UNAVAILABLE');
+            for (const k of ['stdoutBytes','stderrBytes']) if (!Number.isInteger(v[k]) || v[k] < 0 || v[k] > 8388608) throw Error('NATIVE_SCOPE_UNAVAILABLE');
+            for (const k of ['ownedGroupsObserved','birthIdentitiesObserved']) if (!Number.isInteger(v[k]) || v[k] < 0 || v[k] > 128) throw Error('NATIVE_SCOPE_UNAVAILABLE');
+            if (!(v.nativeExitCode === null || Number.isInteger(v.nativeExitCode) && v.nativeExitCode >= 0 && v.nativeExitCode <= 255) || ![null,'SIGTERM','SIGKILL','OTHER'].includes(v.nativeSignal)) throw Error('NATIVE_SCOPE_UNAVAILABLE');
+            if (!['NONE','TIMEOUT','STDIO_LIMIT','ROOT_NONZERO','CONTAINMENT_UNAVAILABLE','CAPABILITY_OR_SPAWN_UNAVAILABLE','DESCENDANTS_UNSETTLED','DRAIN_UNAVAILABLE','HANDLE_CLOSURE_UNAVAILABLE','SUPERVISOR_INTERRUPTED'].includes(v.failure)) throw Error('NATIVE_SCOPE_UNAVAILABLE');
+            return v;
+          }
+          function scopeDisposed(v) {
+            return v !== null && v.subreaperEnabled && v.nativeLaunched && v.ownSessionVerified && v.rootReaped && v.coverageComplete && v.ownedDescendantsSettled && v.pipesDrained && v.handlesClosed;
+          }
+          function receiptStages(value, cleanup=false){
+           if(value===null)return null;array(value.stages,12);
+           const allowed=cleanup?['browser-stop','stack-stop','native-scope-gate']:['native-capability','browser-start','stack-start','reset-0','reset-1','reset-2','full-schema-seed-auth-0','full-schema-seed-auth-1','full-schema-seed-auth-2','native-two-cases'];
+           for(const s of value.stages){
+            const native=!cleanup&&s.stage==='native-two-cases';
+            keys(s,cleanup?['stage','exitCode','signal','error']:native?['stage','exitCode','signal','error','stdoutBytes','stderrBytes','nativeScope','supervisorStdoutBytes','supervisorStderrBytes']:['stage','exitCode','signal','error','stdoutBytes','stderrBytes']);
+            one(s.stage,allowed);fact(s.exitCode===null||Number.isInteger(s.exitCode)&&s.exitCode>=0&&s.exitCode<=255);one(s.signal,[null,'SIGTERM','SIGKILL','SIGABRT','SIGINT']);
+            one(s.error,cleanup?['NONE','STOP_UNAVAILABLE','OWNERSHIP_UNAVAILABLE','NATIVE_DISPOSAL_UNVERIFIED']:native?['NONE','TIMEOUT','STDIO_LIMIT','NATIVE_SCOPE_PENDING','NATIVE_SCOPE_FAILURE','NATIVE_SUPERVISOR_TIMEOUT','SUPERVISOR_STDIO_LIMIT','SUPERVISOR_SPAWN_FAILURE']:['NONE','TIMEOUT','SPAWN_OR_OUTPUT_BOUND']);
+            if(native){if(s.nativeScope!==null)scopeReceipt(s.nativeScope);for(const k of ['supervisorStdoutBytes','supervisorStderrBytes']){if(s[k]!==null)num(s[k],0,65536);}if(s.nativeScope===null){fact(s.stdoutBytes===null&&s.stderrBytes===null);}else{fact(s.stdoutBytes===s.nativeScope.stdoutBytes&&s.stderrBytes===s.nativeScope.stderrBytes);}}
+            else if(!cleanup){num(s.stdoutBytes,0,8388608);num(s.stderrBytes,0,8388608);}
+           }
+           return value.stages;
+          }
+          function main(){
+           fact(/^[a-f0-9]{40}$/.test(process.env.GITHUB_SHA)&&process.env.GITHUB_SHA===process.env.EXPECTED_SHA&&process.env.GITHUB_RUN_ATTEMPT==='1'&&/^\d+$/.test(process.env.GITHUB_RUN_ID)&&process.env.GITHUB_JOB==='shared-field-observation');
+           fact(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(process.env.CHECKPOINT_ID));
+           const source={head:process.env.GITHUB_SHA,test:metadata('tests/e2e/shared-field-surfaces.e2e.spec.ts'),config:metadata('playwright.shared-fields.config.ts'),workflow:metadata('.github/workflows/auto-bmad-parallel.yml'),formBlob:execFileSync('git',['rev-parse','HEAD:src/components/time-reports/TimeReportForm.tsx'],{encoding:'utf8',timeout:5000,maxBuffer:1024}).trim()};fact(source.formBlob==='57a36f55874784bcb2365d78f8104035c82c54d2');
+           const run={id:process.env.GITHUB_RUN_ID,attempt:1,job:'shared-field-observation',checkpointId:process.env.CHECKPOINT_ID};
+           let native;try{native={state:'AVAILABLE',...projectNative(JSON.parse(boundedRead('test-results/shared-fields-native.private.json',67108864)))}}catch{native={state:'UNAVAILABLE',identitySetComplete:false,globalErrorCount:null,nativeStats:null,cases:cases.map(c=>({id:c.id,viewport:{width:c.width,height:c.height},selectionPresent:false,attempts:[]}))};}
+           const stage=optionalJSON(path.join(process.env.RUNNER_TEMP,'shared-field-stages.json')),cleanup=optionalJSON(path.join(process.env.RUNNER_TEMP,'shared-field-cleanup.json'));
+           const stages=receiptStages(stage),cleanupStages=receiptStages(cleanup,true);
+           if(cleanup){keys(cleanup,['schemaVersion','browserReceiptPresent','stackIntentPresent','nativeScopeIntentPresent','nativeDisposalState','nativeScope','stages','physicalShutdown','physicalAuthAbsence']);fact(cleanup.schemaVersion===1);bool(cleanup.browserReceiptPresent);bool(cleanup.stackIntentPresent);bool(cleanup.nativeScopeIntentPresent);one(cleanup.nativeDisposalState,['PRE_NATIVE_BOUNDARY','VERIFIED','UNAVAILABLE']);if(cleanup.nativeScope!==null)scopeReceipt(cleanup.nativeScope);if(cleanup.nativeDisposalState==='VERIFIED')fact(cleanup.nativeScopeIntentPresent&&scopeDisposed(cleanup.nativeScope));fact(cleanup.physicalShutdown==='UNKNOWN'&&cleanup.physicalAuthAbsence==='UNKNOWN');}
+           let browser=null;const receipt=optionalJSON(path.join(process.env.RUNNER_TEMP,'browser-runtime-shared-field-observation.json'));
+           if(receipt){fact(receipt.owner===`${run.id}:1:${run.job}`&&receipt.image==='mcr.microsoft.com/playwright:v1.61.1-noble@sha256:5b8f294aff9041b7191c34a4bab3ac270157a28774d4b0660e9743297b697e48'&&receipt.playwrightVersion==='1.61.1');fact(receipt.browserVersion===null||/^[0-9.]{1,40}$/.test(receipt.browserVersion));browser={receiptOwnerMatched:true,imageMatched:true,playwrightVersion:'1.61.1',browserVersion:receipt.browserVersion};}
+           const base={schemaVersion:1,source,run,acceptance:0};fs.mkdirSync('test-results/shared-fields-closed',{recursive:true});
+           const raw=Buffer.from(JSON.stringify({...base,evidence:'shared-field-native-v1',...native})+'\n');fact(raw.length<=67108864);fs.writeFileSync('test-results/shared-fields-closed/native.json',raw,{flag:'wx'});
+           fs.writeFileSync('test-results/shared-fields-closed/runtime.json',JSON.stringify({...base,evidence:'shared-field-runtime-v1',stages,cleanup:cleanup?{browserReceiptPresent:cleanup.browserReceiptPresent,stackIntentPresent:cleanup.stackIntentPresent,nativeScopeIntentPresent:cleanup.nativeScopeIntentPresent,nativeDisposalState:cleanup.nativeDisposalState,nativeScope:cleanup.nativeScope,stages:cleanupStages}:null,browser,credentialCustody:'RAM_ONLY_SOURCE_ASSERTED',physicalShutdown:'UNKNOWN',physicalAuthAbsence:'UNKNOWN'})+'\n',{flag:'wx'});
+           const allPassed=native.state==='AVAILABLE'&&native.identitySetComplete&&native.globalErrorCount===0&&native.nativeStats.expected===2&&native.nativeStats.unexpected===0&&native.nativeStats.flaky===0&&native.nativeStats.skipped===0&&native.cases.every(c=>c.attempts.length===1&&c.attempts[0].status==='passed')&&stages?.some(s=>s.stage==='native-two-cases'&&s.exitCode===0&&s.error==='NONE'&&s.nativeScope!==null&&scopeDisposed(s.nativeScope)&&s.nativeScope.failure==='NONE')&&stages.some(s=>s.stage==='browser-start'&&s.exitCode===0&&s.error==='NONE')&&stages.some(s=>s.stage==='stack-start'&&s.exitCode===0&&s.error==='NONE')&&stages.some(s=>s.stage.startsWith('full-schema-seed-auth-')&&s.exitCode===0&&s.error==='NONE')&&cleanup&&cleanup.nativeDisposalState==='VERIFIED'&&cleanup.browserReceiptPresent&&cleanup.stackIntentPresent&&cleanupStages.length===2&&cleanupStages.every(s=>s.exitCode===0&&s.error==='NONE');
+           console.log(JSON.stringify({stage:'field-closed-projection',state:native.state,allSelectedNativeCasesPassed:!!allPassed,acceptance:0}));if(!allPassed)process.exitCode=1;
+          }
+          if(process.env.FIELD_PROJECT_RUN==='true'){try{main();}catch{console.error('FIELD_CLOSED_PROJECTION_UNAVAILABLE');process.exitCode=1;}}
+          FIELD_PROJECT
+      - name: Upload only closed field native evidence
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-shared-field-observation
+          path: test-results/shared-fields-closed/native.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Upload only closed field runtime evidence
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: runtime-shared-field-observation
+          path: test-results/shared-fields-closed/runtime.json
+          retention-days: 7
+          if-no-files-found: error

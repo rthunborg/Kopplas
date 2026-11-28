@@ -80,7 +80,40 @@ Normal sprint sync is a no-op: original Story15.4 is already done, later than in
 ## Suggested Review Order
 
 Original product author: `/root/e15_shared_field_author_low`. Current verification-only author: `/root/focused35_native_intake_prep_high` (Sol6.1 High).
-Existing product stops remain verified at `4fbbf4e1c3b90d678639a9223cc0f228927a71c2`, Form blob57a36; original implementation baseline remains db72. Current stage is hosted-spec preparation only. Future field-job/config/test review stops must be refreshed after their implementation and checks; no absent-file line numbers are invented. Not a completed frontend handoff.
+Existing product stops remain verified at `4fbbf4e1c3b90d678639a9223cc0f228927a71c2`, Form blob57a36; original implementation baseline remains db72. Current stage is authored hosted verification implementation with offline static/list checks, frozen for distinct latest-diff High review. New stops below resolve to actual files; no hosted/fixture/image result or completed frontend handoff is claimed.
+
+### Isolated exact-candidate operator entry
+
+Default-off field selection adds its own admission/backend. Both ordinary guards exclude either diagnostic flag; dual-true fails both diagnostic admissions before either backend. The71 actual-source offline checks compare unchanged default/E09 job bodies and concurrency, execute admission shell guards, and exercise privacy/refusal boundaries. They are not hosted execution.
+
+- `.github/workflows/auto-bmad-parallel.yml:2` — `run-name:`: binds only field titles; native non-field fallback remains empty.
+- `.github/workflows/auto-bmad-parallel.yml:779` — `field-admission:`: refuses malformed identity before field workload.
+- `.github/workflows/auto-bmad-parallel.yml:535` — `test "$FIELD_SELECTED" = false`: blocks E09 admission on dual selection.
+
+### Actual field observations with existing custody
+
+The dedicated production config and strict fixture select exactly two viewports without the ordinary Auth/global fixture. Real Shift+Tab leaves an active target before rest measurement; real Tab obtains focus. No style-only save or fake focus/DOM mutation is used.
+
+- `playwright.shared-fields.config.ts:10` — `testMatch`: selects only the two-case field spec.
+- `tests/e2e/shared-field-surfaces.e2e.spec.ts:66` — `sample`: requires real unfocused baseline and keyboard focus.
+- `tests/e2e/shared-field-surfaces.e2e.spec.ts:114` — `withTimeReportBrowserFixture`: reuses strict owned fixture and cleanup boundary.
+
+- `tests/e2e/shared-field-surfaces.e2e.spec.ts:105` — `returnTarget`: follows My Day heading and other source entry targets.
+
+### Closed evidence and bounded owned cleanup
+
+Source-owned projection rejects unknown/private metadata and binds each original PNG to its fixed case/ordinal/measurement receipt. Native failures/unrun and cleanup outcomes remain separate; lifecycle invocation is not physical shutdown or Auth absence.
+
+- `.github/workflows/auto-bmad-parallel.yml:1355` — `observation`: admits only closed bounded field facts.
+- `.github/workflows/auto-bmad-parallel.yml:1393` — `projectNative`: preserves native identities and approved originals without raw errors.
+- `.github/workflows/auto-bmad-parallel.yml:1321` — `intent`: binds stack cleanup to this job and source config.
+
+### Native descendants settle before their dependencies
+
+Playwright creates detached Next sessions. The native-only Linux subreaper tracks owned ancestry/birth identities and uses pidfds across detached groups; bounded pipe drain/disposal receipts gate both dependency stops. Static fakes do not qualify actual Linux capability.
+
+- `.github/workflows/auto-bmad-parallel.yml:1042` — `supervise`: enforces300s and bounded owned termination/drain.
+- `.github/workflows/auto-bmad-parallel.yml:1304` — `nativeDisposalState`: holds dependency cleanup while native custody is unverified.
 
 ### Shared field paint with unchanged behavior
 
@@ -92,9 +125,9 @@ Keep the allocated 1px border transparent to preserve content sizing; use sunken
 - `src/components/time-reports/TimeReportWorkspace.tsx:31` — `timeReportFieldClass`: person/job filter shared consumers.
 - `src/components/time-reports/TimeReportReview.tsx:31` — `timeReportFieldClass`: locked review textarea shared consumer.
 
-### Evidence and remaining gates
+### Historical product evidence and remaining gates
 
-Exact pre/post replacement-reversal check demonstrates all bytes outside the allowed value are unchanged. `git diff --check` checks whitespace only. Source inspection establishes caller applicability, not visual outcomes. Dependency-qualified direct Node ESLint (selected Form, --no-cache and admitted fresh cache path) passed exit0 in5.97s; direct Node TypeScript (--noEmit --incremental false --pretty false, actual project tsconfig) passed exit0 in42.77s. Both emitted zero diagnostics. Child cwd was this checkout and compile-cache was verified DISABLED; all37 named dependency/config pins and source matched afterward, with no admitted lint cache/buildinfo/generated Next types produced. Existing next-env.d.ts and .next/types were absent: this is ordinary configured source checking, not generated-route or production-build coverage. The retained installation junction is preserved; posthash equality does not prove no transient writes. Generated CSS and visual checks remain pending. Candidate-bound production render, keyboard/validation/disabled-state checks and frontend quality acceptance remain pending; prior40 captures and six bounded raster samples do not prove these changed field states. The three historical broad review rounds remain consumed; subsequent review is confined to this correction and unresolved serious findings. No source-complete, all-ACs-met, development-complete, release, physical/AT or final-base claim is made.
+This paragraph is the original product-source handback; subsequent Root4fbb build/CSS and new verification static results are recorded below. Exact pre/post replacement-reversal check demonstrates all bytes outside the allowed value are unchanged. `git diff --check` checks whitespace only. Source inspection establishes caller applicability, not visual outcomes. Dependency-qualified direct Node ESLint (selected Form, --no-cache and admitted fresh cache path) passed exit0 in5.97s; direct Node TypeScript (--noEmit --incremental false --pretty false, actual project tsconfig) passed exit0 in42.77s. Both emitted zero diagnostics. Child cwd was this checkout and compile-cache was verified DISABLED; all37 named dependency/config pins and source matched afterward, with no admitted lint cache/buildinfo/generated Next types produced. Existing next-env.d.ts and .next/types were absent: this is ordinary configured source checking, not generated-route or production-build coverage. The retained installation junction is preserved; posthash equality does not prove no transient writes. Generated CSS and visual checks remain pending. Candidate-bound production render, keyboard/validation/disabled-state checks and frontend quality acceptance remain pending; prior40 captures and six bounded raster samples do not prove these changed field states. The three historical broad review rounds remain consumed; subsequent review is confined to this correction and unresolved serious findings. No source-complete, all-ACs-met, development-complete, release, physical/AT or final-base claim is made.
 
 
 Static evidence: admitted direct Node argv and complete empty stdout/stderr are frozen privately under static-check-execution/two-check-results-01.json and postflight-01.json. No package-manager/install/build/server/browser/fixture/provider action occurred. The focused source change remains unchanged; frontend completion and Step03 exit remain blocked.
@@ -162,9 +195,9 @@ Compare owned report/audit snapshots around the style-only entry/form journey; a
 
 ### Planned execution and review tasks
 
-- [ ] Independent High validate this exact specification; Root record staged implementation activation.
-- [ ] Implement only the other three allocated paths; preserve original product/kernel/default/E09 semantics and fixed two-case/state/custody contract.
-- [ ] Run meaningful finite private routing/default/E09/field/dual-true/SHA/UUID/rerun/cap/privacy/refusal checks and applicable syntax/lint/type checks. No extra repository test path is allocated; any concrete necessity goes back to Root before edit.
+- [x] Independent High validated this exact specification (38checks, GO2be11b9c); Root committed spec-onlyf77186cc and activated exact4paths via9954bf40 after author ACK9e6d7828.
+- [x] Implemented only the other three allocated paths; original product/kernel/default/E09 semantics and fixed two-case/state/custody contract preserved. Actual independent latest-diff review remains pending.
+- [x]71 meaningful finite actual-source routing/default/E09/field/dual-true/SHA/UUID/rerun/cap/privacy/refusal checks passed;3 inlineJS syntax checks, ESLint and TypeScript passed; Playwright LIST ONLY found exact2cases. No extra repository test path is allocated; any concrete necessity goes back to Root before edit.
 - [ ] Freeze exact source blobs/raw+LF hashes, attachment schema/allowlist/state matrix and author Suggested Review Order against actual implemented lines; obtain distinct latest-diff High review and holder handback. No fourth broad pass.
 - [ ] Root gate one isolated branch publication, possible normal automatic Vercel Preview and one exact hosted dispatch using fresh current actor/ref/main/workflow/capacity/capability/state/UUID/intent. Native CI dispatcher hardcodes ci.yml and is not a generic controller for this workflow; use a separately reviewed private one-shot Root controller, no repository controller edit.
 - [ ] Root admit exact terminal run/job/artifact IDs/sizes/digests, finite archive metadata, exact member selection and source-bound native/capture intake. Prepare a targeted private intake profile from final source, reviewed before any raw read; no old run/case binding reuse.
@@ -193,3 +226,39 @@ The fixed native invocation is `pnpm exec playwright test tests/e2e/shared-field
 All capture, server and fixture functions are implementation work and remain STOP at this specification-only stage. Source/pure contract checks can be private finite probes within the author preparation allocation; no additional repository path or controller implementation is authorized for this source author.
 
 Controller capability clarification (Root relayed primary-source verification during specification preparation): GitHub dispatch with `--ref` resolves the selected immutable ref YAML input schema. Main/default must contain the registered `workflow_dispatch`, but need not declare the new candidate-only field flag. Verify active workflow registration and default trigger separately from the exact selected candidate input/job/title/source capability. Do not require a main merge, invent a dry-run POST or relax candidate checks; the actual sole POST remains future and gated.
+
+## Hosted Verification Implementation and Offline Validation
+
+Implementation author is `/root/focused35_native_intake_prep_high`, Sol6.1 High. Actual implementation base is clean `f77186cc74cf63affe74f4c459abea566b34018f`, tree `e3c11a6071ae4bfadf23b5ce75679342a99a7155`, containing the independently validated spec49d678f9. Root activation SHA `9954bf401f8eb58cb76f92512d1d5c9577373c5458831971084e04c2d312c08d` and before-write author ACK `9e6d78286e20f3da6e22a97aadd94cff1acba9d579e5b9978134d7cc997a9a45` bind the exact four-path allocation. No product Form bytes or frozen kernel changed.
+
+Workflow implementation adds the false-by-default field flag, field-only title/UUID concurrency, explicit field admission and isolated field backend; it does not alter the valid E09-only job body or ordinary job bodies. Actual admission-shell probes reject dual-true, malformed flags/SHA/UUID, wrong event/ref and rerun attempt. Source semantic comparison covers all24 event/flag cells and unchanged default/E09 concurrency. The source has no existing general test suite invocation in this selected mode. Existing bounded reset/recovery verifier must pass exact ledger/seed/Auth before the native command. The same source-pinned browser endpoint is bound in the child environment immediately after helper startup because GITHUB_ENV changes apply only to later steps.
+
+The new spec defines exactly FIELD-0011280x800 and FIELD-002360x640. It records actual four-entry journeys, per-control rest/focus samples, native invalid/disabled facts and real keyboard proof; positive rest is explicitly unfocused. Open-image names do not claim a field-rest state merely from opening a dialog. The source retains negative field/geometry/cleanup observations in a FAILED receipt instead of discarding them as unsupported. Physical Auth absence/shutdown and broader visual/state acceptance remain UNKNOWN/pending.
+
+Raw native JSON and child stdout/stderr remain private ephemeral producer inputs, never artifacts. The finite workflow projector preserves canonical reporter outcomes/counts/global-failure/identity and fixed closed observation records plus exact original PNG bodies. It drops raw messages, stacks, stdout, paths, private IDs and unrelated attachments. Native state UNAVAILABLE contains no fabricated results/counters. It enforces finite two identities, one retry0 attempt, aliases/keys/geometry/bounds, PNG signature/dimensions/hash/ordinal/receipt linkage and JSON/report caps. Root's independent intake must additionally validate actual PNG decoding/raster/provenance and exact terminal run/job/artifact/member identities; source/native green alone is not image or release acceptance.
+
+**Actual offline results:** direct Node ESLint on the two new TypeScript files with `--no-cache` and fresh absent private cache-location passed exit0 in2.373s, zero stdout/stderr. Configured full-project TypeScript `--noEmit --incremental false --pretty false` passed exit0 in38.945s, zero stdout/stderr. Playwright `test ... --config=playwright.shared-fields.config.ts --project=chromium --workers=1 --retries=0 --reporter=list --list` passed exit0 in2.653s and listed exactly two cases; no fixture/setup/server/browser/test body ran. All37 named source/config/tool/dependency pins match afterward. Root's owned node_modules junction was used read-only; Node compile cache was disabled and Playwright transform output was confined to private preparation. ESLint cache, .next, next-env.d.ts and tsconfig buildinfo stayed absent. These named before/after pins are not a full installation census or independent transient-write attestation. This is not generated Next-type or production-build coverage on the successor.
+
+All three actual YAML-extracted Node heredocs passed `node --check`.71 finite offline source probes passed: default/selected/dual truth table, byte-equivalent valid old job semantics, real bounded Git Bash admission commands, source positive and negative observation/native projection, global failure/unrun, metadata/image caps and private-canary refusal/privacy. Synthetic24-byte PNG header fixtures exercise transport/digest structure only; they are not valid raster/application screenshots or acceptance evidence. No dependency install, production build, SQL, fixture, server, browser, provider, Git mutation or hosted execution was performed by this author.
+
+Exact implementation contract is private `e15-shared-field-hosted-preparation-20261128/source-author/actual-field-source-artifact-contract-05.json`, SHA `6797550f31416b35bca67b2b589353dcb4e48e7557ea3d98c053c02a7a327518`. It freezes both artifact schemas/closed nested keys/enums/bounds, source-defined aliases and image names, native2case/project/attempt identities, source hashes and future binding gates. Raw Windows/normalized LF/Git object hashes are distinguished; future hosted source equality must use the reviewed actual candidate/object and platform bytes, not assume Windows CRLF equals Linux raw bytes. Expected single-file ZIP members native.json/runtime.json remain source expectations until actual finite inventory confirms ordinal/name/digests; no live artifact binding exists.
+
+Source-only trigger analysis inspected all12 workflow definitions: a push to this isolated codex branch matches none of their source push-branch filters. A new PR can trigger ordinary contracts, general CI and quality workflows, so branch-only publication must not be relabeled PR isolation. Current remote PR absence, default-provider triggers/integration and capacity require Root's fresh binding. vercel.json does not disable this new branch, so the already approved possible normal automatic Preview remains a potential publication effect. No deployment/promotion/merge authority or actual provider result is implied.
+
+The author now freezes actual files and STOPs for independent latest-diff High review; the original three broad-round cap remains. Root alone may commit/publish, finalize its one-shot controller, verify current candidate/default capability, admit the single run and exact artifact intake. All actual source/runtime/private-resource bindings not yet observed remain UNKNOWN. Existing local115/122 failure/Stop acknowledgement, Next security recommendation and full frontend/full25/canonical/human/physical/AT/final-base/release holds remain unchanged.
+
+## Exact Two-Finding Follow-up — Source Only
+
+Root allocation `f907766c8f948f3b4961a3fda55e6afe07c724c2f7d055267afb3d32d367ccd3` and before-write author ACK `ffdfd59e2c7d8633552f2e990ba3c8a69ea27ab5b185dfc3846de71c258f0a6d` bind only FIELD-FUNCTIONAL-01 and HIGH-FIELD-001. Old freeze86ef/profile80f remain immutable and unexecuted. Product Form57a36, original kernel, default/E09 behavior and two120s viewport cases/300s/no-retry native budget are unchanged.
+
+My Day intentionally focuses its stable Min dag heading before opening the report host (MyDayWorkspace52, existing My Day test1049). Close restoration now checks that heading; Workspace, scheduling and resources retain their source-button targets. Exact reversal reproduces the previous spec bytes; no other native case behavior changed.
+
+Pinned Playwright1.61.1 launchProcess creates detached non-Windows sessions; workers use detachedfalse. Prior pnpm-only spawnSync timeout could not dispose detached descendants or bound their pipes. The replacement native-only Linux supervisor verifies hosted/subreaper/pidfd/proc capability, starts the fixed native command in its own session and tracks only its own children/adopted descendants with birth identities and pidfds. TERM/KILL reaches only immutable owned handles, including detached Next groups. No process-name/port/global-proc/environment inventory or cleanup is used. Raw output is capped/discarded and no PID/birth values are serialized.
+
+Native300s remains strict, including a late observed exit0; up to6s disposal/drain follows. Separate async supervisor transport310s/8s/2s bounds are a failure/UNKNOWN envelope, not native-budget waiver. Native exit, timeout, stdio overflow, residual termination, EOF, root reaping, coverage and handle closure stay separate. Native writeahead intent precedes launch; both browser and DB stops require a matching source/run verified native disposal receipt. Unverified custody holds both stops and fails the job; eventual VM teardown earns no300s cleanup credit. PRE_NATIVE_BOUNDARY is source control position, not physical no-execution/Auth-absence proof. Unsupported platform/capability, unkillable processes and held pipes remain failed/unverified without fallback.
+
+Actual focused checks: updated71 existing source/default/E09/privacy/admission probes passed;16 fake kernel/ancestry/birth/pidfd/timeout/KILL/stdio/late-pipe probes and18 fake async transport/cleanup-gate probes passed. No real Linux process/proc/prctl/pidfd operation was exercised. Three actual Node heredocs and the Python supervisor passed syntax compilation. Updated ESLint0 in2.472s, full configured TypeScript noEmit/nonincremental0 in26.476s, both empty diagnostics. Playwright LIST ONLY0 in2.138s found exact two cases, with no fixture/setup/server/browser/body execution. All37 named controls match; caches/generated Next types/buildinfo remain absent. Source-only checks do not prove actual Linux runtime/render acceptance.
+
+Current contract05 SHA `6797550f31416b35bca67b2b589353dcb4e48e7557ea3d98c053c02a7a327518` freezes revised runtime nested nativeScope/cleanup fields and per-entry focus meaning. Old80f controller/intake bindings remain HOLD, not silently compatible. Publication sourceproof05 is refreshed against current workflow bytes: the isolated codex ref matches none of12 workflow push filters; PR creation can trigger general cohorts. Remote PR absence/default-provider settings still need Root's fresh readback; normal automatic Preview is possible and approved but unobserved. No provider/Git/publication/runtime/SQL action occurred here.
+
+Author STOP after final source/profile freeze for targeted High/Low latest-fix review, preserving the three-round broad-review cap. Root alone owns commit, publication/current bindings and the single hosted run. All frontend/full25/canonical/human/physical/AT/final-base/security/release holds remain.
