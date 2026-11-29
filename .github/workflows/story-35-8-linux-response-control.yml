@@ -1,0 +1,56 @@
+name: Story 35.8 Linux response completion control
+on:
+  push:
+    branches: [codex/35-8-linux-response-completion-control-20261129]
+    paths:
+      - .github/workflows/story-35-8-linux-response-control.yml
+      - tests/diagnostics/story-35-8-linux-response-control.mjs
+permissions:
+  contents: read
+jobs:
+  response-control:
+    if: github.event.created && github.run_attempt == '1' && github.event.after == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify isolated source and runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/codex/35-8-linux-response-completion-control-20261129
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 36c166e7e4a69477d4e1a3990d5d4c881fcd7c94"
+          git diff-tree --no-commit-id --name-only -r HEAD | diff -u <(printf '%s\n' .github/workflows/story-35-8-linux-response-control.yml tests/diagnostics/story-35-8-linux-response-control.mjs) -
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Install the locked Playwright API
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Start the existing pinned Linux browser service
+        timeout-minutes: 6
+        run: node scripts/ci/browser-runtime.mjs start
+      - name: Run one fixed-length response control
+        id: probe
+        timeout-minutes: 1
+        run: node tests/diagnostics/story-35-8-linux-response-control.mjs
+      - name: Stop the exact browser service
+        if: always()
+        timeout-minutes: 1
+        run: node scripts/ci/browser-runtime.mjs stop
+      - name: Preserve the closed control result
+        if: ${{ !cancelled() && (steps.probe.outcome == 'success' || steps.probe.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: story-35-8-linux-response-control
+          path: ${{ runner.temp }}/story-35-8-linux-response-control.json
+          if-no-files-found: error
+          retention-days: 7
