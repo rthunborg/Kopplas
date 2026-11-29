@@ -6,6 +6,7 @@ import { test, expect, type ConsoleMessage, type Dialog, type Locator, type Page
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { createRoleAwarePhaseAFixture, cleanupRoleAwarePhaseAFixture, adminInsertCustomer, adminInsertCalculation } from "../../factories/tenants";
+import { installLoadingSignalTape, projectLoadingSignal } from "../../support/loading-signal-tape-03.mjs";
 
 interface Fixture {
   adminA: { email: string; password: string };
@@ -2507,6 +2508,10 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 900 
         };
       }
       const passiveLoading = createPassiveLoadingObserver(page, () => interactionStarted);
+      const signalDiagnostic = process.env.KOPPLAS_35_8_LOADING_SIGNAL_CAPTURE === "1"
+        && viewport.width === 1280 && viewport.height === 900;
+      const signalSlot = "__kopplasLoadingSignalTape";
+      let initialDocumentEpoch: unknown, sameLiveResponseVerified = false;
       const ownsUrl = (url: URL) => url.origin === origin && url.pathname === detailPath;
       let release!: () => void;
       const released = observe("owned hold release", new Promise<void>(resolve => { release = resolve; }));
@@ -2545,11 +2550,29 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 900 
         await bounded("sign in", () => signIn(page));
         origin = new URL(page.url()).origin;
         // Own every selected-detail hold, including prefetch dependencies, before list mount.
+        if (signalDiagnostic) {
+          const target = JSON.stringify({ origin, listPath: "/calculations", detailPath });
+          try {
+            await page.addInitScript({ content: "(() => { try { const tape = (" + installLoadingSignalTape.toString()
+              + ")(globalThis, " + target + "); if (!tape) return;"
+              + "Object.defineProperty(globalThis, " + JSON.stringify(signalSlot) + ", { value: tape });"
+              + "globalThis.addEventListener('pagehide', tape.stop, { once: true }); } catch {} })();" });
+          } catch { /* A missing tape yields UNKNOWN and does not change assertions. */ }
+        }
         await bounded("install selected route", () => page.route(ownsUrl, handler)); installed = true;
         page.on("response", responseListener);
         passiveLoading.install();
         await bounded("render list", () => page.goto("/calculations"));
         const selected = page.getByTestId("calculation-list-row").filter({ hasText: selectedCalculation.title });
+        if (signalDiagnostic) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            initialDocumentEpoch = await Promise.race([page.evaluate(key =>
+              Object.getOwnPropertyDescriptor(globalThis, key)?.value?.epoch, signalSlot),
+            new Promise(resolve => { timer = setTimeout(resolve, 250); })]);
+          } catch { /* No verifiable document identity. */ }
+          finally { if (timer) clearTimeout(timer); }
+        }
         await bounded("selected row cardinality", () => expect(selected).toHaveCount(1));
         await bounded("selected href", () => expect(selected).toHaveAttribute("href", detailPath));
         await bounded("selected hydration", () => hydrated(selected));
@@ -2587,6 +2610,7 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 900 
         expect(new URL(actualResponse!.url()).origin).toBe(origin);
         expect(new URL(actualResponse!.url()).pathname).toBe(detailPath);
         expect(actualResponse!.headers()["content-type"]).toContain(navigation.request.isNavigationRequest() ? "text/html" : "text/x-component");
+        sameLiveResponseVerified = !navigation.request.isNavigationRequest();
         const rendered = observe("matching detail render sequence", (async () => {
           await bounded("matching detail URL rendered", () => expect(page).toHaveURL(new URL(detailPath, origin).href));
           await bounded("matching detail heading rendered", () => expect(page.getByRole("heading", { level: 1, name: selectedCalculation.title, exact: true })).toBeVisible());
@@ -2648,6 +2672,30 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 900 
             dispatched: entry.dispatched, responded: entry.responded, continuation: entry.continuation })), truncated: held.length > 8,
         })) }), true, 1_000); } catch (error) { failures.push(error); }
         if (pending.size) failures.push(new Error("Loading client operation settlement remains unknown"));
+      }
+      if (signalDiagnostic) {
+        let snapshot: unknown;
+        if (!page.isClosed() && typeof initialDocumentEpoch === "string") {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            snapshot = await Promise.race([page.evaluate(key => {
+              const tape = Object.getOwnPropertyDescriptor(globalThis, key)?.value;
+              if (!tape) return undefined;
+              try { return tape.snapshot(); } finally { tape.stop(); }
+            }, signalSlot), new Promise(resolve => { timer = setTimeout(resolve, 250); })]);
+          } catch { /* Page closed, document replaced, or diagnostic unavailable. */ }
+          finally { if (timer) clearTimeout(timer); }
+        }
+        try {
+          const entries = held.filter(entry => entry.kind === "navigation" && entry.afterInteraction);
+          const request = entries[0]?.request;
+          const signal = projectLoadingSignal(snapshot, initialDocumentEpoch, sameLiveResponseVerified && request ? {
+            originalUrl: request.url(), redirected: Boolean(request.redirectedFrom() || request.redirectedTo()),
+            exactMainFrameNonPrefetchRscCount: entries.length,
+          } : undefined);
+          await info.attach("loading-exact-input-signal.json", { contentType: "application/json",
+            body: Buffer.from(JSON.stringify(signal)) });
+        } catch { /* Diagnostic unavailable; preserve the original result. */ }
       }
       if (failures.length) throw new AggregateError(failures, "Loading journey primary/cleanup phases failed; see actual phase outcomes");
     });

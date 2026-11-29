@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import { constants } from "node:fs";
+import { lstat, open, writeFile } from "node:fs/promises";
+import { isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const TITLE = "E35-8-T-loading / AC6: held authoritative detail navigation retains selected identity until the real response";
+export const SUITE = "Story 35.8 presentation 1280x900";
+export const GREP = "Story 35[.]8 presentation 1280x900 E35-8-T-loading / AC6:";
+const REF = "refs/heads/codex/35-8-actual-loading-signal-observation-20261129";
+const SPEC = "calculation-editor-design.e2e.spec.ts";
+const SIGNAL_KEYS = ["cancellationSource", "inputKind", "observedSignalAbort", "ordering", "relation", "suppliedSignal"];
+const UNKNOWN = Object.freeze({ relation: "unknown", inputKind: "unknown", suppliedSignal: "unknown",
+  observedSignalAbort: "unknown", ordering: "not-established", cancellationSource: "unknown" });
+const NULL_NATIVE = { report: "unavailable", nativeCase: "unknown", response: "unknown", strictTerminal: "unknown", signal: UNKNOWN };
+
+function fixed(value, allowed) { return allowed.includes(value) ? value : "unknown"; }
+
+function readBody(attachments, name, cap) {
+  if (!Array.isArray(attachments)) return undefined;
+  const items = attachments.filter(item => item?.name === name);
+  if (items.length !== 1) return undefined;
+  const item = items[0];
+  if (item.contentType !== "application/json" || item.path !== undefined || typeof item.body !== "string"
+    || item.body.length === 0 || item.body.length > cap * 2 || !/^[A-Za-z0-9+/]+={0,2}$/.test(item.body)) return undefined;
+  const bytes = Buffer.from(item.body, "base64");
+  if (bytes.length > cap || bytes.toString("base64") !== item.body) return undefined;
+  try { return JSON.parse(bytes.toString("utf8")); } catch { return undefined; }
+}
+
+function parseSignal(value) {
+  if (!value || Object.keys(value).sort().join(",") !== SIGNAL_KEYS.join(",")) return UNKNOWN;
+  if (value.ordering !== "not-established" || value.cancellationSource !== "unknown") return UNKNOWN;
+  if (value.relation !== "unique-exact-url-and-owned-request"
+    || !["native-url","string"].includes(value.inputKind)
+    || !["absent", "present", "aborted-at-read"].includes(value.suppliedSignal)
+    || !["observed", "unknown"].includes(value.observedSignalAbort)
+    || (value.suppliedSignal === "absent" && value.observedSignalAbort !== "unknown")
+    || (value.suppliedSignal === "aborted-at-read" && value.observedSignalAbort !== "observed")) return UNKNOWN;
+  return { relation: value.relation, inputKind: value.inputKind, suppliedSignal: value.suppliedSignal,
+    observedSignalAbort: value.observedSignalAbort, ordering: "not-established", cancellationSource: "unknown" };
+}
+
+export function projectNative(report) {
+  try {
+    let traversed = 0, selected;
+    function visit(suite, ancestry, depth) {
+      if (++traversed > 32 || depth > 10) throw Error("shape");
+      if (!suite || !Array.isArray(suite.specs) || (suite.suites !== undefined && !Array.isArray(suite.suites))) throw Error("shape");
+      const titles = [...ancestry, suite.title];
+      for (const spec of suite.specs) {
+        if (selected || spec.title !== TITLE || !titles.includes(SUITE)
+          || ![SPEC, "calculations/" + SPEC, "tests/e2e/calculations/" + SPEC].includes(spec.file)
+          || !Array.isArray(spec.tests) || spec.tests.length !== 1) throw Error("selection");
+        selected = spec.tests[0];
+      }
+      for (const child of suite.suites ?? []) visit(child, titles, depth + 1);
+    }
+    if (!report || !Array.isArray(report.suites) || !Array.isArray(report.errors) || report.errors.length > 0) return NULL_NATIVE;
+    for (const suite of report.suites) visit(suite, [], 0);
+    if (!selected || selected.projectName !== "chromium" || !Array.isArray(selected.results) || selected.results.length !== 1) return NULL_NATIVE;
+    const run = selected.results[0];
+    if (run.retry !== 0) return NULL_NATIVE;
+    const state = fixed(run.status, ["passed", "failed", "timedOut", "skipped", "interrupted"]);
+    if (state === "unknown") return NULL_NATIVE;
+    const old = readBody(run.attachments, "loading-navigation-correlation.json", 65_536);
+    const strictTerminal = fixed(old?.terminalState, ["finished", "pending", "returned-error", "rejected", "not-started"]);
+    const response = fixed(old?.responseState, ["received", "null", "pending", "rejected", "not-started"]);
+    const signal = response === "received" ? parseSignal(readBody(run.attachments, "loading-exact-input-signal.json", 2048)) : UNKNOWN;
+    return { report: "available", nativeCase: state, response, strictTerminal, signal };
+  } catch { return NULL_NATIVE; }
+}
+
+async function readNative(path) {
+  try {
+    const expected = await lstat(path);
+    if (!expected.isFile() || expected.size > 16 * 1024 * 1024 || expected.size === 0) return undefined;
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const actual = await handle.stat();
+      if (!actual.isFile() || actual.ino !== expected.ino || actual.dev !== expected.dev || actual.size !== expected.size) return undefined;
+      const bytes = Buffer.alloc(actual.size + 1);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+        if (bytesRead === 0) break;
+        offset += bytesRead;
+      }
+      if (offset !== expected.size) return undefined;
+      return JSON.parse(bytes.subarray(0, offset).toString("utf8"));
+    } finally { await handle.close(); }
+  } catch { return undefined; }
+}
+
+function acceptHosted(env) {
+  if (process.platform !== "linux" || env.GITHUB_ACTIONS !== "true" || env.CI !== "true"
+    || env.RUNNER_ENVIRONMENT !== "github-hosted" || env.GITHUB_EVENT_NAME !== "push"
+    || env.GITHUB_REF !== REF || env.GITHUB_RUN_ATTEMPT !== "1" || env.GITHUB_JOB !== "loading-signal"
+    || !/^[0-9]+$/.test(env.GITHUB_RUN_ID ?? "") || !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? "")
+    || !isAbsolute(env.RUNNER_TEMP ?? "") || env.CALENDAR_FEED_CI_BROWSER_SUITE !== undefined
+    || env.KOPPLAS_35_8_LOADING_SIGNAL_CAPTURE !== undefined
+    || env.CALENDAR_FEED_CI_DISPOSABLE_STACK !== env.GITHUB_RUN_ID + ":1:loading-signal") throw Error("admission-refused");
+}
+
+async function main() {
+  const env = { ...process.env };
+  acceptHosted(env);
+  const { runCalendarFeedRuntime, launchOwned, BROWSER_ARGS, STORY_35_8_BROWSER_ARGS } =
+    await import("../ci/with-calendar-feed-runtime.mjs");
+  const cwd = process.cwd(), nativePath = join(env.RUNNER_TEMP, "loading-signal-native.json");
+  env.PLAYWRIGHT_JSON_OUTPUT_NAME = nativePath;
+  const selectedArgs = [...STORY_35_8_BROWSER_ARGS, "--grep", GREP, "--retries=0"];
+  let launches = 0;
+  const { receipt, exitCode } = await runCalendarFeedRuntime({ mode: "browser", env, cwd }, {
+    launch(command, args, childEnv, observe) {
+      // Apply the narrower workload only at this isolated job's one launch seam.
+      // The original validation, authority, readiness, and teardown paths are untouched.
+      assert.equal(++launches, 1);
+      assert.equal(command, "pnpm");
+      assert.deepEqual(args, BROWSER_ARGS);
+      return launchOwned(command, selectedArgs, { ...childEnv, KOPPLAS_35_8_LOADING_SIGNAL_CAPTURE: "1" }, cwd, observe);
+    },
+  });
+  const native = projectNative(await readNative(nativePath));
+  const lifecycle = {
+    runnerExit: fixed(exitCode, [0,1]), launches,
+    keyOutcome: fixed(receipt.keyOutcome, ["not-attempted","rollback-confirmed","deleted-confirmed","unverified"]),
+    keyDeleted: receipt.keyDeleted === true,
+    dbClosed: receipt.dbClosed === true,
+    custodyRetained: receipt.custody !== null,
+    nativeExit: Array.isArray(receipt.childExitCodes) && receipt.childExitCodes.length === 1 && Number.isInteger(receipt.childExitCodes[0])
+      ? receipt.childExitCodes[0] : "unknown",
+  };
+  const report = { schema: 1, head: env.GITHUB_SHA, run: env.GITHUB_RUN_ID, attempt: 1, native, lifecycle, acceptance: 0 };
+  await writeFile(join(env.RUNNER_TEMP, "loading-signal-closed.json"), JSON.stringify(report) + "\n", { flag: "wx", mode: 0o600 });
+  if (exitCode !== 0 || native.nativeCase !== "passed" || native.response !== "received"
+    || native.strictTerminal !== "finished") process.exitCode = 1;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(() => { console.error("loading-signal-control-unavailable"); process.exitCode = 1; });
+}
