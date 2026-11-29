@@ -860,7 +860,7 @@ jobs:
               INTERRUPTED = True
 
           CAP = 8 * 1024 * 1024
-          COMMAND = ["pnpm", "exec", "playwright", "test", "tests/e2e/shared-field-surfaces.e2e.spec.ts", "--config=playwright.shared-fields.config.ts", "--project=chromium", "--workers=1", "--retries=0", "--reporter=list,json", "--trace=off"]
+          COMMAND = ["pnpm", "exec", "playwright", "test", "tests/e2e/shared-field-surfaces.e2e.spec.ts", "--config=playwright.shared-fields.config.ts", "--project=chromium", "--workers=1", "--retries=0", "--reporter=list,json," + os.path.join(os.environ["RUNNER_TEMP"], "shared-field-closed-reporter.cjs"), "--trace=off"]
 
           def hosted(env, platform):
               return (platform == "linux" and env.get("CI") == "true" and env.get("GITHUB_ACTIONS") == "true"
@@ -1172,6 +1172,124 @@ jobs:
           if __name__ == "__main__":
               sys.exit(main())
           FIELD_NATIVE_SUPERVISOR
+      - name: Prepare closed field reporting companion
+        id: field_reporting
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cat > "$RUNNER_TEMP/shared-field-reporting.cjs" <<'FIELD_REPORTING_COMPANION'
+          'use strict';
+          // Pure closed reporting companion. No process, IO, environment or operational entrypoint.
+          const CATEGORIES=['WEB_SERVER_EXIT','WEB_SERVER_EARLY_EXIT','WEB_SERVER_TIMEOUT','NO_TESTS','UNCLASSIFIED'];
+          const MILESTONES=['UNKNOWN','CONFIGURED','SUITE_DECLARED','CASE_STARTED','ENDED'];
+          const PHASES=['METADATA','READ','JSON','ROOT_SHAPE','SUITE_SHAPE','IDENTITY','ATTACHMENT','OBSERVATION','STATS','PROJECTED'];
+          const REASONS=['NONE','MISSING','NOT_ORDINARY','OVERSIZE','READ_FAILURE','INVALID_JSON','UNSUPPORTED_SHAPE','REJECTED_IDENTITY','REJECTED_ATTACHMENT','REJECTED_OBSERVATION','REJECTED_STATS','UNKNOWN'];
+          const TITLES=['[P0] 15.4-FIELD-001 shared field surfaces at 1280x800','[P0] 15.4-FIELD-002 shared field surfaces at 360x640'];
+          const ID_KEYS=['head','runId','attempt','job','checkpointId'];
+          const REPORTER_KEYS=['state','milestone','endStatus','globalErrorCount','errorOverflow','categories','caseStartCount','caseStartOverflow'];
+          const fail=()=>{throw Error('CLOSED_REPORTING_REFUSED');};
+          const check=v=>{if(!v)fail();};
+          const exact=(v,keys)=>check(v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k)));
+          const member=(v,values)=>check(values.includes(v));
+          const count=(v,cap)=>check(Number.isInteger(v)&&v>=0&&v<=cap);
+          const clone=v=>JSON.parse(JSON.stringify(v));
+          function validateIdentity(v){exact(v,ID_KEYS);check(typeof v.head==='string'&&/^[a-f0-9]{40}$/.test(v.head)&&typeof v.runId==='string'&&/^[1-9][0-9]{0,19}$/.test(v.runId)&&v.attempt===1&&v.job==='shared-field-observation'&&typeof v.checkpointId==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(v.checkpointId));return v;}
+          function unavailableReporter(){return {state:'UNAVAILABLE',milestone:'UNKNOWN',endStatus:'UNKNOWN',globalErrorCount:0,errorOverflow:false,categories:[],caseStartCount:0,caseStartOverflow:false};}
+          function classifyError(error){
+            // RAM-only exact producer recognition. Never preserve message/name/stack/hash.
+            let message;try{message=error?.message;}catch{return 'UNCLASSIFIED';}
+            if(typeof message!=='string'||message.length>2048)return 'UNCLASSIFIED';
+            let match=/^Process from config\.webServer was not able to start\. Exit code: ([1-9][0-9]{0,2})$/.exec(message);
+            if(match&&Number(match[1])<=255)return 'WEB_SERVER_EXIT';
+            if(message==='Process from config.webServer exited early.')return 'WEB_SERVER_EARLY_EXIT';
+            match=/^Timed out waiting ([1-9][0-9]{0,6})ms from config\.webServer\.$/.exec(message);
+            if(match&&Number(match[1])<=3600000)return 'WEB_SERVER_TIMEOUT';
+            return /^No tests found\.?$/.test(message)?'NO_TESTS':'UNCLASSIFIED';
+          }
+          function validateReporter(r){
+            exact(r,REPORTER_KEYS);member(r.state,['AVAILABLE','UNAVAILABLE']);member(r.milestone,MILESTONES);member(r.endStatus,['UNKNOWN','passed','failed','timedout','interrupted']);count(r.globalErrorCount,8);count(r.caseStartCount,2);check(typeof r.errorOverflow==='boolean'&&typeof r.caseStartOverflow==='boolean');
+            check(Array.isArray(r.categories)&&r.categories.length<=5&&new Set(r.categories).size===r.categories.length);r.categories.forEach(x=>member(x,CATEGORIES));
+            check(r.globalErrorCount===0?r.categories.length===0:r.categories.length>0&&r.categories.length<=r.globalErrorCount);check(!r.errorOverflow||r.globalErrorCount===8);check(!r.caseStartOverflow||r.caseStartCount===2);if(r.milestone==='CASE_STARTED')check(r.caseStartCount>0);
+            if(r.state==='UNAVAILABLE'){const empty=unavailableReporter();REPORTER_KEYS.forEach(k=>check(k==='categories'?r[k].length===0:r[k]===empty[k]));}
+            if(r.milestone!=='ENDED')check(r.endStatus==='UNKNOWN');
+            return r;
+          }
+          function createReporter(identity,{persist=()=>{}}={}){
+            let valid=true;try{validateIdentity(identity);}catch{valid=false;}
+            const binding=valid?clone(identity):null;
+            let state=valid?{...unavailableReporter(),state:'AVAILABLE'}:unavailableReporter();
+            const invalidate=()=>{valid=false;state=unavailableReporter();if(binding)try{persist({schemaVersion:1,identity:clone(binding),reporter:clone(state)});}catch{/* Diagnostic failure cannot change native result. */}};
+            function commit(){if(!valid)return;try{persist({schemaVersion:1,identity:clone(binding),reporter:clone(validateReporter(state))});}catch{invalidate();}}
+            function observe(milestone){if(!valid)return;state.milestone=MILESTONES[Math.max(MILESTONES.indexOf(state.milestone),MILESTONES.indexOf(milestone))];commit();}
+            return {
+              version(){return 'v2';}, // Prevent legacy PW wrapper from caching/defering these callbacks.
+              printsToStdio(){return false;},
+              onConfigure(){observe('CONFIGURED');}, // callback observed, never a config/build success claim
+              onBegin(){observe('SUITE_DECLARED');}, // callback only; InternalReporter may synthesize an empty suite
+              onTestBegin(test){if(!valid)return;let title;try{title=test?.title;}catch{invalidate();return;}if(!TITLES.includes(title)){invalidate();return;}if(state.caseStartCount===2)state.caseStartOverflow=true;else state.caseStartCount++;observe('CASE_STARTED');},
+              onError(error){if(!valid)return;if(state.globalErrorCount===8)state.errorOverflow=true;else state.globalErrorCount++;const category=classifyError(error);if(!state.categories.includes(category))state.categories.push(category);commit();},
+              onEnd(result){if(valid){if(!['passed','failed','timedout','interrupted'].includes(result?.status))invalidate();else {state.endStatus=result.status;observe('ENDED');}}return undefined;},
+              snapshot(){return clone(state);},
+            };
+          }
+          function projectWithGate(io,project,fallback){
+            let phase='METADATA';
+            const reject=reason=>({native:fallback(),reportGate:{phase,outcome:'UNAVAILABLE',reason}});
+            let stat;
+            try{stat=io.lstat();}catch(error){return reject(error?.code==='ENOENT'?'MISSING':'READ_FAILURE');}
+            try{if(!stat||stat.isSymbolicLink()||!stat.isFile())return reject('NOT_ORDINARY');}catch{return reject('UNKNOWN');}
+            if(!Number.isSafeInteger(stat.size)||stat.size<0||stat.size>67108864)return reject('OVERSIZE');
+            phase='READ';let raw;
+            try{raw=io.read();}catch{return reject('READ_FAILURE');}
+            if(!Buffer.isBuffer(raw)||raw.length!==stat.size||raw.length>67108864)return reject('READ_FAILURE');
+            phase='JSON';let report;try{report=JSON.parse(raw.toString('utf8'));}catch{return reject('INVALID_JSON');}
+            phase='ROOT_SHAPE';
+            try{
+              const native=project(report,group=>{check(PHASES.includes(group)&&!['METADATA','READ','JSON','PROJECTED'].includes(group));phase=group;});
+              return {native,reportGate:{phase:'PROJECTED',outcome:'AVAILABLE',reason:'NONE'}};
+            }catch{
+              const reason={ROOT_SHAPE:'UNSUPPORTED_SHAPE',SUITE_SHAPE:'UNSUPPORTED_SHAPE',IDENTITY:'REJECTED_IDENTITY',ATTACHMENT:'REJECTED_ATTACHMENT',OBSERVATION:'REJECTED_OBSERVATION',STATS:'REJECTED_STATS'}[phase]??'UNKNOWN';
+              return reject(reason);
+            }
+          }
+          function validateGate(g){exact(g,['phase','outcome','reason']);member(g.phase,PHASES);member(g.outcome,['AVAILABLE','UNAVAILABLE']);member(g.reason,REASONS);check(g.outcome==='AVAILABLE'?(g.phase==='PROJECTED'&&g.reason==='NONE'):(g.phase!=='PROJECTED'&&g.reason!=='NONE'));const reasons={METADATA:['MISSING','NOT_ORDINARY','OVERSIZE','READ_FAILURE','UNKNOWN'],READ:['READ_FAILURE','UNKNOWN'],JSON:['INVALID_JSON','UNKNOWN'],ROOT_SHAPE:['UNSUPPORTED_SHAPE','UNKNOWN'],SUITE_SHAPE:['UNSUPPORTED_SHAPE','UNKNOWN'],IDENTITY:['REJECTED_IDENTITY','UNKNOWN'],ATTACHMENT:['REJECTED_ATTACHMENT','UNKNOWN'],OBSERVATION:['REJECTED_OBSERVATION','UNKNOWN'],STATS:['REJECTED_STATS','UNKNOWN'],PROJECTED:['NONE']};check(reasons[g.phase].includes(g.reason));return g;}
+          function composeReporting(identity,frame,reportGate){
+            validateIdentity(identity);let reporter=unavailableReporter();
+            try{exact(frame,['schemaVersion','identity','reporter']);check(frame.schemaVersion===1);validateIdentity(frame.identity);ID_KEYS.forEach(k=>check(frame.identity[k]===identity[k]));reporter=clone(validateReporter(frame.reporter));}catch{/* Missing/invalid sidecar is unavailable, never absence of native execution. */}
+            return validateReporting({schemaVersion:1,identity:clone(identity),reporter,reportGate:clone(validateGate(reportGate))},identity);
+          }
+          function validateReporting(v,identity){
+            exact(v,['schemaVersion','identity','reporter','reportGate']);check(v.schemaVersion===1);validateIdentity(v.identity);validateIdentity(identity);ID_KEYS.forEach(k=>check(v.identity[k]===identity[k]));validateReporter(v.reporter);validateGate(v.reportGate);
+            check(Buffer.byteLength(JSON.stringify(v))<=32768);return v;
+          }
+          function validateExtendedRuntime(value,binding,profile,baseValidator){
+            check(value&&Object.hasOwn(value,'reporting'));const {reporting,...legacy}=value;
+            check(profile?.runtimeSchema&&Array.isArray(profile.runtimeSchema.topKeys)&&new Set(profile.runtimeSchema.topKeys).size===profile.runtimeSchema.topKeys.length&&profile.runtimeSchema.topKeys.includes('reporting'));
+            const legacyProfile={...profile,runtimeSchema:{...profile.runtimeSchema,topKeys:profile.runtimeSchema.topKeys.filter(k=>k!=='reporting')}};
+            const identity={head:binding.head,runId:String(binding.runId),attempt:binding.attempt,job:binding.jobKey,checkpointId:binding.checkpointId};
+            validateReporting(reporting,identity);const result=baseValidator(legacy,binding,legacyProfile);return {...result,reporting};
+          }
+          module.exports={CATEGORIES,MILESTONES,PHASES,REASONS,TITLES,ID_KEYS,REPORTER_KEYS,classifyError,validateIdentity,unavailableReporter,validateReporter,createReporter,projectWithGate,validateGate,composeReporting,validateReporting,validateExtendedRuntime};
+          FIELD_REPORTING_COMPANION
+          cat > "$RUNNER_TEMP/shared-field-closed-reporter.cjs" <<'FIELD_REPORTING_REPORTER'
+          'use strict';
+          const fs=require('node:fs'),path=require('node:path');
+          const {createReporter}=require('./shared-field-reporting.cjs');
+          module.exports=class {
+           constructor(){
+            const identity={head:process.env.GITHUB_SHA,runId:process.env.GITHUB_RUN_ID,attempt:Number(process.env.GITHUB_RUN_ATTEMPT),job:process.env.GITHUB_JOB,checkpointId:process.env.CHECKPOINT_ID};
+            const file=path.join(process.env.RUNNER_TEMP,'shared-field-reporter.json');
+            const persist=frame=>{
+             const raw=JSON.stringify(frame)+'\n';if(Buffer.byteLength(raw)>32768)throw Error('REPORTER_BOUND');
+             if(fs.existsSync(file)){const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.size>32768)throw Error('REPORTER_FILE');const previous=JSON.parse(fs.readFileSync(file,'utf8'));if(JSON.stringify(previous.identity)!==JSON.stringify(identity))throw Error('REPORTER_OWNER');const temp=file+'.tmp';fs.writeFileSync(temp,raw,{flag:'wx',mode:0o600});fs.renameSync(temp,file);}
+             else fs.writeFileSync(file,raw,{flag:'wx',mode:0o600});
+            };
+            return createReporter(identity,{persist});
+           }
+          };
+          FIELD_REPORTING_REPORTER
       - name: Owned hosted stack and exactly two field cases
         id: field_workload
         timeout-minutes: 42
@@ -1397,19 +1515,20 @@ jobs:
            if(typeof a.body==='string'){fact(a.body.length<=Math.ceil(cap/3)*4);const b=Buffer.from(a.body,'base64');fact(b.length<=cap&&b.toString('base64')===a.body);return b;}
            fact(typeof a.path==='string');const root=fs.realpathSync('test-results/shared-fields-private'),target=fs.realpathSync(a.path);fact(target.startsWith(root+path.sep));return boundedRead(target,cap);
           }
-          function projectNative(report) {
+          function projectNative(report, mark = () => {}) {
+           mark('ROOT_SHAPE');
            fact(report&&Array.isArray(report.suites)&&Array.isArray(report.errors));
-           const all=[];let suites=0;function walk(s,depth=0){fact(++suites<=8&&depth<=3&&s&&Array.isArray(s.specs)&&(s.suites===undefined||Array.isArray(s.suites)));for(const spec of s.specs){all.push(spec);fact(all.length<=2);}for(const child of s.suites??[])walk(child,depth+1);}for(const s of report.suites)walk(s);fact(report.errors.length<=8);
+           const all=[];let suites=0;function walk(s,depth=0){mark('SUITE_SHAPE');fact(++suites<=8&&depth<=3&&s&&Array.isArray(s.specs)&&(s.suites===undefined||Array.isArray(s.suites)));for(const spec of s.specs){all.push(spec);fact(all.length<=2);}for(const child of s.suites??[])walk(child,depth+1);}for(const s of report.suites)walk(s);fact(report.errors.length<=8);
            const output=cases.map(c=>({id:c.id,viewport:{width:c.width,height:c.height},selectionPresent:false,attempts:[]}));
-           for(const spec of all){const index=cases.findIndex(c=>c.title===spec.title);fact(index>=0&&!output[index].selectionPresent);one(spec.file,['shared-field-surfaces.e2e.spec.ts','tests/e2e/shared-field-surfaces.e2e.spec.ts']);array(spec.tests,1);fact(spec.tests.length===1);const t=spec.tests[0];fact(t.projectName==='chromium'&&t.expectedStatus==='passed');one(t.status,['expected','unexpected','flaky','skipped']);array(t.results,1);output[index].selectionPresent=true;output[index].nativeOutcome=t.status;
-            for(const r of t.results){fact(r.retry===0);one(r.status,['passed','failed','timedOut','skipped','interrupted']);num(r.duration,0,300000);array(r.attachments,21);let obs=null;const pngs=[];
-             for(const a of r.attachments){fact(a&&typeof a.name==='string');if(a.name==='shared-fields-observation-v1'){fact(obs===null&&a.contentType==='application/json');obs=observation(JSON.parse(attachment(a,32768)),cases[index]);}else{fact(a.contentType==='image/png');const bytes=attachment(a,4194304);fact(bytes.length>=24&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))&&bytes.readUInt32BE(16)===cases[index].width&&bytes.readUInt32BE(20)===cases[index].height);pngs.push({name:a.name,bytes:bytes.length,sha256:sha(bytes),width:cases[index].width,height:cases[index].height,body:bytes.toString('base64')});}}
-             fact(pngs.length<=20);if(obs){fact(obs.images.length===pngs.length);for(const image of obs.images){const p=pngs.find(p=>p.name===image.name);fact(p&&p.bytes===image.bytes&&p.sha256===image.sha256);}}else fact(pngs.length===0);
-             if(r.status==='passed')fact(obs&&obs.status==='PASSED');
+           for(const spec of all){mark('IDENTITY');const index=cases.findIndex(c=>c.title===spec.title);fact(index>=0&&!output[index].selectionPresent);one(spec.file,['shared-field-surfaces.e2e.spec.ts','tests/e2e/shared-field-surfaces.e2e.spec.ts']);array(spec.tests,1);fact(spec.tests.length===1);const t=spec.tests[0];fact(t.projectName==='chromium'&&t.expectedStatus==='passed');one(t.status,['expected','unexpected','flaky','skipped']);array(t.results,1);output[index].selectionPresent=true;output[index].nativeOutcome=t.status;
+            for(const r of t.results){fact(r.retry===0);one(r.status,['passed','failed','timedOut','skipped','interrupted']);num(r.duration,0,300000);mark('ATTACHMENT');array(r.attachments,21);let obs=null;const pngs=[];
+             for(const a of r.attachments){mark('ATTACHMENT');fact(a&&typeof a.name==='string');if(a.name==='shared-fields-observation-v1'){fact(obs===null&&a.contentType==='application/json');const body=attachment(a,32768);mark('OBSERVATION');obs=observation(JSON.parse(body),cases[index]);}else{fact(a.contentType==='image/png');const bytes=attachment(a,4194304);fact(bytes.length>=24&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))&&bytes.readUInt32BE(16)===cases[index].width&&bytes.readUInt32BE(20)===cases[index].height);pngs.push({name:a.name,bytes:bytes.length,sha256:sha(bytes),width:cases[index].width,height:cases[index].height,body:bytes.toString('base64')});}}
+             mark('ATTACHMENT');fact(pngs.length<=20);if(obs){fact(obs.images.length===pngs.length);for(const image of obs.images){const p=pngs.find(p=>p.name===image.name);fact(p&&p.bytes===image.bytes&&p.sha256===image.sha256);}}else fact(pngs.length===0);
+             mark('OBSERVATION');if(r.status==='passed')fact(obs&&obs.status==='PASSED');
              output[index].attempts.push({retry:0,status:r.status,durationMs:r.duration,errorPresent:!!r.error||(Array.isArray(r.errors)&&r.errors.length>0),observation:obs,originals:pngs});
             }
            }
-           const stats={};for(const k of ['expected','unexpected','flaky','skipped']){num(report.stats?.[k],0,2);fact(Number.isInteger(report.stats[k]));stats[k]=report.stats[k];}fact(Object.values(stats).reduce((a,b)=>a+b,0)<=2);
+           mark('STATS');const stats={};for(const k of ['expected','unexpected','flaky','skipped']){num(report.stats?.[k],0,2);fact(Number.isInteger(report.stats[k]));stats[k]=report.stats[k];}fact(Object.values(stats).reduce((a,b)=>a+b,0)<=2);
            return {identitySetComplete:output.every(x=>x.selectionPresent),globalErrorCount:report.errors.length,nativeStats:stats,cases:output};
           }
           function metadata(file, blob=true){const raw=boundedRead(file,1048576),lf=Buffer.from(raw.toString('utf8').replaceAll('\r\n','\n'));const result={sha256:sha(raw),lfSHA256:sha(lf)};if(blob)result.gitBlob=execFileSync('git',['rev-parse',`HEAD:${file}`],{encoding:'utf8',timeout:5000,maxBuffer:1024}).trim();return result;}
@@ -1445,7 +1564,10 @@ jobs:
            fact(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(process.env.CHECKPOINT_ID));
            const source={head:process.env.GITHUB_SHA,test:metadata('tests/e2e/shared-field-surfaces.e2e.spec.ts'),config:metadata('playwright.shared-fields.config.ts'),workflow:metadata('.github/workflows/auto-bmad-parallel.yml'),formBlob:execFileSync('git',['rev-parse','HEAD:src/components/time-reports/TimeReportForm.tsx'],{encoding:'utf8',timeout:5000,maxBuffer:1024}).trim()};fact(source.formBlob==='57a36f55874784bcb2365d78f8104035c82c54d2');
            const run={id:process.env.GITHUB_RUN_ID,attempt:1,job:'shared-field-observation',checkpointId:process.env.CHECKPOINT_ID};
-           let native;try{native={state:'AVAILABLE',...projectNative(JSON.parse(boundedRead('test-results/shared-fields-native.private.json',67108864)))}}catch{native={state:'UNAVAILABLE',identitySetComplete:false,globalErrorCount:null,nativeStats:null,cases:cases.map(c=>({id:c.id,viewport:{width:c.width,height:c.height},selectionPresent:false,attempts:[]}))};}
+           const reportingTools=require(path.join(process.env.RUNNER_TEMP,'shared-field-reporting.cjs'));
+           const reportResult=reportingTools.projectWithGate({lstat:()=>fs.lstatSync('test-results/shared-fields-native.private.json'),read:()=>fs.readFileSync('test-results/shared-fields-native.private.json')},(report,mark)=>({state:'AVAILABLE',...projectNative(report,mark)}),()=>({state:'UNAVAILABLE',identitySetComplete:false,globalErrorCount:null,nativeStats:null,cases:cases.map(c=>({id:c.id,viewport:{width:c.width,height:c.height},selectionPresent:false,attempts:[]}))}));
+           const native=reportResult.native;let reporterFrame=null;try{reporterFrame=optionalJSON(path.join(process.env.RUNNER_TEMP,'shared-field-reporter.json'));}catch{}
+           const reporting=reportingTools.composeReporting({head:source.head,runId:run.id,attempt:run.attempt,job:run.job,checkpointId:run.checkpointId},reporterFrame,reportResult.reportGate);
            const stage=optionalJSON(path.join(process.env.RUNNER_TEMP,'shared-field-stages.json')),cleanup=optionalJSON(path.join(process.env.RUNNER_TEMP,'shared-field-cleanup.json'));
            const stages=receiptStages(stage),cleanupStages=receiptStages(cleanup,true);
            if(cleanup){keys(cleanup,['schemaVersion','browserReceiptPresent','stackIntentPresent','nativeScopeIntentPresent','nativeDisposalState','nativeScope','stages','physicalShutdown','physicalAuthAbsence']);fact(cleanup.schemaVersion===1);bool(cleanup.browserReceiptPresent);bool(cleanup.stackIntentPresent);bool(cleanup.nativeScopeIntentPresent);one(cleanup.nativeDisposalState,['PRE_NATIVE_BOUNDARY','VERIFIED','UNAVAILABLE']);if(cleanup.nativeScope!==null)scopeReceipt(cleanup.nativeScope);if(cleanup.nativeDisposalState==='VERIFIED')fact(cleanup.nativeScopeIntentPresent&&scopeDisposed(cleanup.nativeScope));fact(cleanup.physicalShutdown==='UNKNOWN'&&cleanup.physicalAuthAbsence==='UNKNOWN');}
@@ -1453,7 +1575,7 @@ jobs:
            if(receipt){fact(receipt.owner===`${run.id}:1:${run.job}`&&receipt.image==='mcr.microsoft.com/playwright:v1.61.1-noble@sha256:5b8f294aff9041b7191c34a4bab3ac270157a28774d4b0660e9743297b697e48'&&receipt.playwrightVersion==='1.61.1');fact(receipt.browserVersion===null||/^[0-9.]{1,40}$/.test(receipt.browserVersion));browser={receiptOwnerMatched:true,imageMatched:true,playwrightVersion:'1.61.1',browserVersion:receipt.browserVersion};}
            const base={schemaVersion:1,source,run,acceptance:0};fs.mkdirSync('test-results/shared-fields-closed',{recursive:true});
            const raw=Buffer.from(JSON.stringify({...base,evidence:'shared-field-native-v1',...native})+'\n');fact(raw.length<=67108864);fs.writeFileSync('test-results/shared-fields-closed/native.json',raw,{flag:'wx'});
-           fs.writeFileSync('test-results/shared-fields-closed/runtime.json',JSON.stringify({...base,evidence:'shared-field-runtime-v1',stages,cleanup:cleanup?{browserReceiptPresent:cleanup.browserReceiptPresent,stackIntentPresent:cleanup.stackIntentPresent,nativeScopeIntentPresent:cleanup.nativeScopeIntentPresent,nativeDisposalState:cleanup.nativeDisposalState,nativeScope:cleanup.nativeScope,stages:cleanupStages}:null,browser,credentialCustody:'RAM_ONLY_SOURCE_ASSERTED',physicalShutdown:'UNKNOWN',physicalAuthAbsence:'UNKNOWN'})+'\n',{flag:'wx'});
+           fs.writeFileSync('test-results/shared-fields-closed/runtime.json',JSON.stringify({...base,evidence:'shared-field-runtime-v1',stages,cleanup:cleanup?{browserReceiptPresent:cleanup.browserReceiptPresent,stackIntentPresent:cleanup.stackIntentPresent,nativeScopeIntentPresent:cleanup.nativeScopeIntentPresent,nativeDisposalState:cleanup.nativeDisposalState,nativeScope:cleanup.nativeScope,stages:cleanupStages}:null,browser,reporting,credentialCustody:'RAM_ONLY_SOURCE_ASSERTED',physicalShutdown:'UNKNOWN',physicalAuthAbsence:'UNKNOWN'})+'\n',{flag:'wx'});
            const allPassed=native.state==='AVAILABLE'&&native.identitySetComplete&&native.globalErrorCount===0&&native.nativeStats.expected===2&&native.nativeStats.unexpected===0&&native.nativeStats.flaky===0&&native.nativeStats.skipped===0&&native.cases.every(c=>c.attempts.length===1&&c.attempts[0].status==='passed')&&stages?.some(s=>s.stage==='native-two-cases'&&s.exitCode===0&&s.error==='NONE'&&s.nativeScope!==null&&scopeDisposed(s.nativeScope)&&s.nativeScope.failure==='NONE')&&stages.some(s=>s.stage==='browser-start'&&s.exitCode===0&&s.error==='NONE')&&stages.some(s=>s.stage==='stack-start'&&s.exitCode===0&&s.error==='NONE')&&stages.some(s=>s.stage.startsWith('full-schema-seed-auth-')&&s.exitCode===0&&s.error==='NONE')&&cleanup&&cleanup.nativeDisposalState==='VERIFIED'&&cleanup.browserReceiptPresent&&cleanup.stackIntentPresent&&cleanupStages.length===2&&cleanupStages.every(s=>s.exitCode===0&&s.error==='NONE');
            console.log(JSON.stringify({stage:'field-closed-projection',state:native.state,allSelectedNativeCasesPassed:!!allPassed,acceptance:0}));if(!allPassed)process.exitCode=1;
           }
