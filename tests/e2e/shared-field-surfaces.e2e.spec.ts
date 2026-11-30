@@ -74,6 +74,12 @@ for (const selected of CASES) test(selected.title, async ({ resourcePage: page }
     await info.attach(name, { body: png, contentType: "image/png" });
     images.push({ name, bytes: png.length, sha256: createHash("sha256").update(png).digest("hex"), ...viewport });
   }
+  function selectWrapper(form: Locator, label: RegExp): Locator {
+    return form.locator("label").filter({ has: page.locator("span").filter({ hasText: label }) });
+  }
+  async function centerOrdinarily(control: Locator): Promise<void> {
+    await control.evaluate(element => element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" }));
+  }
   async function measure(control: Locator): Promise<Measure> {
     return control.evaluate(element => {
       const n = element as HTMLInputElement, s = getComputedStyle(element), r = element.getBoundingClientRect();
@@ -97,11 +103,17 @@ for (const selected of CASES) test(selected.title, async ({ resourcePage: page }
   async function sample(control: Locator, alias: FieldAlias, focus: boolean) {
     diagnostic.field(alias, focus);
     diagnostic.sync("field", alias, 0, () => expect(FIELD_ALIASES.includes(alias)).toBe(true));
-    await diagnostic.async("field", alias, 1, () => expect(control).toBeVisible()); await control.scrollIntoViewIfNeeded();
+    await diagnostic.async("field", alias, 1, async () => {
+      if (alias === "form-mode" || alias === "form-booking-select") {
+        await expect(control).toHaveCount(1);
+        expect(await control.evaluate(element => element.tagName === "SELECT")).toBe(true);
+      }
+      await expect(control).toBeVisible();
+    }); await control.scrollIntoViewIfNeeded();
     const departed = await control.evaluate(e => e === document.activeElement);
     diagnostic.fieldMeta(alias, "initialFocused", departed);
     if (departed) await diagnostic.async("field", alias, 20, () => page.keyboard.press("Shift+Tab"));
-    await diagnostic.async("field", alias, 2, () => expect(control).not.toBeFocused()); await control.scrollIntoViewIfNeeded(); await diagnostic.async("field", alias, 3, () => expect(control).not.toBeFocused());
+    await diagnostic.async("field", alias, 2, () => expect(control).not.toBeFocused()); await control.scrollIntoViewIfNeeded(); await centerOrdinarily(control); await diagnostic.async("field", alias, 3, () => expect(control).not.toBeFocused());
     const rest = await measure(control); diagnostic.sample(alias, "rest", rest); diagnostic.fieldMeta(alias, "disabledObserved", rest.disabled); fields.push({ alias, state: "rest", sample: rest });
     diagnostic.sync("field", alias, 4, () => expect(rest.focused).toBe(false)); diagnostic.sync("field", alias, 5, () => expect(rest.kind).not.toBe("OTHER"));
     diagnostic.sync("field", alias, 6, () => expect(rest.sunken && rest.transparentBorder && rest.borderBox).toBe(true));
@@ -116,6 +128,7 @@ for (const selected of CASES) test(selected.title, async ({ resourcePage: page }
         if (await control.evaluate(e => e === document.activeElement)) { proof.focusedByTab = true; break; }
       }
       diagnostic.sync("field", alias, 13, () => expect(proof.focusedByTab).toBe(true));
+      await centerOrdinarily(control);
       const active = await measure(control); diagnostic.sample(alias, "keyboard-focus", active); fields.push({ alias, state: "keyboard-focus", sample: active });
       diagnostic.sync("field", alias, 14, () => expect(active.focused && active.focusVisible && active.inkInset1px && !active.outerOpaqueShadow).toBe(true));
       diagnostic.sync("field", alias, 15, () => expect(active.bounds.slice(2)).toEqual(rest.bounds.slice(2))); diagnostic.sync("field", alias, 16, () => expect(active.viewportContained && active.centerHit).toBe(true));
@@ -152,14 +165,15 @@ for (const selected of CASES) test(selected.title, async ({ resourcePage: page }
       diagnostic.move("WORKSPACE"); await page.goto("/time-reports"); await settledWeek(); await sample(page.getByLabel("Vecka", { exact: true }), "workspace-week", true);
       const open = page.getByTestId("new-time-report"); const workspace = { alias: "workspace" as const, opened: false, closed: false, focusReturned: false }; journeys.push(workspace); diagnostic.journey("workspace"); await hydrated(open); await open.click(); const form = filingDialog(page); await diagnostic.async("journey", "workspace", 0, () => expect(form).toBeVisible()); workspace.opened = true; await image("workspace-form-open");
       await sample(form.getByLabel("Datum", { exact: true }), "form-date", true);
-      await sample(form.getByLabel("Ange tid som", { exact: true }), "form-mode", true);
+      const mode = selectWrapper(form, /^Ange tid som$/).getByRole("combobox"); await sample(mode, "form-mode", true);
       const hours = form.getByLabel("Timmar", { exact: true }); await hours.fill(""); await sample(hours, "form-hours-required-invalid", true);
       await diagnostic.async("scenario", null, 1, async () => expect(await hours.evaluate(e => (e as HTMLInputElement).required && (e as HTMLInputElement).validity.valueMissing && e.matches(":invalid"))).toBe(true));
       await sample(form.getByLabel("Jobb", { exact: true }), "form-optional-job", true); await sample(form.getByLabel("Anteckning", { exact: true }), "form-note", true);
-      const booking = form.getByLabel("Bokning (valfri)", { exact: true });
-      const bookingPresent = !!(await booking.count()); diagnostic.booking(bookingPresent);
-      if (bookingPresent) await sample(booking, "form-booking-select", true); else gaps.push("form-booking-select-not-rendered");
-      await form.getByLabel("Ange tid som", { exact: true }).selectOption("interval");
+      const bookingWrapper = selectWrapper(form, /^Bokning \(valfri\)$/), bookingWrapperCount = await bookingWrapper.count();
+      expect(bookingWrapperCount === 0 || bookingWrapperCount === 1).toBe(true);
+      const bookingPresent = bookingWrapperCount === 1; diagnostic.booking(bookingPresent);
+      if (bookingPresent) await sample(bookingWrapper.getByRole("combobox"), "form-booking-select", true); else gaps.push("form-booking-select-not-rendered");
+      await mode.selectOption("interval");
       await sample(form.getByLabel("Start", { exact: true }), "form-datetime-start", true); await sample(form.getByLabel("Slut", { exact: true }), "form-datetime-end", true); await closeSheet("workspace"); workspace.closed = true; workspace.focusReturned = await open.evaluate(e => e === document.activeElement); await diagnostic.async("journey", "workspace", 3, () => expect(open).toBeFocused());
       diagnostic.move("SCHEDULING"); await page.goto("/scheduling"); await hydrated(page.getByLabel("Datum", { exact: true })); await page.getByLabel("Datum", { exact: true }).fill(REPORT_DATE);
       await openEntry(page.getByTestId(`scheduling-booking-${f.ownBooking}`).getByRole("button", { name: "Rapportera tid", exact: true }).first(), "scheduling-booking-block");
