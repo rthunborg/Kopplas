@@ -79,7 +79,7 @@ Normal sprint sync is a no-op: original Story15.4 is already done, later than in
 
 ## Suggested Review Order
 
-Current private radius/mobile amendment; final author refresh follows candidate-bound verification. Historical quoted trails remain unchanged.
+Current radius/mobile correction guide for testedbd352e1975d4ba615da84eaa890d4e0c7fcb2560. Historical quoted trails remain unchanged. Current bounded browser/visual evidence is recorded at the end; broader acceptance gates remain open.
 
 ### Match the accepted shape and readable phone grouping
 
@@ -88,18 +88,16 @@ Current private radius/mobile amendment; final author refresh follows candidate-
 
 ### Keep actual keyboard and visual evidence separate
 
-- `tests/e2e/shared-field-surfaces.e2e.spec.ts:120` — `expect(rest.radius)`: strict8 successor independently pending.
-- `tests/e2e/shared-field-surfaces.e2e.spec.ts:122` — `rest.viewportContained && rest.centerHit`: retain genuine hit safety and bounded geometry.
-- `tests/e2e/shared-field-surfaces.e2e.spec.ts:184` — `review-person-filter`: preserve original two cases, keyboard and images.
+- `tests/e2e/shared-field-surfaces.e2e.spec.ts:120` — `expect(rest.radius)`: strict8 source/native assertion passed in both original cases.
+- `tests/e2e/shared-field-surfaces.e2e.spec.ts:122` — `rest.viewportContained && rest.centerHit`: genuine hit safety and bounded phone full-row geometry passed.
+- `tests/e2e/shared-field-surfaces.e2e.spec.ts:184` — `review-person-filter`: original two cases retain real keyboard traversal and image linkage.
 
 ### Preserve exact product-source affinity in the field-only producer
 
-- `.github/workflows/auto-bmad-parallel.yml:826` — `c900c90f`: successor must retain this checkout guard with exact corrected c900 Form binding.
-- `.github/workflows/auto-bmad-parallel.yml:1694` — `c900c90f`: successor generated projector must likewise retain exact corrected c900 binding.
+- `.github/workflows/auto-bmad-parallel.yml:826` — `c900c90f`: checkout guard retains exact corrected Form binding.
+- `.github/workflows/auto-bmad-parallel.yml:1694` — `c900c90f`: generated projector retains the same exact binding.
 
-These current stops match the actual corrected workflow at candidate584d86cb505645bf4e8593ebce2e8f897df804ae; both exact guards retain the corrected c900 Form binding. Workflow field radius acceptance also changes6 to8. Neither guard is removed, made permissive or derived from an untrusted value. Full successor producer/reader qualification remains pending.
-
-No new runtime/static completion is claimed; pending evidence and immutable prior results are recorded in the current amendment below.
+Both exact guards and strict radius8 predicate remain enforced in the tested successor. Independent paired evidence review and bounded current visual comparison qualify only this source/run and sampled states. The notes-only child must preserve complete tested-code identity; passing this narrow run does not close exhaustive matrix, human visual, physical/AT/daylight, workload, combined final-base, merge or release gates.
 
 ## Latest Compiled Focus Fix
 
@@ -423,3 +421,16 @@ Reviewed scope: private form-affinity-spec-freeze-01 SHA2a2e7032b6e4786ccd79d992
 Old8eee snapshot/inventory01 and conditional consent1052 are held and were never materialized; no promotion or silent replacement of those frozen inputs is implied. Fresh joined exact postimages, current consent/allocation, candidate materialization and independent current binding are still required. This new notes version supersedes only the earlier private notes postimage for future candidate joining; Form/Workspace frozen9afc product bytes and every older notes/evidence file remain immutable.
 
 No actual candidate, full static, production browser, actual keyboard, default-option readability or release acceptance is established by this amendment. Both original7f4f cases remain historical passes with their recorded limitations; all older failures, cause unknowns, cleanup limits, privacy/native/PNG/disposal guards and open human/full25/physical/Auth/AT/final-base/release gates remain unchanged. No canonical Git, provider, resource or state operation occurred in this notes-only preparation.
+## Actual radius8 and mobile review-filter verification — 2026-11-30
+
+Tested sourcebd352e1975d4ba615da84eaa890d4e0c7fcb2560/treea9a1782a39211ca411ce3bbc7ad3b1e4bdc1b87d, field-only [run46490010451 attempt1](https://github.com/rthunborg/Kopplas/actions/runs/46490010451). The automatic [tested Preview](https://kopplas-ij5w552pv-enhancior.vercel.app) is READY (deploymentdpl_4HCQKfUytJc5mokpG8VMxDVRuTLG); this is a later human-review pointer, not a human visual or production release decision. A later notes-only child must preserve complete tested-code identity tobd35; no new run is justified merely by appending these notes.
+
+Independent actual paired review1d8e607efa5a27b3b08d6af63ce85bee859291c5e5a1fafe409b20b6f6adec33/freeze2999158437145d274f48041c3bf012bae219ee4b483d5f9fda18b15a49a284d1 confirms the exact two expected original viewport cases passed first attempt without retries, errors, flaky or skipped cases: desktop1280×800 in15675ms and phone360×640 in10425ms. Both cases contain16 fixed field aliases/29 state samples; all58 samples have radius8. Each case records13 enabled Tab/focus/Shift+Tab exits,3 disabled skips,49 resolved Tab and16 resolved Shift+Tab operations (98/32 total). These are actual source-ordered page.keyboard operations and original focus/style/geometry assertions; no hardware/isTrusted event-stream or assistive-technology proof is claimed. Phone full-row checkpoint12 passed while retaining original containment/centerHit. Original no-write and entry/review assertions remain in the source-ordered successful case contract.
+
+The36 approved originals were independently verified by digest, byte count and PNG IHDR (1743769bytes total). Current visual comparison686324eef2b35e653f09cc1bb9db73f65a69a5f34e56f4134ed38974b5e8ff7d/freeze0818f30fe70dfeb49de31ffe8b0a9900f0aeedf571ff1326f869297a35c6ad9c directly viewed all36 and rehashed12 locked references. Phone review Person/Job focused originals14/15 show full-width stacked native filters and complete static default Job text; desktop13–15 retain two columns. Pale fields, rounded corners and dark inset focus are consistent with the accepted written direction. Exact8px comes from source/native predicates, not a pixel measurement. No new narrow visual gap was found.
+
+Off-target phone initial-sheet/footer occlusion is expected framing, not proof of simultaneous whole-form visibility. This bounded written/state comparison is not an exact raster golden, general long-option/native-popup guarantee, contrast/perimeter measurement, physical device, daylight or AT evidence. Locked fieldset and loading/error/empty states remain unexercised. Exhaustive matrix, human visual, physical/AT/daylight, workload, combined final protected-base integration, formal25, merge and release gates remain open. No general Epic15 completion or acceptance waiver is claimed; closed intake acceptanceCredit remains0.
+
+Fixture COMPLETED and pool-closed facts are successful source assertions. Native supervisor disposal is VERIFIED/exit0,4 groups/14 births. Direct dependency stop commands exited0; physical shutdown and physical Auth absence remain UNKNOWN. These cleanup evidence levels are distinct. Paired review corrected an initial flat-binding-schema inspection assumption without production edits; that reviewer correction is not a runtime failure or historical cause attribution.
+
+Prior actual ESLint/TypeScript static results1054 at584 are reused only through verified complete code identity tobd35; existing canonical review-trail check had7 references/zero errors. The current notes postimage receives its own meaningful review-trail check againstbd35 source before handback. Generated-production/build and actual browser facts come from this exact hosted route, not stale Next output. All preceding records remain historical, including original local image-based ACL failure, all hosted/test/operator failures and unknown causes, consumed read budgets and tested7f passes. This successful correction does not retroactively attribute any historical failure. Primary/legacy state, unrelated scopes and retained reservations stay untouched.
