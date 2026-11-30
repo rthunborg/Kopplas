@@ -1182,6 +1182,7 @@ jobs:
           cat > "$RUNNER_TEMP/shared-field-reporting.cjs" <<'FIELD_REPORTING_COMPANION'
           'use strict';
           // Pure closed reporting companion. No process, IO, environment or operational entrypoint.
+          const ATTACHMENT_TAGS=["ATTACHMENTS_LIST","NAME_TYPE","OBS_DUPLICATE","OBS_MEDIA_TYPE","BODY_ENCODING_OR_SIZE","PATH_REQUIRED","PATH_RESOLUTION","PATH_CONTAINMENT","PATH_FILE_OR_READ","NONOBS_MEDIA_TYPE","PNG_HEADER_OR_VIEWPORT","PNG_COUNT","OBS_PNG_COUNT","OBS_PNG_LINK","PNG_WITHOUT_OBS","UNKNOWN"];
           const CATEGORIES=['WEB_SERVER_EXIT','WEB_SERVER_EARLY_EXIT','WEB_SERVER_TIMEOUT','NO_TESTS','UNCLASSIFIED'];
           const MILESTONES=['UNKNOWN','CONFIGURED','SUITE_DECLARED','CASE_STARTED','ENDED'];
           const PHASES=['METADATA','READ','JSON','ROOT_SHAPE','SUITE_SHAPE','IDENTITY','ATTACHMENT','OBSERVATION','STATS','PROJECTED'];
@@ -1235,8 +1236,11 @@ jobs:
             };
           }
           function projectWithGate(io,project,fallback){
-            let phase='METADATA';
-            const reject=reason=>({native:fallback(),reportGate:{phase,outcome:'UNAVAILABLE',reason}});
+            let phase='METADATA',attachment={tag:'UNKNOWN',caseOrdinal:null};
+            const clear=()=>{attachment={tag:'UNKNOWN',caseOrdinal:null};};
+            const mark=group=>{check(PHASES.includes(group)&&!['METADATA','READ','JSON','PROJECTED'].includes(group));phase=group;clear();};
+            mark.guard=(tag,caseOrdinal,run)=>{check(ATTACHMENT_TAGS.includes(tag)&&tag!=='UNKNOWN'&&Number.isInteger(caseOrdinal)&&(caseOrdinal===0||caseOrdinal===1));try{return run();}catch(error){phase='ATTACHMENT';attachment={tag,caseOrdinal};throw error;}};
+            const reject=reason=>({native:fallback(),reportGate:{phase,outcome:'UNAVAILABLE',reason,attachment:clone(attachment)}});
             let stat;
             try{stat=io.lstat();}catch(error){return reject(error?.code==='ENOENT'?'MISSING':'READ_FAILURE');}
             try{if(!stat||stat.isSymbolicLink()||!stat.isFile())return reject('NOT_ORDINARY');}catch{return reject('UNKNOWN');}
@@ -1247,21 +1251,21 @@ jobs:
             phase='JSON';let report;try{report=JSON.parse(raw.toString('utf8'));}catch{return reject('INVALID_JSON');}
             phase='ROOT_SHAPE';
             try{
-              const native=project(report,group=>{check(PHASES.includes(group)&&!['METADATA','READ','JSON','PROJECTED'].includes(group));phase=group;});
-              return {native,reportGate:{phase:'PROJECTED',outcome:'AVAILABLE',reason:'NONE'}};
+              const native=project(report,mark);
+              return {native,reportGate:{phase:'PROJECTED',outcome:'AVAILABLE',reason:'NONE',attachment:{tag:'UNKNOWN',caseOrdinal:null}}};
             }catch{
               const reason={ROOT_SHAPE:'UNSUPPORTED_SHAPE',SUITE_SHAPE:'UNSUPPORTED_SHAPE',IDENTITY:'REJECTED_IDENTITY',ATTACHMENT:'REJECTED_ATTACHMENT',OBSERVATION:'REJECTED_OBSERVATION',STATS:'REJECTED_STATS'}[phase]??'UNKNOWN';
               return reject(reason);
             }
           }
-          function validateGate(g){exact(g,['phase','outcome','reason']);member(g.phase,PHASES);member(g.outcome,['AVAILABLE','UNAVAILABLE']);member(g.reason,REASONS);check(g.outcome==='AVAILABLE'?(g.phase==='PROJECTED'&&g.reason==='NONE'):(g.phase!=='PROJECTED'&&g.reason!=='NONE'));const reasons={METADATA:['MISSING','NOT_ORDINARY','OVERSIZE','READ_FAILURE','UNKNOWN'],READ:['READ_FAILURE','UNKNOWN'],JSON:['INVALID_JSON','UNKNOWN'],ROOT_SHAPE:['UNSUPPORTED_SHAPE','UNKNOWN'],SUITE_SHAPE:['UNSUPPORTED_SHAPE','UNKNOWN'],IDENTITY:['REJECTED_IDENTITY','UNKNOWN'],ATTACHMENT:['REJECTED_ATTACHMENT','UNKNOWN'],OBSERVATION:['REJECTED_OBSERVATION','UNKNOWN'],STATS:['REJECTED_STATS','UNKNOWN'],PROJECTED:['NONE']};check(reasons[g.phase].includes(g.reason));return g;}
+          function validateGate(g){exact(g,['phase','outcome','reason','attachment']);exact(g.attachment,['tag','caseOrdinal']);member(g.attachment.tag,ATTACHMENT_TAGS);const d=g.attachment;check(d.tag==='UNKNOWN'?d.caseOrdinal===null:(Number.isInteger(d.caseOrdinal)&&(d.caseOrdinal===0||d.caseOrdinal===1)&&g.phase==='ATTACHMENT'&&g.outcome==='UNAVAILABLE'&&g.reason==='REJECTED_ATTACHMENT'));member(g.phase,PHASES);member(g.outcome,['AVAILABLE','UNAVAILABLE']);member(g.reason,REASONS);check(g.outcome==='AVAILABLE'?(g.phase==='PROJECTED'&&g.reason==='NONE'):(g.phase!=='PROJECTED'&&g.reason!=='NONE'));const reasons={METADATA:['MISSING','NOT_ORDINARY','OVERSIZE','READ_FAILURE','UNKNOWN'],READ:['READ_FAILURE','UNKNOWN'],JSON:['INVALID_JSON','UNKNOWN'],ROOT_SHAPE:['UNSUPPORTED_SHAPE','UNKNOWN'],SUITE_SHAPE:['UNSUPPORTED_SHAPE','UNKNOWN'],IDENTITY:['REJECTED_IDENTITY','UNKNOWN'],ATTACHMENT:['REJECTED_ATTACHMENT','UNKNOWN'],OBSERVATION:['REJECTED_OBSERVATION','UNKNOWN'],STATS:['REJECTED_STATS','UNKNOWN'],PROJECTED:['NONE']};check(reasons[g.phase].includes(g.reason));return g;}
           function composeReporting(identity,frame,reportGate){
             validateIdentity(identity);let reporter=unavailableReporter();
             try{exact(frame,['schemaVersion','identity','reporter']);check(frame.schemaVersion===1);validateIdentity(frame.identity);ID_KEYS.forEach(k=>check(frame.identity[k]===identity[k]));reporter=clone(validateReporter(frame.reporter));}catch{/* Missing/invalid sidecar is unavailable, never absence of native execution. */}
-            return validateReporting({schemaVersion:1,identity:clone(identity),reporter,reportGate:clone(validateGate(reportGate))},identity);
+            return validateReporting({schemaVersion:2,identity:clone(identity),reporter,reportGate:clone(validateGate(reportGate))},identity);
           }
           function validateReporting(v,identity){
-            exact(v,['schemaVersion','identity','reporter','reportGate']);check(v.schemaVersion===1);validateIdentity(v.identity);validateIdentity(identity);ID_KEYS.forEach(k=>check(v.identity[k]===identity[k]));validateReporter(v.reporter);validateGate(v.reportGate);
+            exact(v,['schemaVersion','identity','reporter','reportGate']);check(v.schemaVersion===2);validateIdentity(v.identity);validateIdentity(identity);ID_KEYS.forEach(k=>check(v.identity[k]===identity[k]));validateReporter(v.reporter);validateGate(v.reportGate);
             check(Buffer.byteLength(JSON.stringify(v))<=32768);return v;
           }
           function validateExtendedRuntime(value,binding,profile,baseValidator){
@@ -1271,7 +1275,14 @@ jobs:
             const identity={head:binding.head,runId:String(binding.runId),attempt:binding.attempt,job:binding.jobKey,checkpointId:binding.checkpointId};
             validateReporting(reporting,identity);const result=baseValidator(legacy,binding,legacyProfile);return {...result,reporting};
           }
-          module.exports={CATEGORIES,MILESTONES,PHASES,REASONS,TITLES,ID_KEYS,REPORTER_KEYS,classifyError,validateIdentity,unavailableReporter,validateReporter,createReporter,projectWithGate,validateGate,composeReporting,validateReporting,validateExtendedRuntime};
+          function attachment(a,cap,guard,fs,path,fact){
+           if(typeof a.body==='string')return guard('BODY_ENCODING_OR_SIZE',()=>{fact(a.body.length<=Math.ceil(cap/3)*4);const b=Buffer.from(a.body,'base64');fact(b.length<=cap&&b.toString('base64')===a.body);return b;});
+           guard('PATH_REQUIRED',()=>fact(typeof a.path==='string'));
+           const [root,target]=guard('PATH_RESOLUTION',()=>[fs.realpathSync('test-results/shared-fields-private'),fs.realpathSync(a.path)]);
+           guard('PATH_CONTAINMENT',()=>fact(target.startsWith(root+path.sep)));
+           return guard('PATH_FILE_OR_READ',()=>{const st=fs.lstatSync(target);fact(st.isFile()&&!st.isSymbolicLink()&&st.size<=cap);const raw=fs.readFileSync(target);fact(raw.length<=cap&&raw.length===st.size);return raw;});
+          }
+          module.exports={ATTACHMENT_TAGS,attachment,CATEGORIES,MILESTONES,PHASES,REASONS,TITLES,ID_KEYS,REPORTER_KEYS,classifyError,validateIdentity,unavailableReporter,validateReporter,createReporter,projectWithGate,validateGate,composeReporting,validateReporting,validateExtendedRuntime};
           FIELD_REPORTING_COMPANION
           cat > "$RUNNER_TEMP/shared-field-closed-reporter.cjs" <<'FIELD_REPORTING_REPORTER'
           'use strict';
@@ -1511,19 +1522,15 @@ jobs:
           function boundedRead(file, cap) {
            const st=fs.lstatSync(file);fact(st.isFile()&&!st.isSymbolicLink()&&st.size<=cap);const raw=fs.readFileSync(file);fact(raw.length<=cap&&raw.length===st.size);return raw;
           }
-          function attachment(a, cap) {
-           if(typeof a.body==='string'){fact(a.body.length<=Math.ceil(cap/3)*4);const b=Buffer.from(a.body,'base64');fact(b.length<=cap&&b.toString('base64')===a.body);return b;}
-           fact(typeof a.path==='string');const root=fs.realpathSync('test-results/shared-fields-private'),target=fs.realpathSync(a.path);fact(target.startsWith(root+path.sep));return boundedRead(target,cap);
-          }
           function projectNative(report, mark = () => {}) {
            mark('ROOT_SHAPE');
            fact(report&&Array.isArray(report.suites)&&Array.isArray(report.errors));
            const all=[];let suites=0;function walk(s,depth=0){mark('SUITE_SHAPE');fact(++suites<=8&&depth<=3&&s&&Array.isArray(s.specs)&&(s.suites===undefined||Array.isArray(s.suites)));for(const spec of s.specs){all.push(spec);fact(all.length<=2);}for(const child of s.suites??[])walk(child,depth+1);}for(const s of report.suites)walk(s);fact(report.errors.length<=8);
            const output=cases.map(c=>({id:c.id,viewport:{width:c.width,height:c.height},selectionPresent:false,attempts:[]}));
            for(const spec of all){mark('IDENTITY');const index=cases.findIndex(c=>c.title===spec.title);fact(index>=0&&!output[index].selectionPresent);one(spec.file,['shared-field-surfaces.e2e.spec.ts','tests/e2e/shared-field-surfaces.e2e.spec.ts']);array(spec.tests,1);fact(spec.tests.length===1);const t=spec.tests[0];fact(t.projectName==='chromium'&&t.expectedStatus==='passed');one(t.status,['expected','unexpected','flaky','skipped']);array(t.results,1);output[index].selectionPresent=true;output[index].nativeOutcome=t.status;
-            for(const r of t.results){fact(r.retry===0);one(r.status,['passed','failed','timedOut','skipped','interrupted']);num(r.duration,0,300000);mark('ATTACHMENT');array(r.attachments,21);let obs=null;const pngs=[];
-             for(const a of r.attachments){mark('ATTACHMENT');fact(a&&typeof a.name==='string');if(a.name==='shared-fields-observation-v1'){fact(obs===null&&a.contentType==='application/json');const body=attachment(a,32768);mark('OBSERVATION');obs=observation(JSON.parse(body),cases[index]);}else{fact(a.contentType==='image/png');const bytes=attachment(a,4194304);fact(bytes.length>=24&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))&&bytes.readUInt32BE(16)===cases[index].width&&bytes.readUInt32BE(20)===cases[index].height);pngs.push({name:a.name,bytes:bytes.length,sha256:sha(bytes),width:cases[index].width,height:cases[index].height,body:bytes.toString('base64')});}}
-             mark('ATTACHMENT');fact(pngs.length<=20);if(obs){fact(obs.images.length===pngs.length);for(const image of obs.images){const p=pngs.find(p=>p.name===image.name);fact(p&&p.bytes===image.bytes&&p.sha256===image.sha256);}}else fact(pngs.length===0);
+            for(const r of t.results){fact(r.retry===0);one(r.status,['passed','failed','timedOut','skipped','interrupted']);num(r.duration,0,300000);mark('ATTACHMENT');const guard=(tag,run)=>mark.guard(tag,index,run);guard('ATTACHMENTS_LIST',()=>array(r.attachments,21));let obs=null;const pngs=[];
+             for(const a of r.attachments){mark('ATTACHMENT');guard('NAME_TYPE',()=>fact(a&&typeof a.name==='string'));if(a.name==='shared-fields-observation-v1'){guard('OBS_DUPLICATE',()=>fact(obs===null));guard('OBS_MEDIA_TYPE',()=>fact(a.contentType==='application/json'));const body=require(path.join(process.env.RUNNER_TEMP,'shared-field-reporting.cjs')).attachment(a,32768,guard,fs,path,fact);mark('OBSERVATION');obs=observation(JSON.parse(body),cases[index]);}else{guard('NONOBS_MEDIA_TYPE',()=>fact(a.contentType==='image/png'));const bytes=require(path.join(process.env.RUNNER_TEMP,'shared-field-reporting.cjs')).attachment(a,4194304,guard,fs,path,fact);guard('PNG_HEADER_OR_VIEWPORT',()=>fact(bytes.length>=24&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))&&bytes.readUInt32BE(16)===cases[index].width&&bytes.readUInt32BE(20)===cases[index].height));pngs.push({name:a.name,bytes:bytes.length,sha256:sha(bytes),width:cases[index].width,height:cases[index].height,body:bytes.toString('base64')});}}
+             mark('ATTACHMENT');guard('PNG_COUNT',()=>fact(pngs.length<=20));if(obs){guard('OBS_PNG_COUNT',()=>fact(obs.images.length===pngs.length));for(const image of obs.images){const p=pngs.find(p=>p.name===image.name);guard('OBS_PNG_LINK',()=>fact(p&&p.bytes===image.bytes&&p.sha256===image.sha256));}}else guard('PNG_WITHOUT_OBS',()=>fact(pngs.length===0));
              mark('OBSERVATION');if(r.status==='passed')fact(obs&&obs.status==='PASSED');
              output[index].attempts.push({retry:0,status:r.status,durationMs:r.duration,errorPresent:!!r.error||(Array.isArray(r.errors)&&r.errors.length>0),observation:obs,originals:pngs});
             }

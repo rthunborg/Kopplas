@@ -79,48 +79,33 @@ Normal sprint sync is a no-op: original Story15.4 is already done, later than in
 
 ## Suggested Review Order
 
-Original product author: `/root/e15_shared_field_author_low`. Current bounded reporting/reader/caller fix author: `/root/field_run_preparation_high` (gpt-6.1-sol High). Product Form blob57a36 and behavior remain unchanged. This is the author trail for the privately qualified reporting proposal and its matching strict intake, not a frontend completion or actual hosted result. Workflow stops below are verified against proposed full C6 snapshot (SHA256c6e67e2e…), not the unchanged94f checkout; exact source materialization/ownership is still pending. The prior94f review-order text is preserved verbatim in the historical quoted record at the end.
+Original product author: `/root/e15_shared_field_author_low`. Current private fixed-tag producer/reader/caller author: `/root/field_run_preparation_high` (gpt-6.1-sol High). Form blob57a36 and behavior remain unchanged. The stops below resolve against private V2 workflow9d506ffe20a7bf83a269057498ac3de7ebfbae6b98b872e364a6290f09739a60, not a Git object at baselinefa1. Independent High private-pair GO652c9aca258a6d8092242c5e75532b1703ed7c8217e50b7582ff3cab64a6e3b0 is now recorded (zero findings); local materialization and all provider effects require separate exact authority. All historical records below retain their original-stage statements.
 
-### Keep the field diagnostic isolated at entry
+### Keep the diagnostic isolated and preserve native authority
 
-Preserve default/E09 selection semantics, admission refusal and two-case fixture scope. The proposal adds closed reporting only inside the existing field path; no new run mode or business behavior is introduced.
+Only the existing field companion/projector heredocs change. Default/E09 jobs, disjoint admissions, exact two-case production config, Form/test/fixture and native allPassed/disposal gates remain unchanged. No MIME exception or accepted-path bypass is introduced.
 
-- `.github/workflows/auto-bmad-parallel.yml:2` — `run-name:`: preserves exact field identity selection.
-- `.github/workflows/auto-bmad-parallel.yml:779` — `field-admission:`: keeps field-only entry guards.
+- `.github/workflows/auto-bmad-parallel.yml:779` — `field-admission:`: retains field-only admission and dual-selection refusal.
+- `.github/workflows/auto-bmad-parallel.yml:1586` — `const allPassed=`: preserves the complete native/readiness/disposal result gate.
 - `playwright.shared-fields.config.ts:10` — `testMatch`: retains the exact two-case production selection.
 
-### Observe reporter callbacks without overriding native status
+### Emit a fixed source-site witness without private attachment data
 
-The generated v2 reporter avoids the pinned legacy wrapper's deferred callbacks. CONFIGURED and SUITE_DECLARED record callbacks only, including possible synthetic empty begin; neither establishes configuration, collection or build success. Fixed error categories remain bounded diagnostics, never recovered original text or root-cause proof.
+ReportingV2 adds only closed tag and validated caseOrdinal0/1/null. UNKNOWN/null initializes and resets; a literal known tag is retained only when that exact original guard family throws after identity/result prerequisites. Reporter lifecycle labels remain callback observations and onEnd cannot override native status. Tag truth comes from producer execution; schema domain validity cannot recover source truth if every external trusted record is also rebound falsely.
 
-- `.github/workflows/auto-bmad-parallel.yml:1176` — `field_reporting`: emits the scoped reporter companion.
-- `.github/workflows/auto-bmad-parallel.yml:1227` — `version(){return 'v2';}`: selects the actual v2 adapter path.
-- `.github/workflows/auto-bmad-parallel.yml:1233` — `return undefined;`: leaves native result status unchanged.
+- `.github/workflows/auto-bmad-parallel.yml:1238` — `projectWithGate`: initializes and confines the failure-only diagnostic.
+- `.github/workflows/auto-bmad-parallel.yml:1242` — `mark.guard=`: records the exact validated ordinal and rethrows the same failure.
+- `.github/workflows/auto-bmad-parallel.yml:1531` — `ATTACHMENTS_LIST`: instruments the first eligible original attachment guard.
 
-### Classify report refusal while retaining all native gates
+### Follow complete strict intake and finite qualification within their limits
 
-Separate report missing/read/size/JSON/shape and identity/attachment/observation refusal at the original guard boundaries. Closed reporting never substitutes a native result or relaxes the original allPassed expression. The actual caller's prefetch fix validates all five known documents completely before consuming either read; final factory repeats those exact checks.
+The private V2 full reader preserves the original6dd native/stat/PNG/readiness/disposal/privacy predicates and refuses old/mixed versions, malformed diagnostics and mismatched external custody. The caller retains the same five-AST transport and two handoffs, requiring an explicit external reviewed method pin before reads. All current qualification is SYNTHETIC_REHEARSAL; actual-source claims, future Git identity and live authority are absent.
 
-- `.github/workflows/auto-bmad-parallel.yml:1237` — `projectWithGate`: classifies bounded report refusal.
-- `.github/workflows/auto-bmad-parallel.yml:1524` — `mark('ATTACHMENT')`: classifies attachment-shape rejection.
-- `.github/workflows/auto-bmad-parallel.yml:1527` — `mark('OBSERVATION')`: classifies the passed-observation guard.
-- `.github/workflows/auto-bmad-parallel.yml:1579` — `const allPassed=`: retains the original native/disposal predicate.
+- `.github/workflows/auto-bmad-parallel.yml:1278` — `function attachment`: preserves the original guarded private path and body read predicates.
+- `tests/e2e/shared-field-surfaces.e2e.spec.ts:66` — `sample`: retains real keyboard field observation requirements for future actual verification.
+- `src/components/time-reports/TimeReportForm.tsx:5` — `timeReportFieldClass`: preserves the sole product correction and all behavior.
 
-### Follow owned disposal and exact evidence custody
-
-The unchanged native supervisor drains and disposes owned descendants before dependency stops. Qualified private reader3631 and callerb905 require external Root trust, immutable profile/source semantics, exact case/custody bindings and two handoffs; they cannot bootstrap actual authority. RAM ZIPs and raw bodies are not retained; PNGs need full strict decode and separate exact retention approval.
-
-- `.github/workflows/auto-bmad-parallel.yml:1042` — `def supervise`: preserves bounded native custody.
-- `.github/workflows/auto-bmad-parallel.yml:1436` — `scopeDisposed`: gates verified native disposal.
-- `.github/workflows/auto-bmad-parallel.yml:1578` — `physicalShutdown:'UNKNOWN'`: preserves physical cleanup uncertainty.
-
-### Read the executed private evidence within its limits
-
-Producer29 finite checks and complete YAML26/max20215 proof are retained. Full reader16groups/30real-producer synthetic cases/36artificial PNGs passed; actual-capable successor8groups passed and received independent GO9afa04f2…. Final caller8protocol groups plus2targeted semantic groups/80recomputed tamper probes passed with zero fake GET/intents on every targeted refusal; independent GOc79bfeab… resolves CALLER-P2-001. Synthetic transports/staging/outputs are mocked; these checks establish private composition, not Linux/browser/fixture behavior, actual field success or visual acceptance. Initial harness failures, prior unsafe-caller finding and all old results remain retained. See the final dated evidence entry for exact pins and remaining operational inputs. No fourth broad review, Step03 completion, release or physical/AT claim is made.
-
-- `src/components/time-reports/TimeReportForm.tsx:5` — `timeReportFieldClass`: keeps the qualified product literal unchanged.
-- `tests/e2e/shared-field-surfaces.e2e.spec.ts:66` — `sample`: retains real keyboard field observations.
-
+Exact private freeze6198f4236c0908e3b3259d370a20f75c7777c09fbfaa9e6da2234d9b2c0dab98 retains50 complete producer outputs and eight paired groups, exit0/0failed/errors/skips. Primary pinned Playwright TS error-context/text-markdown path objects at both validated ordinals produce NONOBS_MEDIA_TYPE0/1 before any synthetic Markdown read. Complete archive reader and fake-only caller paths include36 artificial original PNGs, strict refusals and zero-credit outcomes. Full serialized YAML26 commands/max20333<=21000; other jobs/selectors unchanged. Initial identity/parser/quoting failures and intermediate results remain retained. Author is STOP; independent High private-pair GO652c9aca… qualifies this exact local content and finite synthetic composition only. Actual viewports/Tab/ShiftTab, fixture readiness and frontend/full25/human/physicalAT/final-base/release acceptance remain pending; no fourth broad review or Step03 completion is claimed.
 
 ## Latest Compiled Focus Fix
 
@@ -369,3 +354,17 @@ This preserves the previous author trail as historical text; only the current si
 >
 >
 >
+
+## Private Fixed-Tag Paired Qualification — 2026-11-30
+
+This is a private notes postimage against baselinefa1dd3d3b562c8b7fd593990a8b25bf40ad91e91, not a canonical materialization, Git commit, publication or hosted authorization. The frozen intent/frontmatter/tasks and every historical section outside the refreshed current Suggested Review Order remain byte-preserved. The shared-workflow path remains coordinator-reserved and notes holder-owned; fresh exact local allocation and later separate publication/possible Preview/run/intake authority are required.
+
+Current accepted actual run46273864000/attempt1/job141380596831 remains failed: closed reporter AVAILABLE/ENDED/failed, globalErrorCount0/categories[] and caseStartCount2; native UNAVAILABLE with both accepted identities UNRUN/no verified attempts; report gate ATTACHMENT/UNAVAILABLE/REJECTED_ATTACHMENT. Callback count does not establish unique case identity or completed assertions; global onError categories do not cover per-test failure reasons. The accepted closed projection2ea8eb8eea47b4ffbab4896ae091c20a0f1b15886b89640b9e18c9db8798f654 and all prior consumed-read/operator failures are immutable. Exact underlying cause remains UNKNOWN. The primary Playwright error-context MIME is a source-supported hypothesis only, not an observed attachment or actual failure cause. Original46243749365, local ACL baseline failure and all earlier source/native/disposal/cleanup facts remain separate.
+
+The privately authorized fixed-tag V2 proposal changes only two existing field-path heredocs in the full workflow: companion and projector. Literal15 known tag families plus UNKNOWN distinguish attachment predicates without retaining name/path/MIME/Markdown/error/message/stack/DOM/private-body hash. Known tags require the validated fixed case ordinal0 or1 and ATTACHMENT/UNAVAILABLE/REJECTED_ATTACHMENT; all other states require UNKNOWN/null. Failure wrappers rethrow the same original exception, preserve predicate ordering, fallback/stat/native/PNG/disposal/allPassed gates and never whitelist another MIME. Reporting callbacks remain observations; no onTestEnd witness is added.
+
+Complete local content pins: workflow9d506ffe20a7bf83a269057498ac3de7ebfbae6b98b872e364a6290f09739a60; profile6e0455aaf297e76e73afcbbe5b7df3c1cf1a2b2a03c9c0990cc6ddbe3f2ee7ab; full actual-capable reader12cc69713852f363f3eaea3de721b0b30b8c98382a6bf913118853e36af4453d; caller132c0e4b5d7be67ade49fb256cdcfb219ce21f39a4d67f13e4d376add4bc0729. Freeze6198f4236c0908e3b3259d370a20f75c7777c09fbfaa9e6da2234d9b2c0dab98 holds46 immutable members; contract freeze02fba2893ca40a6f6a1efca754404741bb77b438e3001df513c82f59190a416f37 holds the separate10-member contract. Independent High private-pair receipt fixed-tag-local-qualification-20261130/review/paired-01/paired-implementation-review-01.json, SHA652c9aca258a6d8092242c5e75532b1703ed7c8217e50b7582ff3cab64a6e3b0, is GO with0 consequential findings; review freezef938675a125edf594d14b6671b21984c90e081131d0a5529852826ba43c20d5c binds the exact independent checks. Reviewer regenerated50 producer payloads byte-for-byte, reran all8 groups exit0/0 failures/errors/skips (including36 distinct positive originals), independently qualified26 YAML commands/max20333 and primary privacy outputs, and conserved77 pin records. This qualifies private content and composition only; no actual capability or source materialization is granted.
+
+Actual bounded local execution: complete real producer functions generated50 synthetic cases; all eight paired groups passed exit0 with0 failures/errors/skips.81 complete reader decodes include repeated assertions;39 strict refusals,5 preread semantic zero-GET probes, and3 same-RAM fake-only caller completions were exercised. A positive case has36 artificial originals (repeated total PNG decodes are not unique captures). Exact public Playwrightv1.61.1 packages/playwright/src/index.ts commit39e3553a4f283a41134d75d7e404484bd9e6865a/SHA846b4e505acf3631933bb1c0d25b0b1dfeab45800ba6ae6140a694076681109f supplies the actual path-based error-context/text-markdown object shape; synthetic Markdown bytes at both ordinals are rejected before read and never leak into closed output. Altered allowed tag/ordinal values refuse against unchanged trusted artifact/custody bytes; schema validation alone is not an independent source-truth oracle if trusted metadata is also rebound. Old strictV1 refusesV2, V2 refuses old/mixed metadata. Complete raw-cap/duplicate/depth/nonfinite/native/observation/PNG/disposal gates and public zero-credit are retained.
+
+Full serialized YAML has26 run commands, maximum20333 characters below21000; default/validE09/dual-true guards and all other jobs remain unchanged. Form/test/config bytes are unchanged. Initial smoke/fixture/parser/quoting failures, source history and earlier results remain preserved. No installer, app/build/browser/DB/provider/Git/publication/runtime/resource action occurred in this private qualification. Canonical candidate/head/tree/run/job/artifact/read/retention authority remains NULL; later exact materialization/data/method review and independently admitted operational effects are still required. Actual two-viewport keyboard verification, design/canonical/human/physicalAT/final-base/full25 and release gates remain open, with zero actual field, visual or release acceptance.
