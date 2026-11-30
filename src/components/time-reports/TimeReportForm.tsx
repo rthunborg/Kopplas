@@ -2,7 +2,7 @@
 import { useId } from "react";
 import type { TimeReportBookingPrefill, TimeReportDraft } from "@/features/time-reports/types";
 
-export const timeReportFieldClass="min-h-12 w-full rounded-md border border-transparent bg-sunken px-3 py-2 text-sm focus-visible:outline-none focus-visible:inset-ring-1 focus-visible:inset-ring-ink";
+export const timeReportFieldClass="min-h-12 w-full rounded-control border border-transparent bg-sunken px-3 py-2 text-sm focus-visible:outline-none focus-visible:inset-ring-1 focus-visible:inset-ring-ink";
 
 export const timeReportButtonClass="min-h-12 rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60";
 

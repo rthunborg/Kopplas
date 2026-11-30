@@ -823,7 +823,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           test "$GITHUB_SHA" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD:src/components/time-reports/TimeReportForm.tsx)" = 57a36f55874784bcb2365d78f8104035c82c54d2
+          test "$(git rev-parse HEAD:src/components/time-reports/TimeReportForm.tsx)" = c900c90f1f93b87eb7574f81f25931987d57f0a2
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -1636,7 +1636,7 @@ jobs:
             for(const alias of ['my-day-open','workspace-form-open','scheduling-booking-block-open','resources-booking-entry-job-host-open','review-open'])fact(v.images.some(i=>i.name.endsWith('-'+alias)));
             for(const f of v.fields.filter(f=>f.state==='keyboard-focus'))fact(v.images.some(i=>i.name.endsWith('-'+f.alias+'-focus')));
             fact(v.cleanup.fixture==='COMPLETED'&&v.cleanup.fixtureFailure==='NONE'&&v.cleanup.strictCleanupFailed===false&&v.cleanup.adminPoolClosed&&v.noWrites.entryAndForm===true&&v.noWrites.review===true&&v.journeys.length===4&&v.journeys.every(j=>j.opened&&j.closed&&j.focusReturned));
-            for(const alias of list){if(alias==='form-booking-select'&&v.gaps.includes('form-booking-select-not-rendered'))continue;const rest=v.fields.find(f=>f.alias===alias&&f.state==='rest');fact(rest);const m=rest.sample;fact(!m.focused&&m.kind!=='OTHER'&&m.sunken&&m.transparentBorder&&m.borderBox&&m.minHeight===48&&m.fontSize===14&&m.radius===6&&m.padding.join(',')==='8,12,8,12'&&m.viewportContained&&m.centerHit);const k=v.keyboard.find(k=>k.alias===alias);fact(k&&k.restUnfocused);if(m.disabled){fact(k.disabledSkipped);}else{const active=v.fields.find(f=>f.alias===alias&&f.state==='keyboard-focus');fact(active&&active.sample.focused&&active.sample.focusVisible&&active.sample.inkInset1px&&!active.sample.outerOpaqueShadow&&active.sample.viewportContained&&active.sample.centerHit&&active.sample.bounds.slice(2).join(',')===m.bounds.slice(2).join(',')&&k.focusedByTab&&k.leftByShiftTab);}}
+            for(const alias of list){if(alias==='form-booking-select'&&v.gaps.includes('form-booking-select-not-rendered'))continue;const rest=v.fields.find(f=>f.alias===alias&&f.state==='rest');fact(rest);const m=rest.sample;fact(!m.focused&&m.kind!=='OTHER'&&m.sunken&&m.transparentBorder&&m.borderBox&&m.minHeight===48&&m.fontSize===14&&m.radius===8&&m.padding.join(',')==='8,12,8,12'&&m.viewportContained&&m.centerHit);const k=v.keyboard.find(k=>k.alias===alias);fact(k&&k.restUnfocused);if(m.disabled){fact(k.disabledSkipped);}else{const active=v.fields.find(f=>f.alias===alias&&f.state==='keyboard-focus');fact(active&&active.sample.focused&&active.sample.focusVisible&&active.sample.inkInset1px&&!active.sample.outerOpaqueShadow&&active.sample.viewportContained&&active.sample.centerHit&&active.sample.bounds.slice(2).join(',')===m.bounds.slice(2).join(',')&&k.focusedByTab&&k.leftByShiftTab);}}
             const invalid=v.fields.find(f=>f.alias==='form-hours-required-invalid'&&f.state==='rest');fact(invalid&&invalid.sample.required&&invalid.sample.invalid&&invalid.sample.valueMissing);
            }
            return v;
@@ -1691,7 +1691,7 @@ jobs:
           function main(){
            fact(/^[a-f0-9]{40}$/.test(process.env.GITHUB_SHA)&&process.env.GITHUB_SHA===process.env.EXPECTED_SHA&&process.env.GITHUB_RUN_ATTEMPT==='1'&&/^\d+$/.test(process.env.GITHUB_RUN_ID)&&process.env.GITHUB_JOB==='shared-field-observation');
            fact(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(process.env.CHECKPOINT_ID));
-           const source={head:process.env.GITHUB_SHA,test:metadata('tests/e2e/shared-field-surfaces.e2e.spec.ts'),config:metadata('playwright.shared-fields.config.ts'),workflow:metadata('.github/workflows/auto-bmad-parallel.yml'),formBlob:execFileSync('git',['rev-parse','HEAD:src/components/time-reports/TimeReportForm.tsx'],{encoding:'utf8',timeout:5000,maxBuffer:1024}).trim()};fact(source.formBlob==='57a36f55874784bcb2365d78f8104035c82c54d2');
+           const source={head:process.env.GITHUB_SHA,test:metadata('tests/e2e/shared-field-surfaces.e2e.spec.ts'),config:metadata('playwright.shared-fields.config.ts'),workflow:metadata('.github/workflows/auto-bmad-parallel.yml'),formBlob:execFileSync('git',['rev-parse','HEAD:src/components/time-reports/TimeReportForm.tsx'],{encoding:'utf8',timeout:5000,maxBuffer:1024}).trim()};fact(source.formBlob==='c900c90f1f93b87eb7574f81f25931987d57f0a2');
            const run={id:process.env.GITHUB_RUN_ID,attempt:1,job:'shared-field-observation',checkpointId:process.env.CHECKPOINT_ID};
            const reportingTools=require(path.join(process.env.RUNNER_TEMP,'shared-field-reporting.cjs'));
            const reportResult=reportingTools.projectWithGate({lstat:()=>fs.lstatSync('test-results/shared-fields-native.private.json'),read:()=>fs.readFileSync('test-results/shared-fields-native.private.json')},(report,mark)=>({state:'AVAILABLE',...projectNative(report,mark)}),()=>({state:'UNAVAILABLE',identitySetComplete:false,globalErrorCount:null,nativeStats:null,cases:cases.map(c=>({id:c.id,viewport:{width:c.width,height:c.height},selectionPresent:false,attempts:[]}))}));
