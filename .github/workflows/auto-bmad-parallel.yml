@@ -1172,6 +1172,106 @@ jobs:
           if __name__ == "__main__":
               sys.exit(main())
           FIELD_NATIVE_SUPERVISOR
+      - name: Prepare bounded independent case evidence definitions
+        id: field_case_reporting
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cat > "$RUNNER_TEMP/shared-field-case-grammar.cjs" <<'FIELD_CASE_GRAMMAR'
+          'use strict';
+          const FIELDS=['my-day-linked-job','workspace-week','form-date','form-mode','form-hours-required-invalid','form-optional-job','form-note','form-booking-select','form-datetime-start','form-datetime-end','scheduling-booking-block-linked-job','resources-booking-entry-job-host-linked-job','review-week','review-person-filter','review-job-filter','review-note'];
+          const JOURNEYS=['workspace','my-day','scheduling-booking-block','resources-booking-entry-job-host'];
+          const CASES=[{ordinal:0,id:'15.4-FIELD-001',title:'[P0] 15.4-FIELD-001 shared field surfaces at 1280x800',viewport:{width:1280,height:800}},{ordinal:1,id:'15.4-FIELD-002',title:'[P0] 15.4-FIELD-002 shared field surfaces at 360x640',viewport:{width:360,height:640}}];
+          const REGIONS=['UNKNOWN','VIEWPORT','FIXTURE_ENTRY','FIXTURE_CALLBACK','MY_DAY','WORKSPACE','SCHEDULING','RESOURCES','REVIEW','FIXTURE_RETURN','POOL_CLOSE','OBSERVATION_ATTACH','GENERIC_THROW'];
+          const CHECKS=['ALIAS_ALLOWED','VISIBLE','REST_NOT_FOCUSED_FIRST','REST_NOT_FOCUSED_SECOND','REST_FOCUSED_FALSE','REST_KIND','REST_PAINT','REST_MIN_HEIGHT','REST_FONT_SIZE','REST_RADIUS','REST_PADDING','REST_FINITE','REST_VIEWPORT_HIT','TAB_FOCUS_ASSERTED','FOCUS_PAINT','FOCUS_SIZE','FOCUS_VIEWPORT_HIT','FOCUS_IMAGE_ATTACHED','LEFT_BY_SHIFT_TAB_ASSERTED','DISABLED_SKIP_ASSERTED','INITIAL_SHIFT_TAB_COMPLETED','TAB_PRESS_COMPLETED','EXIT_SHIFT_TAB_COMPLETED','DISABLED_TAB_COMPLETED'];
+          const SCENARIO=['VIEWPORT_SET','HOURS_REQUIRED_INVALID','ENTRY_FORM_NO_WRITES','REVIEW_NO_WRITES'];const JOURNEY_CHECKS=['OPEN_VISIBLE','LINKED_JOB_DISABLED','CLOSED','FOCUS_RETURNED'];
+          const MEASURE=['kind','bounds','minHeight','fontSize','padding','radius','borderBox','transparentBorder','sunken','inkInset1px','outerOpaqueShadow','disabled','required','invalid','valueMissing','focused','focusVisible','viewportContained','centerHit'];
+          const STATES=[null,'ENTERED','PASSED','FAILED'];const fail=()=>{throw Error('CASE_EVIDENCE_REFUSED');};const check=v=>{if(!v)fail();};
+          const exact=(v,k)=>check(v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===k.length&&k.every(x=>Object.hasOwn(v,x)));
+          const member=(v,k)=>check(k.includes(v)),integer=(v,lo,hi)=>check(Number.isInteger(v)&&v>=lo&&v<=hi),clone=v=>JSON.parse(JSON.stringify(v));
+          function same(a,b){if(typeof a!==typeof b||a===null||b===null)return a===b;if(Array.isArray(a))return Array.isArray(b)&&a.length===b.length&&a.every((x,i)=>same(x,b[i]));if(typeof a==='object')return !Array.isArray(b)&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.hasOwn(b,k)&&same(a[k],b[k]));return a===b;}
+          function strict(raw,cap){
+           check(Buffer.isBuffer(raw)&&raw.length<=cap);const text=raw.toString('utf8');check(Buffer.from(text).equals(raw));const value=JSON.parse(text);let i=0;
+           const ws=()=>{while(/\s/.test(text[i]??'')&&i<text.length)i++;};
+           function str(){const start=i++;let escaped=false;while(i<text.length){const c=text[i++];if(c==='"'&&!escaped)return JSON.parse(text.slice(start,i));if(c==='\\'&&!escaped)escaped=true;else escaped=false;}fail();}
+           function scan(depth){check(depth<=24);ws();if(text[i]==='{'){i++;ws();const seen=new Set();let n=0;if(text[i]==='}'){i++;return;}while(true){ws();check(text[i]==='"');const k=str();check(!seen.has(k)&&++n<=100);seen.add(k);ws();check(text[i++]===':');scan(depth+1);ws();if(text[i]==='}'){i++;break;}check(text[i++]===',');}}else if(text[i]==='['){i++;ws();let n=0;if(text[i]===']'){i++;return;}while(true){check(++n<=100);scan(depth+1);ws();if(text[i]===']'){i++;break;}check(text[i++]===',');}}else if(text[i]==='"')str();else{const m=/^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/.exec(text.slice(i));check(m);if(!['true','false','null'].includes(m[0]))check(Number.isFinite(Number(m[0])));i+=m[0].length;}}
+           scan(0);ws();check(i===text.length);return value;
+          }
+          function identity(v){exact(v,['head','runId','attempt','job','checkpointId']);check(typeof v.head==='string'&&/^[a-f0-9]{40}$/.test(v.head)&&typeof v.runId==='string'&&/^[1-9][0-9]{0,19}$/.test(v.runId)&&v.attempt===1&&v.job==='shared-field-observation'&&typeof v.checkpointId==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(v.checkpointId));return v;}
+          function point(p){if(p===null)return;exact(p,['kind','region','alias','checkpoint']);member(p.kind,['ASSERTION','OPERATION']);member(p.region,REGIONS);if(p.alias===null)member(p.checkpoint,[...SCENARIO,'REGION','POOL_CLOSE','OBSERVATION_SIZE','OBSERVATION_ATTACH']);else if(FIELDS.includes(p.alias))member(p.checkpoint,CHECKS);else{member(p.alias,JOURNEYS);member(p.checkpoint,JOURNEY_CHECKS);}}
+          function measure(v){exact(v,MEASURE);member(v.kind,['INPUT','SELECT','TEXTAREA','OTHER']);const number=(x,lo,hi)=>check(typeof x==='number'&&Number.isFinite(x)&&x>=lo&&x<=hi);check(Array.isArray(v.bounds)&&v.bounds.length===4);v.bounds.forEach((x,i)=>number(x,i<2?-65536:0,65536));check(Array.isArray(v.padding)&&v.padding.length===4);v.padding.forEach(x=>number(x,0,256));for(const k of ['minHeight','fontSize','radius'])number(v[k],0,256);for(const k of MEASURE.slice(6))check(typeof v[k]==='boolean');return v;}
+          const WORKER_KEYS=['schemaVersion','evidence','identity','caseOrdinal','caseId','viewport','project','retry','repeatEachIndex','sequence','bodyState','enteredRegion','caughtRegion','activePoint','firstFailure','fixtureCategory','fixtureCleanupFailed','poolClosed','poolCloseFailed','genericThrowEntered','observationAttach','scenarioChecks','fields','journeys','bookingPresence','lastSample','acceptance'];
+          function validateWorker(v,id,c){
+           exact(v,WORKER_KEYS);check(v.schemaVersion===1&&v.evidence==='shared-field-case-evidence-v1');identity(v.identity);check(same(v.identity,id)&&v.caseOrdinal===c.ordinal&&v.caseId===c.id&&same(v.viewport,c.viewport)&&v.project==='chromium'&&v.retry===0&&v.repeatEachIndex===0&&v.acceptance===0);integer(v.sequence,0,4096);
+           member(v.bodyState,['OPEN','CATCH_OBSERVED','FINALLY_ENTERED','FINALLY_FINISHED','POST_FINALLY']);member(v.enteredRegion,REGIONS);check(v.caughtRegion===null||REGIONS.includes(v.caughtRegion));point(v.activePoint);
+           if(v.firstFailure!==null){exact(v.firstFailure,['kind','point']);member(v.firstFailure.kind,['ASSERTION_REJECTED','OPERATION_REJECTED','FIXTURE_BOUNDARY','POOL_CLOSE','UNKNOWN']);point(v.firstFailure.point);}
+           check(v.fixtureCategory===null||['NONE','setup','scenario','cleanup','UNKNOWN'].includes(v.fixtureCategory));for(const k of ['fixtureCleanupFailed','poolClosed','poolCloseFailed','genericThrowEntered'])check(v[k]===null||typeof v[k]==='boolean');member(v.observationAttach,STATES);if(v.caughtRegion!==null)check(v.fixtureCategory!==null);if(v.bodyState==='CATCH_OBSERVED')check(v.caughtRegion!==null);if(v.poolClosed!==null&&v.poolCloseFailed!==null)check(v.poolClosed===!v.poolCloseFailed);if(['FINALLY_FINISHED','POST_FINALLY'].includes(v.bodyState))check(v.poolClosed!==null&&v.poolCloseFailed!==null&&v.observationAttach==='PASSED');if(v.genericThrowEntered===true)check(v.bodyState==='POST_FINALLY'&&v.enteredRegion==='GENERIC_THROW'&&v.firstFailure!==null);
+           function states(a,n){check(Array.isArray(a)&&a.length===n);a.forEach(x=>member(x,STATES));}
+           states(v.scenarioChecks,4);check(Array.isArray(v.fields)&&v.fields.length===16);
+           v.fields.forEach((r,i)=>{exact(r,['alias','checks','tabPressCount','initialFocused','focusRequested','disabledObserved']);check(r.alias===FIELDS[i]);states(r.checks,24);integer(r.tabPressCount,0,40);for(const k of ['initialFocused','focusRequested','disabledObserved'])check(r[k]===null||typeof r[k]==='boolean');const s=r.checks;if(r.focusRequested===null)check(s.every(x=>x===null)&&r.initialFocused===null&&r.disabledObserved===null&&r.tabPressCount===0);if(s[21]==='PASSED')check(r.tabPressCount>0);if(r.disabledObserved===true)check(r.tabPressCount===(s[23]==='PASSED'?1:0));else{check(s[19]===null&&s[23]===null);if(s[21]===null||r.disabledObserved===null)check(r.tabPressCount===0);}if(s.slice(4,20).some(x=>x!==null))check(typeof r.disabledObserved==='boolean');
+            // Source-ordered dependencies: a completed later assertion cannot invent earlier success.
+            for(let j=1;j<=12;j++)if(s[j]==='PASSED')check(s[j-1]==='PASSED');
+            if(s[20]==='PASSED')check(r.initialFocused===true&&s[1]==='PASSED');
+            if(s[13]==='PASSED')check(s[12]==='PASSED'&&r.focusRequested===true&&r.disabledObserved===false&&s[21]==='PASSED'&&r.tabPressCount>0);
+            for(let j=14;j<=18;j++)if(s[j]==='PASSED')check(s[j-1]==='PASSED');
+            if(s[18]==='PASSED')check(s[22]==='PASSED');if(s[19]==='PASSED')check(s[12]==='PASSED'&&r.disabledObserved===true&&s[23]==='PASSED');
+            if(s[22]==='PASSED')check(s[17]==='PASSED');if(s[23]==='PASSED')check(s[12]==='PASSED'&&r.disabledObserved===true);
+            if(r.disabledObserved===true)check(s.slice(13,19).every(x=>x===null)&&s[21]===null&&s[22]===null);if(r.initialFocused===false)check(s[20]===null);
+           });
+           check(Array.isArray(v.journeys)&&v.journeys.length===4);v.journeys.forEach((r,i)=>{exact(r,['alias','checks']);check(r.alias===JOURNEYS[i]);states(r.checks,4);if(i===0)check(r.checks[1]===null);for(const j of [1,2,3])if(r.checks[j]==='PASSED')check(r.checks[j===3?2:0]==='PASSED');});member(v.bookingPresence,[null,'PRESENT','ABSENT']);
+           if(v.bookingPresence==='ABSENT')check(v.fields[7].checks.every(x=>x===null));
+           if(v.lastSample!==null){exact(v.lastSample,['alias','state','representation','sample']);member(v.lastSample.alias,FIELDS);member(v.lastSample.state,['rest','keyboard-focus']);member(v.lastSample.representation,['AVAILABLE','NONFINITE','OUT_OF_BOUND','UNAVAILABLE']);if(v.lastSample.representation==='AVAILABLE')measure(v.lastSample.sample);else check(v.lastSample.sample===null);}
+           check(Buffer.byteLength(JSON.stringify(v))<=8192);return v;
+          }
+          const TERMINAL_KEYS=['caseOrdinal','caseId','viewport','beginCount','endCount','retry','repeatEachIndex','status','errorCount','errorOverflow','order','validity','reason'];
+          function blankTerminal(c){return {caseOrdinal:c.ordinal,caseId:c.id,viewport:clone(c.viewport),beginCount:0,endCount:0,retry:null,repeatEachIndex:null,status:null,errorCount:null,errorOverflow:null,order:'NOT_OBSERVED',validity:'AVAILABLE',reason:'NONE'};}
+          function validateTerminal(v,c){exact(v,TERMINAL_KEYS);check(v.caseOrdinal===c.ordinal&&v.caseId===c.id&&same(v.viewport,c.viewport));integer(v.beginCount,0,1);integer(v.endCount,0,1);check(v.retry===null||v.retry===0);check(v.repeatEachIndex===null||v.repeatEachIndex===0);member(v.status,[null,'passed','failed','timedOut','skipped','interrupted']);check(v.errorCount===null||Number.isInteger(v.errorCount)&&v.errorCount>=0&&v.errorCount<=8);check(v.errorOverflow===null||typeof v.errorOverflow==='boolean');member(v.order,['NOT_OBSERVED','BEGIN_ONLY','BEGIN_END','END_WITHOUT_BEGIN','INVALID']);member(v.validity,['AVAILABLE','INVALID']);member(v.reason,['NONE','IDENTITY','DUPLICATE','ORDER','RETRY','COUNT']);if(v.validity==='AVAILABLE'){check(v.reason==='NONE');if(v.endCount===0)check(v.status===null&&v.errorCount===null&&v.errorOverflow===null);else check(v.status!==null&&v.errorCount!==null&&v.errorOverflow!==null&&v.retry===0&&v.repeatEachIndex===0);if(v.beginCount||v.endCount)check(v.retry===0&&v.repeatEachIndex===0);if(v.order==='END_WITHOUT_BEGIN')check(v.beginCount===0&&v.endCount===1&&['skipped','interrupted'].includes(v.status));if(v.order==='BEGIN_END')check(v.beginCount===1&&v.endCount===1);if(v.order==='BEGIN_ONLY')check(v.beginCount===1&&v.endCount===0);if(v.order==='NOT_OBSERVED')check(v.beginCount===0&&v.endCount===0);}check(Buffer.byteLength(JSON.stringify(v))<=512);return v;}
+          function caseEntry(...args){return require('./shared-field-case-io.cjs').caseEntry(...args);}
+          function validateEntry(...args){return require('./shared-field-case-io.cjs').validateEntry(...args);}
+          module.exports={FIELDS,JOURNEYS,CASES,REGIONS,CHECKS,SCENARIO,JOURNEY_CHECKS,MEASURE,STATES,WORKER_KEYS,TERMINAL_KEYS,check,exact,member,integer,clone,same,strict,identity,point,measure,validateWorker,blankTerminal,validateTerminal,caseEntry,validateEntry};
+          FIELD_CASE_GRAMMAR
+          cat > "$RUNNER_TEMP/shared-field-case-recorder.cjs" <<'FIELD_CASE_RECORDER'
+          'use strict';
+          const G=require('./shared-field-case-grammar.cjs'),fs=require('node:fs'),path=require('node:path');
+          const {runIdentity,root,read,owner,prepare}=require('./shared-field-case-io.cjs');
+          function initial(id,c){return {schemaVersion:1,evidence:'shared-field-case-evidence-v1',identity:G.clone(id),caseOrdinal:c.ordinal,caseId:c.id,viewport:G.clone(c.viewport),project:'chromium',retry:0,repeatEachIndex:0,sequence:0,bodyState:'OPEN',enteredRegion:'UNKNOWN',caughtRegion:null,activePoint:null,firstFailure:null,fixtureCategory:null,fixtureCleanupFailed:null,poolClosed:null,poolCloseFailed:null,genericThrowEntered:null,observationAttach:null,scenarioChecks:Array(4).fill(null),fields:G.FIELDS.map(alias=>({alias,checks:Array(24).fill(null),tabPressCount:0,initialFocused:null,focusRequested:null,disabledObserved:null})),journeys:G.JOURNEYS.map(alias=>({alias,checks:Array(4).fill(null)})),bookingPresence:null,lastSample:null,acceptance:0};}
+          function createRecorder(id,c,{persist=()=>{}}={}){
+           let state=initial(id,c),enabled=true;const seenFields=new Set(),seenJourneys=new Set();
+           const save=()=>{if(!enabled)return;try{G.check(state.sequence<4096);state.sequence++;G.validateWorker(state,id,c);persist(G.clone(state));}catch{enabled=false;}};
+           const mutate=fn=>{if(!enabled)return;try{fn();save();}catch{enabled=false;}};
+           const failure=(kind,point)=>{if(state.firstFailure===null)state.firstFailure={kind,point:G.clone(point)};};
+           function slot(kind,alias,index){if(kind==='field'){const i=G.FIELDS.indexOf(alias);G.check(i>=0);G.integer(index,0,23);return [state.fields[i].checks,G.CHECKS[index]];}if(kind==='journey'){const i=G.JOURNEYS.indexOf(alias);G.check(i>=0);G.integer(index,0,3);return [state.journeys[i].checks,G.JOURNEY_CHECKS[index]];}G.check(kind==='scenario'&&alias===null);G.integer(index,0,3);return [state.scenarioChecks,G.SCENARIO[index]];}
+           function transition(kind,alias,index,value){let point=null;mutate(()=>{const [checks,name]=slot(kind,alias,index),repeat=kind==='field'&&index===21;G.check(value==='ENTERED'?(checks[index]===null||repeat&&checks[index]==='PASSED'):checks[index]==='ENTERED');point={kind:kind==='scenario'&&index===0||kind==='field'&&[17,20,21,22,23].includes(index)?'OPERATION':'ASSERTION',region:state.enteredRegion,alias,checkpoint:name};checks[index]=value;if(value==='ENTERED')state.activePoint=point;else{if(value==='PASSED'&&kind==='field'&&[21,23].includes(index)){const row=state.fields[G.FIELDS.indexOf(alias)];G.check(row.tabPressCount<40);row.tabPressCount++;}if(value==='FAILED')failure(point.kind==='ASSERTION'?'ASSERTION_REJECTED':'OPERATION_REJECTED',point);state.activePoint=null;}});return point;}
+           const api={
+            sync(kind,alias,index,run){transition(kind,alias,index,'ENTERED');try{const value=run();transition(kind,alias,index,'PASSED');return value;}catch(error){transition(kind,alias,index,'FAILED');throw error;}},
+            async async(kind,alias,index,run){transition(kind,alias,index,'ENTERED');try{const value=await run();transition(kind,alias,index,'PASSED');return value;}catch(error){transition(kind,alias,index,'FAILED');throw error;}},
+            async op(region,run){api.move(region);try{return await run();}catch(error){mutate(()=>failure(region==='FIXTURE_ENTRY'?'FIXTURE_BOUNDARY':'OPERATION_REJECTED',region==='FIXTURE_ENTRY'?null:{kind:'OPERATION',region:state.enteredRegion,alias:null,checkpoint:'REGION'}));throw error;}},
+            move(region){mutate(()=>{G.member(region,G.REGIONS);state.enteredRegion=region;});},
+            field(alias,focus){mutate(()=>{G.check(G.FIELDS.includes(alias)&&typeof focus==='boolean'&&!seenFields.has(alias));seenFields.add(alias);state.fields[G.FIELDS.indexOf(alias)].focusRequested=focus;});},
+            fieldMeta(alias,key,value){mutate(()=>{G.check(G.FIELDS.includes(alias)&&['initialFocused','disabledObserved'].includes(key)&&typeof value==='boolean');const row=state.fields[G.FIELDS.indexOf(alias)];G.check(row[key]===null);row[key]=value;});},
+            journey(alias){mutate(()=>{G.check(G.JOURNEYS.includes(alias)&&!seenJourneys.has(alias));seenJourneys.add(alias);});},
+            sample(alias,which,value){mutate(()=>{G.member(alias,G.FIELDS);G.member(which,['rest','keyboard-focus']);let representation='AVAILABLE',sample=null;try{G.measure(value);sample=G.clone(value);}catch{const nums=[...(Array.isArray(value?.bounds)?value.bounds:[]),...(Array.isArray(value?.padding)?value.padding:[]),value?.minHeight,value?.fontSize,value?.radius];representation=nums.some(x=>typeof x==='number'&&!Number.isFinite(x))?'NONFINITE':nums.every(x=>typeof x==='number'&&Number.isFinite(x))?'OUT_OF_BOUND':'UNAVAILABLE';}state.lastSample={alias,state:which,representation,sample};});},
+            booking(present){mutate(()=>{G.check(typeof present==='boolean'&&state.bookingPresence===null);state.bookingPresence=present?'PRESENT':'ABSENT';});},
+            caught(category,cleanup){mutate(()=>{state.bodyState='CATCH_OBSERVED';state.caughtRegion=state.enteredRegion;state.fixtureCategory=['NONE','setup','scenario','cleanup','UNKNOWN'].includes(category)?category:'UNKNOWN';G.check(cleanup===null||typeof cleanup==='boolean');state.fixtureCleanupFailed=cleanup;failure('FIXTURE_BOUNDARY',null);});},
+            body(bodyState){mutate(()=>{G.member(bodyState,['FINALLY_ENTERED','FINALLY_FINISHED','POST_FINALLY']);state.bodyState=bodyState;});},
+            pool(ok){mutate(()=>{G.check(typeof ok==='boolean');state.poolClosed=ok;state.poolCloseFailed=!ok;if(!ok)failure('POOL_CLOSE',{kind:'OPERATION',region:'POOL_CLOSE',alias:null,checkpoint:'POOL_CLOSE'});});},
+            attach(value){mutate(()=>{G.member(value,['ENTERED','PASSED','FAILED']);state.observationAttach=value;if(value==='FAILED')failure('OPERATION_REJECTED',{kind:'OPERATION',region:'OBSERVATION_ATTACH',alias:null,checkpoint:'OBSERVATION_ATTACH'});});},
+            size(run){api.move('OBSERVATION_ATTACH');try{return run();}catch(error){mutate(()=>failure('ASSERTION_REJECTED',{kind:'ASSERTION',region:'OBSERVATION_ATTACH',alias:null,checkpoint:'OBSERVATION_SIZE'}));throw error;}},
+            generic(){mutate(()=>{state.enteredRegion='GENERIC_THROW';state.genericThrowEntered=true;});},
+            snapshot(){return G.clone(state);},enabled(){return enabled;},
+           };
+           save();return api;
+          }
+          function createWorker(env,selected,info){
+           const id=runIdentity(env),c=G.CASES.find(x=>x.id===selected.id);G.check(c&&selected.width===c.viewport.width&&selected.height===c.viewport.height&&info.title===c.title&&info.project.name==='chromium'&&info.retry===0&&info.repeatEachIndex===0);const captured=owner(env),name=`case-${String(c.ordinal+1).padStart(3,'0')}`,file=path.join(captured.dir,name+'.json'),pending=path.join(captured.dir,name+'.pending');let prior=null;
+           return createRecorder(id,c,{persist(value){const before=owner(env);G.check(before.dir===captured.dir&&before.raw.equals(captured.raw));const raw=Buffer.from(JSON.stringify(value)+'\n');G.check(raw.length<=8192);if(prior!==null){const previous=G.strict(read(file,8192),8192);G.validateWorker(previous,id,c);G.check(previous.sequence===prior);}else G.check(!fs.existsSync(file));fs.writeFileSync(pending,raw,{flag:'wx',mode:0o600});const after=owner(env);G.check(after.raw.equals(captured.raw));if(prior!==null)G.check(G.strict(read(file,8192),8192).sequence===prior);else G.check(!fs.existsSync(file));fs.renameSync(pending,file);prior=value.sequence;}});
+          }
+          function collect(env,terminals){let captured;try{captured=owner(env);}catch{return G.CASES.map(c=>G.caseEntry(c,null,null,'IO_UNAVAILABLE'));}const id=runIdentity(env),entries=G.CASES.map((c,i)=>{let worker=null,terminal=null,reason='NO_INPUT';try{worker=G.validateWorker(G.strict(read(path.join(captured.dir,`case-${String(i+1).padStart(3,'0')}.json`),8192),8192),id,c);reason='TERMINAL_NOT_OBSERVED';}catch(error){reason=error?.code==='ENOENT'?'WORKER_MISSING':'WORKER_INVALID';}try{if(terminals!==null){const t=G.validateTerminal(terminals[i],c);if(t.validity==='AVAILABLE'&&(t.beginCount||t.endCount))terminal=t;else if(t.validity==='INVALID')reason='TERMINAL_INVALID';}}catch{reason='TERMINAL_INVALID';}if(worker&&terminal&&worker.retry!==terminal.retry){worker=null;terminal=null;reason='IDENTITY_MISMATCH';}if(worker&&terminal&&worker.bodyState!=='POST_FINALLY')reason='VALID_PREFIX';if(!worker&&!terminal&&reason==='WORKER_MISSING')reason='NO_INPUT';return G.caseEntry(c,worker,terminal,reason);});try{G.check(owner(env).raw.equals(captured.raw));}catch{return G.CASES.map(c=>G.caseEntry(c,null,null,'IDENTITY_MISMATCH'));}return entries;}
+          module.exports={runIdentity,root,read,owner,prepare,initial,createRecorder,createWorker,collect};
+          FIELD_CASE_RECORDER
+
       - name: Prepare closed field reporting companion
         id: field_reporting
         timeout-minutes: 2
@@ -1183,6 +1283,7 @@ jobs:
           'use strict';
           // Pure closed reporting companion. No process, IO, environment or operational entrypoint.
           const ATTACHMENT_TAGS=["ATTACHMENTS_LIST","NAME_TYPE","OBS_DUPLICATE","OBS_MEDIA_TYPE","BODY_ENCODING_OR_SIZE","PATH_REQUIRED","PATH_RESOLUTION","PATH_CONTAINMENT","PATH_FILE_OR_READ","NONOBS_MEDIA_TYPE","PNG_HEADER_OR_VIEWPORT","PNG_COUNT","OBS_PNG_COUNT","OBS_PNG_LINK","PNG_WITHOUT_OBS","UNKNOWN"];
+          const CASE=require('./shared-field-case-grammar.cjs');
           const CATEGORIES=['WEB_SERVER_EXIT','WEB_SERVER_EARLY_EXIT','WEB_SERVER_TIMEOUT','NO_TESTS','UNCLASSIFIED'];
           const MILESTONES=['UNKNOWN','CONFIGURED','SUITE_DECLARED','CASE_STARTED','ENDED'];
           const PHASES=['METADATA','READ','JSON','ROOT_SHAPE','SUITE_SHAPE','IDENTITY','ATTACHMENT','OBSERVATION','STATS','PROJECTED'];
@@ -1217,19 +1318,21 @@ jobs:
             if(r.milestone!=='ENDED')check(r.endStatus==='UNKNOWN');
             return r;
           }
-          function createReporter(identity,{persist=()=>{}}={}){
+          function createReporter(identity,{persist=()=>{},expectedFile=null}={}){
+            const terminals=caseTracker(expectedFile);let commits=0;
             let valid=true;try{validateIdentity(identity);}catch{valid=false;}
             const binding=valid?clone(identity):null;
             let state=valid?{...unavailableReporter(),state:'AVAILABLE'}:unavailableReporter();
-            const invalidate=()=>{valid=false;state=unavailableReporter();if(binding)try{persist({schemaVersion:1,identity:clone(binding),reporter:clone(state)});}catch{/* Diagnostic failure cannot change native result. */}};
-            function commit(){if(!valid)return;try{persist({schemaVersion:1,identity:clone(binding),reporter:clone(validateReporter(state))});}catch{invalidate();}}
+            const invalidate=()=>{valid=false;state=unavailableReporter();if(binding)try{persist({schemaVersion:2,identity:clone(binding),reporter:clone(state),caseTerminals:terminals.snapshot()});}catch{/* Diagnostic failure cannot change native result. */}};
+            function commit(){if(!valid)return;if(++commits>64){valid=false;state=unavailableReporter();return;}try{persist({schemaVersion:2,identity:clone(binding),reporter:clone(validateReporter(state)),caseTerminals:terminals.snapshot()});}catch{invalidate();}}
             function observe(milestone){if(!valid)return;state.milestone=MILESTONES[Math.max(MILESTONES.indexOf(state.milestone),MILESTONES.indexOf(milestone))];commit();}
             return {
               version(){return 'v2';}, // Prevent legacy PW wrapper from caching/defering these callbacks.
               printsToStdio(){return false;},
               onConfigure(){observe('CONFIGURED');}, // callback observed, never a config/build success claim
               onBegin(){observe('SUITE_DECLARED');}, // callback only; InternalReporter may synthesize an empty suite
-              onTestBegin(test){if(!valid)return;let title;try{title=test?.title;}catch{invalidate();return;}if(!TITLES.includes(title)){invalidate();return;}if(state.caseStartCount===2)state.caseStartOverflow=true;else state.caseStartCount++;observe('CASE_STARTED');},
+              onTestBegin(test,result){terminals.begin(test,result);if(!valid)return;let title;try{title=test?.title;}catch{invalidate();return;}if(!TITLES.includes(title)){invalidate();return;}if(state.caseStartCount===2)state.caseStartOverflow=true;else state.caseStartCount++;observe('CASE_STARTED');},
+              onTestEnd(test,result){terminals.end(test,result);commit();},
               onError(error){if(!valid)return;if(state.globalErrorCount===8)state.errorOverflow=true;else state.globalErrorCount++;const category=classifyError(error);if(!state.categories.includes(category))state.categories.push(category);commit();},
               onEnd(result){if(valid){if(!['passed','failed','timedout','interrupted'].includes(result?.status))invalidate();else {state.endStatus=result.status;observe('ENDED');}}return undefined;},
               snapshot(){return clone(state);},
@@ -1259,13 +1362,13 @@ jobs:
             }
           }
           function validateGate(g){exact(g,['phase','outcome','reason','attachment']);exact(g.attachment,['tag','caseOrdinal']);member(g.attachment.tag,ATTACHMENT_TAGS);const d=g.attachment;check(d.tag==='UNKNOWN'?d.caseOrdinal===null:(Number.isInteger(d.caseOrdinal)&&(d.caseOrdinal===0||d.caseOrdinal===1)&&g.phase==='ATTACHMENT'&&g.outcome==='UNAVAILABLE'&&g.reason==='REJECTED_ATTACHMENT'));member(g.phase,PHASES);member(g.outcome,['AVAILABLE','UNAVAILABLE']);member(g.reason,REASONS);check(g.outcome==='AVAILABLE'?(g.phase==='PROJECTED'&&g.reason==='NONE'):(g.phase!=='PROJECTED'&&g.reason!=='NONE'));const reasons={METADATA:['MISSING','NOT_ORDINARY','OVERSIZE','READ_FAILURE','UNKNOWN'],READ:['READ_FAILURE','UNKNOWN'],JSON:['INVALID_JSON','UNKNOWN'],ROOT_SHAPE:['UNSUPPORTED_SHAPE','UNKNOWN'],SUITE_SHAPE:['UNSUPPORTED_SHAPE','UNKNOWN'],IDENTITY:['REJECTED_IDENTITY','UNKNOWN'],ATTACHMENT:['REJECTED_ATTACHMENT','UNKNOWN'],OBSERVATION:['REJECTED_OBSERVATION','UNKNOWN'],STATS:['REJECTED_STATS','UNKNOWN'],PROJECTED:['NONE']};check(reasons[g.phase].includes(g.reason));return g;}
-          function composeReporting(identity,frame,reportGate){
+          function composeReporting(identity,frame,reportGate,caseEvidence){
             validateIdentity(identity);let reporter=unavailableReporter();
-            try{exact(frame,['schemaVersion','identity','reporter']);check(frame.schemaVersion===1);validateIdentity(frame.identity);ID_KEYS.forEach(k=>check(frame.identity[k]===identity[k]));reporter=clone(validateReporter(frame.reporter));}catch{/* Missing/invalid sidecar is unavailable, never absence of native execution. */}
-            return validateReporting({schemaVersion:2,identity:clone(identity),reporter,reportGate:clone(validateGate(reportGate))},identity);
+            try{exact(frame,['schemaVersion','identity','reporter','caseTerminals']);check(frame.schemaVersion===2);validateIdentity(frame.identity);ID_KEYS.forEach(k=>check(frame.identity[k]===identity[k]));reporter=clone(validateReporter(frame.reporter));}catch{/* Missing/invalid sidecar is unavailable, never absence of native execution. */}
+            return validateReporting({schemaVersion:3,identity:clone(identity),reporter,reportGate:clone(validateGate(reportGate)),caseEvidence},identity);
           }
           function validateReporting(v,identity){
-            exact(v,['schemaVersion','identity','reporter','reportGate']);check(v.schemaVersion===2);validateIdentity(v.identity);validateIdentity(identity);ID_KEYS.forEach(k=>check(v.identity[k]===identity[k]));validateReporter(v.reporter);validateGate(v.reportGate);
+            exact(v,['schemaVersion','identity','reporter','reportGate','caseEvidence']);check(v.schemaVersion===3);check(Array.isArray(v.caseEvidence)&&v.caseEvidence.length===2);v.caseEvidence.forEach((entry,i)=>CASE.validateEntry(entry,identity,CASE.CASES[i]));validateIdentity(v.identity);validateIdentity(identity);ID_KEYS.forEach(k=>check(v.identity[k]===identity[k]));validateReporter(v.reporter);validateGate(v.reportGate);
             check(Buffer.byteLength(JSON.stringify(v))<=32768);return v;
           }
           function validateExtendedRuntime(value,binding,profile,baseValidator){
@@ -1282,7 +1385,12 @@ jobs:
            guard('PATH_CONTAINMENT',()=>fact(target.startsWith(root+path.sep)));
            return guard('PATH_FILE_OR_READ',()=>{const st=fs.lstatSync(target);fact(st.isFile()&&!st.isSymbolicLink()&&st.size<=cap);const raw=fs.readFileSync(target);fact(raw.length<=cap&&raw.length===st.size);return raw;});
           }
-          module.exports={ATTACHMENT_TAGS,attachment,CATEGORIES,MILESTONES,PHASES,REASONS,TITLES,ID_KEYS,REPORTER_KEYS,classifyError,validateIdentity,unavailableReporter,validateReporter,createReporter,projectWithGate,validateGate,composeReporting,validateReporting,validateExtendedRuntime};
+          function caseTerminals(identity,frame){try{exact(frame,['schemaVersion','identity','reporter','caseTerminals']);check(frame.schemaVersion===2);validateIdentity(frame.identity);ID_KEYS.forEach(k=>check(frame.identity[k]===identity[k]));validateReporter(frame.reporter);check(Array.isArray(frame.caseTerminals)&&frame.caseTerminals.length===2);frame.caseTerminals.forEach((v,i)=>CASE.validateTerminal(v,CASE.CASES[i]));return clone(frame.caseTerminals);}catch{return null;}}
+          function caseTracker(expectedFile){const {CASES,blankTerminal,validateTerminal}=CASE;const values=CASES.map(blankTerminal);const invalid=(i,reason)=>{const v=values[i];v.validity='INVALID';v.reason=reason;v.order='INVALID';};
+           function selected(test,result){let index=-1;try{index=CASES.findIndex(c=>test.title===c.title);check(index>=0&&typeof expectedFile==='string'&&test.location.file===expectedFile&&test.parent.project().name==='chromium'&&test.expectedStatus==='passed');check(test.repeatEachIndex===0&&result.retry===0);return index;}catch{if(index>=0)invalid(index,'IDENTITY');else values.forEach((_,i)=>invalid(i,'IDENTITY'));return -1;}}
+           return {begin(test,result){const i=selected(test,result);if(i<0)return;const v=values[i];if(v.validity==='INVALID')return;if(v.beginCount||v.endCount){invalid(i,'DUPLICATE');return;}v.beginCount=1;v.retry=0;v.repeatEachIndex=0;v.order='BEGIN_ONLY';},end(test,result){const i=selected(test,result);if(i<0)return;const v=values[i];if(v.validity==='INVALID')return;if(v.endCount){invalid(i,'DUPLICATE');return;}if(!['passed','failed','timedOut','skipped','interrupted'].includes(result.status)||!Array.isArray(result.errors)){invalid(i,'COUNT');return;}if(!v.beginCount&&!['skipped','interrupted'].includes(result.status)){invalid(i,'ORDER');return;}v.endCount=1;v.retry=0;v.repeatEachIndex=0;v.status=result.status;v.errorCount=Math.min(8,result.errors.length);v.errorOverflow=result.errors.length>8;v.order=v.beginCount?'BEGIN_END':'END_WITHOUT_BEGIN';},snapshot(){values.forEach((v,i)=>validateTerminal(v,CASES[i]));return clone(values);}};
+          }
+          module.exports={caseTracker,caseTerminals,ATTACHMENT_TAGS,attachment,CATEGORIES,MILESTONES,PHASES,REASONS,TITLES,ID_KEYS,REPORTER_KEYS,classifyError,validateIdentity,unavailableReporter,validateReporter,createReporter,projectWithGate,validateGate,composeReporting,validateReporting,validateExtendedRuntime};
           FIELD_REPORTING_COMPANION
           cat > "$RUNNER_TEMP/shared-field-closed-reporter.cjs" <<'FIELD_REPORTING_REPORTER'
           'use strict';
@@ -1293,14 +1401,28 @@ jobs:
             const identity={head:process.env.GITHUB_SHA,runId:process.env.GITHUB_RUN_ID,attempt:Number(process.env.GITHUB_RUN_ATTEMPT),job:process.env.GITHUB_JOB,checkpointId:process.env.CHECKPOINT_ID};
             const file=path.join(process.env.RUNNER_TEMP,'shared-field-reporter.json');
             const persist=frame=>{
-             const raw=JSON.stringify(frame)+'\n';if(Buffer.byteLength(raw)>32768)throw Error('REPORTER_BOUND');
-             if(fs.existsSync(file)){const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.size>32768)throw Error('REPORTER_FILE');const previous=JSON.parse(fs.readFileSync(file,'utf8'));if(JSON.stringify(previous.identity)!==JSON.stringify(identity))throw Error('REPORTER_OWNER');const temp=file+'.tmp';fs.writeFileSync(temp,raw,{flag:'wx',mode:0o600});fs.renameSync(temp,file);}
+             const raw=JSON.stringify(frame)+'\n';if(Buffer.byteLength(raw)>4096)throw Error('REPORTER_BOUND');
+             if(fs.existsSync(file)){const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.size>4096)throw Error('REPORTER_FILE');const previous=JSON.parse(fs.readFileSync(file,'utf8'));if(JSON.stringify(previous.identity)!==JSON.stringify(identity))throw Error('REPORTER_OWNER');const temp=file+'.tmp';fs.writeFileSync(temp,raw,{flag:'wx',mode:0o600});fs.renameSync(temp,file);}
              else fs.writeFileSync(file,raw,{flag:'wx',mode:0o600});
             };
-            return createReporter(identity,{persist});
+            return createReporter(identity,{persist,expectedFile:path.resolve('tests/e2e/shared-field-surfaces.e2e.spec.ts')});
            }
           };
           FIELD_REPORTING_REPORTER
+          cat > "$RUNNER_TEMP/shared-field-case-io.cjs" <<'FIELD_CASE_IO'
+          'use strict';
+          const G=require('./shared-field-case-grammar.cjs'),fs=require('node:fs'),path=require('node:path');
+          function runIdentity(env){const id={head:env.GITHUB_SHA,runId:env.GITHUB_RUN_ID,attempt:Number(env.GITHUB_RUN_ATTEMPT),job:env.GITHUB_JOB,checkpointId:env.CHECKPOINT_ID};G.identity(id);G.check(env.GITHUB_SHA===env.EXPECTED_SHA);return id;}
+          function root(env){G.check(typeof env.RUNNER_TEMP==='string'&&path.isAbsolute(env.RUNNER_TEMP));const parent=path.resolve(env.RUNNER_TEMP);G.check(fs.realpathSync(parent)===parent&&fs.lstatSync(parent).isDirectory()&&!fs.lstatSync(parent).isSymbolicLink());return path.join(parent,'shared-field-case-evidence-v1');}
+          function read(file,cap){const st=fs.lstatSync(file);G.check(st.isFile()&&!st.isSymbolicLink()&&st.size<=cap);const raw=fs.readFileSync(file);G.check(raw.length===st.size&&raw.length<=cap);return raw;}
+          function owner(env){const dir=root(env),st=fs.lstatSync(dir);G.check(st.isDirectory()&&!st.isSymbolicLink()&&fs.realpathSync(dir)===dir);const raw=read(path.join(dir,'owner.json'),1024),v=G.strict(raw,1024);G.exact(v,['schemaVersion','identity']);G.check(v.schemaVersion===1&&G.same(v.identity,runIdentity(env)));return {dir,raw};}
+          function prepare(env){const dir=root(env),identity=runIdentity(env);fs.mkdirSync(dir,{mode:0o700});fs.writeFileSync(path.join(dir,'owner.json'),JSON.stringify({schemaVersion:1,identity})+'\n',{flag:'wx',mode:0o600});return owner(env);}
+          const {exact,check,member,same,clone,validateWorker,validateTerminal}=G;
+          function caseEntry(c,worker,terminal,reason){const observed=!!worker||!!terminal&&(terminal.beginCount>0||terminal.endCount>0);const complete=worker?.bodyState==='POST_FINALLY'&&terminal?.validity==='AVAILABLE'&&terminal.endCount===1;return {caseOrdinal:c.ordinal,caseId:c.id,viewport:clone(c.viewport),identityValidated:observed,state:complete?'AVAILABLE':observed?'PARTIAL':reason==='NO_INPUT'?'NOT_OBSERVED':'UNAVAILABLE',reason:complete?'NONE':reason,worker,terminal,acceptance:0};}
+          function validateEntry(v,id,c){exact(v,['caseOrdinal','caseId','viewport','identityValidated','state','reason','worker','terminal','acceptance']);check(v.caseOrdinal===c.ordinal&&v.caseId===c.id&&same(v.viewport,c.viewport)&&typeof v.identityValidated==='boolean'&&v.acceptance===0);member(v.state,['NOT_OBSERVED','PARTIAL','AVAILABLE','UNAVAILABLE']);member(v.reason,['NONE','NO_INPUT','WORKER_MISSING','TERMINAL_NOT_OBSERVED','VALID_PREFIX','WORKER_INVALID','TERMINAL_INVALID','IDENTITY_MISMATCH','ORDER_INVALID','COUNTER_BOUND','IO_UNAVAILABLE','SIZE_REFUSED']);if(v.worker!==null)validateWorker(v.worker,id,c);if(v.terminal!==null){validateTerminal(v.terminal,c);check(v.terminal.validity==='AVAILABLE'&&(v.terminal.beginCount>0||v.terminal.endCount>0));}if(v.worker!==null&&v.terminal!==null)check(v.worker.retry===v.terminal.retry&&v.worker.repeatEachIndex===v.terminal.repeatEachIndex);const x=caseEntry(c,v.worker,v.terminal,v.reason);check(v.state===x.state&&v.identityValidated===x.identityValidated&&v.reason===x.reason);return v;}
+          module.exports={runIdentity,root,read,owner,prepare,caseEntry,validateEntry};
+          FIELD_CASE_IO
+          node -e 'require(process.env.RUNNER_TEMP+"/shared-field-case-recorder.cjs").prepare(process.env)'
       - name: Owned hosted stack and exactly two field cases
         id: field_workload
         timeout-minutes: 42
@@ -1573,8 +1695,9 @@ jobs:
            const run={id:process.env.GITHUB_RUN_ID,attempt:1,job:'shared-field-observation',checkpointId:process.env.CHECKPOINT_ID};
            const reportingTools=require(path.join(process.env.RUNNER_TEMP,'shared-field-reporting.cjs'));
            const reportResult=reportingTools.projectWithGate({lstat:()=>fs.lstatSync('test-results/shared-fields-native.private.json'),read:()=>fs.readFileSync('test-results/shared-fields-native.private.json')},(report,mark)=>({state:'AVAILABLE',...projectNative(report,mark)}),()=>({state:'UNAVAILABLE',identitySetComplete:false,globalErrorCount:null,nativeStats:null,cases:cases.map(c=>({id:c.id,viewport:{width:c.width,height:c.height},selectionPresent:false,attempts:[]}))}));
-           const native=reportResult.native;let reporterFrame=null;try{reporterFrame=optionalJSON(path.join(process.env.RUNNER_TEMP,'shared-field-reporter.json'));}catch{}
-           const reporting=reportingTools.composeReporting({head:source.head,runId:run.id,attempt:run.attempt,job:run.job,checkpointId:run.checkpointId},reporterFrame,reportResult.reportGate);
+           const native=reportResult.native;let reporterFrame=null;try{reporterFrame=require(path.join(process.env.RUNNER_TEMP,'shared-field-case-grammar.cjs')).strict(boundedRead(path.join(process.env.RUNNER_TEMP,'shared-field-reporter.json'),4096),4096);}catch{}
+           const caseIdentity={head:source.head,runId:run.id,attempt:run.attempt,job:run.job,checkpointId:run.checkpointId};const caseEvidence=require(path.join(process.env.RUNNER_TEMP,'shared-field-case-recorder.cjs')).collect(process.env,reportingTools.caseTerminals(caseIdentity,reporterFrame));
+           const reporting=reportingTools.composeReporting(caseIdentity,reporterFrame,reportResult.reportGate,caseEvidence);
            const stage=optionalJSON(path.join(process.env.RUNNER_TEMP,'shared-field-stages.json')),cleanup=optionalJSON(path.join(process.env.RUNNER_TEMP,'shared-field-cleanup.json'));
            const stages=receiptStages(stage),cleanupStages=receiptStages(cleanup,true);
            if(cleanup){keys(cleanup,['schemaVersion','browserReceiptPresent','stackIntentPresent','nativeScopeIntentPresent','nativeDisposalState','nativeScope','stages','physicalShutdown','physicalAuthAbsence']);fact(cleanup.schemaVersion===1);bool(cleanup.browserReceiptPresent);bool(cleanup.stackIntentPresent);bool(cleanup.nativeScopeIntentPresent);one(cleanup.nativeDisposalState,['PRE_NATIVE_BOUNDARY','VERIFIED','UNAVAILABLE']);if(cleanup.nativeScope!==null)scopeReceipt(cleanup.nativeScope);if(cleanup.nativeDisposalState==='VERIFIED')fact(cleanup.nativeScopeIntentPresent&&scopeDisposed(cleanup.nativeScope));fact(cleanup.physicalShutdown==='UNKNOWN'&&cleanup.physicalAuthAbsence==='UNKNOWN');}
