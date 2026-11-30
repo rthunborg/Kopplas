@@ -94,10 +94,10 @@ Current private radius/mobile amendment; final author refresh follows candidate-
 
 ### Preserve exact product-source affinity in the field-only producer
 
-- `.github/workflows/auto-bmad-parallel.yml:826` — `57a36f55`: successor must retain this checkout guard with exact corrected c900 Form binding.
-- `.github/workflows/auto-bmad-parallel.yml:1694` — `57a36f55`: successor generated projector must likewise retain exact corrected c900 binding.
+- `.github/workflows/auto-bmad-parallel.yml:826` — `c900c90f`: successor must retain this checkout guard with exact corrected c900 Form binding.
+- `.github/workflows/auto-bmad-parallel.yml:1694` — `c900c90f`: successor generated projector must likewise retain exact corrected c900 binding.
 
-These stops name baseline literals for reviewer correspondence, not final successor anchors; the final materialization author must refresh them against actual corrected source before canonical review-trail validation. Workflow field radius acceptance also changes6 to8. Neither guard is removed, made permissive or derived from an untrusted value. Full successor producer/reader qualification remains pending.
+These current stops match the actual corrected workflow at candidate584d86cb505645bf4e8593ebce2e8f897df804ae; both exact guards retain the corrected c900 Form binding. Workflow field radius acceptance also changes6 to8. Neither guard is removed, made permissive or derived from an untrusted value. Full successor producer/reader qualification remains pending.
 
 No new runtime/static completion is claimed; pending evidence and immutable prior results are recorded in the current amendment below.
 
