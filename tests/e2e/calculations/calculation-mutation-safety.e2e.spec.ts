@@ -595,3 +595,167 @@ test("P-6 invalid new create is not admitted before correction",async({page},tes
   await captureState(page,testInfo,"calculation-list","invalid",form,async()=>{await expect(form.getByRole("alert").first()).toBeVisible();await expect(form.getByLabel("Titel")).toHaveValue("   ");expect(writes).toBe(0);});
   const corrected=`Corrected ${crypto.randomUUID()}`;await form.getByLabel("Titel").fill(corrected);await form.getByRole("button",{name:"Skapa kalkyl"}).click();await expect(page).toHaveURL(/\/calculations\/[a-f0-9-]+$/);await expect(headerForm(page).getByLabel("Titel")).toHaveValue(corrected);expect(writes).toBe(1);
 });
+
+// Test-only P-6 diagnostic. The entire original specification above is retained.
+type P6Wire = { kind: "outside" | "unsupported" | "operation" | "scope-title" | "scope-tax" | "scope-other"; calculationId?: string; actionId?: string };
+async function p6ClassifyWire(input: { url: string; method: string; contentType: string; actionId: string; body: string | null }, origin: string): Promise<P6Wire> {
+  try {
+    const url = new URL(input.url);
+    if (input.method !== "POST" || url.origin !== origin || !/^\/calculations(?:\/|$)/.test(url.pathname)) return { kind: "outside" };
+    if (!/^\/calculations\/[0-9a-f-]{36}$/.test(url.pathname)) return { kind: "unsupported" };
+    const calculationId = url.pathname.split("/").at(-1)!;
+    const no = (): P6Wire => ({ kind: "unsupported", calculationId });
+    if (typeof input.body !== "string" || Buffer.byteLength(input.body, "utf8") > 65_536) return no();
+    const canonical = (text: string): unknown => {
+      const value: unknown = JSON.parse(text);
+      if (JSON.stringify(value) !== text) throw new Error("unsupported-wire-shape");
+      return value;
+    };
+    let args: unknown;
+    const contentType = input.contentType.toLowerCase();
+    if (contentType.startsWith("multipart/form-data;")) {
+      const form = await new Request("http://localhost", { method: "POST", headers: { "content-type": input.contentType }, body: input.body }).formData();
+      const entries = [...form.entries()];
+      if (entries.length > 16 || new Set(entries.map(([key]) => key)).size !== entries.length || entries.some(([, value]) => typeof value !== "string")) return no();
+      const operations = entries.filter(([key]) => /^(?:_[0-9]+_)?operation_id$/.test(key));
+      if (operations.length) return operations.length === 1 && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(String(operations[0]![1])) ? { kind: "operation", calculationId } : no();
+      if (entries.length !== 2 || !form.has("0") || !form.has("1")) return no();
+      args = canonical(String(form.get("0")));
+      const bound = canonical(String(form.get("1")));
+      if (!Array.isArray(args) || args.length !== 2 || args[0] !== "$@1" || typeof bound !== "string" || !bound || bound.length > 32_768 || bound.startsWith("$")) return no();
+    } else if (contentType.startsWith("text/plain")) {
+      args = canonical(input.body);
+      if (!Array.isArray(args) || args.length !== 2 || typeof args[0] !== "string" || !args[0] || args[0].length > 32_768 || args[0].startsWith("$")) return no();
+    } else return no();
+    // Frozen Next16.4.1: server-action, exactly the two used argument positions
+    // (opaque encrypted closure binding and the explicit check), no rest args.
+    if (!/^[0-9a-f]{42}$/.test(input.actionId) || input.actionId.slice(0, 2) !== "60") return no();
+    const check = (args as unknown[])[1];
+    if (!check || typeof check !== "object" || Array.isArray(check) || Object.keys(check).sort().join(",") !== "formKey,requests") return no();
+    const value = check as { formKey?: unknown; requests?: unknown };
+    if (typeof value.formKey !== "string" || value.formKey.length > 256 || !value.formKey.startsWith(calculationId + "/") || !Array.isArray(value.requests) || value.requests.length !== 0) return no();
+    return { kind: value.formKey === calculationId + "/title" ? "scope-title" : value.formKey === calculationId + "/tax" ? "scope-tax" : "scope-other", calculationId, actionId: input.actionId };
+  } catch { return { kind: "unsupported" }; }
+}
+
+async function p6DrainOwned(pending: Set<Promise<unknown>>, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (pending.size === 0) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (pending.size === 0) return true;
+      continue;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try { await Promise.race([Promise.allSettled([...pending]), new Promise(resolve => { timer = setTimeout(resolve, Math.max(0, deadline - Date.now())); })]); }
+    finally { if (timer) clearTimeout(timer); }
+  }
+  return false;
+}
+
+test("P6-UNRESOLVED-SCOPE-DIAG-001", async ({ page }, info) => {
+  test.setTimeout(120_000);
+  const origin = new URL(String(info.project.use.baseURL)).origin;
+  type Phase = "BASELINE" | "FAULT" | "RECOVERY" | "CLEANUP";
+  type Record = { request: BrowserRequest; phase: Phase; wire: P6Wire; aborted: boolean; abortDone: boolean; terminal: "pending" | "failed" | "finished" | "unknown"; responseIdentity: boolean; http200: boolean; finish: () => void };
+  const witness = {
+    schema: 1, diagnostic: "P6-UNRESOLVED-SCOPE-DIAG-001", evidenceClass: "diagnostic-only", acceptance: 0,
+    baselineReady: false, baselinePositiveSameAction: false,
+    faultTitleMatches: 0, faultTaxMatches: 0, faultRequestsFailed: false,
+    faultControlsDisabled: false, faultWindowComplete: false,
+    sameOwnedFaultRemoved: false, recoveryFreshRemount: false,
+    recoveryPositiveResponses: false, recoveryControlsReadyEnabled: false, recoveryWindowComplete: false,
+    operations: 0, inputGaps: 0, saturated: false, cleanup: "unknown" as "settled" | "unknown",
+  };
+  let phase: Phase = "BASELINE", targetId: string | undefined, actionId: string | undefined;
+  let fault = false, closing = false, primary: unknown;
+  const records: Record[] = [], cache = new WeakMap<BrowserRequest, Promise<Record | undefined>>();
+  const pending = new Set<Promise<unknown>>();
+  const track = <T,>(promise: Promise<T>): Promise<T> => { pending.add(promise); void promise.finally(() => pending.delete(promise)).catch(() => {}); return promise; };
+  const countGap = () => { witness.inputGaps = Math.min(65, witness.inputGaps + 1); };
+  const record = (request: BrowserRequest): Promise<Record | undefined> => {
+    const previous = cache.get(request); if (previous) return previous;
+    if (closing) return Promise.resolve(undefined);
+    const entered = phase;
+    const promise = (async () => {
+      const headers = request.headers();
+      const wire = await p6ClassifyWire({ url: request.url(), method: request.method(), contentType: headers["content-type"] ?? "", actionId: headers["next-action"] ?? "", body: request.postData() }, origin);
+      if (wire.kind === "outside") return;
+      if (entered !== "BASELINE" && (wire.kind === "unsupported" || (targetId && wire.calculationId !== targetId))) countGap();
+      if (wire.kind === "operation" && (entered === "FAULT" || entered === "RECOVERY")) witness.operations++;
+      if (records.length >= 32) { witness.saturated = true; return; }
+      let finish!: () => void;
+      track(new Promise<void>(resolve => { finish = resolve; }));
+      const value: Record = { request, phase: entered, wire, aborted: false, abortDone: false, terminal: "pending", responseIdentity: false, http200: false, finish };
+      records.push(value); return value;
+    })();
+    cache.set(request, promise); return track(promise);
+  };
+  const onRequest = (request: BrowserRequest) => { void record(request).catch(countGap); };
+  const onFailed = (request: BrowserRequest) => { void track(record(request).then(value => { if (value) { value.terminal = "failed"; value.finish(); } })).catch(countGap); };
+  const onResponse = (response: import("@playwright/test").Response) => {
+    void track(record(response.request()).then(async value => {
+      if (!value) return;
+      value.responseIdentity = response.request() === value.request;
+      value.http200 = response.status() === 200;
+      try { value.terminal = await response.finished() === null ? "finished" : "unknown"; } catch { value.terminal = "unknown"; }
+      finally { value.finish(); }
+    })).catch(countGap);
+  };
+  const owned = (value: Record, selectedPhase: Phase, slot: "scope-title" | "scope-tax") => value.phase === selectedPhase && value.wire.calculationId === targetId && value.wire.kind === slot;
+  const route: Parameters<Page["route"]>[1] = handler => track((async () => {
+    const value = await record(handler.request());
+    if (fault && value?.phase === "FAULT" && value.wire.calculationId === targetId && ["scope-title", "scope-tax"].includes(value.wire.kind)) {
+      if (!actionId || value.wire.actionId !== actionId) { countGap(); return handler.continue(); }
+      value.aborted = true;
+      if (value.wire.kind === "scope-title") witness.faultTitleMatches++; else witness.faultTaxMatches++;
+      try { await handler.abort("failed"); value.abortDone = true; } catch { countGap(); }
+      return;
+    }
+    if (value?.phase === "RECOVERY" && value.wire.calculationId === targetId && ["scope-title", "scope-tax"].includes(value.wire.kind) && value.wire.actionId !== actionId) countGap();
+    await handler.continue();
+  })());
+  const settle = () => p6DrainOwned(pending, 5_000);
+  const quiet = async () => { await new Promise(resolve => setTimeout(resolve, 1_000)); expect(await settle()).toBe(true); expect(witness.operations).toBe(0); expect(witness.inputGaps).toBe(0); expect(witness.saturated).toBe(false); };
+  page.on("request", onRequest); page.on("requestfailed", onFailed); page.on("response", onResponse);
+  try {
+    await page.route("**/calculations/**", route);
+    const url = await ownCalculation(page, info); targetId = new URL(url).pathname.split("/").at(-1)!;
+    const header = () => headerForm(page), tax = () => page.getByTestId("tax-document-settings").locator("form");
+    const controls = async (enabled: boolean) => {
+      await expect(header()).toHaveAttribute("data-editor-ready", String(enabled));
+      await expect(tax()).toHaveAttribute("data-editor-ready", String(enabled));
+      for (const control of [header().getByLabel("Titel", { exact: true }), header().getByRole("button", { name: "Spara titel", exact: true }), tax().getByLabel("Skatteavdrag", { exact: true }), tax().getByRole("button", { name: "Spara skatte- och momsuppgifter", exact: true })]) {
+        if (enabled) await expect(control).toBeEnabled(); else await expect(control).toBeDisabled();
+      }
+    };
+    await controls(true); witness.baselineReady = true;
+    await expect.poll(() => ["scope-title", "scope-tax"].every(slot => records.some(value => owned(value, "BASELINE", slot as "scope-title" | "scope-tax") && value.terminal === "finished" && value.responseIdentity && value.http200))).toBe(true);
+    const initial = records.filter(value => value.phase === "BASELINE" && value.wire.calculationId === targetId && ["scope-title", "scope-tax"].includes(value.wire.kind));
+    const ids = new Set(initial.map(value => value.wire.actionId)); expect(ids.size).toBe(1); actionId = initial[0]!.wire.actionId; expect(Boolean(actionId)).toBe(true); witness.baselinePositiveSameAction = true;
+    expect(await settle()).toBe(true);
+    phase = "FAULT"; fault = true;
+    await page.reload();
+    await expect.poll(() => witness.faultTitleMatches >= 1 && witness.faultTaxMatches >= 1).toBe(true);
+    await expect.poll(() => ["scope-title", "scope-tax"].every(slot => records.some(value => owned(value, "FAULT", slot as "scope-title" | "scope-tax") && value.aborted && value.abortDone && value.terminal === "failed"))).toBe(true);
+    witness.faultRequestsFailed = true; await controls(false); witness.faultControlsDisabled = true;
+    await quiet(); witness.faultWindowComplete = true;
+    fault = false; witness.sameOwnedFaultRemoved = true; phase = "RECOVERY";
+    await page.reload(); witness.recoveryFreshRemount = true;
+    await controls(true); witness.recoveryControlsReadyEnabled = true;
+    await expect.poll(() => ["scope-title", "scope-tax"].every(slot => records.some(value => owned(value, "RECOVERY", slot as "scope-title" | "scope-tax") && value.wire.actionId === actionId && value.responseIdentity && value.http200 && value.terminal === "finished"))).toBe(true);
+    witness.recoveryPositiveResponses = true; await quiet(); witness.recoveryWindowComplete = true;
+  } catch (error) { primary = error; }
+  finally {
+    fault = false; phase = "CLEANUP"; closing = true;
+    let removed = false;
+    try { await page.unroute("**/calculations/**", route); removed = true; } catch { /* primary failure preserved */ }
+    const drained = await settle();
+    page.off("request", onRequest); page.off("requestfailed", onFailed); page.off("response", onResponse);
+    witness.cleanup = removed && drained ? "settled" : "unknown";
+    try { await info.attach("p6-auth-readiness-closed.json", { contentType: "application/json", body: Buffer.from(JSON.stringify(witness)) }); }
+    catch { primary ??= new Error("P6 closed witness unavailable"); }
+  }
+  if (primary) throw primary;
+  expect(witness.cleanup).toBe("settled");
+});
