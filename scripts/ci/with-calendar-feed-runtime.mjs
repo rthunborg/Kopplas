@@ -8,8 +8,21 @@ import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer, isIP } from "node:net";
 import pg from "pg";
+import { createReportContext, readReportContext } from "./reporters/closed-integration-errors.mjs";
 
-export const INTEGRATION_ARGS = Object.freeze(["run", "test:int", "--reporter=default", "--reporter=github-actions", "--reporter=json", "--outputFile=test-results/full-integration.json"]);
+/** The reviewed workflow explicitly checks PR head, not GitHub's synthetic merge SHA. */
+export function qualifyIntegrationReporterIdentity(env, checkoutSha, eventHeadSha) {
+  const sha = value => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
+  if (!sha(checkoutSha) || !sha(env.GITHUB_SHA)) return null;
+  if (env.GITHUB_EVENT_NAME === "pull_request") {
+    if (!sha(eventHeadSha) || checkoutSha !== eventHeadSha) return null;
+    return { checkoutSha, providerHeadSha: eventHeadSha, checkoutRole: "PR_HEAD_CHECKOUT" };
+  }
+  if (!["push", "workflow_dispatch"].includes(env.GITHUB_EVENT_NAME) || checkoutSha !== env.GITHUB_SHA) return null;
+  return { checkoutSha, providerHeadSha: checkoutSha, checkoutRole: "REF_CHECKOUT" };
+}
+
+export const INTEGRATION_ARGS = Object.freeze(["run", "test:int", "--reporter=default", "--reporter=github-actions", "--reporter=json", "--reporter=./scripts/ci/reporters/closed-integration-errors.mjs", "--outputFile=test-results/full-integration.json"]);
 export const BROWSER_ARGS = Object.freeze(["run", "test:smoke"]);
 export const RELEASE_BROWSER_ARGS = Object.freeze(["run", "test:e2e", "--reporter=list,json"]);
 export const CAUSE_PROOF_ARGS = Object.freeze(["exec", "vitest", "run", "tests/integration/commands/calendar-feed.int.test.ts", "--maxWorkers=1", "--no-file-parallelism", "--testNamePattern=^15[.]5-DIAG001$", "--reporter=default", "--reporter=github-actions", "--reporter=json", "--outputFile=test-results/calendar-feed-cause-proof/native.json"]);
@@ -572,6 +585,26 @@ function defaultDependencies(env, cwd) {
       if (!migrations.some(row => row.name === "personal_calendar_feed") || new Set(migrations.map(row => row.version)).size !== migrations.length) fail("migration-source-refused");
       return { status, migrations, stack };
     },
+    async prepareIntegrationReporter() {
+      try {
+        const checkoutSha = (await capture("git", ["rev-parse", "--verify", "HEAD"])).trim();
+        let eventHeadSha;
+        if (env.GITHUB_EVENT_NAME === "pull_request") {
+          const eventPath = env.GITHUB_EVENT_PATH;
+          if (typeof eventPath !== "string") return null;
+          const before = await stat(eventPath);
+          if (!before.isFile() || before.size <= 0 || before.size > 1_000_000) return null;
+          const bytes = await readFile(eventPath);
+          const after = await stat(eventPath);
+          if (bytes.length !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs) return null;
+          const event = JSON.parse(bytes.toString("utf8")); eventHeadSha = event?.pull_request?.head?.sha;
+        }
+        const identity = qualifyIntegrationReporterIdentity(env, checkoutSha, eventHeadSha);
+        if (!identity) return null;
+        return createReportContext({ mode: "ACTUAL", ...identity, run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, job: env.GITHUB_JOB, root: cwd });
+      } catch { return null; } // Telemetry refusal cannot replace native outcome.
+    },
+    readIntegrationReporter: (context, settled) => readReportContext(context, settled),
     portFree: assertPortFree,
     async prepareDiagnostic() {
       const folder = join(cwd, CAUSE_DIRECTORY);
@@ -610,7 +643,7 @@ export async function runCalendarFeedRuntime({ mode, env = process.env, platform
     custody: /** @type {null | {owner:string, job:string|undefined, vaultUuid:string|null, ownedName:string|null, expiry:string, nextAction:string, resumeCondition:string}} */ (null) };
   const children = new Set();
   const integrationDiagnostic = mode === "db" ? createIntegrationChildDiagnostic() : undefined;
-  let fullIntegrationHandle;
+  let fullIntegrationHandle, integrationReporterContext;
   let db, keyUuid, ownedName, transactionOpen = false, createUncertain = false, browserTeardownUnverified = false, diagnosticUnverified = false;
   let diagnosticPrepared = false, diagnosticObserve = async () => {}, diagnosticPrivacy = { keyId: "", secret: "" };
   let stage = "admission", createAttempted = false, commitAttempted = false, rollbackConfirmed = false;
@@ -637,7 +670,11 @@ export async function runCalendarFeedRuntime({ mode, env = process.env, platform
   };
   const run = async (command, args, childEnv, observer, timeout) => {
     const full = mode === "db" && command === "pnpm" && args === INTEGRATION_ARGS;
-    if (full) integrationDiagnostic.attempt();
+    if (full) {
+      integrationDiagnostic.attempt();
+      try { integrationReporterContext = await deps.prepareIntegrationReporter(); } catch { integrationReporterContext = null; }
+      if (integrationReporterContext) childEnv = { ...childEnv, ...integrationReporterContext.env };
+    }
     let handle;
     try { handle = launch(command, args, childEnv, observer); }
     catch (error) { if (full) integrationDiagnostic.launchThrown(); throw error; }
@@ -795,8 +832,14 @@ export async function runCalendarFeedRuntime({ mode, env = process.env, platform
     try { if (!await deps.finishDiagnostic(receipt, diagnosticObserve, diagnosticPrivacy)) receipt.failures.push("diagnostic-capture-failed"); }
     catch { receipt.failures.push("diagnostic-capture-failed"); }
   }
-  if (integrationDiagnostic) receipt.integrationChildDiagnostic = integrationDiagnostic.freeze();
-  return { exitCode: receipt.failures.length ? 1 : 0, receipt };
+  if (integrationDiagnostic) {
+    receipt.integrationChildDiagnostic = integrationDiagnostic.freeze();
+    const child = receipt.integrationChildDiagnostic;
+    const settled = child.ownedSettlement === "SETTLED" && child.forcedStop === false && child.nativeEvent === "CLOSE" && child.waitOutcome === "COMPLETED" && child.privacyBlocked === false && child.coverage === "COMPLETE";
+    try { receipt.runnerReport = await deps.readIntegrationReporter(integrationReporterContext, settled); }
+    catch { receipt.runnerReport = { status: "UNAVAILABLE", record: null }; }
+  }
+  return { exitCode: receipt.failures.length ? 1 : 0, receipt: /** @type {typeof receipt & {runnerReport?: ReturnType<typeof readReportContext>}} */ (receipt) };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

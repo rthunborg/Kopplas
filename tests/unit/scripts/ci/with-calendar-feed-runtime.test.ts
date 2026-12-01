@@ -157,6 +157,8 @@ function harness(options: {
   const deps = {
     registerSignal(handler: () => void) { events.push("signals-registered"); signal = handler; return () => events.push("signals-unregistered"); },
     async qualify() { events.push("qualified"); return { status, migrations, stack: identity() }; },
+    async prepareIntegrationReporter() { return null; },
+    async readIntegrationReporter() { return { status: "UNAVAILABLE", record: null }; },
     async portFree() { events.push("port-checked"); if (options.occupied) throw new Error("fixture occupied"); },
     connect() {
       events.push("client-created");
@@ -498,7 +500,7 @@ test("current full ledger and feed function ownership are checked before mutatio
 test("DB mode fixes full argv, builds with the child's public config and settles every owned group before exact-key deletion", async () => {
   const result = await runFixture("db");
   assert.equal(result.exitCode, 0); assert.equal(result.receipt.keyDeleted, true); assert.equal(result.receipt.dbClosed, true);
-  const required = ["run", "test:int", "--reporter=default", "--reporter=github-actions", "--reporter=json", "--outputFile=test-results/full-integration.json"];
+  const required = ["run", "test:int", "--reporter=default", "--reporter=github-actions", "--reporter=json", "--reporter=./scripts/ci/reporters/closed-integration-errors.mjs", "--outputFile=test-results/full-integration.json"];
   assert.deepEqual([...INTEGRATION_ARGS], required);
   assert.deepEqual(result.launches.map(launch => launch.args), [["node_modules/next/dist/bin/next", "build"], ["node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", "3195"], required]);
   assert.equal(result.launches[2].command, "pnpm");
@@ -4419,4 +4421,23 @@ test("DB startup facts exact inverse is one-db scoped and refuses moved duplicat
   assert.throws(()=>projectCalendarFeedCiCommands(workflow.replace(block,"").replace("  e2e:\n","  e2e:\n"+block)),/DB startup facts/);
   assert.throws(()=>projectCalendarFeedCiCommands(workflow.replace("  db:\n","  db:\n  db:\n")),/DB startup facts exact single db job/);
   assert.notEqual(projectCalendarFeedCiCommands(workflow+"\n# unrelated\n"),projected);
+});
+
+
+test("closed integration reporter is unavailable by default in synthetic fixtures without native status override", async () => {
+  for (const failChild of [undefined, 2]) {
+    const result = await runFixture("db", harness({ failChild }));
+    assert.deepEqual(result.receipt.runnerReport, { status: "UNAVAILABLE", record: null });
+    assert.equal(result.exitCode, failChild === undefined ? 0 : 1);
+    assert.equal(result.receipt.dbClosed, true);
+  }
+});
+
+test("closed integration reporter read happens after original cleanup and cannot replace native failure", async () => {
+  const h = harness({ failChild: 2 });
+  h.deps.readIntegrationReporter = async () => { assert.ok(h.events.includes("db-closed")); throw new Error("PRIVATE reporter failure"); };
+  const result = await runFixture("db", h);
+  assert.equal(result.exitCode, 1); assert.ok(result.receipt.failures.includes("child-failed"));
+  assert.deepEqual(result.receipt.runnerReport, { status: "UNAVAILABLE", record: null });
+  assert.equal(result.receipt.keyDeleted, false); assert.equal(result.receipt.dbClosed, true);
 });
