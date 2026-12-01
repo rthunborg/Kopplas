@@ -158,3 +158,39 @@ generation rejection and qualified-main story-PR claim. Both mirrors match.
 The final full cold generation-two runtime case was still running when this
 follow-up commit was prepared; its result is reported in the PR handoff rather
 than being falsely credited here.
+
+## Finalization-fixture qualification follow-up
+
+On head `06948a4e6b548fd286d9f1e17b9d146eaa14bb78`, both Windows runtime
+admission groups and the 77-test Ubuntu admission job passed. The Ubuntu and
+Windows contracts jobs then failed in the same 21-test finalization suite: its
+separate temporary maintenance checkout copied `parallel_run.py` but omitted
+its newly required sibling `model_policy.py`. Actual isolated processes raised
+FileNotFoundError, including both competing finalization requests failing rather
+than one winning. These were PR-specific failures, not pending checks or shared
+dependency failures.
+
+Both maintained finalization fixtures now copy the current sibling before
+creating the synthetic reviewed-tooling commit. The real executable, dependency
+and evidence therefore share the committed tooling identity. No finalization,
+concurrency, identity, raw-evidence, rollback or one-winner assertion changes.
+The immutable 100-file cold archive and original pins are unchanged (archive
+SHA-256 remains `c303d5d0216e98d96c9a770a9fef4c0ea348e638698fc74deae641408c43d550`).
+
+Independent targeted review `/root/routing_review`, native Sol 6.2 Low, approved
+the fixture-only packaging correction; no production validator changed. The
+41-test routing entry passes and both fixture copies are byte-identical. Full
+native Windows finalization execution is in progress when this correction is
+published; its final executed count and required exact-head CI/Preview outcomes
+are recorded in the PR handoff rather than pre-credited here.
+
+The shared dependency blocker is separate: the retained audit identifies
+`eslint -> cross-spawn 7.0.6`, Critical `GHSA-ghv9-86vm-4v8m`; the lockfile is
+identical here and on current main. Owner-provided upstream correction is 7.1.0,
+permitted by ESLint's ^7.0.6 range. The existing Coordinator route was asked to
+reuse an existing dependency-maintenance assignment or allocate the smallest
+compatible targeted lockfile correction with audit/lint/compatibility evidence.
+No current dependency PR was found; historical audit-policy branches were not
+resumed or treated as a fresh assignment. No ownership acknowledgment is inferred,
+no dependency file is changed here, and the audit gate remains intact. Coordinator
+owns dependency assignment/integration and routing activation.
