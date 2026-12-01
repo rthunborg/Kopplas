@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { projectCiPerformanceChanges } from "./ci-performance-contract";
 
 const wrapperPath = new URL("../../scripts/ci/with-calendar-feed-runtime.mjs", import.meta.url);
-const wrapperSha256 = "52d9b270f66f9ec5e68b8d4398e817c42aeb55311504b72a2439383a7aeea2ab";
-const integrationArgs = ["run", "test:int", "--reporter=default", "--reporter=github-actions", "--reporter=json", "--outputFile=test-results/full-integration.json"];
+const wrapperSha256 = "a2e7708ce5f1a6c94caab061ff298be7305e3d5364b0d0be52ff69bbd49fc348";
+const integrationArgs = ["run", "test:int", "--reporter=default", "--reporter=github-actions", "--reporter=json", "--reporter=./scripts/ci/reporters/closed-integration-errors.mjs", "--outputFile=test-results/full-integration.json"];
 const browserArgs = ["run", "test:smoke"];
 const releaseBrowserArgs = ["run", "test:e2e", "--reporter=list,json"];
 const stackBinding = "          CALENDAR_FEED_CI_DISPOSABLE_STACK: ${{ github.run_id }}:${{ github.run_attempt }}:${{ github.job }}";
@@ -481,7 +481,7 @@ function literalArgs(source: string, name: string, expected: string[]): string[]
  */
 export function projectCalendarFeedCiCommands(workflow: string, wrapperSource = readFileSync(wrapperPath, "utf8")): string {
   const source = wrapperSource.replaceAll("\r\n", "\n");
-  const integration = literalArgs(source, "INTEGRATION_ARGS", integrationArgs);
+  const integration = literalArgs(source, "INTEGRATION_ARGS", integrationArgs).filter(arg => arg !== "--reporter=./scripts/ci/reporters/closed-integration-errors.mjs");
   const browser = literalArgs(source, "BROWSER_ARGS", browserArgs);
   const releaseBrowser = literalArgs(source, "RELEASE_BROWSER_ARGS", releaseBrowserArgs);
   assert.equal(createHash("sha256").update(source).digest("hex"), wrapperSha256, "calendar feed CI reviewed wrapper source");

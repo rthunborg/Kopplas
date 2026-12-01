@@ -8,8 +8,21 @@ import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer, isIP } from "node:net";
 import pg from "pg";
+import { createReportContext, readReportContext } from "./reporters/closed-integration-errors.mjs";
 
-export const INTEGRATION_ARGS = Object.freeze(["run", "test:int", "--reporter=default", "--reporter=github-actions", "--reporter=json", "--outputFile=test-results/full-integration.json"]);
+/** The reviewed workflow explicitly checks PR head, not GitHub's synthetic merge SHA. */
+export function qualifyIntegrationReporterIdentity(env, checkoutSha, eventHeadSha) {
+  const sha = value => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
+  if (!sha(checkoutSha) || !sha(env.GITHUB_SHA)) return null;
+  if (env.GITHUB_EVENT_NAME === "pull_request") {
+    if (!sha(eventHeadSha) || checkoutSha !== eventHeadSha) return null;
+    return { checkoutSha, providerHeadSha: eventHeadSha, checkoutRole: "PR_HEAD_CHECKOUT" };
+  }
+  if (!["push", "workflow_dispatch"].includes(env.GITHUB_EVENT_NAME) || checkoutSha !== env.GITHUB_SHA) return null;
+  return { checkoutSha, providerHeadSha: checkoutSha, checkoutRole: "REF_CHECKOUT" };
+}
+
+export const INTEGRATION_ARGS = Object.freeze(["run", "test:int", "--reporter=default", "--reporter=github-actions", "--reporter=json", "--reporter=./scripts/ci/reporters/closed-integration-errors.mjs", "--outputFile=test-results/full-integration.json"]);
 export const BROWSER_ARGS = Object.freeze(["run", "test:smoke"]);
 export const RELEASE_BROWSER_ARGS = Object.freeze(["run", "test:e2e", "--reporter=list,json"]);
 export const CAUSE_PROOF_ARGS = Object.freeze(["exec", "vitest", "run", "tests/integration/commands/calendar-feed.int.test.ts", "--maxWorkers=1", "--no-file-parallelism", "--testNamePattern=^15[.]5-DIAG001$", "--reporter=default", "--reporter=github-actions", "--reporter=json", "--outputFile=test-results/calendar-feed-cause-proof/native.json"]);
@@ -268,6 +281,33 @@ export function hasSensitiveOutput(line, { keyId, secret, knownValues = /** @typ
   return sensitiveOutputPredicate(line, { keyId, secret, knownValues }) !== null;
 }
 
+/** Additive fixed syntax only, after the ORIGINAL predicate has won. */
+export function classifyPrivacyFirstDetail(line, first, completeLine, observerPhase) {
+  const child = ["build", "production-server", "integration", "unknown"].includes(first.child) ? first.child : "unknown";
+  const predicate = ["known-credential", "feed-path-or-security-field", "hex64", "canonical32", "ip-literal", "unexpected-response-shape"].includes(first.predicate) ? first.predicate : "UNKNOWN";
+  let mask = 0;
+  if (predicate === "feed-path-or-security-field" && typeof line === "string") {
+    const alternatives = [
+      /\/calendar\/feed\/[A-Za-z0-9_%=-]+/i,
+      /x-vercel-forwarded-for/i,
+      /["']?proof["']?\s*[:=]/i,
+      /["']?signature["']?\s*[:=]/i,
+      /["']?tokenHash["']?\s*[:=]/i,
+      /["']?ipHash["']?\s*[:=]/i,
+    ];
+    alternatives.forEach((pattern, index) => { if (pattern.test(line)) mask |= 1 << index; });
+  }
+  const names = ["FEED_PATH", "FORWARDED_HEADER_NAME", "PROOF_ASSIGNMENT", "SIGNATURE_ASSIGNMENT", "TOKEN_HASH_ASSIGNMENT", "IP_HASH_ASSIGNMENT"];
+  const subtype = predicate !== "feed-path-or-security-field" ? "NOT_APPLICABLE"
+    : mask === 0 ? "UNKNOWN" : (mask & (mask - 1)) !== 0 ? "MULTIPLE" : names[Math.log2(mask)];
+  return Object.freeze({ schema: 1, child, predicate, mask, subtype,
+    stream: ["STDOUT", "STDERR"].includes(first.stream) ? first.stream : "UNKNOWN",
+    renderedForm: first.renderedForm === "VITEST_CONSOLE_HEADER_FORM" ? "VITEST_CONSOLE_HEADER_FORM" : "OTHER_OR_UNKNOWN",
+    lineBoundary: completeLine === true ? "COMPLETE_LINE" : "FRAGMENT_OR_UNTERMINATED",
+    observerPhase: ["BEFORE_ATTEMPT", "ATTEMPTED_NO_TERMINAL", "TERMINAL_OBSERVED"].includes(observerPhase) ? observerPhase : "UNKNOWN",
+    basis: "FIRST_PRIVACY_EXISTING_GUARD_SYNTAX_ONLY" });
+}
+
 const INTEGRATION_OUTPUT_SHAPES = Object.freeze({
   UNHANDLED_ERRORS_HEADING: /^[⎯─-]{3,120} Unhandled Errors [⎯─-]{3,120}$/,
   UNHANDLED_REJECTION_HEADING: /^[⎯─-]{3,120} Unhandled Rejection [⎯─-]{3,120}$/,
@@ -331,6 +371,11 @@ export function createIntegrationChildDiagnostic() {
         if (counts[stream][name] === 255) saturated = true; else counts[stream][name]++;
       }
     }); },
+    observerPhase() {
+      if (unavailable) return "UNKNOWN";
+      if (!attempted) return "BEFORE_ATTEMPT";
+      return ["CLOSE", "PROCESS_ERROR"].includes(facts.nativeEvent) ? "TERMINAL_OBSERVED" : "ATTEMPTED_NO_TERMINAL";
+    },
     freeze() {
       if (frozen) return frozen;
       const coverage = !attempted || unavailable || privacyBlocked || facts.ownedSettlement !== "SETTLED" ? "UNAVAILABLE"
@@ -350,6 +395,7 @@ export function createIntegrationChildDiagnostic() {
 export function createTelemetryObserver({ keyId, secret, persist, knownValues = /** @type {string[]} */ ([]), integrationDiagnostic = /** @type {ReturnType<typeof createIntegrationChildDiagnostic>|undefined} */ (undefined) }) {
   let responseCount = 0, sensitiveOutputCount = 0;
   let firstPrivacy = /** @type {null | Readonly<{child:string,predicate:string,stream:string,renderedForm:string}>} */ (null);
+  let firstPrivacyDetail = /** @type {ReturnType<typeof classifyPrivacyFirstDetail>|null} */ (null);
   const observation = () => persist(JSON.stringify({ event: "calendar_feed.runtime_observation", responseCount, sensitiveOutputCount, sensitiveOutputDetected: sensitiveOutputCount !== 0, ...(firstPrivacy ? { firstPrivacy } : {}) }) + "\n");
   const observe = async (line, child = "unknown", stream = "UNKNOWN", completeLine = false) => {
     let record;
@@ -366,6 +412,9 @@ export function createTelemetryObserver({ keyId, secret, persist, knownValues = 
         firstPrivacy = Object.freeze({ child: ["build", "production-server", "integration"].includes(child) ? child : "unknown", predicate: predicate ?? "unexpected-response-shape",
           stream: ["STDOUT", "STDERR"].includes(stream) ? stream : "UNKNOWN",
           renderedForm: completeLine === true && /^(?:stdout|stderr) \| [^\r\n]+$/.test(normalized) && !/[\r\n]/.test(normalized) ? "VITEST_CONSOLE_HEADER_FORM" : "OTHER_OR_UNKNOWN" });
+        let phase = "UNKNOWN";
+        try { phase = integrationDiagnostic?.observerPhase() ?? "UNKNOWN"; } catch { /* No effect on the original guard. */ }
+        firstPrivacyDetail = classifyPrivacyFirstDetail(line, firstPrivacy, completeLine, phase);
       }
       sensitiveOutputCount++;
       await observation();
@@ -376,7 +425,7 @@ export function createTelemetryObserver({ keyId, secret, persist, knownValues = 
     await persist(JSON.stringify({ event: record.event, status: record.status }) + "\n");
     await observation();
   };
-  return Object.assign(observe, { privacyFailed: () => sensitiveOutputCount !== 0 });
+  return Object.assign(observe, { privacyFailed: () => sensitiveOutputCount !== 0, privacyFirstMatch: () => firstPrivacyDetail });
 }
 
 /** Occupied listeners are refused; an existing app is never adopted or stopped. */
@@ -572,6 +621,26 @@ function defaultDependencies(env, cwd) {
       if (!migrations.some(row => row.name === "personal_calendar_feed") || new Set(migrations.map(row => row.version)).size !== migrations.length) fail("migration-source-refused");
       return { status, migrations, stack };
     },
+    async prepareIntegrationReporter() {
+      try {
+        const checkoutSha = (await capture("git", ["rev-parse", "--verify", "HEAD"])).trim();
+        let eventHeadSha;
+        if (env.GITHUB_EVENT_NAME === "pull_request") {
+          const eventPath = env.GITHUB_EVENT_PATH;
+          if (typeof eventPath !== "string") return null;
+          const before = await stat(eventPath);
+          if (!before.isFile() || before.size <= 0 || before.size > 1_000_000) return null;
+          const bytes = await readFile(eventPath);
+          const after = await stat(eventPath);
+          if (bytes.length !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs) return null;
+          const event = JSON.parse(bytes.toString("utf8")); eventHeadSha = event?.pull_request?.head?.sha;
+        }
+        const identity = qualifyIntegrationReporterIdentity(env, checkoutSha, eventHeadSha);
+        if (!identity) return null;
+        return createReportContext({ mode: "ACTUAL", ...identity, run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, job: env.GITHUB_JOB, root: cwd });
+      } catch { return null; } // Telemetry refusal cannot replace native outcome.
+    },
+    readIntegrationReporter: (context, settled) => readReportContext(context, settled),
     portFree: assertPortFree,
     async prepareDiagnostic() {
       const folder = join(cwd, CAUSE_DIRECTORY);
@@ -610,7 +679,8 @@ export async function runCalendarFeedRuntime({ mode, env = process.env, platform
     custody: /** @type {null | {owner:string, job:string|undefined, vaultUuid:string|null, ownedName:string|null, expiry:string, nextAction:string, resumeCondition:string}} */ (null) };
   const children = new Set();
   const integrationDiagnostic = mode === "db" ? createIntegrationChildDiagnostic() : undefined;
-  let fullIntegrationHandle;
+  let fullIntegrationHandle, integrationReporterContext;
+  let readPrivacyFirstMatch = /** @type {() => ReturnType<typeof classifyPrivacyFirstDetail>|null} */ (() => null);
   let db, keyUuid, ownedName, transactionOpen = false, createUncertain = false, browserTeardownUnverified = false, diagnosticUnverified = false;
   let diagnosticPrepared = false, diagnosticObserve = async () => {}, diagnosticPrivacy = { keyId: "", secret: "" };
   let stage = "admission", createAttempted = false, commitAttempted = false, rollbackConfirmed = false;
@@ -637,7 +707,11 @@ export async function runCalendarFeedRuntime({ mode, env = process.env, platform
   };
   const run = async (command, args, childEnv, observer, timeout) => {
     const full = mode === "db" && command === "pnpm" && args === INTEGRATION_ARGS;
-    if (full) integrationDiagnostic.attempt();
+    if (full) {
+      integrationDiagnostic.attempt();
+      try { integrationReporterContext = await deps.prepareIntegrationReporter(); } catch { integrationReporterContext = null; }
+      if (integrationReporterContext) childEnv = { ...childEnv, ...integrationReporterContext.env };
+    }
     let handle;
     try { handle = launch(command, args, childEnv, observer); }
     catch (error) { if (full) integrationDiagnostic.launchThrown(); throw error; }
@@ -703,6 +777,7 @@ export async function runCalendarFeedRuntime({ mode, env = process.env, platform
     const telemetry = await deps.createTelemetry();
     const observe = createTelemetryObserver({ keyId, secret, persist: telemetry.persist, integrationDiagnostic });
     diagnosticObserve = observe;
+    readPrivacyFirstMatch = observe.privacyFirstMatch;
     diagnosticPrivacy = { keyId, secret };
     stage = "transaction-begin";
     await db.query("begin"); transactionOpen = true;
@@ -795,8 +870,15 @@ export async function runCalendarFeedRuntime({ mode, env = process.env, platform
     try { if (!await deps.finishDiagnostic(receipt, diagnosticObserve, diagnosticPrivacy)) receipt.failures.push("diagnostic-capture-failed"); }
     catch { receipt.failures.push("diagnostic-capture-failed"); }
   }
-  if (integrationDiagnostic) receipt.integrationChildDiagnostic = integrationDiagnostic.freeze();
-  return { exitCode: receipt.failures.length ? 1 : 0, receipt };
+  if (integrationDiagnostic) {
+    receipt.privacyFirstMatch = readPrivacyFirstMatch();
+    receipt.integrationChildDiagnostic = integrationDiagnostic.freeze();
+    const child = receipt.integrationChildDiagnostic;
+    const settled = child.ownedSettlement === "SETTLED" && child.forcedStop === false && child.nativeEvent === "CLOSE" && child.waitOutcome === "COMPLETED" && child.privacyBlocked === false && child.coverage === "COMPLETE";
+    try { receipt.runnerReport = await deps.readIntegrationReporter(integrationReporterContext, settled); }
+    catch { receipt.runnerReport = { status: "UNAVAILABLE", record: null }; }
+  }
+  return { exitCode: receipt.failures.length ? 1 : 0, receipt: /** @type {typeof receipt & {runnerReport?: ReturnType<typeof readReportContext>}} */ (receipt) };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
