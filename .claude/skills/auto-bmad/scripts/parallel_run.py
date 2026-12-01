@@ -14,7 +14,29 @@ import sys
 import time
 
 VERSION = 1
-MODEL = 'gpt-6.1-sol'
+MODEL = 'gpt-6.1-sol'  # Retained assignment compatibility seed; resolve before future dispatch.
+
+def _model_policy():
+    try:
+        import model_policy
+        return model_policy
+    except ModuleNotFoundError:
+        pass
+    import importlib.util
+    path = Path(__file__).with_name("model_policy.py")
+    spec = importlib.util.spec_from_file_location("auto_bmad_model_policy", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def is_sol_model(model):
+    family = _model_policy().family
+    try:
+        return family(model) == 'sol'
+    except ValueError:
+        return False
+
 SENSITIVE = {'tenant-isolation','tenancy','provisioning','rbac','permissions','authentication','authorization','security','rls','secrets','public-tokens','money-tax','transactional-integrity','critical-conflict'}
 WORKFLOW_PATHS = ['.agents/skills/auto-bmad/', '.claude/skills/auto-bmad/', '_bmad/custom/', '_bmad-output/auto-bmad/config.yaml', '_bmad/bmm/config.yaml', '_bmad/core/config.yaml', '.codex/config.toml', '.claude/settings.json']
 AGGREGATE = ['_bmad-output/auto-bmad/state/epic/', '_bmad-output/auto-bmad/reports/epic-', '_bmad-output/implementation-artifacts/sprint-status.yaml', '_bmad-output/implementation-artifacts/deferred-work.md', '_bmad-output/implementation-artifacts/deferred-work-resolved.md', '_bmad-output/auto-bmad/deferred/', '_bmad-output/deferred/', 'docs/deferred/'] + WORKFLOW_PATHS
@@ -347,7 +369,7 @@ def story(p,id):
     return found
 
 def assignment(p,c):
-    return {'schema_version':VERSION,'run_id':p['run_id'],'epic':p['epic'],'owner':p['coordinator'],'repo':p['integration_worktree'],'story':story(p,c['story']),'worker':c['worker'],'generation':c['generation'],'branch':c['branch'],'worktree':c['worktree'],'base_sha':c['base_sha'],'workflow_version':p['workflow_version'],'state':c['state'],'model':MODEL,'required_effort':'high' if set(story(p,c['story'])['risk_domains']) & SENSITIVE else 'low','worker_phases':['test','build','independent-review','review-fix'],'forbidden_phases':['epic-reconciliation','epic-finalization','publish-pr','merge-base']}
+    return {'schema_version':VERSION,'run_id':p['run_id'],'epic':p['epic'],'owner':p['coordinator'],'repo':p['integration_worktree'],'story':story(p,c['story']),'worker':c['worker'],'generation':c['generation'],'branch':c['branch'],'worktree':c['worktree'],'base_sha':c['base_sha'],'workflow_version':p['workflow_version'],'state':c['state'],'model_family':'sol','model_seed':MODEL,'model_selection_policy':'newest-available-within-family','required_effort':'high' if set(story(p,c['story'])['risk_domains']) & SENSITIVE else 'low','worker_phases':['test','build','independent-review','review-fix'],'forbidden_phases':['epic-reconciliation','epic-finalization','publish-pr','merge-base']}
 
 def changed(repo,base,result):
     return sorted(set(x for x in git(repo,'diff','--name-only','-z','--no-renames',base,result,'--').split('\x00') if x))
@@ -380,7 +402,7 @@ def checks(e,required,commit):
 def review(e,commit,worker,domains):
     keys(e,['approved','reviewer','commit','model','effort','unresolved'])
     require(e['approved'] is True and isinstance(e['reviewer'],str) and e['reviewer'].strip() and e['reviewer']!=worker and e['commit']==commit and e['unresolved']==[],'Independent review is incomplete, stale or has unresolved findings')
-    require(e['model']==MODEL and e['effort'] in {'low','medium','high'},'Invalid review model/effort')
+    require(is_sol_model(e['model']) and e['effort'] in {'low','medium','high'},'Invalid review model/effort')
     require(not set(domains)&SENSITIVE or e['effort']=='high','Sensitive review requires high effort')
 
 def validate_evidence(repo,p,c,e):
@@ -402,7 +424,7 @@ def validate_evidence(repo,p,c,e):
     require(any(isinstance(r,dict) and r.get('phase')=='build' for r in e['routes']),'Missing build routing decision')
     for r in e['routes']:
         keys(r,['phase','model','effort','risk_domains','reason'])
-        require(isinstance(r['phase'],str) and r['phase'] and r['model']==MODEL and r['effort'] in {'low','medium','high'} and isinstance(r['reason'],str) and r['reason'],'Invalid route')
+        require(isinstance(r['phase'],str) and r['phase'] and is_sol_model(r['model']) and r['effort'] in {'low','medium','high'} and isinstance(r['reason'],str) and r['reason'],'Invalid route')
         strings(r['risk_domains'],'route risk_domains')
         require(set(s['risk_domains']) <= set(r['risk_domains']) and set(r['risk_domains']) <= SENSITIVE|{'ordinary'},'Risk domains omitted or unknown')
         require(not set(r['risk_domains'])&SENSITIVE or r['effort']=='high','Sensitive route requires high effort')

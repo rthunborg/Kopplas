@@ -315,12 +315,15 @@ _MSG_OPENCODE_TASK_WARN = (
 def real_runner(argv: Sequence[str], cwd: str | None = None) -> tuple[int, str, str]:
     """Run ``argv`` via subprocess; FileNotFoundError/timeout degrade to rc=127."""
     try:
+        argv = list(argv)
+        if argv and argv[0] == "codex":
+            argv[0] = _model_policy().codex_executable()
         p = subprocess.run(
             list(argv), capture_output=True, text=True, encoding="utf-8", errors="replace",
             cwd=cwd, timeout=_PROBE_TIMEOUT,
         )
         return p.returncode, p.stdout, p.stderr
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as e:
+    except (ValueError, FileNotFoundError, subprocess.TimeoutExpired, OSError) as e:
         return 127, "", str(e)
 
 
@@ -673,6 +676,20 @@ def _classify_claude_nesting(host: str, tier: str, env: Mapping[str, str]) -> di
     )
 
 
+def _model_policy():
+    try:
+        import model_policy
+        return model_policy
+    except ModuleNotFoundError:
+        pass
+    import importlib.util
+    path = Path(__file__).with_name("model_policy.py")
+    spec = importlib.util.spec_from_file_location("auto_bmad_model_policy", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _probe_codex_model_versions(run: Runner) -> tuple[dict[str, str | None], str | None]:
     """Return ``slug -> multi_agent_version`` from the installed Codex catalog.
 
@@ -680,19 +697,11 @@ def _probe_codex_model_versions(run: Runner) -> tuple[dict[str, str | None], str
     version check: current Codex can expose V1 and V2 models in the same binary.
     Malformed/failed probes are data for the nesting verdict and never traceback.
     """
-    argv = ["codex", "debug", "models"]
-    rc, stdout, stderr = run(argv)
-    if rc != 0:
-        summary = (stderr or stdout).strip().splitlines()
-        suffix = f": {summary[0][:240]}" if summary else ""
-        return {}, f"`{' '.join(argv)}` failed (exit {rc}){suffix}"
+    catalog = _model_policy().catalog
     try:
-        payload = json.loads(stdout)
-    except (TypeError, ValueError) as exc:
-        return {}, f"`{' '.join(argv)}` returned invalid JSON: {exc}"
-    entries = payload.get("models") if isinstance(payload, dict) else None
-    if not isinstance(entries, list):
-        return {}, f"`{' '.join(argv)}` JSON has no models list"
+        entries = catalog(run)
+    except ValueError as exc:
+        return {}, str(exc)
     versions: dict[str, str | None] = {}
     for entry in entries:
         if not isinstance(entry, dict):
@@ -703,7 +712,7 @@ def _probe_codex_model_versions(run: Runner) -> tuple[dict[str, str | None], str
         version = entry.get("multi_agent_version")
         versions[slug.strip()] = version.strip().lower() if isinstance(version, str) else None
     if not versions:
-        return {}, f"`{' '.join(argv)}` returned no named models"
+        return {}, "`codex debug models` returned no named models"
     return versions, None
 
 

@@ -433,6 +433,7 @@ def resolve(
     story_key: str = "story",
     label: str | None = None,
     codex_effort: str | None = None,
+    codex_model: str | None = None,
 ) -> dict:
     """Build the external-CLI plan for ``phase`` from the config text. Pure.
 
@@ -464,6 +465,8 @@ def resolve(
     if profile and tool in TOOL_BINARY:
         model, effort, errs = _model_effort(profiles, profile, tool)
         errors.extend(errs)
+    if codex_model is not None and tool == "codex":
+        model = codex_model
     if codex_effort is not None:
         if tool != "codex" or codex_effort not in ("low", "medium", "high"):
             errors.append("codex_effort requires a Codex route and low, medium or high")
@@ -722,6 +725,7 @@ def resolve_layer(
     timeout_bin: str | None = None,
     platform: str | None = None,
     codex_effort: str | None = None,
+    codex_model: str | None = None,
 ) -> dict:
     """Build the auto-bmad-cross-model review layer's command from the runtime config. Pure.
 
@@ -759,6 +763,8 @@ def resolve_layer(
         model, effort, errs = _model_effort(parse_profiles(config_text), profile, tool_name)
         errors.extend(errs)
         out["model"], out["effort"] = model, effort
+    if codex_model is not None and tool_name == "codex":
+        out["model"] = codex_model
     if codex_effort is not None:
         if tool_name != "codex" or codex_effort not in ("low", "medium", "high"):
             errors.append("codex_effort requires a Codex route and low, medium or high")
@@ -924,7 +930,7 @@ def _has_bmad_skills(d: Path) -> bool:
         return False
 
 
-def _probe_auth(tool: str) -> tuple[str, str | None]:
+def _probe_auth(tool: str, executable: str | None = None) -> tuple[str, str | None]:
     """Return (status, error). status in ok|failed|unknown."""
     try:
         if tool == "claude":
@@ -941,7 +947,7 @@ def _probe_auth(tool: str) -> tuple[str, str | None]:
             return ("ok", None) if logged else ("failed", "not logged in")
         elif tool == "codex":
             p = subprocess.run(
-                ["codex", "login", "status"],
+                [executable or "codex", "login", "status"],
                 capture_output=True, text=True, timeout=_AUTH_PROBE_TIMEOUT,
             )
             out = (p.stdout or "") + (p.stderr or "")
@@ -983,7 +989,7 @@ def validate(
     root = Path(project_root)
     errors: list[str] = list(plan.get("errors") or [])
 
-    binary = TOOL_BINARY.get(tool)
+    binary = plan.get("executor") or TOOL_BINARY.get(tool)
     binary_path = shutil.which(binary) if binary else None
     if not binary_path:
         errors.append(f"CLI binary '{binary}' not on PATH (route {plan['phase']} needs it)")
@@ -996,14 +1002,14 @@ def validate(
         )
 
     is_host_tool = host is not None and _HOST_TOOL.get(host) == tool
-    if is_host_tool:
+    if is_host_tool and not plan.get("executor"):
         auth, auth_err = "skipped (host tool)", None
     elif not run_auth_probe:
         auth, auth_err = "skipped (probe disabled)", None
     elif not binary_path:
         auth, auth_err = "unknown", "binary not on PATH"
     else:
-        auth, auth_err = _probe_auth(tool)
+        auth, auth_err = (_probe_auth(tool, plan["executor"]) if plan.get("executor") else _probe_auth(tool))
         if auth == "failed":
             errors.append(f"'{tool}' CLI is not authenticated ({auth_err}); run its login first")
 
@@ -1842,6 +1848,8 @@ def main() -> int:
     parser.add_argument("--self-test", action="store_true", help="Run internal tests and exit.")
     parser.add_argument("--layer-argv", action="store_true", help="Build the auto-bmad-cross-model review layer's shell command (baked into _bmad/custom/bmad-build-auto.toml by build_auto_custom.py) from code_review.cross_model_layer + phase_profiles.cross_model_layer. Needs --config and --project-root; --tool overrides the config value.")
     parser.add_argument("--tool", help="--layer-argv only: force the external tool (codex|claude|opencode; '' = disabled) instead of reading code_review.cross_model_layer.")
+    parser.add_argument("--route-state", help="Persisted route capsule for this CLI assignment, including an exact retained Sol version on resume")
+    parser.add_argument("--codex-model", help="Exact persisted model ID; checked against the executing account catalog before a fresh plan.")
     parser.add_argument("--codex-effort", choices=("low", "medium", "high"), help="Owner-authorized effort override for a Codex phase or review layer; pass the persisted effort-policy selection.")
     parser.add_argument("--wait", action="store_true", help="Block until a detached routed delegate exits, then print a verdict JSON. MUST be launched BACKGROUNDED (a foreground wait hits the host's ~10-min shell cap). Prefer --once on a host that re-invokes you when a background task exits.")
     parser.add_argument("--once", action="store_true", help="Classify a delegate ONCE and exit immediately (no loop): exited / dead-no-sentinel / running. For notify-capable hosts — background the delegate itself, then call --once on wake.")
@@ -1897,13 +1905,49 @@ def main() -> int:
         print(json.dumps({"status": "error", "message": f"config unreadable: {cfg_path}: {exc}"}))
         return 2
 
+    from model_policy import resolve as resolve_model, require_selected, require_available, family, catalog, codex_executable
+    # Only resolve Codex routes; other providers retain their assigned families.
+    route_tool = (_normalize_tool(args.tool or parse_block_scalars(config_text.splitlines(), "code_review").get("cross_model_layer", ""))
+                  if args.layer_argv else _normalize_tool(parse_cli_phases(config_text.splitlines()).get(args.phase, "")))
+    resolved_model = None
+    if route_tool == "codex":
+        try:
+            entries = catalog(cwd=args.project_root)
+            if args.route_state:
+                from state_update import full_state, load_state
+                capsule = full_state(load_state(Path(args.route_state)))
+                phase = "cross_model_layer" if args.layer_argv else args.phase
+                if (capsule.get("selected_phase") != phase or capsule.get("selected_route") != "cli:codex"
+                        or (not args.layer_argv and capsule.get("story_key") != args.story_key)):
+                    raise ValueError("persisted route does not match this CLI assignment")
+                stored_model, stored_effort = capsule.get("selected_model"), capsule.get("selected_effort")
+                if args.codex_model and args.codex_model != stored_model:
+                    raise ValueError("launch model differs from recorded route")
+                if args.codex_effort and args.codex_effort != stored_effort:
+                    raise ValueError("launch effort differs from recorded route")
+                resolved_model = require_available(stored_model, entries)
+                if stored_effort not in {"low", "medium", "high"} or (phase == "security_layer" and stored_effort != "high"):
+                    raise ValueError("persisted route has invalid effort")
+                args.codex_effort = stored_effort
+            else:
+                resolved_model = require_selected(args.codex_model, entries) if args.codex_model else resolve_model("sol", entries)
+            if family(resolved_model) != "sol":
+                raise ValueError("Codex execution and independent review are assigned to Sol")
+        except (ValueError, OSError) as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}))
+            return 2
     if args.layer_argv:
         # abspath (not resolve): absolute as the user spelled it, symlinks untouched.
-        layer = resolve_layer(config_text, os.path.abspath(args.project_root), tool=args.tool, codex_effort=args.codex_effort)
+        layer = resolve_layer(config_text, os.path.abspath(args.project_root), tool=args.tool, codex_effort=args.codex_effort, codex_model=resolved_model)
+        if route_tool == "codex" and layer.get("ok"):
+            executor = codex_executable()
+            quoted = '"' + executor + '"' if os.name == "nt" else shlex.quote(executor)
+            layer["command"] = layer["command"].replace("codex exec", quoted + " exec", 1)
+            layer["executor"] = executor
         print(json.dumps(layer, indent=2))
         return 0 if layer["ok"] else 2
 
-    plan = resolve(args.phase, config_text, args.project_root, args.story_key, args.label, codex_effort=args.codex_effort)
+    plan = resolve(args.phase, config_text, args.project_root, args.story_key, args.label, codex_effort=args.codex_effort, codex_model=resolved_model)
     if not plan.get("routed"):
         print(json.dumps(plan, indent=2))
         return 0
@@ -1911,6 +1955,11 @@ def main() -> int:
         print(json.dumps(plan, indent=2))
         return 2
 
+    if route_tool == "codex":
+        plan["argv"][0] = codex_executable()
+        plan["executor"] = plan["argv"][0]
+        plan["launch_cmd"] = _build_launch_cmd(plan["argv"], plan["cwd"], plan["capture_log"],
+                                               plan["exit_file"], plan["prompt_file"], plan["prompt_via"])
     validate(plan, args.project_root, host=args.host, run_auth_probe=not args.no_auth_probe)
     if args.mkdir:
         _capture_dir().mkdir(parents=True, exist_ok=True)

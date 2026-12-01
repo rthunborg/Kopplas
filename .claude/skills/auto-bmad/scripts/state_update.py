@@ -732,17 +732,17 @@ _CODEX_ESCALATION = {
     ("gpt-5.6-sol", "xhigh"): 2,
 }
 _GOVERNED_CODEX_ROUTES = {
-    "build": ("build-delegate", "standard", "gpt-6.1-sol", "low"),
-    "followup_review": ("primary-reviewer", "standard", "gpt-6.1-sol", "low"),
-    "final_convergence": ("final-convergence", "standard", "gpt-6.1-sol", "low"),
-    "security_layer": ("security-reviewer", "critical", "gpt-6.1-sol", "high"),
-    "cross_model_layer": ("independent-reviewer", "diverse_review", "gpt-6.1-sol", "low"),
-    "tea_triage": ("test-risk-triage", "light", "gpt-6.1-sol", "low"),
-    "tea_per_story": ("tea-delegate", "standard", "gpt-6.1-sol", "low"),
-    "tea_epic": ("tea-delegate", "standard", "gpt-6.1-sol", "low"),
-    "tea_epic_audit": ("tea-delegate", "standard", "gpt-6.1-sol", "low"),
-    "retrospective": ("retrospective-delegate", "default", "gpt-6.1-sol", "low"),
-    "deferred_reconcile": ("deferred-reconciler", "standard", "gpt-6.1-sol", "low"),
+    "build": ("build-delegate", "standard", "gpt-6.2-sol", "low"),
+    "followup_review": ("primary-reviewer", "standard", "gpt-6.2-sol", "low"),
+    "final_convergence": ("final-convergence", "standard", "gpt-6.2-sol", "low"),
+    "security_layer": ("security-reviewer", "critical", "gpt-6.2-sol", "high"),
+    "cross_model_layer": ("independent-reviewer", "diverse_review", "gpt-6.2-sol", "low"),
+    "tea_triage": ("test-risk-triage", "light", "gpt-6.2-sol", "low"),
+    "tea_per_story": ("tea-delegate", "standard", "gpt-6.2-sol", "low"),
+    "tea_epic": ("tea-delegate", "standard", "gpt-6.2-sol", "low"),
+    "tea_epic_audit": ("tea-delegate", "standard", "gpt-6.2-sol", "low"),
+    "retrospective": ("retrospective-delegate", "default", "gpt-6.2-sol", "low"),
+    "deferred_reconcile": ("deferred-reconciler", "standard", "gpt-6.2-sol", "low"),
 }
 _TASK_EFFORT_PHASES = {
     "build", "followup_review", "final_convergence", "cross_model_layer", "tea_triage",
@@ -750,14 +750,36 @@ _TASK_EFFORT_PHASES = {
 }
 
 
+def _model_policy():
+    try:
+        import model_policy
+        return model_policy
+    except ModuleNotFoundError:
+        pass
+    import importlib.util
+    path = Path(__file__).with_name("model_policy.py")
+    spec = importlib.util.spec_from_file_location("auto_bmad_model_policy", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _route_rank(model: str, effort: str) -> int | None:
+    family = _model_policy().family
+    try:
+        if family(model) == "sol" and effort in {"low", "medium", "high"}:
+            return {"low": 0, "medium": 1, "high": 2}[effort]
+        if family(model) == "astra" and effort == "low":
+            return 0
+    except ValueError:
+        pass
     for (prefix, expected_effort), rank in _CODEX_ESCALATION.items():
         if model == prefix and effort == expected_effort:
             return rank
     return None
 
 
-def _validate_route_selection(payload: dict) -> dict:
+def _validate_route_selection(payload: dict, *, retained=False) -> dict:
     if not isinstance(payload, dict):
         raise UsageError("--json payload must be a JSON object")
     unknown = sorted(set(payload) - set(_ROUTE_INPUT_KEYS))
@@ -773,15 +795,22 @@ def _validate_route_selection(payload: dict) -> dict:
         raise ContractError("route-select tier must be one of: " + ", ".join(_ROUTE_TIERS))
     if selection["route"] not in _ROUTES:
         raise ContractError("route-select route must be one of: " + ", ".join(_ROUTES))
+    if retained:
+        return selection
     model, effort, phase = selection["model"], selection["effort"], selection["phase"]
     codex_selected = selection["host"] == "codex" or selection["route"] == "cli:codex"
-    astra_planning = (model == "gpt-6-astra" and effort == "low"
+    family = _model_policy().family
+    try:
+        assigned_family = family(model)
+    except ValueError:
+        assigned_family = None
+    astra_planning = (assigned_family == "astra" and effort == "low"
                       and phase in {"planning", "coordination", "readiness", "task_decomposition"})
-    if codex_selected and not astra_planning and (model != "gpt-6.1-sol" or effort not in ("low", "medium", "high")):
-        raise ContractError("Codex routes require gpt-6.1-sol with low, medium or high effort, or gpt-6-astra/low for planning and coordination")
+    if codex_selected and not astra_planning and (assigned_family != "sol" or effort not in ("low", "medium", "high")):
+        raise ContractError("Codex routes require Sol with low, medium or high effort, or Astra/low for planning and coordination")
     governed = _GOVERNED_CODEX_ROUTES.get(phase) if codex_selected else None
     if governed is not None:
-        actual = (selection["role"], selection["profile"], model, effort)
+        actual = (selection["role"], selection["profile"], governed[2] if assigned_family == "sol" else model, effort)
         valid = actual == governed
         if phase in _TASK_EFFORT_PHASES:
             valid = actual[:3] == governed[:3]
@@ -795,13 +824,13 @@ def _validate_route_selection(payload: dict) -> dict:
         # Critical work always carries an explicit role/model/effort. On Codex,
         # the owner-approved policy pair is fixed and may not be downgraded.
         if codex_selected:
-            if model != "gpt-6.1-sol" or effort != "high":
+            if assigned_family != "sol" or effort != "high":
                 raise ContractError(
-                    f"critical phase {phase!r} requires gpt-6.1-sol/high on Codex")
+                    f"critical phase {phase!r} requires Sol/high on Codex")
     return selection
 
 
-def cmd_route_select(state_file: Path, payload: dict) -> dict:
+def cmd_route_select(state_file: Path, payload: dict, *, catalog_entries=None) -> dict:
     """Persist one deterministic dispatch selection before launch.
 
     The current selection is the resume capsule. The ledger is append-only
@@ -809,7 +838,6 @@ def cmd_route_select(state_file: Path, payload: dict) -> dict:
     on map nesting that the dependency-free state parser cannot round-trip.
     """
     state = _read_existing(state_file)
-    selection = _validate_route_selection(payload)
     field_map = {
         "phase": "selected_phase", "role": "selected_role",
         "profile": "selected_profile", "model": "selected_model",
@@ -818,7 +846,9 @@ def cmd_route_select(state_file: Path, payload: dict) -> dict:
         "escalation_reason": "escalation_reason",
     }
     current = {src: str(state.get(dst) or "").strip() for src, dst in field_map.items()}
-    same = all(current[k] == selection[k] for k in _ROUTE_INPUT_KEYS)
+    retained = isinstance(payload, dict) and set(payload) == set(_ROUTE_INPUT_KEYS) and all(current[k] == str(payload[k] or "").strip() for k in _ROUTE_INPUT_KEYS)
+    selection = _validate_route_selection(payload, retained=retained)
+    same = retained
     if same:
         return {
             "ok": True, "action": "route-select", "state_file": str(state_file),
@@ -847,6 +877,13 @@ def cmd_route_select(state_file: Path, payload: dict) -> dict:
         if not selection["escalation_reason"]:
             raise ContractError(
                 f"changing the persisted route for in-flight phase {selection['phase']!r} requires escalation_reason")
+
+    if selection["host"] == "codex" or selection["route"] == "cli:codex":
+        require_selected = _model_policy().require_selected
+        try:
+            require_selected(selection["model"], catalog_entries)
+        except ValueError as exc:
+            raise ContractError(str(exc)) from exc
 
     for src, dst in field_map.items():
         state[dst] = selection[src] or None
@@ -2085,27 +2122,27 @@ def _run_self_test() -> int:  # noqa: C901 — fixture-driven, intentionally exh
             routef = tmp / "state" / "5-1-route.yaml"
             cmd_init(routef, {"story_key": "5-1-route"})
             terra = {"phase": "followup_review", "role": "primary-reviewer",
-                     "profile": "standard", "model": "gpt-6.1-sol",
+                     "profile": "standard", "model": "gpt-6.2-sol",
                      "effort": "high", "host": "codex", "tier": "subagents",
                      "route": "subagent", "escalation_reason": ""}
             r1 = cmd_route_select(routef, terra)
             r2 = cmd_route_select(routef, terra)
             assert r1["ledger_appended"] is True and r2["resumed"] is True, (r1, r2)
             rv = full_state(load_state(routef))
-            assert len(rv["routing_ledger"]) == 1 and rv["selected_model"] == "gpt-6.1-sol", rv
+            assert len(rv["routing_ledger"]) == 1 and rv["selected_model"] == "gpt-6.2-sol", rv
             try:
-                cmd_route_select(routef, {**terra, "model": "gpt-6.1-sol", "effort": "medium",
+                cmd_route_select(routef, {**terra, "model": "gpt-6.2-sol", "effort": "medium",
                                           "escalation_reason": "cheaper retry"})
                 assert False, "route downgrade must fail"
             except ContractError as exc:
                 assert "downgrade" in str(exc), exc
             critical = {**terra, "phase": "security_layer", "role": "security-reviewer",
-                        "profile": "critical", "model": "gpt-6.1-sol", "effort": "high",
+                        "profile": "critical", "model": "gpt-6.2-sol", "effort": "high",
                         "escalation_reason": "follow-up remained unresolved"}
             rc = cmd_route_select(routef, critical)
             assert rc["ledger_appended"] is True, rc
             try:
-                cmd_route_select(routef, {**critical, "model": "gpt-6.1-sol", "effort": "medium"})
+                cmd_route_select(routef, {**critical, "model": "gpt-6.2-sol", "effort": "medium"})
                 assert False, "critical downgrade must fail"
             except ContractError as exc:
                 assert "governed Codex phase" in str(exc), exc
@@ -2114,15 +2151,15 @@ def _run_self_test() -> int:  # noqa: C901 — fixture-driven, intentionally exh
             ladderf = tmp / "state" / "5-2-ladder.yaml"
             cmd_init(ladderf, {"story_key": "5-2-ladder"})
             luna = {"phase": "narrow_triage", "role": "triage",
-                    "profile": "light", "model": "gpt-6.1-sol",
+                    "profile": "light", "model": "gpt-6.2-sol",
                     "effort": "low", "host": "codex", "tier": "subagents",
                     "route": "subagent", "escalation_reason": ""}
             cmd_route_select(ladderf, luna)
             terra_step = {**luna, "role": "primary-reviewer", "profile": "standard",
-                          "model": "gpt-6.1-sol", "effort": "medium",
+                          "model": "gpt-6.2-sol", "effort": "medium",
                           "escalation_reason": "triage remained unresolved"}
             sol_step = {**terra_step, "role": "conflict-resolver", "profile": "critical",
-                        "model": "gpt-6.1-sol", "effort": "high",
+                        "model": "gpt-6.2-sol", "effort": "high",
                         "escalation_reason": "Medium review left a policy conflict"}
             cmd_route_select(ladderf, terra_step)
             cmd_route_select(ladderf, sol_step)
@@ -2130,7 +2167,7 @@ def _run_self_test() -> int:  # noqa: C901 — fixture-driven, intentionally exh
             ladder = full_state(load_state(ladderf))
             assert resumed["resumed"] is True and resumed["ledger_appended"] is False, resumed
             assert len(ladder["routing_ledger"]) == 3, ladder["routing_ledger"]
-            assert ladder["selected_model"] == "gpt-6.1-sol" and ladder["selected_effort"] == "high", ladder
+            assert ladder["selected_model"] == "gpt-6.2-sol" and ladder["selected_effort"] == "high", ladder
             assert ladder["escalation_reason"] == "Medium review left a policy conflict", ladder
 
         print("SELF-TEST PASSED (all assertions)")
@@ -2178,7 +2215,7 @@ def main(argv=None) -> int:
     add("init", js=True)
     add("set", js=True)
     add("phase-done", js=False, phase={"type": int, "required": True})
-    add("route-select", js=True)
+    add("route-select", js=True, model_catalog={"help": "Fresh executing native-host catalog JSON; omit for the Codex CLI account catalog"})
     add("timing-start")
     add("timing-pause")
     add("report-section", js=True,
@@ -2200,7 +2237,11 @@ def main(argv=None) -> int:
 
     args = parser.parse_args(argv)
     if args.self_test:
-        return _run_self_test()
+        from unittest.mock import patch
+        module = _model_policy()
+        entries = [{"slug": "gpt-6.2-sol", "visibility": "list", "supported_in_api": True}]
+        with patch.object(module, "catalog", return_value=entries):
+            return _run_self_test()
     if not args.cmd:
         parser.error("a subcommand is required (or --self-test)")
 
@@ -2219,7 +2260,9 @@ def main(argv=None) -> int:
         elif args.cmd == "phase-done":
             result = cmd_phase_done(Path(args.state_file), args.phase, payload)
         elif args.cmd == "route-select":
-            result = cmd_route_select(Path(args.state_file), payload)
+            read_catalog = _model_policy().read_catalog
+            entries = read_catalog(args.model_catalog) if args.model_catalog else None
+            result = cmd_route_select(Path(args.state_file), payload, catalog_entries=entries)
         elif args.cmd == "timing-start":
             result = cmd_timing_start(Path(args.state_file))
         elif args.cmd == "timing-pause":
@@ -2229,7 +2272,7 @@ def main(argv=None) -> int:
                                         payload, args.overwrite_confirmed,
                                         args.allow_missing_state, args.epic,
                                         args.story_source, args.story_id, args.spec_folder)
-    except ContractError as exc:
+    except (ContractError, ValueError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 1
     except UsageError as exc:

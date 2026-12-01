@@ -1,7 +1,7 @@
 name = "security-rls-reviewer"
 description = "Reviews auth, tenant isolation, RLS, storage, service-role, and privileged endpoint risks."
 sandbox_mode = "read-only"
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 developer_instructions = """
 Act as the explicit critical security reviewer. Keep security decisions at this model and reasoning level.

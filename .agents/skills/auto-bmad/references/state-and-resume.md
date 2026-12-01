@@ -49,16 +49,16 @@ build:
   spec_approval: false              # opt-in per-story HITL halt between Phase 3 (plan) and Phase 4/5 (constant default; a run can also
                                     #   ask for it in its instructions; never in epic mode)
 profiles:                           # copied VERBATIM (block style) from assets/profiles.yaml at first run — model/effort ONLY, no persona
-  default: {…}                      # Codex shipped pair: gpt-6.1-sol/low (unspecified, read-heavy exploration/docs/repo mapping)
+  default: {…}                      # Codex shipped pair: gpt-6.2-sol/low (unspecified, read-heavy exploration/docs/repo mapping)
   light:                            #   strings. Shown flow-style here for brevity:
     claude: {model: sonnet, effort: high}              # claude.model = the Agent tool's per-call model; claude.effort is used ONLY by the
                                                        #   cli_phases route / cross-model layer (`claude -p --effort`)
-    codex: {model: gpt-6.1-sol, reasoning_effort: low}  # both are per-call knobs of Codex's spawn_agent (and `codex exec`)
+    codex: {model: gpt-6.2-sol, reasoning_effort: low}  # both are per-call knobs of Codex's spawn_agent (and `codex exec`)
     opencode: {model: "", variant: ""}                 # BOTH used ONLY by the cli_phases route / cross-model layer (`opencode run -m/--variant`);
                                                        #   in-tool opencode subagents inherit the user's default model; ships BLANK (inherit)
-  standard: {…}                     # Codex shipped pair: gpt-6.1-sol/low
-  critical: {…}                     # Codex shipped pair: gpt-6.1-sol/high
-  diverse_review: {…}               # Codex shipped pair: gpt-6.1-sol/low (High for sensitive scope; independent reviewer; not a nesting parent)
+  standard: {…}                     # Codex shipped pair: gpt-6.2-sol/low
+  critical: {…}                     # Codex shipped pair: gpt-6.2-sol/high
+  diverse_review: {…}               # Codex shipped pair: gpt-6.2-sol/low (High for sensitive scope; independent reviewer; not a nesting parent)
                                     # + any CUSTOM profile (any name, same field set) — phase_profiles may name shipped or custom profiles
 phase_profiles: {…}                 # build, followup_review, final_convergence, security_layer, cross_model_layer, tea_triage, tea_per_story, tea_epic,
                                     #   tea_epic_audit, retrospective, deferred_reconcile — the SINGLE phase->profile binding
@@ -101,14 +101,14 @@ base_branch: main
 selected_phase: followup_review     # exact persisted dispatch capsule; route-select writes all nine selection fields before launch
 selected_role: primary-reviewer     # explicit role (critical roles are never inferred)
 selected_profile: standard
-selected_model: gpt-6.1-sol
+selected_model: gpt-6.2-sol
 selected_effort: low
 selected_host: codex
 selected_tier: subagents
 selected_route: subagent            # subagent | inline | cli:claude | cli:codex | cli:opencode
 escalation_reason: null             # required when changing an in-flight phase's route; automatic Low -> High allowed for sensitive work; no permission checkpoint
 routing_ledger:                     # append-only canonical JSON selections; the flat fields above are the resume capsule
-  - '{"effort":"low","escalation_reason":"Ordinary task uses Low effort","host":"codex","model":"gpt-6.1-sol","phase":"followup_review","profile":"standard","role":"primary-reviewer","route":"subagent","tier":"subagents"}'
+  - '{"effort":"low","escalation_reason":"Ordinary task uses Low effort","host":"codex","model":"gpt-6.2-sol","phase":"followup_review","profile":"standard","role":"primary-reviewer","route":"subagent","tier":"subagents"}'
 tea_risk: high                   # low|med|high from Phase 0 triage (input: the epics doc entry); gates per-story TEA + the trace advisory
 tea_selected: [atdd, automate]   # from triage; [] if trivial or TEA off; may also include trace-advisory (long-epic high-risk)
 tea_rationale: "touches auth -> High risk"
@@ -369,3 +369,6 @@ qualified main. Never clear custody because an RPC timed out. Only verified main
 integration may enter coordinator aggregate landed state. Finalization needs all
 required merges and exact-main final/trace/reconcile/retro/delivery evidence; it
 creates no final epic product PR. Legacy resume and schema-1 journals remain unchanged.
+
+
+Model-version policy: IDs above are configuration seeds, not version locks. Before every future assignment, resolve the newest released available version in the already assigned family from the actual executor catalog (Codex CLI: `model_policy.py --family sol`; desktop: its current model catalog). Never infer another family from historical profile names. Record the resolved exact ID with route-select and pass that same ID and assessed effort to the executor; CLI plans accept `--codex-model <recorded-id> --codex-effort <recorded-effort>`. Retained active/completed capsules and evidence stay unchanged. Preserve independent review and preflight delegation capability checks on the resolved model.
