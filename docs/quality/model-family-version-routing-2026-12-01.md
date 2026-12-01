@@ -194,3 +194,25 @@ No current dependency PR was found; historical audit-policy branches were not
 resumed or treated as a fresh assignment. No ownership acknowledgment is inferred,
 no dependency file is changed here, and the audit gate remains intact. Coordinator
 owns dependency assignment/integration and routing activation.
+
+The packaging correction's full local run passed 20 of 21 tests and exposed one
+additional loader-origin error in the existing identity-negative test. That test
+intentionally changes the module's `__file__` to a forbidden live location. The
+new sibling loader followed the changed value before the separate-maintenance
+validator could issue its required refusal. The assertion was preserved.
+
+The narrow safe correction binds `model_policy.py` to the actual loaded engine's
+checkout at module initialization and lazily loads that exact dependency. It also
+avoids ambient model-policy substitution. Executable-path identity checks,
+recovery_tool_sha256, validation order, packet defaults and every finalization
+assertion remain unchanged. No historical archive or pin changes.
+
+This critical identity reconciliation was explicitly routed before execution to
+`/root/retained_packet_fix`, native Sol 6.2 High, and independently reviewed by
+`/root/retained_packet_review`, native Sol 6.2 High. The author passed the existing
+identity/Low-review negative test and all 41 routing tests in each mirror. The
+reviewer verified each bound sibling still accepts historical/current Sol and
+refuses Astra after `__file__` reassignment with an injected failing ambient
+policy; no ambient policy was called. Both mirrors match and diff checks pass.
+Full 21-test finalization qualification and exact-head CI/Preview are reported in
+the PR handoff after this reviewed correction; no in-progress result is credited.

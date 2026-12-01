@@ -16,15 +16,13 @@ import time
 VERSION = 1
 MODEL = 'gpt-6.1-sol'  # Retained assignment compatibility seed; resolve before future dispatch.
 
+# Bind the dependency to the loaded checkout. Maintenance identity validates
+# the executable path separately.
+_MODEL_POLICY_PATH = Path(__file__).resolve().with_name("model_policy.py")
+
+
 def _model_policy():
-    try:
-        import model_policy
-        return model_policy
-    except ModuleNotFoundError:
-        pass
-    import importlib.util
-    path = Path(__file__).with_name("model_policy.py")
-    spec = importlib.util.spec_from_file_location("auto_bmad_model_policy", path)
+    spec = importlib.util.spec_from_file_location("auto_bmad_model_policy", _MODEL_POLICY_PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
