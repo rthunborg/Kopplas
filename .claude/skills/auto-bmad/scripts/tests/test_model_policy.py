@@ -12,6 +12,7 @@ from unittest.mock import patch
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import model_policy as policy
+import parallel_run as parallel
 import state_update as state
 import effort_policy
 import cli_delegate as cli
@@ -29,11 +30,104 @@ def capsule(model="gpt-6.2-sol", effort="low"):
                 effort=effort, host="codex", tier="subagents", route="cli:codex", escalation_reason="qualified version selection")
 
 
+def parallel_assignment_inputs():
+    story = {
+        "id": "42-a",
+        "risk_domains": ["transactional-integrity"],
+        "source": {"spec_folder": "docs/Stories", "story_id": "42-a"},
+    }
+    plan = {
+        "run_id": "pilot",
+        "epic": "42",
+        "coordinator": "coordinator-a",
+        "integration_worktree": "/repo",
+        "workflow_version": "workflow-pin",
+        "stories": [story],
+        "repository": "example/project",
+    }
+    claim = {
+        "story": "42-a",
+        "worker": "worker-a",
+        "generation": 1,
+        "branch": "codex/worker-a",
+        "worktree": "/worker",
+        "base_sha": "base-pin",
+        "state": "blocked",
+    }
+    return plan, claim
+
+
 class ModelPolicyTests(unittest.TestCase):
     def setUp(self):
         patcher = patch.object(policy, "codex_executable", return_value="/qualified/codex")
         patcher.start()
         self.addCleanup(patcher.stop)
+
+    def test_retained_parallel_packets_keep_exact_historical_shape(self):
+        plan, claim = parallel_assignment_inputs()
+        legacy = {
+            "schema_version": 1,
+            "run_id": "pilot",
+            "epic": "42",
+            "owner": "coordinator-a",
+            "repo": "/repo",
+            "story": plan["stories"][0],
+            "worker": "worker-a",
+            "generation": 1,
+            "branch": "codex/worker-a",
+            "worktree": "/worker",
+            "base_sha": "base-pin",
+            "workflow_version": "workflow-pin",
+            "state": "blocked",
+            "model": "gpt-6.1-sol",
+            "required_effort": "high",
+            "worker_phases": ["test", "build", "independent-review", "review-fix"],
+            "forbidden_phases": ["epic-reconciliation", "epic-finalization", "publish-pr", "merge-base"],
+        }
+        story_pr = {
+            **legacy,
+            "schema_version": 2,
+            "story_source": "stories",
+            "publication_strategy": "story-pr",
+            "repository": "example/project",
+            "base_branch": "main",
+            "source": {"spec_folder": "docs/Stories", "story_id": "42-a"},
+            "source_namespace": "docs/stories",
+            "worker_phases": ["test", "build", "independent-review", "review-fix", "publish-story-pr"],
+            "forbidden_phases": ["epic-reconciliation", "epic-finalization", "merge-base"],
+        }
+        self.assertEqual(parallel.canonical(legacy), parallel.canonical(parallel.assignment(plan, claim)))
+        self.assertEqual(parallel.canonical(story_pr), parallel.canonical(parallel.story_pr_assignment(plan, claim)))
+
+    def test_fresh_parallel_packets_keep_sol_family_without_catalog_lookup(self):
+        plan, claim = parallel_assignment_inputs()
+        claim["state"] = "claimed"
+        for make_packet in (parallel.assignment, parallel.story_pr_assignment):
+            with self.subTest(packet=make_packet.__name__), patch.object(policy, "catalog") as catalog:
+                retained = make_packet(plan, claim)
+                fresh = make_packet(plan, claim, future=True)
+                catalog.assert_not_called()
+                self.assertEqual("sol", fresh.pop("model_family"))
+                self.assertEqual("newest-available-within-family", fresh.pop("model_selection_policy"))
+                self.assertEqual(retained.pop("model"), fresh.pop("model_seed"))
+                self.assertEqual(fresh, retained)
+
+    def test_parallel_review_evidence_accepts_sol_versions_and_keeps_effort_floor(self):
+        evidence = {
+            "approved": True,
+            "reviewer": "reviewer-a",
+            "commit": "reviewed-sha",
+            "model": "gpt-6.2-sol",
+            "effort": "high",
+            "unresolved": [],
+        }
+        domains = ["transactional-integrity"]
+        for model in ("gpt-6.1-sol", "gpt-6.2-sol"):
+            parallel.review({**evidence, "model": model}, "reviewed-sha", "worker-a", domains)
+        with self.assertRaisesRegex(parallel.Refusal, "Invalid review model"):
+            parallel.review({**evidence, "model": "gpt-6.2-astra"}, "reviewed-sha", "worker-a", domains)
+        with self.assertRaisesRegex(parallel.Refusal, "requires high effort"):
+            parallel.review({**evidence, "effort": "low"}, "reviewed-sha", "worker-a", domains)
 
     def test_malformed_catalog_capability_warning_and_exact_preflight_executable(self):
         models, error = preflight._probe_codex_model_versions(lambda argv: (0, '{"models":[null,{}, {"slug":""}]}', ""))

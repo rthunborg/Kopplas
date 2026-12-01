@@ -55,19 +55,21 @@ customizations; this maintenance evidence. No broad aggregate progress writes.
   non-sensitive retry may use Medium, and current effort is retained.
 - Exact retained capsules resume without ledger mutation or forced version
   upgrades. A retained launch requires its recorded version still be available.
-  Historical evidence remains readable. Parallel assignment responses expose the
-  assigned family and a clearly historical seed; evidence accepts qualified Sol
+  Historical evidence remains readable. Fresh claim responses expose the
+  assigned family and a clearly historical seed; retained/status/recovery responses
+  preserve their original packet, including the compatibility model field; evidence accepts qualified Sol
   versions without accepting another family. No live claim is rewritten.
 - Independent context-free review and actual resolved-model nesting/capability
   preflight remain required. Both maintained Auto-BMAD copies match byte-for-byte.
 
 ## Verification
 
-- Required routing entry: `python -X utf8 .agents/skills/auto-bmad/scripts/tests/test_routing_migration.py -q` — **38 passed, zero skipped**. Includes 12 new focused model-policy tests.
+- Required routing entry: `python -X utf8 .agents/skills/auto-bmad/scripts/tests/test_routing_migration.py -q` — **41 passed, zero skipped**. Includes 15 new focused model-policy tests.
 - CLI contracts: `test_parallel_cli.py -q` — **13 passed, zero skipped**.
 - Windows PID contracts: `test_cli_delegate_windows_pid.py -q` — **10 passed, zero skipped**.
 - Both maintained script trees compile; `git diff --check` passes.
-- Parallel helper suite: running at time of this record; final result recorded below.
+- Parallel helper suite: `test_parallel_run.py -q` — **70 passed, zero skipped** (700.777 seconds on Windows).
+- Live model/effort resolution selects Sol 6.2 Low for ordinary build and Sol 6.2 High for permission scope; actual nested-delegation preflight reports V2/ok for Sol 6.2.
 - Independent review: `/root/routing_review`, native `gpt-6.2-sol`, Low, context-free,
   read-only. Ordinary routing maintenance determines effort; sensitive product
   boundaries are unchanged. Author fixed family override, retained resume,
@@ -104,3 +106,55 @@ the applicable Coordinator process. Integrate the reviewed candidate through tha
 route, reconcile the narrow AGENTS model-section allocation with retained custody,
 and activate only future dispatches after qualifying each retained executor's
 actual catalog. Do not restart active agents or rewrite historical records.
+
+## CI compatibility follow-up
+
+Initial PR head `1c5e71724620d2576b892116ed2fb71d72c970ca` produced a successful
+Vercel Preview. General `verify` failed at dependency audit, reporting critical
+`cross-spawn` advisory `GHSA-ghv9-86vm-4v8m` (1 critical, 0 high, 11 moderate).
+The dependency graph and audit policy are unchanged by this PR. No exception,
+waiver, dependency repair or rerun is introduced here. Coordinator owns its
+separate prerequisite; this remains a blocking check, not a passed gate.
+
+The runtime-admission job exposed an actual test-coupling regression: the old
+cold-recovery fixture enumerated today's workflow and asserted the historical
+100-file before/after hashes. Adding current routing files invalidated that old
+fixture's source. The focused fix changes only its test inputs to an immutable
+LF-normalized snapshot from the original base `36c166e7`; original 100-file,
+BEFORE_PIN, AFTER_PIN, actual native recovery and generation assertions remain.
+The archived workflow is test data and never installed or used for dispatch.
+
+Fixture: `tests/fixtures/coordinator-cold-workflow-v1.tar.gz`, SHA-256
+`c303d5d0216e98d96c9a770a9fef4c0ea348e638698fc74deae641408c43d550`.
+Every member is an exact LF-normalized `git show 36c166e7:<path>` blob from the
+original helper's WORKFLOW_PATHS enumeration. There are exactly 100 members.
+Independent targeted Sol 6.2 Low review verified the archive digest, all member
+paths/contents and preserved recovery assertions and approved this correction.
+This adds the one existing test fixture source and immutable input archive to the
+owner-authorized focused compatibility-test allocation; read-only inventory
+found no retained reservation on that exact test path. No recovery production
+code, approved pins, claim store or workflow CI gates changed.
+
+Focused cold-protocol runtime test result and final PR checks are reported in the
+PR handoff. No claim is made that the unrelated dependency audit is green.
+
+The first focused native cold test progressed past the source/pin checks and then
+caught an assignment-packet shape regression. The safe correction restores the
+exact historical default packet in both schemas, including `model: gpt-6.1-sol`;
+only genuinely fresh claim returns add family/seed/policy metadata. No retained
+packet is reinterpreted or rewritten. This critical compatibility reconciliation
+was explicitly escalated to implementation delegate `/root/retained_packet_fix`,
+`gpt-6.2-sol` High, then separate independent High reviewer
+`/root/retained_packet_review`. New full-shape tests compare canonical historical
+packets exactly and preserve sensitive-effort evidence validation. Both maintained
+routing entries pass **41 tests, zero skips**; the earlier 38-test Low review
+remains applicable to unchanged routing scope.
+
+Scoped independent High approval: historical packet defaults and fresh-only claim
+metadata have no unresolved findings. Reviewer independently passed all 15
+model-policy tests and five real disposable Git/SQLite tests covering concurrent
+claims, stale heartbeat/capacity, amendment byte/history conservation, old
+generation rejection and qualified-main story-PR claim. Both mirrors match.
+The final full cold generation-two runtime case was still running when this
+follow-up commit was prepared; its result is reported in the PR handoff rather
+than being falsely credited here.

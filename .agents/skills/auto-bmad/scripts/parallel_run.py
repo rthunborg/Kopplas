@@ -368,8 +368,37 @@ def story(p,id):
     require(found is not None,'Unknown story')
     return found
 
-def assignment(p,c):
-    return {'schema_version':VERSION,'run_id':p['run_id'],'epic':p['epic'],'owner':p['coordinator'],'repo':p['integration_worktree'],'story':story(p,c['story']),'worker':c['worker'],'generation':c['generation'],'branch':c['branch'],'worktree':c['worktree'],'base_sha':c['base_sha'],'workflow_version':p['workflow_version'],'state':c['state'],'model_family':'sol','model_seed':MODEL,'model_selection_policy':'newest-available-within-family','required_effort':'high' if set(story(p,c['story'])['risk_domains']) & SENSITIVE else 'low','worker_phases':['test','build','independent-review','review-fix'],'forbidden_phases':['epic-reconciliation','epic-finalization','publish-pr','merge-base']}
+def assignment(p, c, *, future=False):
+    # Recovery and existing claims use the historical packet. Fresh claims
+    # carry a family and seed for the executor to resolve at dispatch time.
+    routing = {'model': MODEL}
+    if future:
+        routing = {
+            'model_family': 'sol',
+            'model_seed': MODEL,
+            'model_selection_policy': 'newest-available-within-family',
+        }
+    assigned_story = story(p, c['story'])
+    return {
+        'schema_version': VERSION,
+        'run_id': p['run_id'],
+        'epic': p['epic'],
+        'owner': p['coordinator'],
+        'repo': p['integration_worktree'],
+        'story': assigned_story,
+        'worker': c['worker'],
+        'generation': c['generation'],
+        'branch': c['branch'],
+        'worktree': c['worktree'],
+        'base_sha': c['base_sha'],
+        'workflow_version': p['workflow_version'],
+        'state': c['state'],
+        **routing,
+        'required_effort': 'high' if set(assigned_story['risk_domains']) & SENSITIVE else 'low',
+        'worker_phases': ['test', 'build', 'independent-review', 'review-fix'],
+        'forbidden_phases': ['epic-reconciliation', 'epic-finalization', 'publish-pr', 'merge-base'],
+    }
+
 
 def changed(repo,base,result):
     return sorted(set(x for x in git(repo,'diff','--name-only','-z','--no-renames',base,result,'--').split('\x00') if x))
@@ -1018,8 +1047,9 @@ def stories_pr_report(repo,p,claims=None):
     pairs=[[a,b] for i,a in enumerate(ready) for b in ready[i+1:] if not conflicts(byid[a],byid[b]) and byid[a].get('independent_of_pending',False) and byid[b].get('independent_of_pending',False)]
     return {'schema_version':2,'run_id':p['run_id'],'qualified_main_sha':head,'ready':ready,'ready_pairs':pairs,'blocked':blocked,'legacy_conflicts':collisions}
 
-def story_pr_assignment(p,c):
-    result=assignment(p,c); s=story(p,c['story'])
+def story_pr_assignment(p, c, *, future=False):
+    result = assignment(p, c, future=future)
+    s = result['story']
     result.update(schema_version=2,story_source='stories',publication_strategy='story-pr',repository=p['repository'],base_branch='main',source=copy.deepcopy(s['source']),source_namespace=s['source']['spec_folder'].casefold(),worker_phases=['test','build','independent-review','review-fix','publish-story-pr'],forbidden_phases=['epic-reconciliation','epic-finalization','merge-base'])
     return result
 
@@ -1103,7 +1133,7 @@ def execute_story_pr(a):
             require(hashlib.sha256((wt/s['spec_path']).read_bytes().replace(b'\r\n',b'\n')).hexdigest()==s['spec_revision'],'Worker approved story spec changed')
             for token in s['write_paths']: require((wt/token.rstrip('/')).resolve().is_relative_to(wt),'Owned path escapes worker checkout')
             db.execute('INSERT INTO claims VALUES(?,?,?,?,?,?,?,?,?,NULL,NULL,NULL,NULL)',(a.run,a.story,a.worker,1,a.branch,str(wt),head,time.time(),'claimed'))
-            return story_pr_assignment(p,get_claim(db,a))
+            return story_pr_assignment(p, get_claim(db, a), future=True)
         if a.command in {'heartbeat','block','submit'}:
             c=get_claim(db,a,worker=True)
             require(c['state'] in {'claimed','running','blocked','pr-ready'},'Worker frozen during merge custody or after integration')
@@ -1245,7 +1275,7 @@ def execute(a):
                 require((wt/token.rstrip('/')).resolve().is_relative_to(wt),'Owned path follows symlink outside worktree')
             require(hashlib.sha256((wt/s['spec_path']).read_bytes().replace(b'\r\n',b'\n')).hexdigest()==s['spec_revision'],'Worker spec drifted from approved revision')
             db.execute('INSERT INTO claims VALUES(?,?,?,?,?,?,?,?,?,NULL,NULL,NULL,NULL)',(a.run,a.story,a.worker,1,a.branch,str(wt),base,time.time(),'claimed'))
-            return assignment(p,get_claim(db,a))
+            return assignment(p, get_claim(db, a), future=True)
         if a.command in {'heartbeat','block','submit'}:
             c=get_claim(db,a,worker=True)
             require(c['state'] in {'claimed','running','blocked','ready-for-integration'},'Worker cannot mutate after integration starts')

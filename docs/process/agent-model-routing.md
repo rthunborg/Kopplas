@@ -167,4 +167,4 @@ non-sensitive work or Sol High for sensitive work and record the reason.
 Light is the UI label; configuration and API arguments remain `low`.
 Existing sessions are not reconfigured by this policy update.
 
-Parallel assignment responses expose `model_family: sol`, a historical `model_seed` and `model_selection_policy`; resolve at dispatch rather than launching a seed. Saved older assignment JSON and its `model` remain historical data; no claim or ledger is rewritten.
+Fresh claim responses add `model_family: sol`, a historical `model_seed` and `model_selection_policy`; resolve at dispatch rather than launching a seed. Retained/status/recovery assignment responses preserve their exact original packet shape, including the compatibility `model` field. That field is historical data, never authority to bypass newest-version resolution for a future dispatch. No claim or ledger is rewritten.
