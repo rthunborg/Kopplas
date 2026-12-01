@@ -29,6 +29,7 @@ class FinalizationFixture(PilotFixture):
         # Actual separately committed maintenance executable, no identity mocking.
         self.write(self.c,'.gitignore','__pycache__/\n')
         self.write(self.c,'.agents/skills/auto-bmad/scripts/parallel_run.py',SCRIPT.read_text())
+        self.write(self.c,'.agents/skills/auto-bmad/scripts/model_policy.py',SCRIPT.with_name('model_policy.py').read_text(encoding='utf-8'))
         self.toolsha=self.commit(self.c,'synthetic reviewed maintenance tooling')
         self.entry=self.c/'.agents/skills/auto-bmad/scripts/parallel_run.py'
         spec=importlib.util.spec_from_file_location('synthetic_finalization',self.entry)

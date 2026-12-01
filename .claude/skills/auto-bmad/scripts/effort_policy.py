@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 
+from model_policy import resolve, read_catalog
 from state_update import _GOVERNED_CODEX_ROUTES
 
 SENSITIVE_DOMAINS = frozenset({
@@ -21,7 +22,7 @@ EFFORT_RANK = {"low": 0, "medium": 1, "high": 2}
 
 
 def select_effort(phase: str, risk_domains=(), *, current_effort=None,
-                  retry=False, host="codex", tier="subagents", route="subagent") -> dict:
+                  retry=False, host="codex", tier="subagents", route="subagent", catalog_entries=None) -> dict:
     if phase not in _GOVERNED_CODEX_ROUTES:
         raise ValueError(f"unknown phase: {phase}")
     domains = sorted(set(risk_domains))
@@ -33,6 +34,7 @@ def select_effort(phase: str, risk_domains=(), *, current_effort=None,
     if host != "codex" and route != "cli:codex":
         raise ValueError("this effort policy only selects Codex routes")
     role, profile, model, default = _GOVERNED_CODEX_ROUTES[phase]
+    model = resolve(model, catalog_entries)
     fixed_high = phase == "security_layer"
     effort = "high" if domains or fixed_high else "medium" if retry else default
     if current_effort and EFFORT_RANK[current_effort] > EFFORT_RANK[effort]:
@@ -54,6 +56,7 @@ def select_effort(phase: str, risk_domains=(), *, current_effort=None,
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model-catalog", help="Fresh native executor catalog; omit for Codex CLI catalog")
     parser.add_argument("--phase", required=True)
     parser.add_argument("--risk-domain", action="append", default=[])
     parser.add_argument("--current-effort", choices=tuple(EFFORT_RANK))
@@ -66,6 +69,7 @@ def main() -> int:
         selected = select_effort(
             args.phase, args.risk_domain, current_effort=args.current_effort,
             retry=args.retry, host=args.host, tier=args.tier, route=args.route,
+            catalog_entries=read_catalog(args.model_catalog) if args.model_catalog else None,
         )
     except ValueError as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))

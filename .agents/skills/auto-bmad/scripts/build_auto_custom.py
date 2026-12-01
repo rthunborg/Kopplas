@@ -117,6 +117,7 @@ import json
 import re
 import shutil
 import sys
+import os
 import tempfile
 import tomllib
 from pathlib import Path
@@ -641,6 +642,11 @@ def _resolve(args, timeout_bin) -> dict:
     cross = _cli.resolve_layer(cfg, str(project_root), timeout_bin=timeout_bin)
     if not cross.get("ok"):
         raise BuildError("cross-model layer: " + "; ".join(cross.get("errors") or ["unresolvable"]))
+    if cross.get("enabled") and cross.get("tool") == "codex":
+        cross["command"] = (
+            'python .agents/skills/auto-bmad/scripts/model_policy.py --family sol '
+            '--review-diff "<DIFF_FILE>" --root . --effort ' + cross["effort"]
+        )
     region, layers = render_region(
         _read_text(asset), version, settings["security_layer"], sec_models, cross, probe["schema"])
     target = project_root / TARGET_REL
@@ -929,10 +935,10 @@ def _run_self_test() -> int:
         assert any("no installed bmad-build-auto/customize.toml" in w for w in res["warnings"]), res
         cm = layers[CROSS_MODEL_ID]
         assert cm["name"] == "auto-bmad Cross-Model Reviewer (codex)"
-        assert "codex exec -m gpt-5.6-luna -c model_reasoning_effort=xhigh" in cm["instruction"], cm["instruction"]
-        assert f'cd "{root}"' in cm["instruction"] and "<DIFF_FILE>" in cm["instruction"]
+        assert 'model_policy.py --family sol --review-diff "<DIFF_FILE>" --root . --effort xhigh' in cm["instruction"], cm["instruction"]
+        assert "--root ." in cm["instruction"] and "<DIFF_FILE>" in cm["instruction"]
         assert cm["instruction"].rstrip("\n").endswith("--- REVIEW CONTENT ---\n{diff_output}")
-        assert "timeout" not in cm["instruction"].split("cd ")[1].split("codex")[0]  # timeout_bin="" => unwrapped
+        assert "--root ." in cm["instruction"]  # Runtime wrapper owns the 1200-second bound.
         region_txt = text[text.index(REGION_OPEN_PREFIX):]
         for tok in _FORBIDDEN_REGION_TOKENS:
             assert tok not in region_txt

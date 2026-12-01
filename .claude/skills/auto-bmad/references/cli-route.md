@@ -19,10 +19,10 @@ Routing `build` or `followup_review` = build-auto runs *inside* `codex exec` / `
 ```bash
 python3 {skill-root}/scripts/cli_delegate.py --phase <phase> \
   --config <output_folder>/auto-bmad/config.yaml --project-root <project_root> \
-  --story-key <story_key> --host <resolved-host: claude-code|codex|opencode> --mkdir [--label <label>] [--codex-effort <selected-effort>]
+  --story-key <story_key> --host <resolved-host: claude-code|codex|opencode> --mkdir [--label <label>] [--route-state <state> --codex-model <recorded-model> --codex-effort <selected-effort>]
 ```
 
-For a Codex route, pass the effort returned by `effort_policy.py` and persisted in the route capsule using `--codex-effort low|medium|high`; this overrides the profile default in the emitted command without changing permissions. Never ask permission for this owner-authorized effort selection. Pass the **resolved** host detected this run, not the literal config `auto` (any other value ⇒ the auth probe always runs). Use a distinct `--label` per repeated delegate of the same phase and story (e.g. `pass-2` for a second follow-up review pass, `rereview` for the external-change re-review) so `capture_log` / `exit_file` / `-o` paths don't collide.
+For a Codex execution route, pass `--route-state <state>` and the exact recorded `--codex-model <model>`. Pass the effort returned by `effort_policy.py` and persisted in the route capsule using `--codex-effort low|medium|high`; this overrides the profile default in the emitted command without changing permissions. Never ask permission for this owner-authorized effort selection. Pass the **resolved** host detected this run, not the literal config `auto` (any other value ⇒ the auth probe always runs). Use a distinct `--label` per repeated delegate of the same phase and story (e.g. `pass-2` for a second follow-up review pass, `rereview` for the external-change re-review) so `capture_log` / `exit_file` / `-o` paths don't collide.
 
 It prints one JSON object. `routed:false` ⇒ use the normal tier. Otherwise it gives:
 - `tool`, `profile`, `model`, `effort` — from the phase's profile's matching tool block (`claude.model`+`effort`, `codex.model`+`reasoning_effort`, `opencode.model`+`variant`).
@@ -110,3 +110,5 @@ On `status:"exited"`, read `result_source`:
 - claude: `cd "ROOT" && TIMEOUT claude -p "PROMPT" --model M --effort E --output-format text --allowedTools "Read,Grep,Glob" </dev/null`
 - codex: `cd "ROOT" && TIMEOUT codex exec -m M -c model_reasoning_effort=E -c approval_policy=never -s read-only -C "ROOT" --ephemeral -o "<DIFF_FILE>.review" "PROMPT" </dev/null >/dev/null 2>&1; cat "<DIFF_FILE>.review"` (`codex exec` rejects `-a never`; the `-c approval_policy=never` config override pins approvals instead).
 - opencode: `cd "ROOT" && TIMEOUT opencode run [-m M] [--variant V] --dir "ROOT" --auto "PROMPT" </dev/null`
+
+Future Codex dispatch: resolve using the actual executor catalog, persist the exact nine-key capsule, then pass `--route-state <state> --codex-model <recorded-model> --codex-effort <recorded-effort>` to this CLI builder. The state binds the story and phase; no-state mode is for prospective plans, never an executed assignment. Resume uses that same state and offered model without upgrading active work. New assignments resolve anew.

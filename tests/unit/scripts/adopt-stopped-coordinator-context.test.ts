@@ -23,7 +23,7 @@ function py(code: string, args: string[] = []) {
 type Fixture = { root: string; request: string; repo: string; integration: string; worker: string;
   base: string; main: string; checkpoint: string; published: string; candidate: string; private: string; store: string };
 const setup = String.raw`
-import uuid,subprocess,shutil
+import uuid,subprocess,shutil,tarfile,hashlib
 src=pathlib.Path(sys.argv[2]); dest=src/'tmp/private/adoption-fixtures'/str(uuid.uuid4()); dest.mkdir(parents=True)
 repo=dest/'repository'; repo.mkdir(); private=dest/'private'; private.mkdir()
 integration=dest/'integration'; worker=dest/'worker'; stage=dest/'integration-staging'
@@ -33,10 +33,15 @@ def put(name,data):
     p=repo/name; p.parent.mkdir(parents=True,exist_ok=True); p.write_bytes(data)
 g('init','-b','main'); g('config','user.name','Synthetic fixture'); g('config','user.email','fixture@example.invalid'); g('config','core.autocrlf','false'); g('config','core.longpaths','true'); g('config','core.hooksPath',str(dest/'no-hooks'))
 spec=importlib.util.spec_from_file_location('native',src/m.HELPER); h=importlib.util.module_from_spec(spec); spec.loader.exec_module(h)
-paths=subprocess.check_output(['git','-C',str(src),'ls-files','--',*h.WORKFLOW_PATHS]).decode().splitlines()
+# Frozen workflow bytes preserve the original recovery pins when future routing changes.
+archive=src/'tests/fixtures/coordinator-cold-workflow-v1.tar.gz'
+assert hashlib.sha256(archive.read_bytes()).hexdigest()=='c303d5d0216e98d96c9a770a9fef4c0ea348e638698fc74deae641408c43d550'
+with tarfile.open(archive, 'r:gz') as frozen:
+    workflow={member.name:frozen.extractfile(member).read() for member in frozen.getmembers() if member.isfile()}
+paths=sorted(workflow)
 assert len(paths)==100
 for name in paths:
-    data=(src/name).read_bytes().replace(b'\r\n',b'\n')
+    data=workflow[name]
     if name in ['_bmad/custom/bmad-build.toml','_bmad/custom/bmad-build-auto.toml']:
         data=data.replace(b'"file:{project-root}/docs/process/bounded-workflow-operating-policy.md", ',b'')
     put(name,data)
@@ -53,7 +58,7 @@ g('add','.'); g('commit','-m','Synthetic old workflow and exact frozen sources')
 assert h.workflow_version(repo)==m.BEFORE_PIN
 g('branch','codex/e35-6-coordinator',base); g('branch','codex/story-35-6-crm-record-journeys',base)
 for name in ['_bmad/custom/bmad-build.toml','_bmad/custom/bmad-build-auto.toml','docs/process/bounded-workflow-operating-policy.md','docs/process/templates/current-work-packet.md']:
-    put(name,(src/name).read_bytes().replace(b'\r\n',b'\n'))
+    put(name,workflow[name] if name in workflow else (src/name).read_bytes().replace(b'\r\n',b'\n'))
 variant=sys.argv[3] if len(sys.argv)>3 else ''
 if variant=='policy-drift': put('docs/process/bounded-workflow-operating-policy.md',b'SYNTHETIC POLICY DRIFT\n')
 if variant=='source-drift': put(folder+'/SPEC.md',(repo/folder/'SPEC.md').read_bytes()+b'\nSYNTHETIC SOURCE DRIFT\n')

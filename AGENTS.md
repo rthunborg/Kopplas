@@ -42,19 +42,33 @@ production migration approval and compatibility policy before further applicatio
 
 ## Agent Model and Effort
 
-Use `gpt-6.1-sol` by default for Codex primary agents, generic subagents, named
+Use the newest released available Sol model (currently `gpt-6.2-sol` on the
+qualified desktop executor) by default for Codex primary agents, generic subagents, named
 roles and external Codex review. Owner-authorized exception: non-sensitive
 planning, coordination, readiness assessment and task decomposition may use
-`gpt-6-astra` with `low` effort (GPT-6 Astra Light in the UI). This applies to
+the newest released available Astra model with `low` effort. This applies to
 primary agents and planning/coordination subagents. Keep implementation and
 review delegates explicitly on Sol; never inherit Astra into those roles.
-Sensitive decisions require a `gpt-6.1-sol` High delegate, even inside planning. Use `low` by default for ordinary
+Sensitive decisions require the selected Sol model at High effort in a delegate, even inside planning. Use `low` by default for ordinary
 BMAD development AND review, including implementation, documentation, planning
 and follow-up review; `high` for tenant isolation, tenancy/provisioning, RBAC,
 permissions, authentication/authorization, security/RLS, secrets/public tokens,
 money/tax, transactional integrity and critical conflict resolution. Use Medium
 only when a non-sensitive Low attempt needs additional reasoning. This owner
 decision supersedes the installed BMAD instructions' older model preferences.
+
+Owner decision — 2026-12-01: for every future assignment, select the newest
+released model actually available to the executing account and environment
+within that role's already assigned family. Resolve Sol, Astra, Terra and Luna
+independently wherever genuinely assigned; never infer matching version numbers
+or invent model IDs. Historical profile names never change a Sol role's family.
+Configuration IDs are qualified seeds, not version locks. Reuse the executing
+host's model catalog and existing capability preflight; record the exact resolved
+ID in route evidence and pass that same ID to the executor. Routine same-family
+version upgrades require no new owner decision. Preserve effort floors,
+independent review and required delegation. Retained active assignments and
+historical evidence stay unchanged; resolve anew for future dispatches without
+restarting agents or repeating completed verification merely for a version.
 
 Apply the policy to every nested handoff as well as the orchestrator. Record
 BMAD route choices before dispatch, retain independent review, and escalate an
