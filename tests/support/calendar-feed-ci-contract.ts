@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { projectCiPerformanceChanges } from "./ci-performance-contract";
 
 const wrapperPath = new URL("../../scripts/ci/with-calendar-feed-runtime.mjs", import.meta.url);
-const wrapperSha256 = "b50cdb1ac678992b89921145751d82041bd1388c2e5e343993c93b7e97cdfdae";
+const wrapperSha256 = "a2e7708ce5f1a6c94caab061ff298be7305e3d5364b0d0be52ff69bbd49fc348";
 const integrationArgs = ["run", "test:int", "--reporter=default", "--reporter=github-actions", "--reporter=json", "--reporter=./scripts/ci/reporters/closed-integration-errors.mjs", "--outputFile=test-results/full-integration.json"];
 const browserArgs = ["run", "test:smoke"];
 const releaseBrowserArgs = ["run", "test:e2e", "--reporter=list,json"];

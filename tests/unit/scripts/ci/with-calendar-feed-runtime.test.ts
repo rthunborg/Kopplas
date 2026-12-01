@@ -4441,3 +4441,127 @@ test("closed integration reporter read happens after original cleanup and cannot
   assert.deepEqual(result.receipt.runnerReport, { status: "UNAVAILABLE", record: null });
   assert.equal(result.receipt.keyDeleted, false); assert.equal(result.receipt.dbClosed, true);
 });
+type Api019PrivacyReceipt = { privacyFirstMatch?: ReturnType<ReturnType<typeof createTelemetryObserver>["privacyFirstMatch"]>; integrationChildDiagnostic?: ReturnType<ReturnType<typeof createIntegrationChildDiagnostic>["freeze"]> };
+
+
+
+function api019SubtypeFixture(persist?: (line: string) => Promise<void>) {
+  const rows: string[] = [];
+  const diagnostic = createIntegrationChildDiagnostic();
+  const observe = createTelemetryObserver({ keyId: "subtype-fixture-id", secret: "subtype-fixture-secret",
+    persist: persist ?? (async (line: string) => { rows.push(line); }), integrationDiagnostic: diagnostic });
+  return { rows, diagnostic, observe };
+}
+
+test("API019 privacy subtype keeps all original alternatives overlaps negative controls and precedence", async () => {
+  const inputs = ["/calendar/feed/fixed", "x-vercel-forwarded-for", "proof=fixed", "signature : fixed", '"tokenHash": "fixed"', "'ipHash'=fixed"];
+  const names = ["FEED_PATH", "FORWARDED_HEADER_NAME", "PROOF_ASSIGNMENT", "SIGNATURE_ASSIGNMENT", "TOKEN_HASH_ASSIGNMENT", "IP_HASH_ASSIGNMENT"];
+  for (const [index, line] of inputs.entries()) {
+    const fixture = api019SubtypeFixture();
+    assert.equal(hasSensitiveOutput(line, { keyId: "subtype-fixture-id", secret: "subtype-fixture-secret" }), true);
+    await fixture.observe(line, "integration", "STDOUT", true);
+    const detail = fixture.observe.privacyFirstMatch(); assert.ok(detail);
+    assert.equal(detail.mask, 1 << index); assert.equal(detail.subtype, names[index]);
+    assert.deepEqual(Object.keys(JSON.parse(fixture.rows[0]).firstPrivacy).sort(), ["child", "predicate", "renderedForm", "stream"]);
+    assert.equal(fixture.observe.privacyFailed(), true);
+    assert.equal(fixture.diagnostic.freeze().privacyBlocked, true);
+  }
+  const combined = api019SubtypeFixture(); await combined.observe(inputs.join(" "), "integration", "STDERR", true);
+  assert.equal(combined.observe.privacyFirstMatch()?.mask, 63); assert.equal(combined.observe.privacyFirstMatch()?.subtype, "MULTIPLE");
+  for (const clean of ["proof", "signature", "tokenHashX=fixed", "ipHashX=fixed", "/calendar/feed/", "x-vercel-forwarded-fo"]) {
+    const fixture = api019SubtypeFixture(); await fixture.observe(clean, "integration", "STDOUT", true);
+    assert.equal(fixture.observe.privacyFirstMatch(), null); assert.equal(fixture.observe.privacyFailed(), false);
+  }
+  const priority = api019SubtypeFixture(); await priority.observe("subtype-fixture-secret proof=fixed", "integration", "STDOUT", true);
+  assert.equal(priority.observe.privacyFirstMatch()?.predicate, "known-credential");
+  assert.equal(priority.observe.privacyFirstMatch()?.mask, 0); assert.equal(priority.observe.privacyFirstMatch()?.subtype, "NOT_APPLICABLE");
+});
+
+test("API019 privacy subtype first callback snapshot stays immutable through pending and rejected persistence", async () => {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const fixture = api019SubtypeFixture(() => gate);
+  const first = fixture.observe("stdout | proof=fixed", "integration", "STDOUT", true);
+  const captured = fixture.observe.privacyFirstMatch(); assert.ok(captured);
+  assert.equal(captured.observerPhase, "BEFORE_ATTEMPT"); assert.equal(captured.renderedForm, "VITEST_CONSOLE_HEADER_FORM");
+  fixture.diagnostic.attempt(); fixture.diagnostic.completed({ event: "CLOSE", code: 1, signal: null });
+  const second = fixture.observe("ipHash=fixed", "production-server", "STDERR", false);
+  assert.equal(fixture.observe.privacyFirstMatch(), captured); assert.equal(captured.mask, 4);
+  assert.ok(Object.isFrozen(captured)); release(); await Promise.all([first, second]);
+  const owned = new Error("synthetic owned persistence refusal");
+  const rejected = api019SubtypeFixture(async () => { throw owned; });
+  await assert.rejects(rejected.observe("signature=fixed", "integration", "STDERR", false), error => error === owned);
+  assert.equal(rejected.observe.privacyFirstMatch()?.mask, 8); assert.equal(rejected.observe.privacyFailed(), true);
+});
+
+test("API019 privacy subtype callback era is local observation only and retains fragment stream and old shape", async () => {
+  for (const stream of ["STDOUT", "STDERR", "UNKNOWN"]) for (const complete of [true, false]) {
+    const fixture = api019SubtypeFixture(); fixture.diagnostic.attempt();
+    await fixture.observe("stdout | tokenHash=fixed", "integration", stream, complete);
+    const detail = fixture.observe.privacyFirstMatch(); assert.ok(detail);
+    assert.equal(detail.observerPhase, "ATTEMPTED_NO_TERMINAL"); assert.equal(detail.stream, stream);
+    assert.equal(detail.lineBoundary, complete ? "COMPLETE_LINE" : "FRAGMENT_OR_UNTERMINATED");
+    assert.equal(detail.renderedForm, complete ? "VITEST_CONSOLE_HEADER_FORM" : "OTHER_OR_UNKNOWN");
+    assert.deepEqual(JSON.parse(fixture.rows[0]).firstPrivacy, { child: "integration", predicate: "feed-path-or-security-field", stream,
+      renderedForm: complete ? "VITEST_CONSOLE_HEADER_FORM" : "OTHER_OR_UNKNOWN" });
+    assert.equal(fixture.diagnostic.freeze().coverage, "UNAVAILABLE");
+    assert.ok(!JSON.stringify(detail).includes("fixed")); assert.ok(JSON.stringify(detail).length < 1024);
+  }
+  const terminal = api019SubtypeFixture(); terminal.diagnostic.attempt(); terminal.diagnostic.completed({ event: "CLOSE", code: 1, signal: null });
+  await terminal.observe("proof=fixed", "integration", "STDOUT", true);
+  assert.equal(terminal.observe.privacyFirstMatch()?.observerPhase, "TERMINAL_OBSERVED");
+  const unknown = api019SubtypeFixture(); unknown.diagnostic.unavailable();
+  await unknown.observe("proof=fixed", "integration", "STDOUT", true); assert.equal(unknown.observe.privacyFirstMatch()?.observerPhase, "UNKNOWN");
+});
+
+test("API019 privacy subtype does not change clean persistence original privacy gate or native lifecycle facts", async () => {
+  const fixture = api019SubtypeFixture();
+  await fixture.observe('{"event":"calendar_feed.response","status":200}', "integration", "STDOUT", true);
+  assert.equal(fixture.observe.privacyFirstMatch(), null);
+  assert.deepEqual(fixture.rows.map(line => JSON.parse(line)), [{ event: "calendar_feed.response", status: 200 },
+    { event: "calendar_feed.runtime_observation", responseCount: 1, sensitiveOutputCount: 0, sensitiveOutputDetected: false }]);
+  fixture.diagnostic.attempt(); fixture.diagnostic.completed({ event: "CLOSE", code: 7, signal: null }); fixture.diagnostic.waited();
+  fixture.diagnostic.settled({ forced: false, signal: null });
+  await fixture.observe("ipHash=fixed SYNTH_PRIVATE_MARKER", "integration", "STDERR", false);
+  const snapshot = fixture.diagnostic.freeze();
+  assert.equal(snapshot.code, 7); assert.equal(snapshot.nativeEvent, "CLOSE"); assert.equal(snapshot.waitOutcome, "COMPLETED");
+  assert.equal(snapshot.ownedSettlement, "SETTLED"); assert.equal(snapshot.privacyBlocked, true); assert.equal(snapshot.coverage, "UNAVAILABLE");
+  const text = JSON.stringify(fixture.observe.privacyFirstMatch()); assert.ok(!text.includes("SYNTH_PRIVATE_MARKER"));
+  assert.ok(!text.includes("/calendar/feed/")); assert.equal(fixture.observe.privacyFailed(), true);
+});
+
+test("API019 privacy subtype ordinary fake runtime preserves reporter withholding native failure and cleanup", async () => {
+  const h = harness({ failChild: 2 });
+  const launch = h.deps.launch;
+  type Observer = (line: string, stream: string, completeLine: boolean) => Promise<void>;
+  h.deps.launch = (command: string, args: string[], childEnv: Record<string, string>, observer?: Observer) => {
+    const handle = launch(command, args, childEnv);
+    if (args.includes("test:int")) { void observer?.("signature=fixed", "STDERR", true).catch(() => undefined); }
+    return handle;
+  };
+  let settledArgument: unknown = "not-called";
+  h.deps.readIntegrationReporter = async (_context?: unknown, settled?: boolean) => {
+    settledArgument = settled; assert.ok(h.events.includes("db-closed")); return { status: "UNAVAILABLE", record: null };
+  };
+  const result = await runFixture("db", h);
+  assert.equal(result.exitCode, 1); assert.ok(result.receipt.failures.includes("child-failed"));
+  const receipt = result.receipt as typeof result.receipt & Api019PrivacyReceipt;
+  assert.equal(receipt.privacyFirstMatch?.mask, 8); assert.equal(receipt.privacyFirstMatch?.child, "integration");
+  assert.equal(receipt.privacyFirstMatch?.observerPhase, "ATTEMPTED_NO_TERMINAL");
+  assert.ok(receipt.integrationChildDiagnostic);
+  assert.equal(receipt.integrationChildDiagnostic.privacyBlocked, true);
+  assert.equal(receipt.integrationChildDiagnostic.coverage, "UNAVAILABLE");
+  assert.deepEqual(result.receipt.runnerReport, { status: "UNAVAILABLE", record: null }); assert.equal(settledArgument, false);
+  assert.equal(result.receipt.dbClosed, true); assert.equal(result.receipt.keyDeleted, false);
+  assert.ok(h.events.includes("settled:2")); assert.ok(h.events.includes("settled:1")); assert.ok(h.events.includes("signals-unregistered"));
+});
+
+test("API019 privacy subtype clean DB absence and other modes retain their original scope", async () => {
+  const clean = await runFixture("db", harness());
+  assert.equal(clean.exitCode, 0); assert.equal((clean.receipt as typeof clean.receipt & Api019PrivacyReceipt).privacyFirstMatch, null);
+  assert.equal(clean.receipt.keyDeleted, true); assert.equal(clean.receipt.dbClosed, true);
+  for (const mode of ["browser", "cause-proof", "refused"]) {
+    const result = await runFixture(mode, harness());
+    assert.equal(Object.hasOwn(result.receipt, "privacyFirstMatch"), false);
+  }
+});

@@ -281,6 +281,33 @@ export function hasSensitiveOutput(line, { keyId, secret, knownValues = /** @typ
   return sensitiveOutputPredicate(line, { keyId, secret, knownValues }) !== null;
 }
 
+/** Additive fixed syntax only, after the ORIGINAL predicate has won. */
+export function classifyPrivacyFirstDetail(line, first, completeLine, observerPhase) {
+  const child = ["build", "production-server", "integration", "unknown"].includes(first.child) ? first.child : "unknown";
+  const predicate = ["known-credential", "feed-path-or-security-field", "hex64", "canonical32", "ip-literal", "unexpected-response-shape"].includes(first.predicate) ? first.predicate : "UNKNOWN";
+  let mask = 0;
+  if (predicate === "feed-path-or-security-field" && typeof line === "string") {
+    const alternatives = [
+      /\/calendar\/feed\/[A-Za-z0-9_%=-]+/i,
+      /x-vercel-forwarded-for/i,
+      /["']?proof["']?\s*[:=]/i,
+      /["']?signature["']?\s*[:=]/i,
+      /["']?tokenHash["']?\s*[:=]/i,
+      /["']?ipHash["']?\s*[:=]/i,
+    ];
+    alternatives.forEach((pattern, index) => { if (pattern.test(line)) mask |= 1 << index; });
+  }
+  const names = ["FEED_PATH", "FORWARDED_HEADER_NAME", "PROOF_ASSIGNMENT", "SIGNATURE_ASSIGNMENT", "TOKEN_HASH_ASSIGNMENT", "IP_HASH_ASSIGNMENT"];
+  const subtype = predicate !== "feed-path-or-security-field" ? "NOT_APPLICABLE"
+    : mask === 0 ? "UNKNOWN" : (mask & (mask - 1)) !== 0 ? "MULTIPLE" : names[Math.log2(mask)];
+  return Object.freeze({ schema: 1, child, predicate, mask, subtype,
+    stream: ["STDOUT", "STDERR"].includes(first.stream) ? first.stream : "UNKNOWN",
+    renderedForm: first.renderedForm === "VITEST_CONSOLE_HEADER_FORM" ? "VITEST_CONSOLE_HEADER_FORM" : "OTHER_OR_UNKNOWN",
+    lineBoundary: completeLine === true ? "COMPLETE_LINE" : "FRAGMENT_OR_UNTERMINATED",
+    observerPhase: ["BEFORE_ATTEMPT", "ATTEMPTED_NO_TERMINAL", "TERMINAL_OBSERVED"].includes(observerPhase) ? observerPhase : "UNKNOWN",
+    basis: "FIRST_PRIVACY_EXISTING_GUARD_SYNTAX_ONLY" });
+}
+
 const INTEGRATION_OUTPUT_SHAPES = Object.freeze({
   UNHANDLED_ERRORS_HEADING: /^[⎯─-]{3,120} Unhandled Errors [⎯─-]{3,120}$/,
   UNHANDLED_REJECTION_HEADING: /^[⎯─-]{3,120} Unhandled Rejection [⎯─-]{3,120}$/,
@@ -344,6 +371,11 @@ export function createIntegrationChildDiagnostic() {
         if (counts[stream][name] === 255) saturated = true; else counts[stream][name]++;
       }
     }); },
+    observerPhase() {
+      if (unavailable) return "UNKNOWN";
+      if (!attempted) return "BEFORE_ATTEMPT";
+      return ["CLOSE", "PROCESS_ERROR"].includes(facts.nativeEvent) ? "TERMINAL_OBSERVED" : "ATTEMPTED_NO_TERMINAL";
+    },
     freeze() {
       if (frozen) return frozen;
       const coverage = !attempted || unavailable || privacyBlocked || facts.ownedSettlement !== "SETTLED" ? "UNAVAILABLE"
@@ -363,6 +395,7 @@ export function createIntegrationChildDiagnostic() {
 export function createTelemetryObserver({ keyId, secret, persist, knownValues = /** @type {string[]} */ ([]), integrationDiagnostic = /** @type {ReturnType<typeof createIntegrationChildDiagnostic>|undefined} */ (undefined) }) {
   let responseCount = 0, sensitiveOutputCount = 0;
   let firstPrivacy = /** @type {null | Readonly<{child:string,predicate:string,stream:string,renderedForm:string}>} */ (null);
+  let firstPrivacyDetail = /** @type {ReturnType<typeof classifyPrivacyFirstDetail>|null} */ (null);
   const observation = () => persist(JSON.stringify({ event: "calendar_feed.runtime_observation", responseCount, sensitiveOutputCount, sensitiveOutputDetected: sensitiveOutputCount !== 0, ...(firstPrivacy ? { firstPrivacy } : {}) }) + "\n");
   const observe = async (line, child = "unknown", stream = "UNKNOWN", completeLine = false) => {
     let record;
@@ -379,6 +412,9 @@ export function createTelemetryObserver({ keyId, secret, persist, knownValues = 
         firstPrivacy = Object.freeze({ child: ["build", "production-server", "integration"].includes(child) ? child : "unknown", predicate: predicate ?? "unexpected-response-shape",
           stream: ["STDOUT", "STDERR"].includes(stream) ? stream : "UNKNOWN",
           renderedForm: completeLine === true && /^(?:stdout|stderr) \| [^\r\n]+$/.test(normalized) && !/[\r\n]/.test(normalized) ? "VITEST_CONSOLE_HEADER_FORM" : "OTHER_OR_UNKNOWN" });
+        let phase = "UNKNOWN";
+        try { phase = integrationDiagnostic?.observerPhase() ?? "UNKNOWN"; } catch { /* No effect on the original guard. */ }
+        firstPrivacyDetail = classifyPrivacyFirstDetail(line, firstPrivacy, completeLine, phase);
       }
       sensitiveOutputCount++;
       await observation();
@@ -389,7 +425,7 @@ export function createTelemetryObserver({ keyId, secret, persist, knownValues = 
     await persist(JSON.stringify({ event: record.event, status: record.status }) + "\n");
     await observation();
   };
-  return Object.assign(observe, { privacyFailed: () => sensitiveOutputCount !== 0 });
+  return Object.assign(observe, { privacyFailed: () => sensitiveOutputCount !== 0, privacyFirstMatch: () => firstPrivacyDetail });
 }
 
 /** Occupied listeners are refused; an existing app is never adopted or stopped. */
@@ -644,6 +680,7 @@ export async function runCalendarFeedRuntime({ mode, env = process.env, platform
   const children = new Set();
   const integrationDiagnostic = mode === "db" ? createIntegrationChildDiagnostic() : undefined;
   let fullIntegrationHandle, integrationReporterContext;
+  let readPrivacyFirstMatch = /** @type {() => ReturnType<typeof classifyPrivacyFirstDetail>|null} */ (() => null);
   let db, keyUuid, ownedName, transactionOpen = false, createUncertain = false, browserTeardownUnverified = false, diagnosticUnverified = false;
   let diagnosticPrepared = false, diagnosticObserve = async () => {}, diagnosticPrivacy = { keyId: "", secret: "" };
   let stage = "admission", createAttempted = false, commitAttempted = false, rollbackConfirmed = false;
@@ -740,6 +777,7 @@ export async function runCalendarFeedRuntime({ mode, env = process.env, platform
     const telemetry = await deps.createTelemetry();
     const observe = createTelemetryObserver({ keyId, secret, persist: telemetry.persist, integrationDiagnostic });
     diagnosticObserve = observe;
+    readPrivacyFirstMatch = observe.privacyFirstMatch;
     diagnosticPrivacy = { keyId, secret };
     stage = "transaction-begin";
     await db.query("begin"); transactionOpen = true;
@@ -833,6 +871,7 @@ export async function runCalendarFeedRuntime({ mode, env = process.env, platform
     catch { receipt.failures.push("diagnostic-capture-failed"); }
   }
   if (integrationDiagnostic) {
+    receipt.privacyFirstMatch = readPrivacyFirstMatch();
     receipt.integrationChildDiagnostic = integrationDiagnostic.freeze();
     const child = receipt.integrationChildDiagnostic;
     const settled = child.ownedSettlement === "SETTLED" && child.forcedStop === false && child.nativeEvent === "CLOSE" && child.waitOutcome === "COMPLETED" && child.privacyBlocked === false && child.coverage === "COMPLETE";
