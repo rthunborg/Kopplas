@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { createHmac } from "node:crypto";
+import { test, type TestContext } from "node:test";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { projectConsoleRow, projectProvisioningConfirmation } from "@/features/operator-console/projection";
@@ -7,6 +9,144 @@ import { deriveWizardState } from "@/features/operator-console/wizard-state";
 import { operatorPreviewGrantCryptoTestHooks, samePreviewGrantActor } from "@/server/provisioning/operator-preview-grant-crypto";
 import { requestFromOperatorConsoleForm } from "@/features/operator-console/provisioning-request";
 import { previewTenantProvisioning } from "@/server/commands/provisioning/provision-tenant";
+import { resolvePlatformOperator } from "@/server/auth/resolve-platform-operator";
+
+function signerCaseEnvironment(t: TestContext, overrides: Record<string, string | undefined> = {}) {
+  const now = Date.now();
+  const configuration = {
+    caseId: "fb004f30-89aa-48f9-a841-ae9a1d4e4ae3",
+    projectRef: "abcdefghijklmnopqrst",
+    vercelProjectId: "prj_SyntheticPairing",
+    gitSha: "3".repeat(40),
+    environment: "production",
+    keyId: "test_v1",
+    caseNotBefore: new Date(now - 1000).toISOString(),
+    caseExpiresAt: new Date(now + 300_000).toISOString(),
+  };
+  const values: Record<string, string | undefined> = {
+    NODE_ENV: "production",
+    TENANT_PROVISIONING_ENABLED: "false",
+    TENANT_PROVISIONING_SIGNER_VERIFICATION_CASE: JSON.stringify(configuration),
+    TENANT_PROVISIONING_ATTESTATION_KEY_ID: configuration.keyId,
+    TENANT_PROVISIONING_ATTESTATION_HMAC_SECRET: "local-test-only-pairing-secret-with-32-bytes",
+    NEXT_PUBLIC_SUPABASE_URL: `https://${configuration.projectRef}.supabase.co`,
+    VERCEL_PROJECT_ID: configuration.vercelProjectId,
+    VERCEL_GIT_COMMIT_SHA: configuration.gitSha,
+    VERCEL_ENV: configuration.environment,
+    VERCEL_DEPLOYMENT_ID: "dpl_SyntheticPairing",
+    ...overrides,
+  };
+  const environment = process.env as Record<string, string | undefined>;
+  const previous = Object.fromEntries(Object.keys(values).map((key) => [key, environment[key]]));
+  for (const [key, value] of Object.entries(values)) {
+    if (value === undefined) delete environment[key]; else environment[key] = value;
+  }
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete environment[key]; else environment[key] = value;
+    }
+  });
+  return configuration;
+}
+
+function pairingClient(t: TestContext, options: { allowed?: boolean; matched?: boolean; unavailable?: boolean; user?: boolean; wrongBinding?: boolean } = {}) {
+  const calls: string[] = [];
+  const receipts: unknown[][] = [];
+  let envelope: { proof: Record<string, string>; signature: string } | undefined;
+  t.mock.method(console, "info", (...args: unknown[]) => { receipts.push(args); });
+  const client = {
+    auth: { getUser: async () => ({ data: { user: options.user === false ? null : { id: "6494394c-f29f-4b6b-b604-8b2cff4bfbb4" } }, error: null }) },
+    rpc: async (name: string, args?: { p_action: string; p_request: { proof: Record<string, string>; signature: string } }) => {
+      calls.push(name);
+      if (name === "is_platform_operator") return { data: options.allowed !== false, error: null };
+      assert.equal(name, "provision_tenant");
+      assert.equal(args?.p_action, "verify_signer_pairing");
+      envelope = args!.p_request;
+      const { caseId, projectRef, vercelProjectId, deploymentId, gitSha, environment, keyId, caseNotBefore, caseExpiresAt } = envelope.proof;
+      return {
+        data: { matched: options.matched !== false, caseId, projectRef, vercelProjectId, deploymentId: options.wrongBinding ? "dpl_Other" : deploymentId, gitSha, environment, keyId, caseNotBefore, caseExpiresAt },
+        error: options.unavailable ? { message: "PRIVATE-PROVIDER-ERROR" } : null,
+      };
+    },
+  } as unknown as SupabaseClient;
+  return { client, calls, receipts, envelope: () => envelope };
+}
+
+test("[P0] ADR-B010 pairing verifies the signed dedicated envelope but keeps disabled operator access denied", async (t) => {
+  const configuration = signerCaseEnvironment(t);
+  const mock = pairingClient(t);
+  assert.deepEqual(await resolvePlatformOperator({ client: mock.client }), { ok: false, code: "OPERATOR_ACCESS_DENIED" });
+  assert.deepEqual(mock.calls, ["is_platform_operator", "provision_tenant"]);
+  const envelope = mock.envelope()!;
+  const proof = envelope.proof;
+  assert.equal(proof.domain, "kopplas.provisioning.signer-pairing.v1");
+  assert.equal(proof.actorUserId, "6494394c-f29f-4b6b-b604-8b2cff4bfbb4");
+  assert.equal(proof.deploymentId, "dpl_SyntheticPairing");
+  assert.ok(Date.parse(proof.expiresAt) - Date.parse(proof.issuedAt) <= 120_000);
+  const fields = [proof.domain, proof.action, proof.actorUserId, proof.caseId, proof.projectRef,
+    proof.vercelProjectId, proof.deploymentId, proof.gitSha, proof.environment, proof.keyId,
+    proof.caseNotBefore, proof.caseExpiresAt, proof.issuedAt, proof.expiresAt];
+  const expected = createHmac("sha256", process.env.TENANT_PROVISIONING_ATTESTATION_HMAC_SECRET!)
+    .update(fields.map((value) => `${Buffer.byteLength(value, "utf8")}:${value}`).join(""), "utf8").digest("hex");
+  assert.equal(envelope.signature, expected);
+  assert.equal(mock.receipts.length, 1);
+  assert.deepEqual(mock.receipts[0].slice(0, 1), ["tenant_provisioning_signer_verification"]);
+  assert.deepEqual(Object.keys(mock.receipts[0][1] as object).sort(), ["result", ...Object.keys(configuration), "deploymentId", "observedAt"].sort());
+  assert.equal((mock.receipts[0][1] as { result: string }).result, "MATCH");
+  assert.doesNotMatch(JSON.stringify(mock.receipts), /local-test-only-pairing-secret|actorUserId|signature|domain|PRIVATE-PROVIDER/);
+});
+
+for (const options of [{ matched: false }, { unavailable: true }, { wrongBinding: true }]) {
+  test(`[P0] ADR-B010 pairing retains generic denial and closed evidence for ${JSON.stringify(options)}`, async (t) => {
+    signerCaseEnvironment(t);
+    const mock = pairingClient(t, options);
+    assert.deepEqual(await resolvePlatformOperator({ client: mock.client }), { ok: false, code: "OPERATOR_ACCESS_DENIED" });
+    assert.equal((mock.receipts[0][1] as { result: string }).result, options.matched === false ? "MISMATCH" : "UNAVAILABLE");
+    assert.doesNotMatch(JSON.stringify(mock.receipts), /PRIVATE-PROVIDER|signature|actorUserId|local-test-only/);
+  });
+}
+
+for (const options of [{ allowed: false }, { user: false }]) {
+  test(`[P0] ADR-B010 pairing requires the current authenticated allow-listed operator for ${JSON.stringify(options)}`, async (t) => {
+    signerCaseEnvironment(t);
+    const mock = pairingClient(t, options);
+    assert.deepEqual(await resolvePlatformOperator({ client: mock.client }), { ok: false, code: "OPERATOR_ACCESS_DENIED" });
+    assert.equal(mock.calls.includes("provision_tenant"), false);
+    assert.equal(mock.receipts.length, 0);
+  });
+}
+
+for (const overrides of [
+  { TENANT_PROVISIONING_SIGNER_VERIFICATION_CASE: undefined },
+  { VERCEL_PROJECT_ID: "prj_Other" },
+  { VERCEL_GIT_COMMIT_SHA: "4".repeat(40) },
+  { VERCEL_ENV: "preview" },
+  { VERCEL_DEPLOYMENT_ID: undefined },
+  { NEXT_PUBLIC_SUPABASE_URL: "https://other.example.test" },
+  { TENANT_PROVISIONING_ATTESTATION_KEY_ID: "other" },
+]) {
+  test(`[P0] ADR-B010 pairing refuses missing or mismatched trusted configuration ${Object.keys(overrides).join(",")}`, async (t) => {
+    signerCaseEnvironment(t, overrides);
+    const client = new Proxy({}, { get() { assert.fail("invalid case touched the client"); } }) as SupabaseClient;
+    assert.deepEqual(await resolvePlatformOperator({ client }), { ok: false, code: "OPERATOR_ACCESS_DENIED" });
+  });
+}
+
+test("[P0] ADR-B010 pairing expires without a redeployment and never widens the enabled operator path", async (t) => {
+  const configuration = signerCaseEnvironment(t);
+  const mock = pairingClient(t);
+  process.env.TENANT_PROVISIONING_SIGNER_VERIFICATION_CASE = JSON.stringify({
+    ...configuration,
+    caseNotBefore: new Date(Date.now() - 600_000).toISOString(),
+    caseExpiresAt: new Date(Date.now() - 300_000).toISOString(),
+  });
+  assert.deepEqual(await resolvePlatformOperator({ client: mock.client }), { ok: false, code: "OPERATOR_ACCESS_DENIED" });
+  assert.equal(mock.calls.length, 0);
+  process.env.TENANT_PROVISIONING_ENABLED = "true";
+  assert.deepEqual(await resolvePlatformOperator({ client: mock.client }), { ok: true, userId: "6494394c-f29f-4b6b-b604-8b2cff4bfbb4" });
+  assert.deepEqual(mock.calls, ["is_platform_operator"]);
+  assert.equal(mock.receipts.length, 0);
+});
 
 type ConsoleDto = {
   readonly tenantName: string;
