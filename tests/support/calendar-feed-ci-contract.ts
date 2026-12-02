@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { projectCiPerformanceChanges } from "./ci-performance-contract";
 
 const wrapperPath = new URL("../../scripts/ci/with-calendar-feed-runtime.mjs", import.meta.url);
-const wrapperSha256 = "a2e7708ce5f1a6c94caab061ff298be7305e3d5364b0d0be52ff69bbd49fc348";
+const wrapperSha256 = "0a4d3ce255296fa11cc45b1db43c357df2993e9e2ceaf94f57c486d4c7fa5674";
 const integrationArgs = ["run", "test:int", "--reporter=default", "--reporter=github-actions", "--reporter=json", "--reporter=./scripts/ci/reporters/closed-integration-errors.mjs", "--outputFile=test-results/full-integration.json"];
 const browserArgs = ["run", "test:smoke"];
 const releaseBrowserArgs = ["run", "test:e2e", "--reporter=list,json"];
@@ -38,6 +38,70 @@ const releaseBrowserEntry = [
   "          CALENDAR_FEED_CI_BROWSER_SUITE: release",
   "        run: node scripts/ci/with-calendar-feed-runtime.mjs browser",
 ].join("\n") + "\n";
+
+// One finite release-only job ceiling is inverted; no other job or byte is normalized.
+const releaseBudgetJobEntry = [
+  "  e2e:",
+  "    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.calendar_feed_cause_proof) }}",
+  "    runs-on: ubuntu-24.04",
+  "    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.release_validation && 50 || 45 }}",
+].join("\n") + "\n";
+export function projectReleaseBrowserBudget(workflow: string): string {
+  workflow = workflow.replaceAll("\r\n", "\n");
+  const jobs = [...workflow.matchAll(/^  [A-Za-z0-9_-]+:\n/gm)];
+  const owned = jobs.filter(job => job[0] === "  e2e:\n");
+  assert.equal(owned.length, 1, "release budget exact e2e job");
+  assert.equal(workflow.split(releaseBudgetJobEntry).length - 1, 1, "release budget exact e2e fragment");
+  const start = owned[0].index!;
+  const end = jobs.find(job => job.index! > start)?.index ?? workflow.length;
+  const job = workflow.slice(start, end);
+  assert.ok(job.startsWith(releaseBudgetJobEntry), "release budget exact e2e placement");
+  assert.equal([...job.matchAll(/^    timeout-minutes:/gm)].length, 1, "release budget one job ceiling");
+  return workflow.slice(0, start) + job.replace(releaseBudgetJobEntry, releaseBudgetJobEntry.replace(
+    "    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.release_validation && 50 || 45 }}\n",
+    "    timeout-minutes: 45\n")) + workflow.slice(end);
+}
+
+// Finite REL22 fragments only: preserve all unrelated workflow bytes and historical guards.
+const rel22WorkflowInverse: readonly [string, string][] = [
+  [
+    "run-name: ${{ github.event_name == 'workflow_dispatch' && (inputs.rel22_capture && format('checkpoint:rel22:{0}:{1}', inputs.checkpoint_id, inputs.expected_sha) || inputs.calendar_feed_cause_proof && format('checkpoint:cause-proof:{0}:{1}', inputs.checkpoint_id, inputs.expected_sha) || format('checkpoint:{0}:{1}', inputs.checkpoint_id, inputs.expected_sha)) || format('CI {0}', github.ref_name) }}",
+    "run-name: ${{ github.event_name == 'workflow_dispatch' && (inputs.calendar_feed_cause_proof && format('checkpoint:cause-proof:{0}:{1}', inputs.checkpoint_id, inputs.expected_sha) || format('checkpoint:{0}:{1}', inputs.checkpoint_id, inputs.expected_sha)) || format('CI {0}', github.ref_name) }}"
+  ],
+  [
+    "      release_validation:\n        description: Also run exhaustive browser and dashboard diagnostics\n        type: boolean\n        required: false\n        default: false\n      rel22_capture:\n        description: Preliminary Min dag E01-E08 originals and presentation measurements\n        type: boolean\n        required: false\n        default: false\n  pull_request:",
+    "      release_validation:\n        description: Also run exhaustive browser and dashboard diagnostics\n        type: boolean\n        required: false\n        default: false\n  pull_request:"
+  ],
+  [
+    "          RELEASE_VALIDATION: ${{ inputs.release_validation || false }}\n          REL22_CAPTURE: ${{ inputs.rel22_capture || false }}\n          OTHER_DIAGNOSTICS:",
+    "          RELEASE_VALIDATION: ${{ inputs.release_validation || false }}\n          OTHER_DIAGNOSTICS:"
+  ],
+  [
+    "          if [ \"$REL22_CAPTURE\" = true ]; then\n            test \"$GITHUB_EVENT_NAME\" = workflow_dispatch\n            test \"$RELEASE_VALIDATION\" = false\n            test \"$CAUSE_PROOF\" = false\n            test \"$OTHER_DIAGNOSTICS\" = false\n          fi\n          if [ \"$CAUSE_PROOF\" = true ]; then\n            test \"$GITHUB_EVENT_NAME\" = workflow_dispatch\n            test \"$RELEASE_VALIDATION\" = false\n            test \"$OTHER_DIAGNOSTICS\" = false\n            test \"$REL22_CAPTURE\" = false\n          fi\n",
+    "          if [ \"$CAUSE_PROOF\" = true ]; then\n            test \"$GITHUB_EVENT_NAME\" = workflow_dispatch\n            test \"$RELEASE_VALIDATION\" = false\n            test \"$OTHER_DIAGNOSTICS\" = false\n          fi\n"
+  ],
+  [
+    "        if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.release_validation || inputs.rel22_capture)) }}",
+    "        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.release_validation) }}"
+  ],
+  [
+    "      - name: REL22 Min dag capture (explicit fixed opt-in)\n        if: ${{ github.event_name == 'workflow_dispatch' && inputs.rel22_capture }}\n        env:\n          PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/general-browser.json\n          CALENDAR_FEED_CI_DISPOSABLE_STACK: ${{ github.run_id }}:${{ github.run_attempt }}:${{ github.job }}\n          CALENDAR_FEED_CI_BROWSER_SUITE: rel22\n        run: node scripts/ci/with-calendar-feed-runtime.mjs browser\n\n      - name: Upload native general browser JSON",
+    "      - name: Upload native general browser JSON"
+  ]
+];
+export function projectRel22Capture(workflow: string): string {
+  let projected = workflow.replaceAll("\r\n", "\n");
+  const jobs = [...projected.matchAll(/^  [A-Za-z0-9_-]+:\n/gm)], owned = jobs.filter(job => job[0] === "  e2e:\n");
+  assert.equal(owned.length, 1, "REL22 exact e2e job");
+  const start = owned[0].index!, end = jobs.find(job => job.index! > start)?.index ?? projected.length;
+  assert.ok(projected.slice(start, end).includes("      - name: REL22 Min dag capture (explicit fixed opt-in)\n        if: ${{ github.event_name == 'workflow_dispatch' && inputs.rel22_capture }}\n        env:\n          PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/general-browser.json\n          CALENDAR_FEED_CI_DISPOSABLE_STACK: ${{ github.run_id }}:${{ github.run_attempt }}:${{ github.job }}\n          CALENDAR_FEED_CI_BROWSER_SUITE: rel22\n        run: node scripts/ci/with-calendar-feed-runtime.mjs browser\n\n"), "REL22 exact e2e entry placement");
+  for (const [entry, original] of rel22WorkflowInverse) {
+    assert.equal(projected.split(entry).length - 1, 1, "REL22 exact workflow fragment");
+    projected = projected.replace(entry, original);
+  }
+  assert.ok(!projected.includes("rel22_capture"), "REL22 unexpected input or reference");
+  return projected;
+}
 
 // Exact newly reviewed diagnostic fragments only. Every unrelated byte survives.
 const causeProofInverse: readonly [string, string][] = [
@@ -484,11 +548,12 @@ export function projectCalendarFeedCiCommands(workflow: string, wrapperSource = 
   const integration = literalArgs(source, "INTEGRATION_ARGS", integrationArgs).filter(arg => arg !== "--reporter=./scripts/ci/reporters/closed-integration-errors.mjs");
   const browser = literalArgs(source, "BROWSER_ARGS", browserArgs);
   const releaseBrowser = literalArgs(source, "RELEASE_BROWSER_ARGS", releaseBrowserArgs);
+  literalArgs(source, "REL22_BROWSER_ARGS", ["exec", "playwright", "test", "tests/e2e/my-day.e2e.spec.ts", "--project=chromium", "--grep", "15[.]6-E0[1-8]\\b", "--workers=1", "--retries=1", "--reporter=list,json", "--trace=off"]);
   assert.equal(createHash("sha256").update(source).digest("hex"), wrapperSha256, "calendar feed CI reviewed wrapper source");
   literalArgs(source, "CAUSE_PROOF_ARGS", ["exec","vitest","run","tests/integration/commands/calendar-feed.int.test.ts","--maxWorkers=1","--no-file-parallelism","--testNamePattern=^15[.]5-DIAG001$","--reporter=default","--reporter=github-actions","--reporter=json","--outputFile=test-results/calendar-feed-cause-proof/native.json"]);
   // Compose independently reviewed finite inverses before the historical
   // calendar/fixed-browser projection. Preserve every unrelated workflow byte.
-  let projected = projectStorageSourceMailExclusion(projectTemporaryPicomatchAudit(projectDbStartupFacts(projectCiPerformanceChanges(workflow))));
+  let projected = projectStorageSourceMailExclusion(projectTemporaryPicomatchAudit(projectDbStartupFacts(projectCiPerformanceChanges(projectRel22Capture(projectReleaseBrowserBudget(workflow))))));
   assert.equal(projected.split(authCleanupEntry).length - 1, 1, "Auth cleanup exact diagnostic workflow fragment");
   const collectorSource = readFileSync(new URL("../../scripts/ci/auth-cleanup-collector.mjs", import.meta.url), "utf8").replaceAll("\r\n", "\n");
   assert.equal(createHash("sha256").update(collectorSource).digest("hex"), authCleanupCollectorSha256, "Auth cleanup reviewed collector source");
