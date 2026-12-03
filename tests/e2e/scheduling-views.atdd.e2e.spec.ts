@@ -1913,7 +1913,71 @@ test("[P1] 15.1-COMP-001 AC3 toolbar preferences isolate user/tenant/view and re
   expect((await h.visibleIds()).length).toBe(7);
 });
 test("[P1] 15.1-COMP-001 AC3 observed real read transport failure hides stale/empty/count until retry", async ({ schedulingViews: h }, testInfo) => {
-  await h.seed(); await h.open("Schema"); await h.filter("Jobb", h.scenario.jobId);
+  // COMP001-CHECKPOINT-BEGIN local per-attempt metadata; no operation waits.
+  type Comp001Phase = "SEED" | "INITIAL_OPEN" | "INITIAL_JOB_FILTER" | "HOLD_ROUTE_AND_FAILURE_ARM" | "TAB_TRIGGER_AND_HOLD_OBSERVED" | "LOADING_DESKTOP" | "LOADING_PHONE" | "FIRST_FIXTURE_ABORT_WAIT" | "FIRST_ERROR_AND_FAILCLOSED" | "ERROR_DESKTOP" | "ERROR_PHONE" | "NAVIGATION_FAILURE_AND_REQUEST" | "NAVIGATION_FAILCLOSED" | "UI_RETRY_AND_SETTLE" | "FINAL_ASSERTIONS" | "BODY_COMPLETE" | "PHONE_LOADING_SCROLL_RESTORATION" | "READ_CAPTURE_CLEANUP" | "ERROR_CAPTURE_VIEWPORT_RESTORATION";
+  type Comp001Status = "NOT_REACHED" | "FULFILLED" | "REJECTED" | "UNAVAILABLE";
+  type Comp001Branch = "BODY_OPERATION" | "PHONE_LOADING_SCROLL_RESTORATION" | "READ_CAPTURE_CLEANUP" | "ERROR_CAPTURE_VIEWPORT_RESTORATION";
+  type Comp001State = {
+    schema: 2; kind: "COMP001_FIRST_CHECKPOINT"; callbackEntered: true; bodyCompleted: boolean;
+    lastEntered: Comp001Phase | null; lastCompleted: Comp001Phase | null;
+    firstFailure: { phase: Comp001Phase; sourceBranch: Comp001Branch } | null;
+    phoneLoadingRestore: { mainScroll: Comp001Status; pageScroll: Comp001Status };
+    readCaptureCleanup: { releaseRead: Comp001Status; exactUnroute: Comp001Status; heldTaskSettlement: Comp001Status; viewportRestoration: Comp001Status };
+    errorCaptureViewportRestore: Comp001Status; fixtureTeardown: "OUTSIDE_BODY_NOT_OBSERVED";
+    availability: "AVAILABLE_BODY_SNAPSHOT" | "UNAVAILABLE";
+  };
+  let comp001State: Comp001State | undefined;
+  try {
+    comp001State = { schema: 2, kind: "COMP001_FIRST_CHECKPOINT", callbackEntered: true, bodyCompleted: false,
+      lastEntered: null, lastCompleted: null, firstFailure: null,
+      phoneLoadingRestore: { mainScroll: "NOT_REACHED", pageScroll: "NOT_REACHED" },
+      readCaptureCleanup: { releaseRead: "NOT_REACHED", exactUnroute: "NOT_REACHED", heldTaskSettlement: "NOT_REACHED", viewportRestoration: "NOT_REACHED" },
+      errorCaptureViewportRestore: "NOT_REACHED", fixtureTeardown: "OUTSIDE_BODY_NOT_OBSERVED", availability: "AVAILABLE_BODY_SNAPSHOT" };
+  } catch { /* Missing metadata never replaces original execution. */ }
+  const comp001Unavailable = () => { try { if (comp001State) comp001State.availability = "UNAVAILABLE"; } catch {} };
+  const comp001Enter = (phase: Comp001Phase) => { try { if (comp001State) comp001State.lastEntered = phase; } catch { comp001Unavailable(); } };
+  const comp001Done = (phase: Comp001Phase) => { try { if (comp001State) comp001State.lastCompleted = phase; } catch { comp001Unavailable(); } };
+  const comp001Fail = (sourceBranch: Comp001Branch = "BODY_OPERATION", phase?: Comp001Phase) => {
+    try {
+      if (!comp001State || comp001State.firstFailure) return;
+      const at = phase ?? comp001State.lastEntered;
+      if (!at) { comp001Unavailable(); return; }
+      comp001State.firstFailure = { phase: at, sourceBranch };
+    } catch { comp001Unavailable(); }
+  };
+  const comp001Slot = (family: "phoneLoadingRestore" | "readCaptureCleanup", slot: string, value: Comp001Status) => {
+    try {
+      if (!comp001State) return;
+      const group = comp001State[family] as Record<string, Comp001Status>;
+      if (!Object.hasOwn(group, slot)) { comp001Unavailable(); return; }
+      if (group[slot] !== "REJECTED" && group[slot] !== "UNAVAILABLE") group[slot] = value;
+    } catch { comp001Unavailable(); }
+  };
+  const comp001ErrorRestore = (value: Comp001Status) => {
+    try { if (comp001State && comp001State.errorCaptureViewportRestore !== "REJECTED" && comp001State.errorCaptureViewportRestore !== "UNAVAILABLE") comp001State.errorCaptureViewportRestore = value; } catch { comp001Unavailable(); }
+  };
+  const comp001Complete = () => {
+    try {
+      if (!comp001State) return;
+      if (comp001State.firstFailure) { comp001Unavailable(); return; }
+      comp001State.lastEntered = "BODY_COMPLETE"; comp001State.lastCompleted = "BODY_COMPLETE"; comp001State.bodyCompleted = true;
+    } catch { comp001Unavailable(); }
+  };
+  const comp001Emit = () => {
+    try {
+      if (!comp001State || playwrightPackage.version !== "1.61.1" || !Array.isArray(testInfo.attachments)) return;
+      const body = Buffer.from(JSON.stringify(comp001State), "utf8");
+      if (body.length > 4096) return;
+      // Pinned public array push publishes synchronously; no new await/timer.
+      testInfo.attachments.push({ name: "epic15-comp001-first-checkpoint-v1", contentType: "application/json", body });
+    } catch { /* Unknown delivery never overrides the original native result. */ }
+  };
+  // COMP001-CHECKPOINT-END local recorder.
+  try {
+  comp001Enter("SEED"); await h.seed(); comp001Done("SEED");
+  comp001Enter("INITIAL_OPEN"); await h.open("Schema"); comp001Done("INITIAL_OPEN");
+  comp001Enter("INITIAL_JOB_FILTER"); await h.filter("Jobb", h.scenario.jobId); comp001Done("INITIAL_JOB_FILTER");
+  comp001Enter("HOLD_ROUTE_AND_FAILURE_ARM");
   const readViewport = h.page.viewportSize()!, readOrigin = new URL(h.page.url()).origin;
   const readMatcher = (url: URL) => url.origin === readOrigin && url.pathname === "/scheduling";
   let releaseRead!: () => void, markReadStarted!: () => void;
@@ -1931,15 +1995,20 @@ test("[P1] 15.1-COMP-001 AC3 observed real read transport failure hides stale/em
   };
   await h.page.route(readMatcher, holdRead);
   const failed = await h.failNextRead();
+  comp001Done("HOLD_ROUTE_AND_FAILURE_ARM");
   let readCaptureError: unknown, readCaptureFailed = false;
   const readCleanup: string[] = [];
   try {
+    comp001Enter("TAB_TRIGGER_AND_HOLD_OBSERVED");
     await h.page.getByRole("tab", { name: "Schema", exact: true }).click(); await readStarted;
+    comp001Done("TAB_TRIGGER_AND_HOLD_OBSERVED");
     for (const viewport of [{ width: 1440, height: 1000, suffix: "desktop" }, { width: 360, height: 640, suffix: "phone" }]) {
+      const comp001LoadingPhase = viewport.suffix === "phone" ? "LOADING_PHONE" : "LOADING_DESKTOP";
+      comp001Enter(comp001LoadingPhase);
       await h.page.setViewportSize({ width: viewport.width, height: viewport.height });
       await expect(h.page.getByText("Läser planering…", { exact: true })).toBeVisible();
       {
-        const phoneLoadingMain = viewport.suffix === "phone" ? h.page.getByRole("main") : undefined;
+        const phoneLoadingMain = viewport.suffix === "phone" ? h.page.locator("main#main-content") : undefined;
         const phoneLoadingScroll = phoneLoadingMain ? { main: await phoneLoadingMain.evaluate(node => ({ x: node.scrollLeft, y: node.scrollTop })), page: await h.page.evaluate(() => ({ x: scrollX, y: scrollY })) } : undefined;
         let phoneLoadingError: unknown, phoneLoadingFailed = false; const phoneLoadingCleanup: string[] = [];
         try {
@@ -1953,38 +2022,44 @@ test("[P1] 15.1-COMP-001 AC3 observed real read transport failure hides stale/em
             expect(phoneLoadingBox!.y).toBeGreaterThanOrEqual(0); expect(phoneLoadingBox!.y + phoneLoadingBox!.height).toBeLessThanOrEqual(640);
           }
           await attachVisual(h.page, testInfo, `workspace-read-loading-${viewport.suffix}`);
-        } catch (failure) { phoneLoadingFailed = true; phoneLoadingError = failure; }
+        } catch (failure) { comp001Fail(); phoneLoadingFailed = true; phoneLoadingError = failure; }
         finally {
           if (phoneLoadingMain && phoneLoadingScroll) {
-            try { await phoneLoadingMain.evaluate((node, position) => node.scrollTo({ left: position.x, top: position.y, behavior: "instant" }), phoneLoadingScroll!.main); expect(await phoneLoadingMain.evaluate(node => ({ x: node.scrollLeft, y: node.scrollTop }))).toEqual(phoneLoadingScroll!.main); } catch { phoneLoadingCleanup.push("main-scroll"); }
-            try { await h.page.evaluate(position => window.scrollTo({ left: position.x, top: position.y, behavior: "instant" }), phoneLoadingScroll!.page); expect(await h.page.evaluate(() => ({ x: scrollX, y: scrollY }))).toEqual(phoneLoadingScroll!.page); } catch { phoneLoadingCleanup.push("page-scroll"); }
+            try { await phoneLoadingMain.evaluate((node, position) => node.scrollTo({ left: position.x, top: position.y, behavior: "instant" }), phoneLoadingScroll!.main); expect(await phoneLoadingMain.evaluate(node => ({ x: node.scrollLeft, y: node.scrollTop }))).toEqual(phoneLoadingScroll!.main); comp001Slot("phoneLoadingRestore", "mainScroll", "FULFILLED"); } catch { comp001Slot("phoneLoadingRestore", "mainScroll", "REJECTED"); phoneLoadingCleanup.push("main-scroll"); }
+            try { await h.page.evaluate(position => window.scrollTo({ left: position.x, top: position.y, behavior: "instant" }), phoneLoadingScroll!.page); expect(await h.page.evaluate(() => ({ x: scrollX, y: scrollY }))).toEqual(phoneLoadingScroll!.page); comp001Slot("phoneLoadingRestore", "pageScroll", "FULFILLED"); } catch { comp001Slot("phoneLoadingRestore", "pageScroll", "REJECTED"); phoneLoadingCleanup.push("page-scroll"); }
           }
         }
         if (phoneLoadingFailed) throw phoneLoadingError;
-        if (phoneLoadingCleanup.length) throw new Error(`phoneLoading restoration failed: ${phoneLoadingCleanup.join(", ")}`);
+        if (phoneLoadingCleanup.length) { comp001Fail("PHONE_LOADING_SCROLL_RESTORATION", "PHONE_LOADING_SCROLL_RESTORATION"); throw new Error(`phoneLoading restoration failed: ${phoneLoadingCleanup.join(", ")}`); }
       }
+      comp001Done(comp001LoadingPhase);
     }
-  } catch (error) { readCaptureError = error; readCaptureFailed = true; }
+  } catch (error) { comp001Fail(); readCaptureError = error; readCaptureFailed = true; }
   finally {
-    try { releaseRead(); } catch { readCleanup.push("release"); }
-    try { await h.page.unroute(readMatcher, holdRead); } catch { readCleanup.push("unroute"); }
-    try { if (heldReadTask) await heldReadTask; } catch { readCleanup.push("read-settlement"); }
-    try { await h.page.setViewportSize(readViewport); } catch { readCleanup.push("viewport"); }
+    try { releaseRead(); comp001Slot("readCaptureCleanup", "releaseRead", "FULFILLED"); } catch { comp001Slot("readCaptureCleanup", "releaseRead", "REJECTED"); readCleanup.push("release"); }
+    try { await h.page.unroute(readMatcher, holdRead); comp001Slot("readCaptureCleanup", "exactUnroute", "FULFILLED"); } catch { comp001Slot("readCaptureCleanup", "exactUnroute", "REJECTED"); readCleanup.push("unroute"); }
+    try { if (heldReadTask) { await heldReadTask; comp001Slot("readCaptureCleanup", "heldTaskSettlement", "FULFILLED"); } } catch { comp001Slot("readCaptureCleanup", "heldTaskSettlement", "REJECTED"); readCleanup.push("read-settlement"); }
+    try { await h.page.setViewportSize(readViewport); comp001Slot("readCaptureCleanup", "viewportRestoration", "FULFILLED"); } catch { comp001Slot("readCaptureCleanup", "viewportRestoration", "REJECTED"); readCleanup.push("viewport"); }
   }
   if (readCaptureFailed) throw readCaptureError;
-  if (readCleanup.length) throw new Error(`Read capture cleanup failed: ${readCleanup.join(", ")}`);
+  if (readCleanup.length) { comp001Fail("READ_CAPTURE_CLEANUP", "READ_CAPTURE_CLEANUP"); throw new Error(`Read capture cleanup failed: ${readCleanup.join(", ")}`); }
+  comp001Enter("FIRST_FIXTURE_ABORT_WAIT");
   await failed.failed;
+  comp001Done("FIRST_FIXTURE_ABORT_WAIT"); comp001Enter("FIRST_ERROR_AND_FAILCLOSED");
   await expect(h.page.getByTestId("scheduling-workspace").getByRole("alert")).toContainText("Planeringen kunde inte läsas");
   let readErrorCapture: unknown, readErrorCaptureFailed = false;
   try {
     for (const viewport of [{ width: 1440, height: 1000, suffix: "desktop" }, { width: 360, height: 640, suffix: "phone" }]) {
+      const comp001ErrorPhase = viewport.suffix === "phone" ? "ERROR_PHONE" : "ERROR_DESKTOP"; comp001Enter(comp001ErrorPhase);
       await h.page.setViewportSize({ width: viewport.width, height: viewport.height });
       await expect(h.page.getByTestId("scheduling-workspace").getByRole("alert")).toBeVisible();
       await attachVisual(h.page, testInfo, `workspace-read-error-${viewport.suffix}`);
+      comp001Done(comp001ErrorPhase);
     }
-  } catch (error) { readErrorCapture = error; readErrorCaptureFailed = true; }
-  finally { try { await h.page.setViewportSize(readViewport); } catch (error) { if (!readErrorCaptureFailed) { readErrorCapture = error; readErrorCaptureFailed = true; } } }
+  } catch (error) { comp001Fail(); readErrorCapture = error; readErrorCaptureFailed = true; }
+  finally { try { await h.page.setViewportSize(readViewport); comp001ErrorRestore("FULFILLED"); } catch (error) { comp001ErrorRestore("REJECTED"); if (!readErrorCaptureFailed) { comp001Fail("ERROR_CAPTURE_VIEWPORT_RESTORATION", "ERROR_CAPTURE_VIEWPORT_RESTORATION"); readErrorCapture = error; readErrorCaptureFailed = true; } } }
   if (readErrorCaptureFailed) throw readErrorCapture;
+  comp001Enter("FIRST_ERROR_AND_FAILCLOSED");
   expect(await h.visibleIds()).toEqual([]); await expect(h.page.getByText(/Inga bokningar matchar/)).toHaveCount(0);
   await expect(h.page.getByText(/^Konflikter \(/)).toHaveCount(0);
   // An aborted action cannot confirm current planner authority; Retry must restore it.
@@ -1992,6 +2067,7 @@ test("[P1] 15.1-COMP-001 AC3 observed real read transport failure hides stale/em
   await expect(h.page.getByTestId("scheduling-new-booking")).toHaveCount(0);
   await expect(h.page.getByRole("button", { name: "Välj intervall", exact: true })).toHaveCount(0);
   // Date navigation issues another real read. Observe its failure before Retry.
+  comp001Done("FIRST_ERROR_AND_FAILCLOSED"); comp001Enter("NAVIGATION_FAILURE_AND_REQUEST");
   const selectedDate = "2026-10-14", navigationFailed = await h.failNextRead();
   const navigationRequest = h.page.waitForRequest(request => {
     if (request.method() !== "POST" || !request.headers()["next-action"]) return false;
@@ -2000,6 +2076,7 @@ test("[P1] 15.1-COMP-001 AC3 observed real read transport failure hides stale/em
   });
   await h.page.getByLabel("Datum", { exact: true }).fill(selectedDate);
   await Promise.all([navigationFailed.failed, navigationRequest]);
+  comp001Done("NAVIGATION_FAILURE_AND_REQUEST"); comp001Enter("NAVIGATION_FAILCLOSED");
   await expect(h.page.getByTestId("scheduling-workspace").getByRole("alert")).toContainText("Planeringen kunde inte läsas");
   await expect(h.page.getByLabel("Datum", { exact: true })).toHaveValue(selectedDate);
   expect(await h.visibleIds()).toEqual([]); await expect(h.page.getByText(/Inga bokningar matchar/)).toHaveCount(0);
@@ -2007,10 +2084,15 @@ test("[P1] 15.1-COMP-001 AC3 observed real read transport failure hides stale/em
   for (const filter of ["Person", "Arbetsroll", "Jobb", "Kund", "Status"]) await expect(h.page.getByLabel(filter, { exact: true })).toHaveCount(0);
   await expect(h.page.getByTestId("scheduling-new-booking")).toHaveCount(0);
   await expect(h.page.getByRole("button", { name: "Välj intervall", exact: true })).toHaveCount(0);
+  comp001Done("NAVIGATION_FAILCLOSED"); comp001Enter("UI_RETRY_AND_SETTLE");
   await h.page.getByRole("button", { name: "Försök igen", exact: true }).click(); await h.settle();
+  comp001Done("UI_RETRY_AND_SETTLE"); comp001Enter("FINAL_ASSERTIONS");
   await expect(h.page.getByLabel("Datum", { exact: true })).toHaveValue(selectedDate);
   await expect(h.page.getByLabel("Jobb", { exact: true })).toHaveValue(h.scenario.jobId);
   await expect(h.page.getByTestId("scheduling-workspace").getByRole("alert")).toHaveCount(0); expect(await h.visibleIds()).toEqual([h.ids.role, h.ids.proposal, h.ids.collision].sort());
+  comp001Done("FINAL_ASSERTIONS"); comp001Complete();
+  } catch (comp001Original) { comp001Fail(); throw comp001Original; }
+  finally { comp001Emit(); }
 });
 test("[P1] 15.1-COMP-002 AC7 numeric capacity/zero budget/color/full hidden demand drilldown", async ({ schedulingViews: h }) => {
   await h.seed(); await h.open("Beläggning"); await h.applySharedFilters();
