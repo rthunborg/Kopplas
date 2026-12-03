@@ -1,0 +1,62 @@
+name: Epic 15 Linux startup carrier SYNTHETIC qualification
+on:
+  push:
+    branches: [codex/diagnostic-e15-db-startup-carrier-linux-20261203]
+    paths: [.github/workflows/epic-15-db-startup-carrier-qualification.yml]
+permissions:
+  contents: read
+jobs:
+  db:
+    if: github.event.created && !github.event.deleted && !github.event.forced && github.run_attempt == '1' && github.event.after == github.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NODE_DISABLE_COMPILE_CACHE: '1'
+      QUALIFICATION_HELPER_SHA256: 'e34c28f4994f7466939aac7b20063150a8e1753cb6773a5427060d2163a9b460'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the one creation push and exact two-path source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/codex/diagnostic-e15-db-startup-carrier-linux-20261203
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 2faa312ce82ab4a62a9c8a95e2f963fae9a4c51d"
+          git diff-tree --no-commit-id --name-only -r HEAD | diff -u <(printf '%s\n' \
+            .github/workflows/epic-15-db-startup-carrier-qualification.yml \
+            scripts/diagnostics/epic15-db-startup-carrier-qualification.mjs) -
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.2'
+      - name: Qualify fresh and stale Linux synthetic ports
+        id: matrix
+        timeout-minutes: 8
+        run: node scripts/diagnostics/epic15-db-startup-carrier-qualification.mjs --matrix
+      - name: Preserve deliberate native7 failure and publish the fixed output
+        id: db_startup
+        timeout-minutes: 1
+        run: node scripts/diagnostics/epic15-db-startup-carrier-qualification.mjs --runner-failure
+      - name: Verify the real next-step output without promoting the failed step
+        id: qualification
+        if: ${{ always() && !cancelled() && steps.matrix.outcome == 'success' && steps.db_startup.outcome == 'failure' }}
+        env:
+          SYNTH_RUNNER_STEP_OUTCOME: ${{ steps.db_startup.outcome }}
+          SYNTH_RUNNER_PUBLISHED: ${{ steps.db_startup.outputs.startup_facts_written }}
+        run: node scripts/diagnostics/epic15-db-startup-carrier-qualification.mjs --verify
+      - name: Retain only validated closed synthetic facts
+        if: ${{ failure() && !cancelled() && steps.db_startup.outcome == 'failure' && steps.db_startup.outputs.startup_facts_written == 'true' && steps.qualification.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: epic15-linux-startup-carrier-synthetic-closed
+          path: |
+            ${{ runner.temp }}/e15-db-carrier-qualification-${{ github.run_id }}-${{ github.run_attempt }}/qualification.json
+            ${{ runner.temp }}/e15-db-carrier-qualification-${{ github.run_id }}-${{ github.run_attempt }}/runner/exit-7-fresh/temp/e15-db-startup-facts-${{ github.run_id }}-${{ github.run_attempt }}/startup-facts.json
+          if-no-files-found: error
+          retention-days: 7
