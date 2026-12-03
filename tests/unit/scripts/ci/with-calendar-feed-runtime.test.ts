@@ -9,7 +9,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from "node:fs/promises"
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
-import { projectCalendarFeedCiCommands, projectReleaseBrowserBudget, projectRel22Capture, projectHostedSessionHelper } from "../../../support/calendar-feed-ci-contract";
+import { projectCalendarFeedCiCommands, projectReleaseBrowserBudget, projectRel22Capture, projectHostedSessionHelper, projectDbStartupCarrierUpdate } from "../../../support/calendar-feed-ci-contract";
 import { INTEGRATION_ARGS, BROWSER_ARGS, RELEASE_BROWSER_ARGS, REL22_BROWSER_ARGS, CAUSE_PROOF_ARGS, FEED_FUNCTIONS, validateAdmission, validateStackIdentity, validateCauseProofObservation, finishCauseProof, createCalendarFeedDatabaseClient, createTelemetryObserver, createIntegrationChildDiagnostic, hasSensitiveOutput, createOwnedGroupStopper, ownsListenerRecord, waitForOwnedHttp, runCalendarFeedRuntime, launchOwned } from "../../../../scripts/ci/with-calendar-feed-runtime.mjs";
 import { captureCalendarFeedTrace, recordCalendarFeedTrace, recordCalendarFeedContext, recordCalendarFeedMembership, executeCalendarFeed } from "../../../../src/server/commands/calendar-feed/calendar-feed-db";
 import { CommandError } from "../../../../src/server/commands/command-errors";
@@ -2097,7 +2097,7 @@ test("actual ACL source and existing RLS010 reject actor metadata dependency and
   await assert.rejects(run(facts=>{facts.helpers=facts.helpers.filter((x:{purpose:string})=>x.purpose!=="actor");}));
 });
 test("new atomic migration cross-validates exact original bodies and eight substitutions without widening historical SQL",()=>{
-  const original=readFileSync(new URL("../../../../supabase/migrations/20261020220000_personal_calendar_feed.sql",import.meta.url),"utf8").replaceAll("\r\n","\n"),migration=readFileSync(new URL("../../../../supabase/migrations/20261021102723_calendar_feed_preparsed_actor_identity.sql",import.meta.url),"utf8");
+  const original=readFileSync(new URL("../../../../supabase/migrations/20261020220000_personal_calendar_feed.sql",import.meta.url),"utf8").replaceAll("\r\n","\n"),migration=readFileSync(new URL("../../../../supabase/migrations/20261021102723_calendar_feed_preparsed_actor_identity.sql",import.meta.url),"utf8").replaceAll("\r\n","\n");
   const names=["read_calendar_feed_status","manage_calendar_feed","read_calendar_feed_abuse"],counts=[3,2,3];let total=0;
   for(let i=0;i<names.length;i++){
     const at=original.indexOf("create function public."+names[i]+"("),a=original.indexOf("as $$",at)+5,b=original.indexOf("$$;",a),body=original.slice(a,b),tag="$original_"+i+"$";
@@ -2339,7 +2339,7 @@ test("complete RLS010 actual assertions reject raw ACL owner service subject and
 });
 
 async function actualOwnerAclSeams(){return (await actualFixtureOrigins()) as unknown as {calendarOwnerAclSource:(source:string,adapter:string,owner:string,migrator:string,schema:string,fn:string)=>{bootstrap:string;identity:string;create:string;revoke:string;grant:string;reconcile:string};calendarOwnerAclExercise:(sql:(text:string,values?:unknown[])=>Promise<{rows:Record<string,unknown>[]}>,input:Record<string,unknown>)=>Promise<void>};}
-function ownerAclSources(){const root=new URL("../../../../supabase/migrations/",import.meta.url);return{source:readFileSync(new URL("20261020220000_personal_calendar_feed.sql",root),"utf8"),adapter:readFileSync(new URL("20261021102723_calendar_feed_preparsed_actor_identity.sql",root),"utf8"),owner:"cf_acl_o_"+"1".repeat(32),migrator:"cf_acl_m_"+"1".repeat(32),schema:"cf_acl_s_"+"1".repeat(32),fn:"cf_acl_f_"+"1".repeat(32)};}
+function ownerAclSources(){const root=new URL("../../../../supabase/migrations/",import.meta.url);return{source:readFileSync(new URL("20261020220000_personal_calendar_feed.sql",root),"utf8"),adapter:readFileSync(new URL("20261021102723_calendar_feed_preparsed_actor_identity.sql",root),"utf8").replaceAll("\r\n","\n"),owner:"cf_acl_o_"+"1".repeat(32),migrator:"cf_acl_m_"+"1".repeat(32),schema:"cf_acl_s_"+"1".repeat(32),fn:"cf_acl_f_"+"1".repeat(32)};}
 
 test("actual native regression construction uses reversible bootstrap exact predecessor commands and actual owner fragment only",async()=>{
   const {calendarOwnerAclSource:prepare}=await actualOwnerAclSeams(),s=ownerAclSources(),p=prepare(s.source,s.adapter,s.owner,s.migrator,s.schema,s.fn);
@@ -4593,10 +4593,11 @@ test("complete-route budget Dense setup changes only its first case ceiling befo
 });
 test("complete-route budget pure inverse restores only the exact e2e job ceiling", () => {
   const raw = readFileSync(".github/workflows/ci.yml", "utf8").replaceAll("\r\n", "\n");
-  const inverse = projectRel22Capture(projectReleaseBrowserBudget(raw));
+  const prepared = projectDbStartupCarrierUpdate(projectHostedSessionHelper(raw));
+  const inverse = projectRel22Capture(projectReleaseBrowserBudget(prepared));
   assert.equal(createHash("sha256").update(inverse).digest("hex"), "f6faa24f46be4ebd3a223f3184b568de69f27efcdad1aacb9e28ac3f44f19368");
   const require = nodeModule.createRequire(import.meta.url), yaml = nodeModule.createRequire(require.resolve("eslint/package.json"))("js-yaml");
-  const jobs = yaml.load(projectRel22Capture(raw)).jobs;
+  const jobs = yaml.load(projectRel22Capture(prepared)).jobs;
   const expression = "${{ github.event_name == 'workflow_dispatch' && inputs.release_validation && 50 || 45 }}";
   assert.equal(jobs.e2e["timeout-minutes"], expression);
   // Execute only the exact typed closed expression, never arbitrary YAML/code.
@@ -4741,7 +4742,7 @@ test("REL22 finite inverse preserves the prepared workflow and rejects mode drif
   const raw = readFileSync(".github/workflows/ci.yml", "utf8").replaceAll("\r\n", "\n");
   const wrapper = readFileSync("scripts/ci/with-calendar-feed-runtime.mjs", "utf8").replaceAll("\r\n", "\n");
   assert.equal(projectRel22Capture(raw), projectRel22Capture(raw.replaceAll("\n", "\r\n")));
-  assert.equal(createHash("sha256").update(projectRel22Capture(raw)).digest("hex"), "156250250b2c2c3841990262390b53eb62498df9cb87875d2e6b60f6d954700c");
+  assert.equal(createHash("sha256").update(projectRel22Capture(projectDbStartupCarrierUpdate(projectHostedSessionHelper(raw)))).digest("hex"), "156250250b2c2c3841990262390b53eb62498df9cb87875d2e6b60f6d954700c");
   for (const changed of [raw.replace("CALENDAR_FEED_CI_BROWSER_SUITE: rel22", "CALENDAR_FEED_CI_BROWSER_SUITE: release"), raw.replace("      rel22_capture:\n", "      foreign_capture:\n"), raw.replace("      rel22_capture:\n", "      rel22_capture:\n      rel22_capture:\n"), raw.replace("inputs.rel22_capture))", "inputs.rel22_capture || true))")]) {
     assert.notEqual(changed, raw);
     for (const text of [changed, changed.replaceAll("\n", "\r\n")]) assert.throws(() => projectCalendarFeedCiCommands(text, wrapper), /REL22/);
@@ -4785,5 +4786,6 @@ test("DB startup closed carrier projection refuses one-byte artifact or failure-
   ]) {
     assert.ok(workflow.includes(before));
     assert.throws(() => projectCalendarFeedCiCommands(workflow.replace(before, after)), /DB startup facts/);
+    assert.throws(() => projectDbStartupCarrierUpdate(workflow.replace(before, after)), /DB startup facts/);
   }
 });

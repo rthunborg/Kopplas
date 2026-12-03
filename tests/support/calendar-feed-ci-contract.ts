@@ -627,6 +627,81 @@ function projectDbStartupFacts(workflow: string): string {
     "      - name: Start local Supabase stack\n        run: supabase start\n") + workflow.slice(end);
 }
 
+// Invert only the post-Era failure-artifact update, retaining the original
+// closed DB diagnostic that the historical budget/REL22 hashes already cover.
+export function projectDbStartupCarrierUpdate(workflow: string): string {
+  workflow = workflow.replaceAll("\r\n", "\n");
+  projectDbStartupFacts(workflow); // Preserve its exact fragment/job/uploader checks.
+  const begin = dbStartupFactsEntry.indexOf("          function encodeDbStartupPair(");
+  const end = dbStartupFactsEntry.indexOf("          async function observeDbStartupPhase(", begin);
+  assert.ok(begin > 0 && end > begin, "DB startup carrier exact added functions");
+  let historical = dbStartupFactsEntry.slice(0, begin) + dbStartupFactsEntry.slice(end);
+  const inverse = [
+  [
+    "        id: db_startup\n",
+    ""
+  ],
+  [
+    "        # Reserve16KiB for the isolated worker's own stdout/stderr: aggregate phase I/O stays <=1MiB.\n        # Fixed filter is INCOMPLETE candidate hints, never a complete host inventory or absence proof.\n        # This isolated child group contains ONLY the collector and its read-only ss/Docker CLI children.\n        # Reserve200ms for group termination, owned-child close/stream settlement and bounded8KiB parse.\n",
+    ""
+  ],
+  [
+    "          import * as fs from \"node:fs\";\n          import { posix } from \"node:path\";\n          import { randomBytes, createHash } from \"node:crypto\";\n",
+    ""
+  ],
+  [
+    "            const byteLimit = 1_048_576 - 16_384, began = ports.clock(); let bytes = 0, attempts = 0;\n",
+    "            // Reserve16KiB for the isolated worker's own stdout/stderr: aggregate phase I/O stays <=1MiB.\n            const byteLimit = 1_048_576 - 16_384, began = ports.clock(); let bytes = 0, attempts = 0;\n"
+  ],
+  [
+    "              const list = await run(\"docker\", [\"container\", \"ls\", \"--all\", \"--filter\", \"publish=54322\", \"--format\", \"{{.ID}}\"]); check();\n",
+    "              // Fixed filter is INCOMPLETE candidate hints, never a complete host inventory or absence proof.\n              const list = await run(\"docker\", [\"container\", \"ls\", \"--all\", \"--filter\", \"publish=54322\", \"--format\", \"{{.ID}}\"]); check();\n"
+  ],
+  [
+    "          async function observeDbStartupPhase(ports, binding, phase, startedAt, preStartFacts) {\n",
+    "          async function observeDbStartupPhase(ports, binding, phase, startedAt) {\n"
+  ],
+  [
+    "            const invocationNonce = phase === \"POST_FAILURE\" ? ports.nonce() : null;\n",
+    ""
+  ],
+  [
+    "            const definitions = [unavailableStartupFacts, validatedStartupFacts, encodeDbStartupPair, persistDbStartupPair]\n              .map(fn => fn.toString()).join(\";\\n\");\n            const values = JSON.stringify([binding, phase, startedAt, preStartFacts ?? null, invocationNonce]);\n            const program = `\n              const {spawn}=require(\"node:child_process\"), {isIP}=require(\"node:net\");\n              const [binding,phase,startedAt,pre,nonce]=${values};\n              ${definitions};\n              (${collectDbStartupFacts.toString()})({spawn,isIP,clock:()=>performance.now(),wall:()=>Date.now()}, binding,phase,startedAt)\n              .then(value=>{\n                if(phase!==\"POST_FAILURE\"){process.stdout.write(JSON.stringify(value));return;}\n                const stored=persistDbStartupPair({fs:require(\"node:fs\"),path:require(\"node:path\").posix,platform:process.platform,uid:process.getuid?.()},\n                  binding,pre,value,process.env.RUNNER_TEMP,validatedStartupFacts);\n                const digest=stored?require(\"node:crypto\").createHash(\"sha256\").update(encodeDbStartupPair(binding,pre,value,validatedStartupFacts)).digest(\"hex\"):null;\n                process.stdout.write(JSON.stringify({facts:value,nonce:stored?nonce:null,digest}));\n              },()=>process.stdout.write(JSON.stringify(unavailableStartupFacts(binding,phase,\"UNAVAILABLE\"))));\n            `;\n",
+    "            // This isolated child group contains ONLY the collector and its read-only ss/Docker CLI children.\n            const program = 'const {spawn}=require(\"node:child_process\");const {isIP}=require(\"node:net\");(' + collectDbStartupFacts.toString()\n              + ')({spawn,isIP,clock:()=>performance.now(),wall:()=>Date.now()},' + JSON.stringify(binding) + ',' + JSON.stringify(phase) + ',' + JSON.stringify(startedAt)\n              + ').then(value=>process.stdout.write(JSON.stringify(value)),()=>process.stdout.write(' + JSON.stringify(JSON.stringify(fallback(\"UNAVAILABLE\"))) + '));';\n"
+  ],
+  [
+    "                    else {\n                      const raw = Buffer.concat(chunks).toString(\"utf8\");\n                      const signal = phase === \"POST_FAILURE\" ? decodeDbStartupWriteSignal(raw, binding, preStartFacts, invocationNonce, validatedStartupFacts,\n                        bytes => createHash(\"sha256\").update(bytes).digest(\"hex\")) : null;\n                      const value = signal ? signal.facts : validatedStartupFacts(raw, binding, phase);\n                      if (ports.clock() - began >= 5000) finish(fallback(\"TIMED_OUT\"));\n                      else { if (signal?.retained === true) ports.persisted(); finish(value); }\n                    }\n",
+    "                    else { const value = validatedStartupFacts(Buffer.concat(chunks).toString(\"utf8\"), binding, phase); finish(ports.clock() - began < 5000 ? value : fallback(\"TIMED_OUT\")); }\n"
+  ],
+  [
+    "                soft = ports.timer(() => { if (active) { status = status ?? \"TIMED_OUT\"; chunks = []; kill(); } }, Math.max(0, 4800 - (ports.clock() - began)));\n",
+    "                // Reserve200ms for group termination, owned-child close/stream settlement and bounded8KiB parse.\n                soft = ports.timer(() => { if (active) { status = status ?? \"TIMED_OUT\"; chunks = []; kill(); } }, Math.max(0, 4800 - (ports.clock() - began)));\n"
+  ],
+  [
+    "          let preStartFacts = null, retentionEligible = false;\n",
+    ""
+  ],
+  [
+    "            wall: () => Date.now(), record: value => { if (value.phase === \"PRE_START\") preStartFacts = value; console.log(JSON.stringify(value)); },\n",
+    "            wall: () => Date.now(), record: value => console.log(JSON.stringify(value)),\n"
+  ],
+  [
+    "              killGroup: pid => process.kill(-pid, \"SIGKILL\"), nonce: () => randomBytes(32).toString(\"hex\"),\n              persisted: () => { retentionEligible = true; } }, bound, phase, startedAt, preStartFacts),\n",
+    "              killGroup: pid => process.kill(-pid, \"SIGKILL\") }, bound, phase, startedAt),\n"
+  ],
+  [
+    "          publishDbStartupEligibility({fs,path:posix,platform:process.platform,uid:process.getuid?.()},\n            process.env.GITHUB_OUTPUT, nativeExit !== 0 && retentionEligible);\n",
+    ""
+  ]
+] as const;
+  for (const [current, previous] of inverse) {
+    assert.equal(historical.split(current).length - 1, 1, "DB startup carrier exact inverse fragment");
+    historical = historical.replace(current, previous);
+  }
+  assert.equal(createHash("sha256").update(historical).digest("hex"), "4d801b4849bfed4e61d301b517f12ef287da2c523215a1b3eeee000c0018805d", "DB startup carrier historical diagnostic");
+  return workflow.replace(dbStartupFactsUploadEntry, "").replace(dbStartupFactsEntry, historical);
+}
+
 const storageSourceStartEntry = "      - name: Start local schema source\n        run: supabase start --exclude mailpit\n";
 const historicalStorageSourceStartEntry = "      - name: Start local schema source\n        run: supabase start\n";
 
