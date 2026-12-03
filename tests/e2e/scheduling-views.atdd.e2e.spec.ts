@@ -2030,7 +2030,7 @@ test("[P1] 15.1-COMP-003 AC8 360x640 connected agenda/summary and failed save re
   await h.seed(); await page.setViewportSize({ width: 360, height: 640 }); await h.open("Schema");
   await expect(page.locator('[aria-label="Agenda"]:visible')).toBeVisible(); await expect(h.block(h.ids.role)).toContainText(h.scenario.assigneeLabels[0]!);
   {
-    const phoneAgendaMain = page.getByRole("main");
+    const phoneAgendaMain = page.locator("main#main-content");
     const phoneAgendaScroll = { main: await phoneAgendaMain.evaluate(node => ({ x: node.scrollLeft, y: node.scrollTop })), page: await page.evaluate(() => ({ x: scrollX, y: scrollY })) };
     let phoneAgendaError: unknown, phoneAgendaFailed = false; const phoneAgendaCleanup: string[] = [];
     try {
