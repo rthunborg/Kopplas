@@ -1,10 +1,10 @@
 # Epic 15 Context: Scheduling Views, Time Reporting, and Calendar Feeds
 
-<!-- Generated from planning artifacts. Regenerate with compile-epic-context if planning docs change. -->
+<!-- Compiled from planning artifacts. Edit freely. Regenerate with compile-epic-context if planning docs change. -->
 
 ## Goal
 
-Deliver connected scheduling and field time reporting: planners use five consistent projections of bookings, manage recurring assignments and resolve conflicts explicitly; individuals see their day, report time and subscribe to a minimal personal calendar. Booking and time relationships support later economy and billing without re-entry.
+Give office staff and field workers one connected scheduling and time-reporting experience: consistent views of bookings and capacity, explicit conflict resolution, reusable reported time, personal calendar subscription, and a phone-usable daily landing. Preserve authoritative server behavior while applying the accepted Kopplas presentation direction. This context supports bounded follow-up work; it does not reopen completed stories or establish release acceptance.
 
 ## Stories
 
@@ -17,34 +17,42 @@ Deliver connected scheduling and field time reporting: planners use five consist
 
 ## Requirements & Constraints
 
-- Deliver only approved Phase B scope, with live surfaces governed by the scope manifest. Automatic optimization, AI, native mobile, customer portal, PWA installation, durable offline reads/writes, queues and synchronization remain excluded.
-- Use one booking/filter model across views. Preserve existing validated own-person access, authorized review and tenant boundaries. Never expose money in field or personal-feed payloads; hiding values in presentation is insufficient.
-- Connected field flows work at 360×640. Suitable unsent form state survives transient request failures, remains explicitly unsent and offers retry. Show success only after server-confirmed persistence. Unreachable reads say `Anslutning krävs`; no stale/offline job-list substitution. Empty booking states require successful connected reads.
-- Capacity comes from actual weekly schedules, central holidays, tenant adjustments, individual exceptions, bookings, absence, blocked time and optional buffer, never employment percentage or globally assumed working hours. Overtime needs an explicit authorized decision; overbooking warns. Conflict detection must handle multi-assignee overlaps, recurrence and both Stockholm DST boundary weeks without missed or phantom conflicts.
-- Development completion requires applicable static/build checks, focused integrity tests, the required executed integration/RLS lane, independent review and essential browser smoke. Exhaustive browser matrices, screenshots, manual accessibility/daylight/exploratory validation and polish remain tracked release work. Deferred or skipped checks are not passes; development completion does not establish release readiness or deployment authorization.
+Scheduling, resource, team, capacity and personal-calendar views project one booking/filter model. Team grouping uses the booking’s displayed work role, including a clearly labelled group without a work role; it introduces no named-team entity, membership model or administration. UXB-A9 is resolved: further Lovable observation is no prerequisite, and no verified legacy-parity claim follows.
+
+Field experiences require connectivity and remain usable at 360×640. Preserve suitable unsent input through transient request failures, identify it honestly, and offer explicit retry. Submitted or stored status requires server-confirmed persistence. Failed reads must not masquerade as an empty calendar or an offline list. PWA installation, service-worker caching, durable offline storage, local queues, synchronization and native applications remain outside Phase B.
+
+Time filing supports booking-prefilled and standalone entry, personal weekly reporting, and role-scoped review. Reports contain duration and connections, not money. The shipped status is submitted-only; review and annotation do not introduce a hard approval workflow. Downstream economy and billing consumers reuse reports without re-entry and apply their own entitlement-controlled valuation.
+
+The scope manifest governs navigation and every live surface. Pending modules acquire no working-looking controls, widgets or destinations. Presentation work must preserve authorization, row scope, validation, disabled behavior, command semantics and protected draft handling.
 
 ## Technical Decisions
 
-- Retain the resource/booking foundation and one deterministic pure conflict engine for previews and authoritative transaction checks. Conflict workflow state is distinct from derived detection. Acceptance reviews the current candidate warning set, requires a nonblank reason and explicitly selects candidate-related logical conflicts; unselected conflicts remain open. Booking changes, selected acceptance and audit commit atomically; stale facts require renewed review.
-- Resolution re-runs detection and records outcome, actor and timestamp; affected assignees receive `booking.changed`. Free-slot suggestions are convenience projections, never write authority. Accepted identity follows the logical natural key; changed collisions reopen detection.
-- Recurrence has bounded rules and real materialized booking occurrences. One pure expansion serves preview and writes. Edited exceptions survive series updates, cancellation leaves tombstones, and future splits preserve earlier exceptions and stable unchanged occurrence IDs. Series commands deduplicate at series level.
-- Store instants in UTC; interpret local dates, recurrence, schedules and capacity in tenant timezone, default Europe/Stockholm. Spring nonexistent times move to the first valid instant; autumn ambiguous times select the earlier instant.
-- Time reports remain own-row filing with authorized review, duration and optional booking/job links. B1b ships `submitted` only, with review/annotation rather than approval transitions. Valuation belongs to economy projections, never report rows.
-- Calendar capabilities are hashed 256-bit random tokens with audited self-service creation/rotation/revocation and atomic replacement. Feeds regenerate minimal own-booking iCalendar from live data; invalid tokens have uniform generic responses. DB-backed token/IP-hash limits and isolated public shell remain required. The full ADR-B004 abuse suite is a shipping gate.
+Reuse the existing application substrate and domain contracts. Accepted DESIGN owns appearance; EXPERIENCE owns shared interaction and incorporates the detailed Phase B UX and approved story contracts. Written rules outrank prototype styling. These documents establish direction, not an automatic implementation assignment or proof of readiness.
+
+Scheduling conflict detection and recurrence expansion remain deterministic shared engines. Recurrence uses bounded rules with required end conditions and materialized booking occurrences. Preserve exception identity, cancellation history, conflict participation and timezone/DST behavior. Instants remain UTC while scheduling interpretation uses the tenant timezone, defaulting to Europe/Stockholm.
+
+Conflict suggestions are conveniences, never write authority. Acceptance requires the current reviewed warning set and explicit reason through the checked command path. Resolution records outcomes and relevant audit/notification effects.
+
+Own-report access and wider review access remain distinct. Personal calendar feeds expose only the owner’s minimal booking data through the existing closed public-token contract: hashed tokens, rotation/revocation, generic invalid-token responses, rate limits and shell isolation. Feed shipment requires the complete applicable abuse suite.
+
+A visual correction must not introduce autosave, optimistic persistence, replay or changed operation identity. Browser history, late asynchronous results and explicit retry continue to follow the existing feature protections.
 
 ## UX & Interaction Patterns
 
-- Approved 2026-10-23 canonical `DESIGN.md` and `EXPERIENCE.md`, with the incorporated detailed Phase B UX annex, govern visual/shared experience. Written amendments win; prototype styling is legacy and flows grant no new scope. Use the existing design system, accessibility conventions, plain wordmark and purposeful neutral placeholders. Separate domain/state/validation/actions from replaceable presentation and flow composition; keep abstractions proportional.
-- Do not browse or cite legacy applications as new evidence. Missing routine design details use maintainable owner-authorized defaults with rationale. Two known missing linked design-package documents do not invalidate the available canonical sources or authorize recursive foreign copying.
-- `Planering` provides keyboard-reachable Schema, Resurser, Team, Beläggning and Min kalender with shared date/filter semantics, per-user per-view persistence and a conflict-count chip. Schema offers time grids/month density; Resurser shows person timelines and reassignment needs. Team groups booking cards by displayed booking work role, including a labelled no-work-role group; person default roles are context, never named-team identity. Capacity uses numbers plus color. Drag requires keyboard/dialog equivalents.
-- Personal calendar is phone agenda/desktop week grid. Editor is desktop side sheet/phone full-screen sheet. Recurrence previews approximately ten occurrences with conflicts and visible exceptions; resolver presents grouped queue, plain violations and collision timelines.
-- Min dag is content-first: date/week navigation, time-ordered booking cards, map-linked address, job and prefilled time actions, prominent schedule-change banners and pull-to-refresh. Distinguish no bookings from no assigned jobs. No dashboard widgets or money.
+Use the accepted quiet white surfaces, near-black text/actions and restrained semantic color. Fields retain persistent labels, associated help/errors, valid input and visible keyboard focus. Accepted field focus is an ink inset treatment; actual control boundaries and focus indicators must satisfy applicable non-text contrast requirements against their real surfaces. All text, including disabled text, requires 4.5:1 actual-surface contrast. Disabled state is not conveyed through whole-control fading.
+
+Keep sizing and interaction semantics appropriate to the existing surface. Primary field targets are at least 48px and other interactive targets at least 44px. Avoid color-only status, hover-only instructions and precision-drag-only operations. Calendar drag/resize retains keyboard/dialog equivalents. Preserve logical keyboard order, semantic names/states, meaningful announcements, error focus, and dialog focus restoration.
+
+Desktop sheets and phone task layouts must keep labels, validation and actions reachable under long Swedish content, text enlargement and keyboard use. A stored receipt belongs only to the authoritative completed operation; independent actions must not share a misleading success receipt.
+
+Visual comparison and accessibility evidence must identify actual viewport, state and rendering conditions. Token arithmetic, source checks, historical captures and bounded raster samples each retain their own limits. They do not establish whole-screen fidelity, physical-device behavior, assistive-technology acceptance or formal release approval.
 
 ## Cross-Story Dependencies
 
-- Epic 14 provides booking, schedules, detector and editor authority. Its October 8 retrospective is accepted with open items; the October 7 rejection remains historical. QA triages the 48 advisories with actual resolution evidence; Product/Architect approve performance volumes/targets before performance or hosted claims. Manual release obligations remain unexecuted/deferred.
-- Contract D's transferred Schema/Resurser click/drag interval/person and keyboard/dialog obligation is already integrated and qualified in 15.1. Preserve it; reopen only for demonstrated regression.
-- Epic 13 supplies booking-change notifications and time-nudge producers. Min dag completes Montör landing activation. Mina jobb contributes nothing before Epic 16 activation; when active it uses assigned/member jobs and the existing job workspace. This is a one-directional seam, not a prerequisite on Epic 16 or Story 10.7.
-- Epic 17 consumes hours for economy; Epic 26 consumes them for billing basis. Preserve reusable relationships without adding valuation to reports.
+Epic 14 supplies booking, person/resource, capacity and conflict foundations. Its October 8 accepted-with-open-items retrospective is current; the earlier rejection remains historical and does not restart acceptance review.
 
-Provenance: refreshed 2026-10-25 from `epics-phase-b.md`, `prd-phase-b.md`, `architecture-phase-b.md`, `product-brief-phase-b.md`, `ux-design-specification-phase-b.md`, canonical `ux-designs/ux-Kopplas-2026-10-23/DESIGN.md` and `EXPERIENCE.md`, current supplied owner instructions and development-completion policy. This is planning context, not new runtime, legacy or release verification evidence.
+Contract D leaves Story 15.1 responsible for actual Schema and Resurser empty-slot click/drag entry into the shared booking editor, including interval/person prefill. A reusable editor-seam test does not replace browser evidence in those hosts.
+
+Reminder and booking-change producers use Epic 13’s registry. Min Dag activates the field landing while its Mina jobb section contributes nothing until Epic 16 is active. Time reports feed later job-economy and billing consumers without changing their authority boundaries.
+
+Existing formal acceptance holds remain separate. Current qualified captures may support a comparison only with positive candidate/state/reference applicability; prior completed obligations may be reused only under the same discipline. A bounded presentation follow-up does not reopen unrelated stories or waive human, physical-device, assistive-technology or final-base release gates.
