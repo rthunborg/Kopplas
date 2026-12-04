@@ -1,7 +1,7 @@
 name: Epic 15 one COMP003 checkpoint diagnostic
 on:
   push:
-    branches: [codex/diagnostic-e15-comp003-ac8-20261203]
+    branches: [codex/diagnostic-e15-comp003-location-v2-20261204]
     paths:
       - .github/workflows/epic-15-comp003-checkpoint.yml
 permissions:
@@ -26,15 +26,14 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_EVENT_NAME" = push
-          test "$GITHUB_REF" = refs/heads/codex/diagnostic-e15-comp003-ac8-20261203
+          test "$GITHUB_REF" = refs/heads/codex/diagnostic-e15-comp003-location-v2-20261204
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA dc805d6f7af96da462769106374fd0475c475c10"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA d9abb6899e3ce1507a377393afe699510d2fe9ed"
           git diff-tree --no-commit-id --name-only -r HEAD | diff -u <(printf '%s\n' \
             .github/workflows/epic-15-comp003-checkpoint.yml \
-            scripts/diagnostics/comp003-checkpoint-hosted-runner.mjs \
-            tests/e2e/scheduling-views.atdd.e2e.spec.ts) -
+            scripts/diagnostics/comp003-checkpoint-hosted-runner.mjs) -
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
