@@ -500,7 +500,7 @@ describe("recipient-only current membership invitation metadata", () => {
       volatility: string; anon_execute: boolean; auth_execute: boolean;
       service_execute: boolean; public_execute: boolean; owner_confirmation_read: boolean;
       auth_table_owner: string; accept_owner: string; accept_definer: boolean;
-      accept_config: string[]; accept_body_md5: string; accept_definition_md5: string;
+      accept_config: string[]; accept_body_md5: string; accept_header_qualified: boolean;
     }>(`select r.rolname as owner,r.rolbypassrls as bypasses_rls,
       p.prosecdef as definer,p.proconfig as config,p.provolatile as volatility,
       has_function_privilege('anon',p.oid,'EXECUTE') as anon_execute,
@@ -512,7 +512,19 @@ describe("recipient-only current membership invitation metadata", () => {
       pg_get_userbyid(accept.proowner) as accept_owner,
       accept.prosecdef as accept_definer,accept.proconfig as accept_config,
       md5(replace(accept.prosrc,chr(13)||chr(10),chr(10))) as accept_body_md5,
-      md5(pg_get_functiondef(accept.oid)) as accept_definition_md5
+      coalesce(accept.pronamespace='public'::regnamespace and accept.proname='admin_accept_membership_invitation'
+        and accept.prokind='f' and accept.prolang=(select oid from pg_language where lanname='plpgsql')
+        and accept.pronargs=4 and accept.proargtypes[0]='pg_catalog.uuid'::regtype
+        and accept.proargtypes[1]='pg_catalog.text'::regtype and accept.proargtypes[2]='pg_catalog.uuid'::regtype
+        and accept.proargtypes[3]='pg_catalog.text'::regtype
+        and accept.proargnames=array['p_membership_id','p_token_hash','p_user_id','p_email']::text[]
+        and accept.proallargtypes is null and accept.proargmodes is null
+        and accept.pronargdefaults=0 and accept.proargdefaults is null and accept.provariadic=0
+        and accept.prorettype='pg_catalog.bool'::regtype and not accept.proretset
+        and accept.prosecdef and not accept.proleakproof and not accept.proisstrict
+        and accept.provolatile='v' and accept.proparallel='u' and accept.proconfig=array['search_path=""']::text[]
+        and accept.procost=100 and accept.prorows=0 and accept.prosupport=0
+        and accept.protrftypes is null and accept.prosqlbody is null,false) as accept_header_qualified
       from pg_proc p join pg_roles r on r.oid=p.proowner
       cross join pg_proc accept
       where p.oid='public.read_current_membership_invitation(uuid,text)'::regprocedure
@@ -523,8 +535,9 @@ describe("recipient-only current membership invitation metadata", () => {
       public_execute: false, owner_confirmation_read: true, auth_table_owner: "supabase_auth_admin",
       accept_owner: "postgres", accept_definer: true, accept_config: ['search_path=""'],
       accept_body_md5: "f8d47c60f3bc94612d620a71e5feb50d",
-      // pg_get_functiondef is pinned separately from the normalized prosrc body.
-      accept_definition_md5: "b22f17590f52b58156b8416f899f9709",
+      // Managed full-definition MD5 b22f17590f52b58156b8416f899f9709 remains release evidence.
+      // Its local difference is not attributed to whitespace; exact body and effective header are required.
+      accept_header_qualified: true,
     };
     try {
       // Preserve the exact composite assertion; only its failure rendering changes.
@@ -550,7 +563,7 @@ describe("recipient-only current membership invitation metadata", () => {
             ["accept_definer", "ACCEPT_DEFINER"],
             ["accept_config", "ACCEPT_CONFIG"],
             ["accept_body_md5", "ACCEPT_BODY_MD5"],
-            ["accept_definition_md5", "ACCEPT_DEFINITION_MD5"],
+            ["accept_header_qualified", "ACCEPT_HEADER_QUALIFIED"],
           ] as const;
           const descriptors = Object.getOwnPropertyDescriptors(catalogue), failed: string[] = [];
           if (Reflect.ownKeys(descriptors).length !== fields.length || !fields.every(([key]) => Object.hasOwn(descriptors, key))) failed.push("ROW_SHAPE");
@@ -569,7 +582,7 @@ describe("recipient-only current membership invitation metadata", () => {
           return failed.length ? failed.join(",") : "UNCLASSIFIED";
         } catch { return "UNAVAILABLE"; }
       };
-      throw new Error(`INVITATION_CATALOGUE_V1:${safeFields()}`);
+      throw new Error(`INVITATION_CATALOGUE_V2:${safeFields()}`);
     }
     const [unchanged] = await adminQuery<{ role_count: number; policy_count: number; grant_count: number }>(`select
       (select count(*)::int from pg_roles where rolname='membership_invitation_reader') as role_count,
