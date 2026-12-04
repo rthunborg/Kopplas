@@ -353,3 +353,55 @@ test("[P0] PR72 encrypted renewal grant retains tenant and observed approval gen
   assert.deepEqual(operatorPreviewGrantCryptoTestHooks.decode(encoded, key), grant);
   assert.doesNotMatch(encoded, /tenantId|expectedApprovalGeneration|Review AB/);
 });
+
+
+test("[P0] ADR-B010 requested unexpired durable attempts 1 and 2 expose only the guarded retry", () => {
+  for (const attempt of [1, 2]) {
+    assert.deepEqual(deriveWizardState({ lifecycle: "first_admin_invite_requested", firstAdminState: "requested", invitationExpired: false, attempt }), {
+      step: "first-admin", canApprove: false, canRetry: true,
+    });
+  }
+});
+
+test("[P0] ADR-B010 requested attempt 3 or later exposes fresh approval instead of plain retry", () => {
+  for (const attempt of [3, 4, 10, Number.MAX_SAFE_INTEGER]) {
+    assert.deepEqual(deriveWizardState({ lifecycle: "first_admin_invite_requested", firstAdminState: "requested", invitationExpired: false, attempt }), {
+      step: "first-admin", canApprove: false, canRetry: false, requiresFreshApprovalForAttempt: 4,
+    });
+  }
+});
+
+test("[P0] ADR-B010 requested recovery refuses missing zero and invalid durable attempts", () => {
+  const noAffordance = { step: "first-admin", canApprove: false };
+  for (const attempt of [undefined, null, 0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1, "1", true, {}]) {
+    assert.deepEqual(deriveWizardState({ lifecycle: "first_admin_invite_requested", firstAdminState: "requested", invitationExpired: false, attempt }), noAffordance);
+  }
+  // Without a durable resume count, even otherwise known fields give no action.
+  assert.deepEqual(deriveWizardState({ lifecycle: "first_admin_invite_requested", firstAdminState: "requested", invitationExpired: false }), noAffordance);
+});
+
+test("[P0] ADR-B010 requested recovery requires explicit unexpired and matching first-admin state", () => {
+  const noAffordance = { step: "first-admin", canApprove: false };
+  for (const invitationExpired of [undefined, null, "false", 0]) {
+    assert.deepEqual(deriveWizardState({ lifecycle: "first_admin_invite_requested", firstAdminState: "requested", invitationExpired, attempt: 1 }), noAffordance);
+  }
+  for (const firstAdminState of [undefined, null, "pending", "unknown", "failed", "ready", 1]) {
+    assert.deepEqual(deriveWizardState({ lifecycle: "first_admin_invite_requested", firstAdminState, invitationExpired: false, attempt: 1 }), noAffordance);
+  }
+  assert.deepEqual(deriveWizardState({ lifecycle: "first_admin_invite_requested", firstAdminState: "requested", invitationExpired: true, attempt: 1 }), {
+    canRetry: false, requiresFreshApproval: true, requiresReconciliation: false,
+  });
+});
+
+test("[P0] ADR-B010 requested retry correction preserves all other recovery branches", () => {
+  assert.deepEqual(deriveWizardState({ lifecycle: "fresh", attempt: 1, invitationExpired: false }), { step: "company", canApprove: false });
+  assert.deepEqual(deriveWizardState({ lifecycle: "preview_validated", attempt: 1, invitationExpired: false }), { step: "baseline", canApprove: true });
+  assert.deepEqual(deriveWizardState({ lifecycle: "pending_first_admin_invite", attempt: 1, invitationExpired: false }), { requiresReconciliation: true, canRetry: false });
+  assert.deepEqual(deriveWizardState({ lifecycle: "first_admin_invite_unknown", attempt: 2, invitationExpired: false }), { requiresReconciliation: true, canRetry: false });
+  assert.deepEqual(deriveWizardState({ lifecycle: "first_admin_invite_unknown", attempt: 3, invitationExpired: false }), { requiresReconciliation: true, canRetry: false, requiresFreshApprovalForAttempt: 4 });
+  assert.deepEqual(deriveWizardState({ lifecycle: "first_admin_invite_failed", attempt: 2, invitationExpired: false }), { canRetry: true });
+  assert.deepEqual(deriveWizardState({ lifecycle: "first_admin_invite_failed", attempt: 3, invitationExpired: false }), { canRetry: true, requiresFreshApprovalForAttempt: 4 });
+  assert.deepEqual(deriveWizardState({ lifecycle: "already_provisioned", attempt: 1, invitationExpired: false }), { duplicateCreateSuccess: false });
+  assert.deepEqual(deriveWizardState({ lifecycle: "ready", attempt: 1, invitationExpired: true }), { step: "complete" });
+  assert.deepEqual(deriveWizardState({ lifecycle: "unrecognized", attempt: 1, invitationExpired: false }), { step: "first-admin", canApprove: false });
+});
