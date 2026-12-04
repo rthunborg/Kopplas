@@ -1,0 +1,69 @@
+{
+  "name": "P6 fixed package metadata (unpublished inactive private candidate)",
+  "on": {
+    "push": {
+      "branches": [
+        "codex/diagnostic-p6-runtime-package-metadata-20261204"
+      ]
+    }
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "jobs": {
+    "package-metadata": {
+      "if": "${{ github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 && github.ref == 'refs/heads/codex/diagnostic-p6-runtime-package-metadata-20261204' }}",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 2,
+      "steps": [
+        {
+          "name": "Fixed four package database identities only",
+          "id": "package_metadata",
+          "timeout-minutes": 1,
+          "working-directory": "${{ github.workspace }}",
+          "shell": "/usr/bin/timeout --signal=KILL 30s /bin/bash --noprofile --norc -euo pipefail {0}",
+          "env": {
+            "LC_ALL": "C",
+            "BASH_ENV": "/dev/null",
+            "ENV": "/dev/null",
+            "DPKG_ROOT": "/",
+            "DPKG_ADMINDIR": "/var/lib/dpkg",
+            "DPKG_DEBUG": "0",
+            "DPKG_COLORS": "never",
+            "P6_REPOSITORY": "${{ github.repository }}",
+            "P6_SOURCE_SHA": "${{ github.sha }}",
+            "P6_WORKFLOW_SHA": "${{ github.workflow_sha }}",
+            "P6_WORKFLOW_REF": "${{ github.workflow_ref }}",
+            "P6_REF": "${{ github.ref }}",
+            "P6_EVENT": "${{ github.event_name }}",
+            "P6_CREATED": "${{ github.event.created }}",
+            "P6_DELETED": "${{ github.event.deleted }}",
+            "P6_FORCED": "${{ github.event.forced }}",
+            "P6_ATTEMPT": "${{ github.run_attempt }}",
+            "P6_RUN_ID": "${{ github.run_id }}",
+            "P6_JOB": "${{ github.job }}",
+            "P6_ACTOR": "${{ github.actor }}",
+            "P6_RUNNER_OS": "${{ runner.os }}",
+            "P6_RUNNER_ARCH": "${{ runner.arch }}",
+            "P6_RUNNER_ENVIRONMENT": "${{ runner.environment }}"
+          },
+          "run": "# Fixed package metadata only; platform shell/tool provenance is a held prerequisite.\nset +x\nset -euo pipefail\nset -o noclobber\numask 077\nref=\"refs/heads/codex/diagnostic-p6-runtime-package-metadata-20261204\"\nworkflow_ref=\"rthunborg/Kopplas/.github/workflows/p6-runtime-package-precondition.yml@$ref\"\nfail() { printf '%s\\n' 'P6_PACKAGE_METADATA_REFUSED' >&2; exit 1; }\n[[ \"$P6_REPOSITORY\" == rthunborg/Kopplas && \"$P6_EVENT\" == push && \"$P6_REF\" == \"$ref\" ]] || fail\n[[ \"$P6_CREATED\" == true && \"$P6_DELETED\" == false && \"$P6_FORCED\" == false && \"$P6_ATTEMPT\" == 1 ]] || fail\n[[ \"$P6_SOURCE_SHA\" =~ ^[0-9a-f]{40}$ && \"$P6_SOURCE_SHA\" != a08edf1eed9c0570fa81cc2bb4f04d0a198db342 && \"$P6_WORKFLOW_SHA\" == \"$P6_SOURCE_SHA\" ]] || fail\n[[ \"$P6_WORKFLOW_REF\" == \"$workflow_ref\" && \"$P6_JOB\" == package-metadata ]] || fail\n[[ \"$P6_RUN_ID\" =~ ^[1-9][0-9]{0,19}$ && \"$P6_ACTOR\" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}(\\[bot\\])?$ ]] || fail\n[[ -z \"${LD_PRELOAD-}\" && -z \"${LD_LIBRARY_PATH-}\" ]] || fail\nstatus=UNAVAILABLE_RUNNER_CONTEXT\nimage_os=null; image_version=null; packages=null; wrapper_exit=null; query_exit=null\nquery_attempted=false; captured_bytes=0; query_observation=NOT_ATTEMPTED\nif [[ \"$P6_RUNNER_OS\" == Linux && \"$P6_RUNNER_ARCH\" == X64 && \"$P6_RUNNER_ENVIRONMENT\" == github-hosted ]]; then\n  status=UNAVAILABLE_IMAGE_IDENTITY\n  if [[ \"${ImageOS-}\" == ubuntu24 && \"${ImageVersion-}\" =~ ^[0-9]{8}\\.[0-9]{1,6}\\.[0-9]{1,6}$ && ${#ImageVersion} -le 32 ]]; then\n    image_os='\"ubuntu24\"'; image_version=\"\\\"$ImageVersion\\\"\"\n    status=UNAVAILABLE_IMAGE_MISMATCH\n    if [[ \"$ImageVersion\" == 20261129.29.1 ]]; then\n      query_attempted=true\n      # No pager, environment-selected database, package wildcard or runtime execution.\n      exec {query_fd}< <(exec /usr/bin/timeout --signal=KILL 25s /usr/bin/dpkg-query --root=/ --admindir=/var/lib/dpkg --no-pager --show '--showformat=${binary:Package}\\t${Version}\\t${Architecture}\\t${db:Status-Abbrev}\\n' python3-minimal python3.12-minimal libpython3.12-minimal libpython3.12-stdlib 2>&1)\n      query_pid=$!\n      raw=''; eof_complete=false\n      # -n honors NUL delimiter: cap-hit OR NUL => refusal; never retain >4096B.\n      if IFS= read -r -d '' -n 4096 raw <&\"$query_fd\"; then\n        eof_complete=false\n      else\n        read_exit=$?\n        [[ \"$read_exit\" == 1 ]] && eof_complete=true\n      fi\n      captured_bytes=${#raw}\n      exec {query_fd}<&-\n      if wait \"$query_pid\"; then wrapper_exit=0; else wrapper_exit=$?; fi\n      query_observation=WRAPPER_WAIT_EXIT_OBSERVED_DESCENDANTS_NOT_ATTESTED\n      status=UNAVAILABLE_QUERY_NONZERO_OR_SIGNAL\n      if [[ \"$wrapper_exit\" == 0 ]]; then\n        query_exit=0\n        status=UNAVAILABLE_QUERY_CAP_NUL_OR_READ\n        if [[ \"$eof_complete\" == true && \"$captured_bytes\" -gt 0 && \"$captured_bytes\" -lt 4096 && \"$raw\" == *$'\\n' ]]; then\n          raw=${raw%$'\\n'}\n          declare -A versions=() architectures=() binaries=()\n          valid=true; count=0\n          while IFS= read -r line; do\n            binary=''; version=''; arch=''; state=''; extra=''\n            IFS=$'\\t' read -r binary version arch state extra <<< \"$line\" || { valid=false; break; }\n            [[ \"$line\" == \"$binary\"$'\\t'\"$version\"$'\\t'\"$arch\"$'\\t'\"$state\" && -z \"$extra\" ]] || { valid=false; break; }\n            name=${binary%:amd64}\n            case \"$name\" in python3-minimal|python3.12-minimal|libpython3.12-minimal|libpython3.12-stdlib) ;; *) valid=false; break ;; esac\n            [[ \"$binary\" == \"$name\" || \"$binary\" == \"$name:amd64\" ]] || { valid=false; break; }\n            [[ \"$version\" =~ ^[0-9][0-9A-Za-z.+:~-]{0,127}$ && ( \"$arch\" == amd64 || \"$arch\" == all ) && \"$state\" == 'ii ' ]] || { valid=false; break; }\n            [[ \"$binary\" != *:amd64 || \"$arch\" == amd64 ]] || { valid=false; break; }\n            [[ -z \"${versions[$name]+present}\" ]] || { valid=false; break; }\n            versions[$name]=$version; architectures[$name]=$arch; binaries[$name]=$binary\n            count=$((count+1))\n          done <<< \"$raw\"\n          status=UNAVAILABLE_PACKAGE_SCHEMA\n          if [[ \"$valid\" == true && \"$count\" == 4 ]]; then\n            packages='['; separator=''\n            for name in python3-minimal python3.12-minimal libpython3.12-minimal libpython3.12-stdlib; do\n              [[ -n \"${versions[$name]+present}\" ]] || fail\n              printf -v row '{\"package\":\"%s\",\"binaryPackage\":\"%s\",\"version\":\"%s\",\"architecture\":\"%s\",\"status\":\"installed\"}' \"$name\" \"${binaries[$name]}\" \"${versions[$name]}\" \"${architectures[$name]}\"\n              packages+=\"$separator$row\"; separator=','\n            done\n            packages+=']'; status=PACKAGE_IDENTITIES_OBSERVED_PROFILE_UNBOUND\n          fi\n        fi\n      fi\n      unset raw line binary version arch state extra versions architectures binaries row\n    fi\n  fi\nfi\nprintf -v record '{\"schemaVersion\":1,\"kind\":\"P6_FIXED_SYSTEM_PACKAGE_IDENTITIES\",\"status\":\"%s\",\"source\":{\"repository\":\"rthunborg/Kopplas\",\"sha\":\"%s\",\"workflowSha\":\"%s\",\"workflowRef\":\"%s\",\"ref\":\"%s\",\"event\":\"push\",\"runId\":\"%s\",\"attempt\":1,\"job\":\"package-metadata\",\"actor\":\"%s\",\"referenceParent\":\"a08edf1eed9c0570fa81cc2bb4f04d0a198db342\",\"parentVerifiedByChild\":false},\"image\":{\"os\":%s,\"version\":%s},\"query\":{\"attempted\":%s,\"wrapperExit\":%s,\"queryExit\":%s,\"capturedBytes\":%s,\"observation\":\"%s\"},\"packages\":%s,\"runtime\":{\"CPython\":null,\"stdlib\":null,\"Node\":null,\"setupNodeExecution\":null,\"packageProfile\":null,\"installedFileCorrespondence\":null,\"supervisor\":null},\"P6Acceptance\":0}' \"$status\" \"$P6_SOURCE_SHA\" \"$P6_WORKFLOW_SHA\" \"$P6_WORKFLOW_REF\" \"$P6_REF\" \"$P6_RUN_ID\" \"$P6_ACTOR\" \"$image_os\" \"$image_version\" \"$query_attempted\" \"$wrapper_exit\" \"$query_exit\" \"$captured_bytes\" \"$query_observation\" \"$packages\"\n(( ${#record}+1 <= 4096 )) || fail\n[[ ! -e p6-runtime-package-metadata.closed.json && ! -L p6-runtime-package-metadata.closed.json ]] || fail\nprintf '%s\\n' \"$record\" > p6-runtime-package-metadata.closed.json || fail\nmapfile -t written < p6-runtime-package-metadata.closed.json || fail\n[[ ${#written[@]} == 1 && \"${written[0]}\" == \"$record\" ]] || fail\n# No GITHUB_ENV/OUTPUT or raw stream file; completed step gates exact upload.\n"
+        },
+        {
+          "name": "Retain only closed completed package metadata",
+          "if": "${{ success() && steps.package_metadata.outcome == 'success' }}",
+          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+          "with": {
+            "name": "p6-runtime-package-identities",
+            "path": "p6-runtime-package-metadata.closed.json",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+            "compression-level": 0,
+            "overwrite": false,
+            "include-hidden-files": false
+          }
+        }
+      ]
+    }
+  }
+}
