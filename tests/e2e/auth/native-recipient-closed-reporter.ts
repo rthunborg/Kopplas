@@ -2,7 +2,7 @@ import type { FullResult, Reporter, TestCase, TestResult } from "@playwright/tes
 import { createHash } from "node:crypto";
 import { closeSync, constants, fsyncSync, openSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { runtimeRoot } from "./native-recipient-hosted-control.mjs";
+import { runtimeRoot } from "./native-recipient-runtime-metadata.mjs";
 const CASES = new Map(["renewed-current", "legacy-expired"].map(mode => [`[P0] ${mode}: native short code, guarded deadline and intended first-admin outcome`, mode]));
 const VIEWS = new Map([["desktop", [1440, 900]], ["phone", [360, 640]]]);
 /** Closed original-buffer package; deliberately no JSON/HTML/list reporter fallback. */

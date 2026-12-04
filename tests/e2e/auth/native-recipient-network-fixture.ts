@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import https from "node:https";
 import { X509Certificate, createHash } from "node:crypto";
-import { runtimeRoot } from "./native-recipient-hosted-control.mjs";
+import { runtimeRoot } from "./native-recipient-runtime-metadata.mjs";
 export type { Page, TestInfo } from "@playwright/test";
 /** Ordinary page/context semantics, with no synthetic response or other origin. */
 export const test = base.extend({

@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { assertHosted, runtimeRoot, ORIGIN } from "./native-recipient-hosted-control.mjs";
+import { assertHosted, runtimeRoot, ORIGIN } from "./native-recipient-runtime-metadata.mjs";
 import { LOCAL_SUPABASE_URL, LOCAL_SUPABASE_ANON_KEY, LOCAL_SUPABASE_SERVICE_ROLE_KEY, LOCAL_TEST_PROVISIONING_ATTESTATION_KEY_ID, LOCAL_TEST_PROVISIONING_ATTESTATION_SECRET } from "../../support/test-env";
 assertHosted();
 const publicCertificate = JSON.parse(readFileSync(join(runtimeRoot(), "certificate.json"), "utf8")) as { spki: string };

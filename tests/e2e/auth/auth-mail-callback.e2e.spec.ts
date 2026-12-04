@@ -247,7 +247,7 @@ test.describe("Era anonymous durable invitation rendering", () => {
 /** Native real local Auth + DB supplement, not the passive/unissued render cases. */
 test.describe("Era native recipient first-admin supplement", () => {
   test.describe.configure({ mode: "serial" });
-  test.use({ storageState: { cookies: [], origins: [] }, trace: "off", video: "off", screenshot: "off" });
+  test.use({ storageState: { cookies: [], origins: [] } });
   for (const mode of ["renewed-current", "legacy-expired"] as const) {
     test(`[P0] ${mode}: native short code, guarded deadline and intended first-admin outcome`, async ({ page }, testInfo) => {
       test.setTimeout(mode === "renewed-current" ? 360_000 : 180_000);

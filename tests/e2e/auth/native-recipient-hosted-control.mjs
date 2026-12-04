@@ -1,23 +1,15 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
 import { closeSync, constants, cpSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-export const BASE = "90c754e5e79d6c1acee48cda6d08a2610aa53a3f";
-export const REF = "refs/heads/codex/diagnostic-era-native-recipient-https-stages-20261204";
-export const ORIGIN = "https://127.0.0.1:58343";
+import { assertHosted, runtimeRoot, ORIGIN, REF } from "./native-recipient-runtime-metadata.mjs";
+export { assertHosted, runtimeRoot, ORIGIN, REF };
+export const BASE = "9bd94ae3901c0a00a88b8c842e011925ccd1777a";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
 export const RECIPIENT = "era-seven-day-capture-20261204@example.test";
 export const sha = b => createHash("sha256").update(b).digest("hex");
-export function assertHosted(env = process.env, platform = process.platform) {
-  if (["DEBUG", "PWDEBUG", "PW_TEST_CONNECT_HEADERS", "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS", "NODE_USE_ENV_PROXY"].some(k => Boolean(env[k])) || env.NODE_TLS_REJECT_UNAUTHORIZED === "0" || (env.PW_TEST_CONNECT_WS_ENDPOINT && env.PW_TEST_CONNECT_WS_ENDPOINT !== "ws://127.0.0.1:33171/")) throw new Error("CARRIER_LOG_TRUST_OR_ENDPOINT_OVERRIDE_REFUSED");
-  if (platform !== "linux" || env.CI !== "true" || env.GITHUB_ACTIONS !== "true" || env.RUNNER_ENVIRONMENT !== "github-hosted" || env.GITHUB_REPOSITORY !== "rthunborg/Kopplas" || env.GITHUB_EVENT_NAME !== "push" || env.GITHUB_REF !== REF || env.GITHUB_RUN_ATTEMPT !== "1" || env.GITHUB_JOB !== "recipient" || !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? "") || !/^\d+$/.test(env.GITHUB_RUN_ID ?? "")) throw new Error("EXACT_HOSTED_PUSH_REQUIRED");
-}
-export function runtimeRoot() {
-  if (!process.env.RUNNER_TEMP || !isAbsolute(process.env.RUNNER_TEMP)) throw new Error("RUNNER_TEMP_REQUIRED");
-  return join(process.env.RUNNER_TEMP, "era-native-recipient-20261204");
-}
 const save = (f, value) => {
   const fd = openSync(f, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
   try { writeFileSync(fd, typeof value === "string" ? value : JSON.stringify(value)); fsyncSync(fd); } finally { closeSync(fd); }
