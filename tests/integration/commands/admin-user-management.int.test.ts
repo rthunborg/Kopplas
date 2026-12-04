@@ -517,7 +517,7 @@ describe("recipient-only current membership invitation metadata", () => {
       cross join pg_proc accept
       where p.oid='public.read_current_membership_invitation(uuid,text)'::regprocedure
         and accept.oid='public.admin_accept_membership_invitation(uuid,text,uuid,text)'::regprocedure`);
-    expect(catalogue).toEqual({
+    const expectedCatalogue = {
       owner: "postgres", bypasses_rls: true, definer: true, config: ['search_path=""'],
       volatility: "v", anon_execute: false, auth_execute: true, service_execute: false,
       public_execute: false, owner_confirmation_read: true, auth_table_owner: "supabase_auth_admin",
@@ -525,7 +525,52 @@ describe("recipient-only current membership invitation metadata", () => {
       accept_body_md5: "f8d47c60f3bc94612d620a71e5feb50d",
       // pg_get_functiondef is pinned separately from the normalized prosrc body.
       accept_definition_md5: "b22f17590f52b58156b8416f899f9709",
-    });
+    };
+    try {
+      // Preserve the exact composite assertion; only its failure rendering changes.
+      expect(catalogue).toEqual(expectedCatalogue);
+    } catch {
+      // Fixed field IDs only: never emit actual catalogue values, unknown keys or the raw diff.
+      const safeFields = () => {
+        try {
+          if (!catalogue || typeof catalogue !== "object" || Array.isArray(catalogue)) return "ROW_SHAPE";
+          const fields = [
+            ["owner", "OWNER"],
+            ["bypasses_rls", "BYPASSES_RLS"],
+            ["definer", "DEFINER"],
+            ["config", "CONFIG"],
+            ["volatility", "VOLATILITY"],
+            ["anon_execute", "ANON_EXECUTE"],
+            ["auth_execute", "AUTH_EXECUTE"],
+            ["service_execute", "SERVICE_EXECUTE"],
+            ["public_execute", "PUBLIC_EXECUTE"],
+            ["owner_confirmation_read", "OWNER_CONFIRMATION_READ"],
+            ["auth_table_owner", "AUTH_TABLE_OWNER"],
+            ["accept_owner", "ACCEPT_OWNER"],
+            ["accept_definer", "ACCEPT_DEFINER"],
+            ["accept_config", "ACCEPT_CONFIG"],
+            ["accept_body_md5", "ACCEPT_BODY_MD5"],
+            ["accept_definition_md5", "ACCEPT_DEFINITION_MD5"],
+          ] as const;
+          const descriptors = Object.getOwnPropertyDescriptors(catalogue), failed: string[] = [];
+          if (Reflect.ownKeys(descriptors).length !== fields.length || !fields.every(([key]) => Object.hasOwn(descriptors, key))) failed.push("ROW_SHAPE");
+          for (const [key, tag] of fields) {
+            const descriptor = descriptors[key];
+            if (!descriptor) { failed.push(tag); continue; }
+            if (!("value" in descriptor)) return "UNAVAILABLE";
+            const actual: unknown = descriptor.value, expected: unknown = expectedCatalogue[key];
+            if (Array.isArray(expected)) {
+              if (!Array.isArray(actual)) { failed.push(tag); continue; }
+              const parts = Object.getOwnPropertyDescriptors<object>(actual);
+              if (Reflect.ownKeys(parts).length !== expected.length + 1 || parts.length.value !== expected.length
+                  || !expected.every((value, index) => Object.hasOwn(parts, String(index)) && "value" in parts[String(index)] && Object.is(parts[String(index)].value, value))) failed.push(tag);
+            } else if (!Object.is(actual, expected)) failed.push(tag);
+          }
+          return failed.length ? failed.join(",") : "UNCLASSIFIED";
+        } catch { return "UNAVAILABLE"; }
+      };
+      throw new Error(`INVITATION_CATALOGUE_V1:${safeFields()}`);
+    }
     const [unchanged] = await adminQuery<{ role_count: number; policy_count: number; grant_count: number }>(`select
       (select count(*)::int from pg_roles where rolname='membership_invitation_reader') as role_count,
       (select count(*)::int from pg_policies where policyname like 'membership_invitation_reader_%') as policy_count,
