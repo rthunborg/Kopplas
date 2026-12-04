@@ -3,8 +3,8 @@ import { createHash, X509Certificate } from "node:crypto";
 import { closeSync, constants, cpSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-export const BASE = "5fcb26c106d3360fed59c28b39ba31ef115745da";
-export const REF = "refs/heads/codex/diagnostic-era-native-recipient-https-smtp-20261204";
+export const BASE = "90c754e5e79d6c1acee48cda6d08a2610aa53a3f";
+export const REF = "refs/heads/codex/diagnostic-era-native-recipient-https-stages-20261204";
 export const ORIGIN = "https://127.0.0.1:58343";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
@@ -99,22 +99,126 @@ async function ready() {
   const inbox = JSON.parse(data); if (inbox.total !== 0 || !Array.isArray(inbox.messages) || inbox.messages.length) throw new Error("EMPTY_PRIVATE_INBOX_REQUIRED");
   save(join(runtimeRoot(), "local-ready.json"), { owner: owner(), head: process.env.GITHUB_SHA, authProfile: true, fullSchemaVerifierRequiredByWorkflow: true, syntheticEmptyCapture: true });
 }
+/** Fixed run-bound metadata only. Methods never throw or retain error/output values. */
+export function createRecipientRunStages(input) {
+  const phases = ["RUN_ENTRY", "LOCAL_ENV", "BUILD", "LIST", "NATIVE", "NATIVE_REPORT", "COMPLETE"];
+  const points = ["NONE", "ENTRY_CHECK", "LOCAL_ENV", "BUILD_COMMAND", "LIST_COMMAND", "LIST_PARSE", "LIST_SHAPE", "LIST_GUARD", "NATIVE_WAIT_OR_SPAWN", "NATIVE_GUARD", "REPORT_READ", "REPORT_PARSE", "REPORT_GUARD", "COMPLETE"];
+  const codes = ["ENOENT", "EACCES", "EPERM", "ETIMEDOUT", "ENOBUFS"];
+  const signals = ["SIGTERM", "SIGKILL", "SIGINT", "SIGABRT"];
+  const own = (value, key) => { try { return Object.getOwnPropertyDescriptor(value, key)?.value; } catch { return undefined; } };
+  const integer = value => Number.isInteger(value) && value >= 0 && value <= 255;
+  let valid = false, source = null;
+  try {
+    valid = input !== null && typeof input === "object" && Object.keys(input).length === 7
+      && /^[a-f0-9]{40}$/.test(input.head) && input.base === BASE && input.ref === REF
+      && /^[1-9][0-9]{0,19}$/.test(input.runId) && input.attempt === 1 && input.job === "recipient"
+      && input.owner === `${input.runId}:1:recipient`;
+    if (valid) source = Object.freeze({ head: input.head, base: BASE, ref: REF, runId: input.runId, attempt: 1, job: "recipient", owner: input.owner });
+  } catch { valid = false; }
+  const rows = phases.map(phase => ({ phase, state: "UNREACHED", point: "NONE", childEvent: "UNAVAILABLE", nativeExit: "UNKNOWN", signal: "UNKNOWN", exceptionCode: "UNKNOWN" }));
+  let current = -1, firstFailure = "NONE", reason = "NONE", unknown = false, frozen;
+  const safe = work => { if (!frozen) { try { work(); } catch { unknown = true; } } };
+  const at = phase => { if (current < 0 || phases[current] !== phase || rows[current].state !== "ENTERED") { unknown = true; return null; } return rows[current]; };
+  return {
+    enter(phase, point) { safe(() => {
+      const index = phases.indexOf(phase);
+      if (index !== current + 1 || !points.includes(point) || current >= 0 && rows[current].state !== "PASSED") { unknown = true; return; }
+      current = index; rows[current].state = "ENTERED"; rows[current].point = point;
+    }); },
+    point(phase, point) { safe(() => { const row = at(phase); if (!row || !points.includes(point)) { unknown = true; return; } row.point = point; }); },
+    syncZero(phase) { safe(() => { const row = at(phase); if (row) { row.nativeExit = 0; row.childEvent = "SYNC_RETURN"; row.signal = "NONE"; } }); },
+    exit(code) { safe(() => { const row = at("NATIVE"); if (row) { row.childEvent = "EXIT_OBSERVED"; row.nativeExit = code === null ? null : integer(code) ? code : "UNKNOWN"; } }); },
+    pass(phase) { safe(() => { const row = at(phase); if (row) row.state = "PASSED"; }); },
+    fail(error) { safe(() => {
+      if (firstFailure !== "NONE") return;
+      if (current < 0) { unknown = true; firstFailure = "UNKNOWN"; reason = "THROWN_UNCLASSIFIED"; return; }
+      const row = rows[current], code = own(error, "code"), status = own(error, "status"), signal = own(error, "signal");
+      row.state = "FAILED"; firstFailure = row.phase;
+      row.exceptionCode = codes.includes(code) ? code : "UNKNOWN";
+      if (["BUILD_COMMAND", "LIST_COMMAND"].includes(row.point)) {
+        row.childEvent = "SYNC_EXCEPTION";
+        row.nativeExit = status === null ? null : integer(status) ? status : "UNKNOWN";
+        row.signal = signal === null ? "NONE" : signals.includes(signal) ? signal : "UNKNOWN";
+      }
+      reason = row.point === "LIST_PARSE" ? "LIST_JSON_INVALID"
+        : row.point === "LIST_SHAPE" ? "LIST_SCHEMA_UNSUPPORTED"
+        : row.point === "LIST_GUARD" ? "LIST_SELECTION_REFUSED"
+        : row.point === "NATIVE_GUARD" ? "NATIVE_EXIT_REFUSED"
+        : row.point === "REPORT_READ" ? code === "ENOENT" ? "REPORT_MISSING" : "REPORT_READ_REFUSED"
+        : row.point === "REPORT_PARSE" ? "REPORT_JSON_INVALID"
+        : row.point === "REPORT_GUARD" ? "REPORT_VERDICT_REFUSED_OR_UNSUPPORTED"
+        : "THROWN_UNCLASSIFIED";
+    }); },
+    snapshot() {
+      if (frozen) return frozen;
+      try {
+        if (!valid) return null;
+        const complete = !unknown && firstFailure === "NONE" && rows.every(row => row.state === "PASSED");
+        frozen = Object.freeze({ schemaVersion: 1, kind: "ERA_RECIPIENT_RUN_STAGE_CLOSED", source,
+          diagnosticAvailable: !unknown, outcome: complete ? "CONTROLLER_COMPLETED" : firstFailure !== "NONE" ? "CONTROLLER_FAILED" : "UNKNOWN",
+          firstFailure: unknown ? "UNKNOWN" : firstFailure, reason: unknown ? "THROWN_UNCLASSIFIED" : reason,
+          phases: Object.freeze(rows.map(row => Object.freeze({ ...row }))), nativeTestEntry: "UNKNOWN", physicalCleanup: "UNKNOWN",
+          rawOutputOrReportRetained: false, acceptance: 0 });
+        if (Buffer.byteLength(JSON.stringify(frozen), "utf8") > 4096) { frozen = undefined; return null; }
+        return frozen;
+      } catch { return null; }
+    },
+  };
+}
+
 async function run() {
-  const root = runtimeRoot(); if (!existsSync(join(root, "local-ready.json"))) throw new Error("LOCAL_READY_REQUIRED");
-  save(join(root, "run-intent.json"), { owner: owner(), head: process.env.GITHUB_SHA, selectedCases: 2, once: true });
-  const env = await localEnv();
-  cmd(process.execPath, ["node_modules/next/dist/bin/next", "build"], 300_000, env);
-  const cli = "node_modules/@playwright/test/cli.js", config = "tests/e2e/auth/playwright.native-recipient-https.config.ts";
-  const listing = JSON.parse(cmd(process.execPath, [cli, "test", "--config", config, "--list", "--reporter=json"], 30_000, env));
-  const names = []; const visit = suites => { for (const suite of suites ?? []) { for (const spec of suite.specs ?? []) names.push(spec.title); visit(suite.suites); } }; visit(listing.suites);
-  if (listing.errors?.length || names.length !== 2 || !names.includes("[P0] renewed-current: native short code, guarded deadline and intended first-admin outcome") || !names.includes("[P0] legacy-expired: native short code, guarded deadline and intended first-admin outcome")) throw new Error("EXACT_TWO_TEST_COLLECTION_REQUIRED");
-  const child = spawn(process.execPath, [cli, "test", "--config", config], { env, stdio: "ignore" });
-  const timer = setTimeout(() => child.kill("SIGTERM"), 720_000);
-  const force = setTimeout(() => child.kill("SIGKILL"), 735_000);
-  let code; try { code = await new Promise((done, reject) => { child.once("error", reject); child.once("exit", done); }); } finally { clearTimeout(timer); clearTimeout(force); }
-  if (code !== 0) throw new Error("NATIVE_RECIPIENT_ATTEMPT_FAILED");
-  const output = JSON.parse(readFileSync(join(root, "native-recipient-result.json"), "utf8"));
-  if (output.status !== "passed" || !output.producerValid || output.selectedCases.length !== 2) throw new Error("NATIVE_RECIPIENT_RESULT_FAILED");
+  const root = runtimeRoot();
+  const stages = createRecipientRunStages({ head: process.env.GITHUB_SHA, base: BASE, ref: REF,
+    runId: process.env.GITHUB_RUN_ID, attempt: 1, job: "recipient", owner: owner() });
+  let intentOwned = false;
+  try {
+    stages.enter("RUN_ENTRY", "ENTRY_CHECK");
+    if (!existsSync(join(root, "local-ready.json"))) throw new Error("LOCAL_READY_REQUIRED");
+    save(join(root, "run-intent.json"), { owner: owner(), head: process.env.GITHUB_SHA, selectedCases: 2, once: true });
+    intentOwned = true;
+    stages.pass("RUN_ENTRY");
+    stages.enter("LOCAL_ENV", "LOCAL_ENV");
+    const env = await localEnv();
+    stages.pass("LOCAL_ENV");
+    stages.enter("BUILD", "BUILD_COMMAND");
+    cmd(process.execPath, ["node_modules/next/dist/bin/next", "build"], 300_000, env);
+    stages.syncZero("BUILD"); stages.pass("BUILD");
+    const cli = "node_modules/@playwright/test/cli.js", config = "tests/e2e/auth/playwright.native-recipient-https.config.ts";
+    stages.enter("LIST", "LIST_COMMAND");
+    const listingText = cmd(process.execPath, [cli, "test", "--config", config, "--list", "--reporter=json"], 30_000, env);
+    stages.syncZero("LIST"); stages.point("LIST", "LIST_PARSE");
+    const listing = JSON.parse(listingText);
+    stages.point("LIST", "LIST_SHAPE");
+    const names = []; const visit = suites => { for (const suite of suites ?? []) { for (const spec of suite.specs ?? []) names.push(spec.title); visit(suite.suites); } }; visit(listing.suites);
+    stages.point("LIST", "LIST_GUARD");
+    if (listing.errors?.length || names.length !== 2 || !names.includes("[P0] renewed-current: native short code, guarded deadline and intended first-admin outcome") || !names.includes("[P0] legacy-expired: native short code, guarded deadline and intended first-admin outcome")) throw new Error("EXACT_TWO_TEST_COLLECTION_REQUIRED");
+    stages.pass("LIST");
+    stages.enter("NATIVE", "NATIVE_WAIT_OR_SPAWN");
+    const child = spawn(process.execPath, [cli, "test", "--config", config], { env, stdio: "ignore" });
+    const timer = setTimeout(() => child.kill("SIGTERM"), 720_000);
+    const force = setTimeout(() => child.kill("SIGKILL"), 735_000);
+    let code; try { code = await new Promise((done, reject) => { child.once("error", reject); child.once("exit", done); }); } finally { clearTimeout(timer); clearTimeout(force); }
+    stages.exit(code); stages.point("NATIVE", "NATIVE_GUARD");
+    if (code !== 0) throw new Error("NATIVE_RECIPIENT_ATTEMPT_FAILED");
+    stages.pass("NATIVE");
+    stages.enter("NATIVE_REPORT", "REPORT_READ");
+    const outputText = readFileSync(join(root, "native-recipient-result.json"), "utf8");
+    stages.point("NATIVE_REPORT", "REPORT_PARSE");
+    const output = JSON.parse(outputText);
+    stages.point("NATIVE_REPORT", "REPORT_GUARD");
+    if (output.status !== "passed" || !output.producerValid || output.selectedCases.length !== 2) throw new Error("NATIVE_RECIPIENT_RESULT_FAILED");
+    stages.pass("NATIVE_REPORT");
+    stages.enter("COMPLETE", "COMPLETE"); stages.pass("COMPLETE");
+  } catch (error) {
+    stages.fail(error);
+    throw error; // Preserve the exact original failure object and native verdict.
+  } finally {
+    // No original intent ownership means no current record; never adopt old state.
+    if (intentOwned) {
+      const record = stages.snapshot();
+      if (record) { try { save(join(root, "recipient-run-stage-diagnostic.json"), record); } catch { /* Missing diagnostic stays unavailable; never replace original error. */ } }
+    }
+  }
 }
 function stop() {
   const f = join(runtimeRoot(), "mailpit-owned.json"); if (!existsSync(f)) return;

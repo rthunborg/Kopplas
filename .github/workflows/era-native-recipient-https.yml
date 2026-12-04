@@ -2,7 +2,7 @@ name: Era native recipient HTTPS isolated
 run-name: era-native-recipient:${{ github.sha }}
 on:
   push:
-    branches: [codex/diagnostic-era-native-recipient-https-smtp-20261204]
+    branches: [codex/diagnostic-era-native-recipient-https-stages-20261204]
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   recipient:
-    if: ${{ github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-native-recipient-https-smtp-20261204' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
+    if: ${{ github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-native-recipient-https-stages-20261204' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -93,5 +93,13 @@ jobs:
           path: |
             ${{ runner.temp }}/era-native-recipient-20261204/substrate-start-diagnostic.json
             ${{ runner.temp }}/era-native-recipient-20261204/substrate-stop-diagnostic.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Closed recipient controller stage facts only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: era-recipient-run-stage-closed
+          path: ${{ runner.temp }}/era-native-recipient-20261204/recipient-run-stage-diagnostic.json
           if-no-files-found: error
           retention-days: 7
