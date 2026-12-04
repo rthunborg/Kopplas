@@ -15,7 +15,7 @@ export const test = base.extend({
     const manifest = JSON.parse(readFileSync(join(root, "certificate.json"), "utf8")) as { spki: string };
     await witness(base, "FIXTURE_TLS_HEALTH_ENTERED");
     await new Promise<void>((done, reject) => {
-      const request = https.get("https://127.0.0.1:58343/__era_native_tls_ready", { ca: cert.toString(), timeout: 3_000, rejectUnauthorized: true }, response => {
+      const request = https.get("https://127.0.0.1:58343/__era_native_tls_ready", { ca: cert.toString(), timeout: 3_000, rejectUnauthorized: true, agent: false }, response => {
         const peer = new X509Certificate((response.socket as import("node:tls").TLSSocket).getPeerCertificate().raw);
         const spki = createHash("sha256").update(peer.publicKey.export({ type: "spki", format: "der" })).digest("base64");
         let count = 0; const pieces: Buffer[] = [];
