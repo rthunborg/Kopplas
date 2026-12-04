@@ -3,8 +3,8 @@ import { createHash, X509Certificate } from "node:crypto";
 import { closeSync, constants, cpSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-export const BASE = "1a912b1e6adb8fd66cb4a7219623b58fa293fe69";
-export const REF = "refs/heads/codex/diagnostic-era-native-recipient-https-20261204";
+export const BASE = "1eabb592466f88b73b8ecd993755e07492805b18";
+export const REF = "refs/heads/codex/diagnostic-era-native-recipient-https-profile-20261204";
 export const ORIGIN = "https://127.0.0.1:58343";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
@@ -58,14 +58,18 @@ function prepare() {
   if (event.created !== true || event.deleted !== false || event.forced !== false || event.after !== process.env.GITHUB_SHA) throw new Error("FIRST_CREATE_PUSH_ONLY");
   if (cmd("git", ["rev-parse", "HEAD"]).trim() !== process.env.GITHUB_SHA) throw new Error("CHECKOUT_HEAD_REQUIRED");
   cmd("git", ["merge-base", "--is-ancestor", BASE, "HEAD"]);
-  cmd("git", ["diff", "--exit-code", BASE, "HEAD", "--", "src", "supabase/migrations", "supabase/seed.sql", "supabase/templates", "supabase/config.toml", "pnpm-lock.yaml", "package.json", ".github/workflows/ci.yml", "scripts/ci/browser-runtime.mjs"]);
+  cmd("git", ["diff", "--exit-code", BASE, "HEAD", "--", "src", "supabase/migrations", "supabase/seed.sql", "supabase/templates", "supabase/config.toml", "supabase/cli-profile.yaml", "pnpm-lock.yaml", "package.json", ".github/workflows/ci.yml", "scripts/ci/browser-runtime.mjs"]);
+  const cliProfile = readFileSync("supabase/cli-profile.yaml");
+  const cliProfileLFSHA256 = sha(Buffer.from(cliProfile.toString("utf8").replaceAll("\r\n", "\n")));
+  if (cliProfileLFSHA256 !== "b43a69a656cf2661c5b6c5094b3ae68c09656d5bcbd9d27130fbd9d891cf0f36") throw new Error("EXACT_TRACKED_CLI_PROFILE_REQUIRED");
   const root = runtimeRoot(); mkdirSync(root, { mode: 0o700 });
   save(join(root, "prepare-intent.json"), { owner: owner(), head: process.env.GITHUB_SHA, event: "created_exact_branch_push", base: BASE });
   mkdirSync(join(root, "supabase"));
-  for (const item of ["migrations", "seed.sql", "templates"]) cpSync(join("supabase", item), join(root, "supabase", item), { recursive: true, errorOnExist: true, force: false });
+  for (const item of ["migrations", "seed.sql", "templates", "cli-profile.yaml"]) cpSync(join("supabase", item), join(root, "supabase", item), { recursive: true, errorOnExist: true, force: false });
+  if (!readFileSync(join(root, "supabase", "cli-profile.yaml")).equals(cliProfile)) throw new Error("CLI_PROFILE_COPY_IDENTITY_REFUSED");
   const original = readFileSync("supabase/config.toml", "utf8").replaceAll("\r\n", "\n");
   save(join(root, "supabase/config.toml"), deriveProfile(original));
-  save(join(root, "profile-provenance.json"), { owner: owner(), head: process.env.GITHUB_SHA, originalSHA256: sha(Buffer.from(original)), profileSHA256: sha(readFileSync(join(root, "supabase/config.toml"))), origin: ORIGIN, OTP: 8, OTPSeconds: 3600, minimumSendSeconds: 60, emailCeiling: 12, templatesCopiedUnchanged: true, productionOrHostedKeys: false });
+  save(join(root, "profile-provenance.json"), { owner: owner(), head: process.env.GITHUB_SHA, originalSHA256: sha(Buffer.from(original)), profileSHA256: sha(readFileSync(join(root, "supabase/config.toml"))), origin: ORIGIN, OTP: 8, OTPSeconds: 3600, minimumSendSeconds: 60, emailCeiling: 12, templatesCopiedUnchanged: true, cliProfileLFSHA256, cliProfileCopiedUnchanged: true, productionOrHostedKeys: false });
 }
 function certificate() {
   const root = runtimeRoot(), cert = new X509Certificate(readFileSync(join(root, "loopback.cer")));
