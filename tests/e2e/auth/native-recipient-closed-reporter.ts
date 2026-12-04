@@ -1,11 +1,12 @@
-import type { FullResult, Reporter, TestCase, TestResult } from "@playwright/test/reporter";
+import type { FullResult, Reporter, TestCase, TestResult, TestStep } from "@playwright/test/reporter";
 import { createHash } from "node:crypto";
 import { closeSync, constants, fsyncSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { assertHosted, runtimeRoot } from "./native-recipient-runtime-metadata.mjs";
 import { appLocations, requireSingleDependencyGraph } from "./native-recipient-exact-app.mjs";
-import { closeNativeFrames, projectNativeFrames } from "./native-recipient-frame-projector.mjs";
+import { closeNativeFrames, projectNativeFrames, selectedNativeMode } from "./native-recipient-frame-projector.mjs";
+import { createCaseDiagnosticTracker, unknownDiagnostic, PREFIX } from "./native-recipient-case-diagnostic.mjs";
 type Source = ReturnType<typeof requireSingleDependencyGraph>;
 type Row = ReturnType<typeof projectNativeFrames>;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -20,6 +21,7 @@ function boundSource(): Source {
 /** Fixed original-buffer package. No raw JSON/HTML/error/step/mail fallback. */
 export default class ExactAppClosedReporter implements Reporter {
   private records: Row[] = []; private source: Source | null = null;
+  private diagnostics = new Map<string, ReturnType<typeof createCaseDiagnosticTracker>>();
   private invalid = false; private globalErrors = 0; private unexpectedOutput = false;
   private inspectPng: ((bytes: Buffer) => { width: number; height: number }) | null = null;
   printsToStdio() { return false; }
@@ -35,10 +37,31 @@ export default class ExactAppClosedReporter implements Reporter {
     if (typeof inspect !== "function") throw new Error("EXACT_APP_PNG_INSPECTOR_REQUIRED");
     this.inspectPng = inspect;
   }
+  private observer(test: TestCase, result: TestResult) {
+    const mode = selectedNativeMode(test, join(appLocations().tooling, "tests/e2e/auth/auth-mail-callback.e2e.spec.ts"));
+    if (result.retry !== 0) throw new Error("DIAGNOSTIC_FIRST_ATTEMPT_ONLY");
+    let tracker = this.diagnostics.get(mode);
+    if (!tracker) { if (this.diagnostics.size >= 2) throw new Error("DIAGNOSTIC_TWO_CASE_BOUND"); tracker = createCaseDiagnosticTracker(); this.diagnostics.set(mode, tracker); }
+    return tracker;
+  }
+  onTestBegin(test: TestCase, result: TestResult) {
+    try { this.observer(test, result).runnerBegin(); } catch { /* No native verdict change. */ }
+  }
+  onStepEnd(test: TestCase, result: TestResult, step: TestStep) {
+    let tracker: ReturnType<typeof createCaseDiagnosticTracker> | undefined;
+    try {
+      if (step.category !== "test.step") return; // Do not inspect raw API/fixture step titles.
+      tracker = this.observer(test, result);
+      if (typeof step.title !== "string" || !step.title.startsWith(PREFIX)) return;
+      tracker.observe("test.step", step.title, step.error !== undefined);
+    } catch { try { (tracker ?? this.observer(test, result)).unavailable(); } catch { /* Observer failure is unavailable only. */ } }
+  }
   onTestEnd(test: TestCase, result: TestResult) {
     try {
       if (!this.inspectPng || this.records.length >= 2) throw new Error("NATIVE_REPORTER_NOT_READY");
-      const row = projectNativeFrames(test, result, this.inspectPng, join(appLocations().tooling, "tests/e2e/auth/auth-mail-callback.e2e.spec.ts"));
+      let diagnostic = unknownDiagnostic();
+      try { diagnostic = this.observer(test, result).snapshot(); } catch { diagnostic = unknownDiagnostic("UNAVAILABLE"); }
+      const row = projectNativeFrames(test, result, this.inspectPng, join(appLocations().tooling, "tests/e2e/auth/auth-mail-callback.e2e.spec.ts"), diagnostic);
       if (this.records.some(r => r.mode === row.mode)) throw new Error("DUPLICATE_NATIVE_CASE");
       this.records.push(row);
     } catch { this.invalid = true; }
@@ -51,7 +74,7 @@ export default class ExactAppClosedReporter implements Reporter {
       if (build.length > 0 && build.length <= 256) buildIdSHA256 = createHash("sha256").update(build).digest("hex");
     } catch { /* Missing binding/build remains failed, never a raw fallback. */ }
     const closed = closeNativeFrames(this.records, { binding, buildIdSHA256, invalid: this.invalid, globalErrors: this.globalErrors, unexpectedOutput: this.unexpectedOutput, nativeRunStatus: result.status });
-    const body = { schemaVersion: 2, kind: "ERA_NATIVE_RECIPIENT_EXACT_APP_CLOSED", source: this.source,
+    const body = { schemaVersion: 3, kind: "ERA_NATIVE_RECIPIENT_EXACT_APP_CLOSED", source: this.source,
       head: process.env.GITHUB_SHA, runId: process.env.GITHUB_RUN_ID, runAttempt: 1, job: "recipient",
       ...closed, nativeRunStatus: result.status, globalErrors: this.globalErrors, unexpectedOutput: this.unexpectedOutput,
       sourceBindingVerified: binding, buildIdSHA256, server: "next start", synthetic: true,

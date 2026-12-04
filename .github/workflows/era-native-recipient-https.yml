@@ -2,7 +2,7 @@ name: Era native recipient HTTPS isolated
 run-name: era-native-recipient:${{ github.sha }}
 on:
   push:
-    branches: [codex/diagnostic-era-recipient-exact141-20261204]
+    branches: [codex/diagnostic-era-recipient-fixed-tls-20261204]
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   recipient:
-    if: ${{ github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-recipient-exact141-20261204' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
+    if: ${{ github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-recipient-fixed-tls-20261204' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -52,7 +52,7 @@ jobs:
           node "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" bind-dependencies
           node --test "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-carrier.pure.test.mjs"
           pnpm exec eslint tests/factories/platform-operators.ts
-          (cd -- "$GITHUB_WORKSPACE/tooling" && node "$GITHUB_WORKSPACE/app/node_modules/eslint/bin/eslint.js" tests/e2e/auth/native-recipient-carrier.pure.test.mjs tests/e2e/auth/native-recipient-closed-reporter.ts tests/e2e/auth/native-recipient-exact-app.mjs tests/e2e/auth/native-recipient-frame-projector.mjs tests/e2e/auth/native-recipient-hosted-control.mjs tests/e2e/auth/native-recipient-loopback-https.mjs tests/e2e/auth/native-recipient-network-fixture.ts tests/e2e/auth/native-recipient-runtime-metadata.mjs tests/e2e/auth/playwright.native-recipient-https.config.ts tests/e2e/auth/auth-mail-callback.e2e.spec.ts tests/factories/platform-operators.ts)
+          (cd -- "$GITHUB_WORKSPACE/tooling" && node "$GITHUB_WORKSPACE/app/node_modules/eslint/bin/eslint.js" tests/e2e/auth/native-recipient-carrier.pure.test.mjs tests/e2e/auth/native-recipient-closed-reporter.ts tests/e2e/auth/native-recipient-exact-app.mjs tests/e2e/auth/native-recipient-frame-projector.mjs tests/e2e/auth/native-recipient-fixed-tls-browser.mjs tests/e2e/auth/native-recipient-hosted-control.mjs tests/e2e/auth/native-recipient-loopback-https.mjs tests/e2e/auth/native-recipient-network-fixture.ts tests/e2e/auth/native-recipient-runtime-metadata.mjs tests/e2e/auth/playwright.native-recipient-https.config.ts tests/e2e/auth/auth-mail-callback.e2e.spec.ts tests/factories/platform-operators.ts)
           pnpm exec tsc --noEmit
           node <<'ERA_CARRIER_TYPES'
           const path = require('node:path');
@@ -89,7 +89,7 @@ jobs:
           node scripts/verify/check-local-supabase-reset.mjs > /dev/null 2>&1
           node "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" ready
       - name: Start pinned host-network Playwright protocol service
-        run: node scripts/ci/browser-runtime.mjs start
+        run: node "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-fixed-tls-browser.mjs" start
       - name: Exact two native recipient cases once (production HTTPS)
         timeout-minutes: 20
         run: node --experimental-strip-types "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" run
