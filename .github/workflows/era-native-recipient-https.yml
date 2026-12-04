@@ -2,7 +2,7 @@ name: Era native recipient HTTPS isolated
 run-name: era-native-recipient:${{ github.sha }}
 on:
   push:
-    branches: [codex/diagnostic-era-native-recipient-https-profile-20261204]
+    branches: [codex/diagnostic-era-native-recipient-https-startup-20261204]
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   recipient:
-    if: ${{ github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-native-recipient-https-profile-20261204' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
+    if: ${{ github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-native-recipient-https-startup-20261204' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -52,7 +52,7 @@ jobs:
           pwsh -NoLogo -NoProfile -File tests/e2e/auth/native-recipient-loopback-certificate.ps1
           node tests/e2e/auth/native-recipient-hosted-control.mjs certificate
       - name: Start exact full local schema substrate
-        run: (cd -- "$RUNNER_TEMP/era-native-recipient-20261204" && supabase --workdir . start --exclude mailpit > /dev/null 2>&1)
+        run: node tests/e2e/auth/native-recipient-hosted-control.mjs substrate-start
       - name: Start recipient-locked synthetic capture
         run: node tests/e2e/auth/native-recipient-hosted-control.mjs mailpit
       - name: Empty schema migrate seed and unchanged readiness verification
@@ -84,4 +84,14 @@ jobs:
         run: node tests/e2e/auth/native-recipient-hosted-control.mjs stop
       - name: Stop isolated full local stack
         if: always()
-        run: (cd -- "$RUNNER_TEMP/era-native-recipient-20261204" && supabase --workdir . stop > /dev/null 2>&1)
+        run: node tests/e2e/auth/native-recipient-hosted-control.mjs substrate-stop
+      - name: Closed startup and independent stop facts only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: era-substrate-start-stop-closed
+          path: |
+            ${{ runner.temp }}/era-native-recipient-20261204/substrate-start-diagnostic.json
+            ${{ runner.temp }}/era-native-recipient-20261204/substrate-stop-diagnostic.json
+          if-no-files-found: error
+          retention-days: 7

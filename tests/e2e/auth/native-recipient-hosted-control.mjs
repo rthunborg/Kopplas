@@ -3,8 +3,8 @@ import { createHash, X509Certificate } from "node:crypto";
 import { closeSync, constants, cpSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-export const BASE = "1eabb592466f88b73b8ecd993755e07492805b18";
-export const REF = "refs/heads/codex/diagnostic-era-native-recipient-https-profile-20261204";
+export const BASE = "8b1153c2aca5e2863deace29c2aacd594b42f413";
+export const REF = "refs/heads/codex/diagnostic-era-native-recipient-https-startup-20261204";
 export const ORIGIN = "https://127.0.0.1:58343";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
@@ -122,8 +122,97 @@ function stop() {
   if (own.owner !== owner() || actual.Id !== own.id || actual.Config.Image !== MAIL_IMAGE || actual.Config.Labels["kopplas.era-native-owner"] !== owner()) throw new Error("MAILPIT_STOP_OWNER_REFUSED");
   cmd("docker", ["stop", "--time", "10", own.id]);
 }
+export const SUBSTRATE_OUTPUT_CAP = 256 * 1024;
+const SIGNATURES = [
+  ["LEGACY_PROFILE_LOAD_TEXT", /\bLegacyProfileLoadError\b/],
+  ["PROFILE_FILE_ABSENCE_TEXT", /(?:cli-profile[.]yaml)[^\r\n]{0,300}(?:no such file|ENOENT)|(?:no such file|ENOENT)[^\r\n]{0,300}cli-profile[.]yaml/i],
+  ["CONFIG_PARSE_TEXT", /failed to parse (?:config|configuration)|invalid configuration/i],
+  ["DOCKER_DAEMON_CONNECTION_TEXT", /Cannot connect to the Docker daemon/i],
+  ["ACCESS_TOKEN_REQUIRED_TEXT", /Access token not provided|Missing access token/i],
+  ["ADDRESS_IN_USE_TEXT", /address already in use|port is already allocated/i],
+];
+/** Closed textual observations only; never export matched content or infer a cause. */
+export function substrateTextTags(stdout, stderr) {
+  if (!Buffer.isBuffer(stdout) || !Buffer.isBuffer(stderr) || stdout.length > SUBSTRATE_OUTPUT_CAP || stderr.length > SUBSTRATE_OUTPUT_CAP) return { textComplete: false, tags: [] };
+  const decode = raw => new TextDecoder("utf-8", { fatal: true }).decode(raw).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
+  let out, err;
+  try { out = decode(stdout); err = decode(stderr); } catch { return { textComplete: false, tags: [] }; }
+  const tags = [];
+  for (const [tag, pattern] of SIGNATURES) {
+    const a = pattern.test(out), b = pattern.test(err);
+    if (a || b) tags.push({ tag, origin: a && b ? "both" : a ? "stdout" : "stderr" });
+  }
+  return { textComplete: true, tags };
+}
+export function substrateDecision(facts) {
+  if (!facts.spawned || facts.spawnError) return "SUPERVISOR_SPAWN_REFUSAL";
+  if (!facts.settled) return "SUPERVISOR_SETTLEMENT_UNVERIFIED";
+  if (facts.timedOut) return "SUPERVISOR_DEADLINE";
+  if (facts.outputLimit) return "SUPERVISOR_OUTPUT_LIMIT";
+  if (!facts.textComplete) return "SUPERVISOR_TEXT_UNAVAILABLE";
+  if (facts.nativeExit === 0 && !facts.signal && facts.tags.length === 0) return "NATIVE_ZERO_COMPLETE_NO_FAILURE_SIGNATURE";
+  if (facts.nativeExit === 0) return "NATIVE_ZERO_WITH_CONTRADICTORY_SIGNAL_OR_SIGNATURE";
+  if (facts.tags.length) return "NATIVE_NONZERO_WITH_TEXT_SIGNATURE";
+  return "NATIVE_NONZERO_OR_SIGNAL_UNCLASSIFIED";
+}
+async function captureSubstrate(operation) {
+  const args = operation === "start" ? ["--workdir", ".", "start", "--exclude", "mailpit"] : ["--workdir", ".", "stop"];
+  const cap = SUBSTRATE_OUTPUT_CAP, buffers = { stdout: [], stderr: [] }, bytes = { stdout: 0, stderr: 0 };
+  const facts = { spawned: false, settled: false, nativeExit: null, signal: null, spawnError: null, timedOut: false, outputLimit: false };
+  let child, finished = false, terminationStarted = false, deadline, force, settlement;
+  const began = Date.now();
+  return await new Promise(resolveResult => {
+    const finish = () => {
+      if (finished) return; finished = true; clearTimeout(deadline); clearTimeout(force); clearTimeout(settlement);
+      const parsed = substrateTextTags(Buffer.concat(buffers.stdout), Buffer.concat(buffers.stderr));
+      buffers.stdout.length = 0; buffers.stderr.length = 0;
+      const record = { ...facts, ...parsed, capturedBytes: bytes, processSettlement: facts.settled ? "CLOSE_OBSERVED" : "UNKNOWN", elapsedMs: Math.min(620_000, Math.max(0, Date.now() - began)), physicalResourceShutdown: "UNKNOWN_NOT_OBSERVED", rawOutputRetained: false };
+      record.decision = substrateDecision(record);
+      record.downstreamAllowed = operation === "start" && record.decision === "NATIVE_ZERO_COMPLETE_NO_FAILURE_SIGNATURE";
+      resolveResult(record);
+    };
+    const terminate = () => {
+      if (terminationStarted || finished) return; terminationStarted = true;
+      try { child?.kill("SIGTERM"); } catch { /* No raw signal/OS message export. */ }
+      force = setTimeout(() => { try { child?.kill("SIGKILL"); } catch { /* Preserve unknown fate. */ } }, 5_000);
+      settlement = setTimeout(() => { child?.stdout?.destroy(); child?.stderr?.destroy(); child?.unref(); finish(); }, 15_000);
+    };
+    try {
+      child = spawn("supabase", args, { cwd: runtimeRoot(), env: process.env, shell: false, stdio: ["ignore", "pipe", "pipe"] });
+      facts.spawned = Number.isInteger(child.pid) && child.pid > 0;
+      child.once("error", error => { facts.spawnError = ["ENOENT", "EACCES", "EPERM"].includes(error.code) ? error.code : "OTHER"; });
+      for (const stream of ["stdout", "stderr"]) child[stream].on("data", chunk => {
+        if (finished) return;
+        if (bytes[stream] + chunk.length > cap) { const remaining = cap - bytes[stream]; if (remaining > 0) buffers[stream].push(Buffer.from(chunk.subarray(0, remaining))); facts.outputLimit = true; bytes[stream] = cap; terminate(); return; }
+        bytes[stream] += chunk.length; buffers[stream].push(Buffer.from(chunk));
+      });
+      child.once("close", (code, signal) => {
+        facts.settled = true;
+        facts.nativeExit = Number.isInteger(code) && code >= 0 && code <= 255 ? code : null;
+        facts.signal = signal === null ? null : ["SIGTERM", "SIGKILL", "SIGINT"].includes(signal) ? signal : "OTHER";
+        finish();
+      });
+      deadline = setTimeout(() => { facts.timedOut = true; terminate(); }, operation === "start" ? 600_000 : 120_000);
+    } catch (error) {
+      facts.spawnError = ["ENOENT", "EACCES", "EPERM"].includes(error.code) ? error.code : "OTHER";
+      finish();
+    }
+  });
+}
+async function substrate(operation) {
+  const root = runtimeRoot(), intent = JSON.parse(readFileSync(join(root, "prepare-intent.json"), "utf8"));
+  if (intent.owner !== owner() || intent.head !== process.env.GITHUB_SHA || intent.base !== BASE) throw new Error("SUBSTRATE_SOURCE_INTENT_REQUIRED");
+  const provenance = JSON.parse(readFileSync(join(root, "profile-provenance.json"), "utf8"));
+  if (provenance.owner !== owner() || provenance.head !== process.env.GITHUB_SHA || provenance.profileSHA256 !== sha(readFileSync(join(root, "supabase/config.toml"))) || sha(Buffer.from(readFileSync(join(root, "supabase/cli-profile.yaml"), "utf8").replaceAll("\r\n", "\n"))) !== "b43a69a656cf2661c5b6c5094b3ae68c09656d5bcbd9d27130fbd9d891cf0f36") throw new Error("SUBSTRATE_PREPARED_PROFILE_REQUIRED");
+  const source = { head: process.env.GITHUB_SHA, base: BASE, ref: REF, runId: process.env.GITHUB_RUN_ID, attempt: 1, job: "recipient", owner: owner() };
+  save(join(root, `substrate-${operation}-intent.json`), { source, operation, oneNativeInvocation: true });
+  const observed = await captureSubstrate(operation);
+  save(join(root, `substrate-${operation}-diagnostic.json`), { schemaVersion: 1, kind: "ERA_SUBSTRATE_NATIVE_CLOSED_DIAGNOSTIC", source, operation, expectedCLI: "2.115.0_ACTION_PIN_ACTUAL_VERSION_NOT_SELF_MEASURED", cwd: "EXACT_PREPARED_PROFILE_ROOT", observationOrigin: "FIXED_NODE_SUPERVISOR_AND_NATIVE_CHILD_STREAMS", ...observed, textualTagsAreCause: false, AuthOrBrowserOrReleaseCredit: false });
+  if (observed.decision !== "NATIVE_ZERO_COMPLETE_NO_FAILURE_SIGNATURE") throw new Error("SUBSTRATE_NATIVE_REFUSED_OR_UNCERTAIN");
+}
+
 export async function main(mode) {
   assertHosted();
-  if (mode === "prepare") prepare(); else if (mode === "certificate") certificate(); else if (mode === "mailpit") startMailpit(); else if (mode === "ready") await ready(); else if (mode === "run") await run(); else if (mode === "stop") stop(); else throw new Error("EXACT_MODE_REQUIRED");
+  if (mode === "substrate-start") await substrate("start"); else if (mode === "substrate-stop") await substrate("stop"); else if (mode === "prepare") prepare(); else if (mode === "certificate") certificate(); else if (mode === "mailpit") startMailpit(); else if (mode === "ready") await ready(); else if (mode === "run") await run(); else if (mode === "stop") stop(); else throw new Error("EXACT_MODE_REQUIRED");
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv[2]).catch(() => { console.error("ERA_NATIVE_CARRIER_REFUSED_OR_INCOMPLETE"); process.exitCode = 1; });
