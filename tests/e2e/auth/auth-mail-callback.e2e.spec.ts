@@ -3,6 +3,7 @@
  * Mailpit receives the provider mail; no callback URL or Auth token is logged.
  */
 import { createHash, randomUUID } from "node:crypto";
+import { createNativeRecipientFirstAdminFixture } from "../../factories/platform-operators";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { witness } from "./native-recipient-case-diagnostic.mjs";
@@ -264,7 +265,6 @@ test.describe("Era native recipient first-admin supplement", () => {
       if (app.protocol !== "https:" || app.hostname !== "127.0.0.1" || app.username || app.password || app.search || app.hash
           || app.pathname !== "/" || process.env.NEXT_PUBLIC_APP_URL !== app.origin) throw new Error("NATIVE_RECIPIENT_HTTPS_ORIGIN_REQUIRED");
       await witness(test, "PRETRY_FACTORY_IMPORT_ENTERED");
-      const { createNativeRecipientFirstAdminFixture } = await import("../../factories/platform-operators");
       const email = "era-seven-day-capture-20261204@example.test";
       const captured = new Set<string>();
       let stage = "SETUP", failedStage: string | null = null, cleanupFailed = false;

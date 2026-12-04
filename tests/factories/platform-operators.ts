@@ -4,6 +4,8 @@
  * local fixture setup.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { createAdminUserService } from "@/server/auth/admin-user-service";
+import { invitationLandingUrl } from "@/features/admin-users/auth-email-callback";
 import { createHash, randomBytes } from "node:crypto";
 import { canonicalizeProvisioningRequest, createProvisioningPreview } from "@/server/commands/provisioning/validation";
 import { findProvisioningBaseline } from "@/server/provisioning/baselines";
@@ -924,8 +926,6 @@ export async function createNativeRecipientFirstAdminFixture(
     nativeRecipientFixtureActive = false; cleanupDone = true;
   };
   try {
-    const { createAdminUserService } = await import("@/server/auth/admin-user-service");
-    const { invitationLandingUrl } = await import("@/features/admin-users/auth-email-callback");
     const client = await makePlatformOperatorClient(owned.operator);
     started = true;
     const created = await executeApprovedProvisioning(input);
