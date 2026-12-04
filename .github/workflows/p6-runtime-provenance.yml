@@ -1,0 +1,64 @@
+{
+  "name": "P6 runner release metadata",
+  "on": {
+    "push": {
+      "branches": [
+        "codex/diagnostic-p6-runtime-provenance-20261204"
+      ]
+    }
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "jobs": {
+    "release-metadata": {
+      "if": "${{ github.event_name == 'push' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 2,
+      "steps": [
+        {
+          "name": "Project only fixed platform release metadata",
+          "id": "release_metadata",
+          "timeout-minutes": 1,
+          "shell": "/usr/bin/timeout --signal=KILL 30s /bin/bash --noprofile --norc -euo pipefail {0}",
+          "env": {
+            "LC_ALL": "C",
+            "BASH_ENV": "/dev/null",
+            "ENV": "/dev/null",
+            "P6_REPOSITORY": "${{ github.repository }}",
+            "P6_SOURCE_SHA": "${{ github.sha }}",
+            "P6_WORKFLOW_SHA": "${{ github.workflow_sha }}",
+            "P6_WORKFLOW_REF": "${{ github.workflow_ref }}",
+            "P6_REF": "${{ github.ref }}",
+            "P6_EVENT": "${{ github.event_name }}",
+            "P6_CREATED": "${{ github.event.created }}",
+            "P6_DELETED": "${{ github.event.deleted }}",
+            "P6_FORCED": "${{ github.event.forced }}",
+            "P6_ATTEMPT": "${{ github.run_attempt }}",
+            "P6_RUN_ID": "${{ github.run_id }}",
+            "P6_JOB": "${{ github.job }}",
+            "P6_ACTOR": "${{ github.actor }}",
+            "P6_RUNNER_OS": "${{ runner.os }}",
+            "P6_RUNNER_ARCH": "${{ runner.arch }}",
+            "P6_RUNNER_ENVIRONMENT": "${{ runner.environment }}"
+          },
+          "run": "# Metadata only. The platform executor is the explicit foundation.\nset +x\nset -euo pipefail\nset -o noclobber\numask 077\nref=\"refs/heads/codex/diagnostic-p6-runtime-provenance-20261204\"\nworkflow_ref=\"rthunborg/Kopplas/.github/workflows/p6-runtime-provenance.yml@$ref\"\nfail() { printf '%s\\n' 'P6_METADATA_REFUSED' >&2; exit 1; }\n[[ \"$P6_REPOSITORY\" == \"rthunborg/Kopplas\" ]] || fail\n[[ \"$P6_REF\" == \"$ref\" && \"$P6_EVENT\" == push ]] || fail\n[[ \"$P6_CREATED\" == true && \"$P6_DELETED\" == false && \"$P6_FORCED\" == false && \"$P6_ATTEMPT\" == 1 ]] || fail\n[[ \"$P6_SOURCE_SHA\" =~ ^[0-9a-f]{40}$ && \"$P6_WORKFLOW_SHA\" == \"$P6_SOURCE_SHA\" ]] || fail\n[[ \"$P6_WORKFLOW_REF\" == \"$workflow_ref\" && \"$P6_JOB\" == release-metadata ]] || fail\n[[ \"$P6_RUN_ID\" =~ ^[1-9][0-9]{0,19}$ ]] || fail\n[[ \"$P6_ACTOR\" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}(\\[bot\\])?$ ]] || fail\nstatus=UNAVAILABLE_RUNNER_CONTEXT\nimage_os=null\nimage_version=null\nrunner_os=null\nrunner_arch=null\nrunner_environment=null\nif [[ \"$P6_RUNNER_OS\" == Linux && \"$P6_RUNNER_ARCH\" == X64 && \"$P6_RUNNER_ENVIRONMENT\" == github-hosted ]]; then\n  runner_os='\"Linux\"'\n  runner_arch='\"X64\"'\n  runner_environment='\"github-hosted\"'\n  status=UNAVAILABLE_IMAGE_IDENTITY\n  if [[ \"${ImageOS-}\" == ubuntu24 && \"${ImageVersion-}\" =~ ^[0-9]{8}\\.[0-9]{1,6}\\.[0-9]{1,6}$ && ${#ImageVersion} -le 32 ]]; then\n    image_os='\"ubuntu24\"'\n    image_version=\"\\\"$ImageVersion\\\"\"\n    status=IMAGE_RELEASE_OBSERVED_PROFILE_UNBOUND\n  fi\nfi\nprintf -v record '{\"schemaVersion\":1,\"kind\":\"P6_RUNNER_RELEASE_SELECTION\",\"status\":\"%s\",\"source\":{\"repository\":\"rthunborg/Kopplas\",\"sha\":\"%s\",\"ref\":\"%s\",\"workflowRef\":\"%s\",\"workflowSha\":\"%s\",\"event\":\"push\",\"runId\":\"%s\",\"attempt\":1,\"job\":\"release-metadata\",\"actor\":\"%s\"},\"runner\":{\"os\":%s,\"arch\":%s,\"environment\":%s},\"image\":{\"os\":%s,\"version\":%s},\"runtime\":{\"CPython\":null,\"stdlib\":null,\"Node\":null,\"setupNodeExecution\":null,\"packageProfile\":null,\"supervisor\":null},\"P6Acceptance\":0}' \"$status\" \"$P6_SOURCE_SHA\" \"$P6_REF\" \"$P6_WORKFLOW_REF\" \"$P6_WORKFLOW_SHA\" \"$P6_RUN_ID\" \"$P6_ACTOR\" \"$runner_os\" \"$runner_arch\" \"$runner_environment\" \"$image_os\" \"$image_version\"\n(( ${#record} + 1 <= 4096 )) || fail\n[[ ! -e runtime-provenance.closed.json && ! -L runtime-provenance.closed.json ]] || fail\nprintf '%s\\n' \"$record\" > runtime-provenance.closed.json || fail\n# Read only our new closed output; no host metadata file is inspected.\nmapfile -t written < runtime-provenance.closed.json || fail\n[[ ${#written[@]} -eq 1 && \"${written[0]}\" == \"$record\" ]] || fail\n# Step native success alone authorizes the next fixed upload. No GITHUB_ENV,\n# child-provided path, file-existence-only signal or fabricated result is used.\n"
+        },
+        {
+          "name": "Retain only the completed closed release record",
+          "if": "${{ success() && steps.release_metadata.outcome == 'success' }}",
+          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+          "with": {
+            "name": "p6-runtime-provenance-release-selection",
+            "path": "runtime-provenance.closed.json",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+            "compression-level": 0,
+            "overwrite": false,
+            "include-hidden-files": false
+          }
+        }
+      ]
+    }
+  }
+}
