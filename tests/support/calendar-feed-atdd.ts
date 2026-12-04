@@ -162,6 +162,10 @@ export type SerialControls = {
   withDatabaseTime<T>(iso: string, run: () => Promise<T>): Promise<T>;
   counters(url: string, canonicalIp: string | null): Promise<{ token: number; ip: number; windowStart: string;
     databaseNow: string; spikeCount: number; storedIpIsKeyedHash: boolean }>;
+  /** One SQL snapshot of both actual counter axes, their buckets and the verified DB clock. */
+  counterSnapshot(url: string, canonicalIp: string | null): Promise<{
+    token: { count: number; windowStart: string | null }; ip: { count: number; windowStart: string | null };
+    databaseNow: string }>;
   withFault<T>(scope: { tenantId: string; attemptId: string; correlationId: string;
     stage: "create-audit" | "rotate-audit" | "revoke-audit" | "projection-after-first-page" | "projection-query-canceled" | "counter-write" },
     run: () => Promise<T>): Promise<{ result: T; stageObserved: boolean; sqlstate: string; ownedObjectsRemaining: number }>;
@@ -827,7 +831,7 @@ const calendarOwnerCatalogSql=`select p.oid::text oid,(to_jsonb(p)||jsonb_build_
   and has_function_privilege(o.oid,p.oid,'EXECUTE') and has_function_privilege('anon',p.oid,'EXECUTE')=($2='fetch') and not has_function_privilege('authenticated',p.oid,'EXECUTE') and not has_function_privilege('service_role',p.oid,'EXECUTE')) "aclQualified"
  from pg_proc p join pg_language l on l.oid=p.prolang join pg_roles o on o.rolname='calendar_feed_owner' join pg_roles e on e.rolname=current_user join pg_namespace n on n.oid='public'::regnamespace where p.oid=to_regprocedure($1)
  and (select count(*) from pg_proc x where x.pronamespace=n.oid and x.proname=p.proname)=1`;
-export async function calendarOwnerAtomic(purpose:CalendarOwnerPurpose,canonicalBody:string,operation:{kind:"capture"}|{kind:"replace";body:string;expected:CalendarOwnerRow;subjectFault?:boolean}|{kind:"read";expected?:CalendarOwnerRow},retired=adminRetiredSession) {
+export async function calendarOwnerAtomic(purpose:CalendarOwnerPurpose,canonicalBody:string,operation:{kind:"capture"}|{kind:"replace";body:string;expected:CalendarOwnerRow;subjectFault?:boolean}|{kind:"read";expected?:CalendarOwnerRow;counterKeys?:{tokenHash:string;ipHash:string}},retired=adminRetiredSession) {
   const trace=calendarInt009Subject(purpose);trace?.at("UNREACHED");
   if(calendarSharedCustody){trace?.fail("STATE");throw calendarOwnerRefused();}
   let captured:CalendarOwnerRow|undefined,phase="preflight",commitAttempted=false,rollbackVerified=false;const failures:Error[]=[];
@@ -837,7 +841,7 @@ export async function calendarOwnerAtomic(purpose:CalendarOwnerPurpose,canonical
       const expected=operation.kind==="capture"?undefined:operation.expected;
       const expectedFault=purpose==="subject"&&expected?.language==="plpgsql";
       trace?.at("PRE_CATALOG");captured=calendarOwnerFacts(await query(calendarOwnerCatalogSql,[calendarOwnerTargets[purpose],purpose]),purpose,expected?.body??canonicalBody,expected,expectedFault);
-      let row=captured,now:unknown;
+      let row=captured,now:unknown,counterRows:Array<{token_count:string|null;token_window_start:string|null;ip_count:string|null;ip_window_start:string|null;database_now:string}>|undefined;
       if(operation.kind!=="capture"){
         if(operation.kind==="replace"&&!row.schemaQualified){trace?.fail("SCHEMA_AUTHORITY");throw calendarOwnerRefused();}
         if(operation.kind==="replace"){trace?.at("CREATE_GRANT");await query("grant create on schema public to calendar_feed_owner");}
@@ -846,7 +850,24 @@ export async function calendarOwnerAtomic(purpose:CalendarOwnerPurpose,canonical
         if(switched.length!==1||switched[0].qualified!==true){trace?.fail("ROLE_SWITCH");throw calendarOwnerRefused();}
         phase="owner-operation";
         if(operation.kind==="read"){
-          if(purpose!=="clock")throw calendarOwnerRefused();const clocks=await query("select public.calendar_feed_now_internal() now");if(clocks.length!==1)throw calendarOwnerRefused();now=clocks[0].now;
+          if(purpose!=="clock")throw calendarOwnerRefused();
+          if(operation.counterKeys){
+            const keys=operation.counterKeys;if(!/^[0-9a-f]{64}$/.test(keys.tokenHash)||!/^[0-9a-f]{64}$/.test(keys.ipHash))throw calendarOwnerRefused();
+            const permissions=await query(`select has_table_privilege(current_user,'public.calendar_feed_tokens','SELECT')
+              and has_table_privilege(current_user,'public.calendar_feed_ip_windows','SELECT')
+              and row_security_active('public.calendar_feed_tokens'::regclass) and row_security_active('public.calendar_feed_ip_windows'::regclass)
+              and (select count(*)=2 and bool_and(c.relkind='r' and c.relrowsecurity and c.relforcerowsecurity)
+                from pg_class c where c.oid in ('public.calendar_feed_tokens'::regclass,'public.calendar_feed_ip_windows'::regclass)) as qualified`);
+            if(permissions.length!==1||permissions[0].qualified!==true)throw calendarOwnerRefused();
+            counterRows=await query<{token_count:string|null;token_window_start:string|null;ip_count:string|null;ip_window_start:string|null;database_now:string}>(
+              `select t.request_count::text as token_count,t.window_start as token_window_start,
+                i.request_count::text as ip_count,i.window_start as ip_window_start,
+                public.calendar_feed_now_internal() as database_now
+              from (values (1)) as sample(n)
+              left join public.calendar_feed_tokens t on t.token_hash=$1
+              left join public.calendar_feed_ip_windows i on i.ip_hash=$2`,[keys.tokenHash,keys.ipHash]);
+            if(counterRows.length!==1)throw calendarOwnerRefused();now=counterRows[0].database_now;
+          } else {const clocks=await query("select public.calendar_feed_now_internal() now");if(clocks.length!==1)throw calendarOwnerRefused();now=clocks[0].now;}
         } else {
           trace?.at("DEFINITION");const definition=calendarOwnerDefinition(captured,operation.body,!!operation.subjectFault);
           trace?.at("REPLACE_DDL");await query(definition);
@@ -855,7 +876,7 @@ export async function calendarOwnerAtomic(purpose:CalendarOwnerPurpose,canonical
         if(operation.kind==="replace"){trace?.at("CREATE_REVOKE");await query("revoke create on schema public from calendar_feed_owner");}
         trace?.at("POST_CATALOG");row=calendarOwnerFacts(await query(calendarOwnerCatalogSql,[calendarOwnerTargets[purpose],purpose]),purpose,operation.kind==="replace"?operation.body:captured.body,captured,operation.kind==="replace"?!!operation.subjectFault:expectedFault);
       }
-      phase="commit";commitAttempted=true;trace?.at("COMMIT_ATTEMPT");await query("commit");trace?.at("WRAPPER_OUTCOME_UNKNOWN");return {row,now};
+      phase="commit";commitAttempted=true;trace?.at("COMMIT_ATTEMPT");await query("commit");trace?.at("WRAPPER_OUTCOME_UNKNOWN");return counterRows?{row,now,counterRows}:{row,now};
     } catch (error) {
       trace?.fail("UNKNOWN",error);
       const cleanup:Error[]=[];
@@ -938,6 +959,23 @@ async function calendarSerialControls(fx: BoundFixture): Promise<SerialControls>
       const clock={now:await calendarReadClock()};
       return {token:Number(token?.request_count??0),ip:Number(axis?.request_count??0),windowStart:iso(token?.window_start)!,databaseNow:iso(clock.now)!,spikeCount:Number(token?.spike_count??0),storedIpIsKeyedHash:!!axis&&/^[0-9a-f]{64}$/.test(axis.ip_hash)&&axis.ip_hash!==ip};
     },
+    counterSnapshot: async (url,ip) => {
+      const state=calendarOwnedStates.get("clock"),body=state?.canonical.body??await calendarCanonicalBody("clock");
+      const observation=await calendarOwnerAtomic("clock",body,{kind:"read",expected:state?.current,
+        counterKeys:{tokenHash:keyHash(url),ipHash:hashFeedIp(ip,fx.secret)}});
+      const rows=observation.counterRows;if(!rows||rows.length!==1)throw calendarOwnerRefused();
+      const row=rows[0];
+      const count=(value:string|null,missingAllowed:boolean)=>{
+        if(value===null&&missingAllowed)return 0;
+        if(typeof value!=="string"||!/^(0|[1-9]\d*)$/.test(value))throw calendarOwnerRefused();
+        const parsed=Number(value);if(!Number.isSafeInteger(parsed)||parsed<0)throw calendarOwnerRefused();return parsed;
+      };
+      const tokenCount=count(row.token_count,false),ipCount=count(row.ip_count,true);
+      const tokenWindow=iso(row.token_window_start),ipWindow=iso(row.ip_window_start),databaseNow=iso(row.database_now);
+      if(!databaseNow||(tokenWindow===null&&tokenCount!==0)||(row.ip_count===null)!==(ipWindow===null))throw calendarOwnerRefused();
+      for(const window of [tokenWindow,ipWindow])if(window!==null&&Date.parse(window)%900_000!==0)throw calendarOwnerRefused();
+      return {token:{count:tokenCount,windowStart:tokenWindow},ip:{count:ipCount,windowStart:ipWindow},databaseNow};
+    },
     withFault: async (scope,run) => calendarFault(scope,run,fx),
     loseCommittedResponse: async (subject,intent) => {const result=await fx.manage(subject,intent);if(result.outcome!=="committed")throw new Error("No committed response to lose");},
     barrier: scope => calendarBarrier(scope,fx),
@@ -948,7 +986,7 @@ async function calendarSerialControls(fx: BoundFixture): Promise<SerialControls>
       return {liveWindows:Number(row.live),expiredWindows:Number(row.expired),documentedBound:4096};
     },
   };
-  for(const name of ["counters","boundedInfrastructureCounts","resetOwnedUnknownIpWindow","loseCommittedResponse"] as const){const original=controls[name] as (...args:unknown[])=>Promise<unknown>;
+  for(const name of ["counters","counterSnapshot","boundedInfrastructureCounts","resetOwnedUnknownIpWindow","loseCommittedResponse"] as const){const original=controls[name] as (...args:unknown[])=>Promise<unknown>;
     (controls as unknown as Record<string,unknown>)[name]=(...args:unknown[])=>{
       if(fx.workClosed||calendarSharedCustody||calendarWorkContext.getStore()?.some(scope=>!scope.open)){const refused=Promise.reject(calendarOwnerRefused());void refused.catch(()=>{});return refused;}
       const actual=Reflect.apply(original,controls,args);fx.pendingRequests.add(actual);void actual.then(()=>fx.pendingRequests.delete(actual),()=>fx.pendingRequests.delete(actual));return actual;

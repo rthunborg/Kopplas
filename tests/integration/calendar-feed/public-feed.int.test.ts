@@ -366,7 +366,7 @@ describe("15.5 public capability HTTP, projection and independent abuse budgets"
       await fx.seedBookings(Array.from({ length: 1_001 }, () => bookingSeed()));
       const url = issuedUrl(await fx.manage("own", lifecycle("create", 0)));
       for (const stage of ["projection-after-first-page", "projection-query-canceled", "counter-write"] as const) {
-        const before = await fx.serial.counters(url, null);
+        const before = await fx.serial.counterSnapshot(url, null);
         const receipt = await fx.serial.withFault({ tenantId: fx.subjects.own.tenantId,
           attemptId: randomUUID(), correlationId: randomUUID(), stage }, () => fx.http(url));
         expect(receipt.stageObserved).toBe(true); expect(receipt.ownedObjectsRemaining).toBe(0);
@@ -377,8 +377,18 @@ describe("15.5 public capability HTTP, projection and independent abuse budgets"
         expect(receipt.result.headers["cache-control"]).toContain("no-store");
         if (stage !== "counter-write") {
           expect(receipt.sqlstate).toBe(stage === "projection-query-canceled" ? "57014" : "PT555");
-          expect((await fx.serial.counters(url, null)).ip).toBe(before.ip + 1);
-          expect((await fx.serial.counters(url, null)).token).toBe(before.token + 1);
+          const after = await fx.serial.counterSnapshot(url, null), windowMs = 900_000;
+          const beforeNow = Date.parse(before.databaseNow), afterNow = Date.parse(after.databaseNow);
+          const admittedWindow = Date.parse(after.token.windowStart ?? "");
+          expect(Number.isFinite(beforeNow) && Number.isFinite(afterNow) && Number.isFinite(admittedWindow)).toBe(true);
+          expect(afterNow).toBeGreaterThanOrEqual(beforeNow);
+          expect(after.ip.windowStart).toBe(after.token.windowStart);
+          expect(admittedWindow % windowMs).toBe(0);
+          expect(admittedWindow).toBeGreaterThanOrEqual(Math.floor(beforeNow / windowMs) * windowMs);
+          expect(admittedWindow).toBeLessThanOrEqual(Math.floor(afterNow / windowMs) * windowMs);
+          for (const axis of ["ip", "token"] as const) {
+            expect(after[axis].count).toBe(before[axis].windowStart === after[axis].windowStart ? before[axis].count + 1 : 1);
+          }
           expect((await fx.status("own")).usageCount).toBe(0);
           expect((await fx.status("own")).lastUsedAt).toBeNull();
         }
