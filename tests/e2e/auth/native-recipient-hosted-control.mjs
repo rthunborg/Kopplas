@@ -4,8 +4,9 @@ import { closeSync, constants, cpSync, existsSync, fsyncSync, mkdirSync, openSyn
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { assertHosted, runtimeRoot, ORIGIN, REF } from "./native-recipient-runtime-metadata.mjs";
+import { appLocations, exactAppBinding, bindToolingDependencies, requireSingleDependencyGraph } from "./native-recipient-exact-app.mjs";
 export { assertHosted, runtimeRoot, ORIGIN, REF };
-export const BASE = "9bd94ae3901c0a00a88b8c842e011925ccd1777a";
+export const BASE = "c848830b92744776c049713b3968dc83f9a1bbbf";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
 export const RECIPIENT = "era-seven-day-capture-20261204@example.test";
@@ -46,16 +47,17 @@ async function localEnv() {
     TENANT_PROVISIONING_ENABLED: "true", SUPABASE_TEST_REQUIRED: "1", INVITATION_SEVEN_DAY_TEMPLATES_READY: "true", E2E_JOB_EVENTS_FETCH_FAULT_STARTUP: "false" };
 }
 function prepare() {
+  const source = requireSingleDependencyGraph(); const { tooling } = appLocations();
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
   if (event.created !== true || event.deleted !== false || event.forced !== false || event.after !== process.env.GITHUB_SHA) throw new Error("FIRST_CREATE_PUSH_ONLY");
-  if (cmd("git", ["rev-parse", "HEAD"]).trim() !== process.env.GITHUB_SHA) throw new Error("CHECKOUT_HEAD_REQUIRED");
-  cmd("git", ["merge-base", "--is-ancestor", BASE, "HEAD"]);
-  cmd("git", ["diff", "--exit-code", BASE, "HEAD", "--", "src", "supabase/migrations", "supabase/seed.sql", "supabase/templates", "supabase/config.toml", "supabase/cli-profile.yaml", "pnpm-lock.yaml", "package.json", ".github/workflows/ci.yml", "scripts/ci/browser-runtime.mjs"]);
+  if (cmd("git", ["-C", tooling, "rev-parse", "HEAD"]).trim() !== process.env.GITHUB_SHA) throw new Error("CHECKOUT_HEAD_REQUIRED");
+  cmd("git", ["-C", tooling, "merge-base", "--is-ancestor", BASE, "HEAD"]);
+  cmd("git", ["-C", tooling, "diff", "--exit-code", BASE, "HEAD", "--", "src", "supabase/migrations", "supabase/seed.sql", "supabase/templates", "supabase/config.toml", "supabase/cli-profile.yaml", "pnpm-lock.yaml", "package.json", ".github/workflows/ci.yml", "scripts/ci/browser-runtime.mjs"]);
   const cliProfile = readFileSync("supabase/cli-profile.yaml");
   const cliProfileLFSHA256 = sha(Buffer.from(cliProfile.toString("utf8").replaceAll("\r\n", "\n")));
   if (cliProfileLFSHA256 !== "b43a69a656cf2661c5b6c5094b3ae68c09656d5bcbd9d27130fbd9d891cf0f36") throw new Error("EXACT_TRACKED_CLI_PROFILE_REQUIRED");
   const root = runtimeRoot(); mkdirSync(root, { mode: 0o700 });
-  save(join(root, "prepare-intent.json"), { owner: owner(), head: process.env.GITHUB_SHA, event: "created_exact_branch_push", base: BASE });
+  save(join(root, "prepare-intent.json"), { owner: owner(), head: process.env.GITHUB_SHA, event: "created_exact_branch_push", base: BASE, source });
   mkdirSync(join(root, "supabase"));
   for (const item of ["migrations", "seed.sql", "templates", "cli-profile.yaml"]) cpSync(join("supabase", item), join(root, "supabase", item), { recursive: true, errorOnExist: true, force: false });
   if (!readFileSync(join(root, "supabase", "cli-profile.yaml")).equals(cliProfile)) throw new Error("CLI_PROFILE_COPY_IDENTITY_REFUSED");
@@ -159,6 +161,9 @@ export function createRecipientRunStages(input) {
 }
 
 async function run() {
+  const source = requireSingleDependencyGraph(), { app, tooling } = appLocations();
+  const prepared = JSON.parse(readFileSync(join(runtimeRoot(), "prepare-intent.json"), "utf8"));
+  if (JSON.stringify(prepared.source) !== JSON.stringify(source)) throw new Error("EXACT_APP_PREPARE_INTENT_REQUIRED");
   const root = runtimeRoot();
   const stages = createRecipientRunStages({ head: process.env.GITHUB_SHA, base: BASE, ref: REF,
     runId: process.env.GITHUB_RUN_ID, attempt: 1, job: "recipient", owner: owner() });
@@ -166,7 +171,7 @@ async function run() {
   try {
     stages.enter("RUN_ENTRY", "ENTRY_CHECK");
     if (!existsSync(join(root, "local-ready.json"))) throw new Error("LOCAL_READY_REQUIRED");
-    save(join(root, "run-intent.json"), { owner: owner(), head: process.env.GITHUB_SHA, selectedCases: 2, once: true });
+    save(join(root, "run-intent.json"), { owner: owner(), head: process.env.GITHUB_SHA, selectedCases: 2, once: true, source });
     intentOwned = true;
     stages.pass("RUN_ENTRY");
     stages.enter("LOCAL_ENV", "LOCAL_ENV");
@@ -175,7 +180,7 @@ async function run() {
     stages.enter("BUILD", "BUILD_COMMAND");
     cmd(process.execPath, ["node_modules/next/dist/bin/next", "build"], 300_000, env);
     stages.syncZero("BUILD"); stages.pass("BUILD");
-    const cli = "node_modules/@playwright/test/cli.js", config = "tests/e2e/auth/playwright.native-recipient-https.config.ts";
+    const cli = join(app, "node_modules/@playwright/test/cli.js"), config = join(tooling, "tests/e2e/auth/playwright.native-recipient-https.config.ts");
     stages.enter("LIST", "LIST_COMMAND");
     const listingText = cmd(process.execPath, [cli, "test", "--config", config, "--list", "--reporter=json"], 30_000, env);
     stages.syncZero("LIST"); stages.point("LIST", "LIST_PARSE");
@@ -186,10 +191,16 @@ async function run() {
     if (listing.errors?.length || names.length !== 2 || !names.includes("[P0] renewed-current: native short code, guarded deadline and intended first-admin outcome") || !names.includes("[P0] legacy-expired: native short code, guarded deadline and intended first-admin outcome")) throw new Error("EXACT_TWO_TEST_COLLECTION_REQUIRED");
     stages.pass("LIST");
     stages.enter("NATIVE", "NATIVE_WAIT_OR_SPAWN");
-    const child = spawn(process.execPath, [cli, "test", "--config", config], { env, stdio: "ignore" });
-    const timer = setTimeout(() => child.kill("SIGTERM"), 720_000);
-    const force = setTimeout(() => child.kill("SIGKILL"), 735_000);
-    let code; try { code = await new Promise((done, reject) => { child.once("error", reject); child.once("exit", done); }); } finally { clearTimeout(timer); clearTimeout(force); }
+    const child = spawn(process.execPath, [cli, "test", "--config", config], { cwd: app, env, stdio: "ignore" });
+    let closeObserved = false, closeSignal = null;
+    const closed = new Promise((done, reject) => { child.once("error", reject); child.once("close", (code, signal) => { closeObserved = true; closeSignal = signal; done(code); }); });
+    let deadline = false, forced = false;
+    const timer = setTimeout(() => { deadline = true; child.kill("SIGTERM"); }, 720_000);
+    const force = setTimeout(() => { forced = true; child.kill("SIGKILL"); }, 735_000);
+    let code; try { code = await closed; } finally { clearTimeout(timer); clearTimeout(force); }
+    const after = exactAppBinding();
+    save(join(root, "native-recipient-runtime.json"), { schemaVersion: 1, kind: "ERA_RECIPIENT_EXACT_APP_CHILD_RUNTIME", source, nativeExit: Number.isInteger(code) ? code : null, nativeCloseObserved: closeObserved, signal: closeSignal === null ? null : "PRESENT", appUnchanged: JSON.stringify(after) === JSON.stringify(source), deadline, forced, groupSettlement: "UNKNOWN_NOT_INFERRED_FROM_CHILD_CLOSE", workflowStops: "EXTERNAL_PROVIDER_READBACK_REQUIRED", rawOutputRetained: false, acceptance: false });
+    if (!closeObserved || closeSignal !== null || deadline || forced || JSON.stringify(after) !== JSON.stringify(source)) throw new Error("NATIVE_RECIPIENT_CLOSE_OR_APP_BINDING_FAILED");
     stages.exit(code); stages.point("NATIVE", "NATIVE_GUARD");
     if (code !== 0) throw new Error("NATIVE_RECIPIENT_ATTEMPT_FAILED");
     stages.pass("NATIVE");
@@ -198,7 +209,7 @@ async function run() {
     stages.point("NATIVE_REPORT", "REPORT_PARSE");
     const output = JSON.parse(outputText);
     stages.point("NATIVE_REPORT", "REPORT_GUARD");
-    if (output.status !== "passed" || !output.producerValid || output.selectedCases.length !== 2) throw new Error("NATIVE_RECIPIENT_RESULT_FAILED");
+    if (output.status !== "passed" || !output.producerValid || output.originalPNGs !== 8 || output.selectedCases.length !== 2 || JSON.stringify(output.source) !== JSON.stringify(source)) throw new Error("NATIVE_RECIPIENT_RESULT_FAILED");
     stages.pass("NATIVE_REPORT");
     stages.enter("COMPLETE", "COMPLETE"); stages.pass("COMPLETE");
   } catch (error) {
@@ -309,6 +320,7 @@ async function substrate(operation) {
 
 export async function main(mode) {
   assertHosted();
+  if (mode === "bind-dependencies") { bindToolingDependencies(); return; }
   if (mode === "substrate-start") await substrate("start"); else if (mode === "substrate-stop") await substrate("stop"); else if (mode === "prepare") prepare(); else if (mode === "certificate") certificate(); else if (mode === "mailpit") startMailpit(); else if (mode === "ready") await ready(); else if (mode === "run") await run(); else if (mode === "stop") stop(); else throw new Error("EXACT_MODE_REQUIRED");
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv[2]).catch(() => { console.error("ERA_NATIVE_CARRIER_REFUSED_OR_INCOMPLETE"); process.exitCode = 1; });

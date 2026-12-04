@@ -7,13 +7,13 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test, type Page, type TestInfo } from "./native-recipient-network-fixture";
 import { createClient } from "@supabase/supabase-js";
-import { adminQuery } from "../../factories/admin-sql";
+import { adminQuery } from "../../../../app/tests/factories/admin-sql";
 import {
   assertLocalStack,
   LOCAL_SUPABASE_ANON_KEY,
   LOCAL_SUPABASE_SERVICE_ROLE_KEY,
   LOCAL_SUPABASE_URL,
-} from "../../support/test-env";
+} from "../../../../app/tests/support/test-env";
 
 const MAILPIT_URL = process.env.SUPABASE_TEST_MAILPIT_URL ?? "http://127.0.0.1:54324";
 

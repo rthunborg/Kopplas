@@ -4,7 +4,8 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertHosted, runtimeRoot, ORIGIN } from "./native-recipient-hosted-control.mjs";
+import { assertHosted, runtimeRoot, ORIGIN } from "./native-recipient-runtime-metadata.mjs";
+import { requireSingleDependencyGraph } from "./native-recipient-exact-app.mjs";
 const AUTHORITY = "127.0.0.1:58343";
 const HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"]);
 /** Pure forwarding policy; no request URL or headers are ever logged. */
@@ -22,7 +23,7 @@ export function requestPolicy(method, target, rawHeaders) {
 }
 export function responseHeaders(input) { const extra = new Set(String(input.connection ?? "").toLowerCase().split(",").map(x => x.trim())); return Object.fromEntries(Object.entries(input).filter(([k]) => !HOP.has(k.toLowerCase()) && !extra.has(k.toLowerCase()))); }
 export async function serve() {
-  assertHosted(); const root = runtimeRoot();
+  assertHosted(); requireSingleDependencyGraph(); const root = runtimeRoot();
   const next = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", "58344"], { cwd: process.cwd(), stdio: "ignore" });
   let stopping = false;
   const server = https.createServer({ pfx: readFileSync(join(root, "loopback.pfx")), minVersion: "TLSv1.2" }, (req, res) => {

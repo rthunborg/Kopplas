@@ -2,7 +2,7 @@ name: Era native recipient HTTPS isolated
 run-name: era-native-recipient:${{ github.sha }}
 on:
   push:
-    branches: [codex/diagnostic-era-native-recipient-https-collection-20261204]
+    branches: [codex/diagnostic-era-recipient-exact141-20261204]
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   recipient:
-    if: ${{ github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-native-recipient-https-collection-20261204' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
+    if: ${{ github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-recipient-exact141-20261204' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -22,26 +22,51 @@ jobs:
     defaults:
       run:
         shell: bash
+        working-directory: app
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.after }}
           fetch-depth: 0
+          path: tooling
+          persist-credentials: false
+      - name: Checkout exact unchanged app source and fixtures
+        uses: actions/checkout@v4
+        with:
+          ref: 141523d6ff0675fc6b965e51e4977b2cb0488f38
+          path: app
           persist-credentials: false
       - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: app/package.json
       - uses: actions/setup-node@v4
         with:
-          node-version-file: .nvmrc
+          node-version-file: app/.nvmrc
           cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - name: Static exact source and closed carrier qualification
         run: |
           set -euo pipefail
           umask 077
-          node --test tests/e2e/auth/native-recipient-carrier.pure.test.mjs
-          pnpm exec eslint tests/e2e/auth/native-recipient-*.mjs tests/e2e/auth/native-recipient-*.ts tests/e2e/auth/playwright.native-recipient-https.config.ts tests/e2e/auth/auth-mail-callback.e2e.spec.ts tests/factories/platform-operators.ts
+          node "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" bind-dependencies
+          node --test "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-carrier.pure.test.mjs"
+          pnpm exec eslint tests/factories/platform-operators.ts
+          (cd -- "$GITHUB_WORKSPACE/tooling" && node "$GITHUB_WORKSPACE/app/node_modules/eslint/bin/eslint.js" tests/e2e/auth/native-recipient-carrier.pure.test.mjs tests/e2e/auth/native-recipient-closed-reporter.ts tests/e2e/auth/native-recipient-exact-app.mjs tests/e2e/auth/native-recipient-frame-projector.mjs tests/e2e/auth/native-recipient-hosted-control.mjs tests/e2e/auth/native-recipient-loopback-https.mjs tests/e2e/auth/native-recipient-network-fixture.ts tests/e2e/auth/native-recipient-runtime-metadata.mjs tests/e2e/auth/playwright.native-recipient-https.config.ts tests/e2e/auth/auth-mail-callback.e2e.spec.ts tests/factories/platform-operators.ts)
           pnpm exec tsc --noEmit
-          node --experimental-strip-types tests/e2e/auth/native-recipient-hosted-control.mjs prepare
+          node <<'ERA_CARRIER_TYPES'
+          const path = require('node:path');
+          const app = path.join(process.env.GITHUB_WORKSPACE, 'app');
+          const tooling = path.join(process.env.GITHUB_WORKSPACE, 'tooling');
+          const ts = require(path.join(app, 'node_modules/typescript'));
+          const input = ts.readConfigFile(path.join(app, 'tsconfig.json'), ts.sys.readFile);
+          if (input.error) throw new Error('EXACT_CARRIER_TSCONFIG_REFUSED');
+          const cfg = ts.parseJsonConfigFileContent(input.config, ts.sys, app);
+          const roots = ['tests/e2e/auth/auth-mail-callback.e2e.spec.ts', 'tests/e2e/auth/playwright.native-recipient-https.config.ts', 'tests/e2e/auth/native-recipient-network-fixture.ts', 'tests/e2e/auth/native-recipient-closed-reporter.ts', 'tests/factories/platform-operators.ts'].map(p => path.join(tooling, p));
+          const program = ts.createProgram(roots, { ...cfg.options, baseUrl: app, noEmit: true, incremental: false });
+          if (cfg.errors.length || ts.getPreEmitDiagnostics(program).length) throw new Error('EXACT_CARRIER_TYPECHECK_REFUSED');
+          ERA_CARRIER_TYPES
+          node --experimental-strip-types "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" prepare
       - uses: supabase/setup-cli@v1
         with:
           version: 2.115.0
@@ -49,12 +74,12 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          pwsh -NoLogo -NoProfile -File tests/e2e/auth/native-recipient-loopback-certificate.ps1
-          node tests/e2e/auth/native-recipient-hosted-control.mjs certificate
+          pwsh -NoLogo -NoProfile -File "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-loopback-certificate.ps1"
+          node "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" certificate
       - name: Start exact full local schema substrate
-        run: node tests/e2e/auth/native-recipient-hosted-control.mjs substrate-start
+        run: node "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" substrate-start
       - name: Start recipient-locked synthetic capture
-        run: node tests/e2e/auth/native-recipient-hosted-control.mjs mailpit
+        run: node "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" mailpit
       - name: Empty schema migrate seed and unchanged readiness verification
         run: |
           set -euo pipefail
@@ -62,18 +87,20 @@ jobs:
             node scripts/verify/check-local-supabase-reset.mjs > /dev/null 2>&1
           fi
           node scripts/verify/check-local-supabase-reset.mjs > /dev/null 2>&1
-          node tests/e2e/auth/native-recipient-hosted-control.mjs ready
+          node "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" ready
       - name: Start pinned host-network Playwright protocol service
         run: node scripts/ci/browser-runtime.mjs start
       - name: Exact two native recipient cases once (production HTTPS)
         timeout-minutes: 20
-        run: node --experimental-strip-types tests/e2e/auth/native-recipient-hosted-control.mjs run
+        run: node --experimental-strip-types "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" run
       - name: Closed native result and approved original frames only
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: era-native-recipient-closed
-          path: ${{ runner.temp }}/era-native-recipient-20261204/native-recipient-result.json
+          path: |
+            ${{ runner.temp }}/era-native-recipient-20261204/native-recipient-result.json
+            ${{ runner.temp }}/era-native-recipient-20261204/native-recipient-runtime.json
           if-no-files-found: error
           retention-days: 7
       - name: Stop exact owned browser service
@@ -81,10 +108,10 @@ jobs:
         run: node scripts/ci/browser-runtime.mjs stop
       - name: Stop exact owned capture
         if: always()
-        run: node tests/e2e/auth/native-recipient-hosted-control.mjs stop
+        run: node "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" stop
       - name: Stop isolated full local stack
         if: always()
-        run: node tests/e2e/auth/native-recipient-hosted-control.mjs substrate-stop
+        run: node "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" substrate-stop
       - name: Closed startup and independent stop facts only
         if: always()
         uses: actions/upload-artifact@v4

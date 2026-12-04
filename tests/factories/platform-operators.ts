@@ -8,8 +8,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { canonicalizeProvisioningRequest, createProvisioningPreview } from "@/server/commands/provisioning/validation";
 import { findProvisioningBaseline } from "@/server/provisioning/baselines";
 import { signProvisioningAttestation, type ProvisioningAttestation } from "@/server/provisioning/attestation";
-import { LOCAL_TEST_PROVISIONING_ATTESTATION_KEY_ID, LOCAL_TEST_PROVISIONING_ATTESTATION_SECRET } from "../support/test-env";
-import { adminQuery, adminSession } from "./admin-sql";
+import { LOCAL_TEST_PROVISIONING_ATTESTATION_KEY_ID, LOCAL_TEST_PROVISIONING_ATTESTATION_SECRET } from "../../../app/tests/support/test-env";
+import { adminQuery, adminSession } from "../../../app/tests/factories/admin-sql";
 import {
   admin,
   cleanupFixture,
@@ -18,7 +18,7 @@ import {
   makeAuthedServerClient,
   type FixtureUser,
   type TwoTenantFixture,
-} from "./tenants";
+} from "../../../app/tests/factories/tenants";
 
 export interface PlatformOperatorFixture {
   readonly base: TwoTenantFixture;
@@ -670,7 +670,7 @@ export async function assertProvisioningTenantIsolation(): Promise<Record<string
 
 
 // ADR-B010 render-only fixture: local signed RPC outcomes, never invitation delivery.
-import { assertLocalStack, LOCAL_SUPABASE_URL, LOCAL_SUPABASE_DB_URL } from "../support/test-env";
+import { assertLocalStack, LOCAL_SUPABASE_URL, LOCAL_SUPABASE_DB_URL } from "../../../app/tests/support/test-env";
 
 let requestedRenderFixtureActive = false;
 
