@@ -20,7 +20,13 @@ export function deriveWizardState(state: Record<string, unknown>): OperatorWizar
   if (lifecycle === "first_admin_invite_unknown") return { requiresReconciliation: true, canRetry: false };
   if (lifecycle === "first_admin_invite_failed") return { canRetry: true, ...(attempt >= 3 ? { requiresFreshApprovalForAttempt: 4 } : {}) };
   if (lifecycle === "already_provisioned") return { duplicateCreateSuccess: false };
-  if (lifecycle === "first_admin_invite_requested") return { step: "first-admin", canApprove: false };
+  if (lifecycle === "first_admin_invite_requested") {
+    const requested = { step: "first-admin", canApprove: false } as const;
+    if (state.firstAdminState !== "requested" || state.invitationExpired !== false || !Number.isSafeInteger(attempt) || attempt < 1) return requested;
+    return attempt >= 3
+      ? { ...requested, canRetry: false, requiresFreshApprovalForAttempt: 4 }
+      : { ...requested, canRetry: true };
+  }
   if (lifecycle === "ready") return { step: "complete" };
   return { step: "first-admin", canApprove: false };
 }

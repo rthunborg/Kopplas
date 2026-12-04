@@ -37,3 +37,64 @@ export async function lifecycleAdminUserAction(_: AdminUsersActionState, form: F
   revalidatePath(`/admin/users/${membershipId}`); revalidatePath("/admin/users");
   return { status: "success", message: "Ändringen har bekräftats." };
 }
+
+
+export type InvitationAuthenticationState = { status: "idle" | "success" | "error"; message: string; email?: string };
+
+/** Public Auth on explicit POST only; no invitation/recipient lookup or privileged client. */
+export async function requestInvitationCodeAction(_: InvitationAuthenticationState, form: FormData): Promise<InvitationAuthenticationState> {
+  const { requestInvitationAuthentication } = await import("./auth-email-callback");
+  try {
+    const { createSupabaseServerClient } = await import("@/server/db/supabase-server-client");
+    const email = await requestInvitationAuthentication({ membershipId: form.get("membershipId"), attempt: form.get("attempt"), email: form.get("email"),
+      configuredOrigin: process.env.NEXT_PUBLIC_APP_URL ?? "", production: process.env.NODE_ENV === "production" }, await createSupabaseServerClient());
+    return email ? { status: "success", email, message: "Kontrollera din e-post efter en kortlivad verifieringskod. Om koden saknas eller har gått ut kan du begära en ny efter en stund. Inbjudans giltighetstid ändras inte." }
+      : { status: "error", message: "Verifieringen kunde inte bekräftas. Kontrollera e-post och vänta innan ett nytt försök." };
+  } catch { return { status: "error", message: "Verifieringen kunde inte bekräftas. Kontrollera e-post innan ett nytt försök." }; }
+}
+
+export async function verifyInvitationCodeAction(_: InvitationAuthenticationState, form: FormData): Promise<InvitationAuthenticationState> {
+  const { verifyInvitationAuthentication } = await import("./auth-email-callback");
+  try {
+    const { createSupabaseServerClient } = await import("@/server/db/supabase-server-client");
+    const ok = await verifyInvitationAuthentication({ membershipId: form.get("membershipId"), attempt: form.get("attempt"), email: form.get("email"), code: form.get("code") }, await createSupabaseServerClient());
+    return ok ? { status: "success", message: "Inloggningen är bekräftad. Kontrollera och aktivera därefter inbjudan." }
+      : { status: "error", message: "Verifieringen kunde inte bekräftas." };
+  } catch { return { status: "error", message: "Verifieringen kunde inte bekräftas." }; }
+}
+
+/** Existing session reuse is an explicit POST; final RPC independently verifies matching email. */
+export async function useExistingInvitationSessionAction(_: InvitationAuthenticationState, form: FormData): Promise<InvitationAuthenticationState> {
+  const { isInvitationContext, hasConfirmedInvitationSession } = await import("./auth-email-callback");
+  if (!isInvitationContext(form.get("membershipId"), form.get("attempt"))) return { status: "error", message: "Inbjudan kan inte bekräftas." };
+  try {
+    const { createSupabaseServerClient } = await import("@/server/db/supabase-server-client");
+    return await hasConfirmedInvitationSession(await createSupabaseServerClient())
+      ? { status: "success", message: "Inloggningen är bekräftad. Inbjudan kontrolleras när du aktiverar åtkomst." }
+      : { status: "error", message: "Ingen bekräftad inloggning kunde användas. Verifiera din e-postadress." };
+  } catch { return { status: "error", message: "Inloggningen kunde inte bekräftas." }; }
+}
+
+
+export async function continueInvitationAuthenticationAction(previous: import("./auth-email-callback").InvitationContinuationState, form: FormData): Promise<import("./auth-email-callback").InvitationContinuationState> {
+  const { resolveInvitationContinuation } = await import("./auth-email-callback");
+  return resolveInvitationContinuation(previous, form, {
+    request: requestInvitationCodeAction,
+    verify: verifyInvitationCodeAction,
+    existing: useExistingInvitationSessionAction,
+    inspect: readInvitationMetadataAction,
+  });
+}
+
+
+/** No service role, lookup expansion or activation. Old-schema absence stays generic in durable mode. */
+export async function readInvitationMetadataAction(form: FormData): Promise<import("./auth-email-callback").InvitationMetadata | null> {
+  const { isInvitationContext, readInvitationMetadata } = await import("./auth-email-callback");
+  const membershipId = form.get("membershipId"); const attempt = form.get("attempt");
+  if (!isInvitationContext(membershipId, attempt) || typeof attempt !== "string") return null;
+  try {
+    const { createHash } = await import("node:crypto");
+    const { createSupabaseServerClient } = await import("@/server/db/supabase-server-client");
+    return readInvitationMetadata({ membershipId, tokenHash: createHash("sha256").update(attempt).digest("hex") }, await createSupabaseServerClient());
+  } catch { return null; }
+}

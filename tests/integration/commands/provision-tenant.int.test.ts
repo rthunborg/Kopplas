@@ -613,3 +613,60 @@ describe("PR72 approved invitation recovery", () => {
     });
   }
 });
+
+
+test("[P0] first-admin fresh dispatch starts 168 hours once; outcomes and reconciliation retain the committed clock", async (testCtx) => {
+  if (skipUnlessStack(testCtx, await isLocalStackReachable())) return;
+  const fixture = await createPlatformOperatorFixture();
+  const input = { ...await createStrictProvisioningRequest(), first_admin_email: fixture.orphan.email };
+  const client = await makePlatformOperatorClient(fixture.operator);
+  const proof = approvedProvisioningPayload(input, fixture.operator.id);
+  const previousKey = process.env.TENANT_PROVISIONING_ATTESTATION_KEY_ID;
+  const previousSecret = process.env.TENANT_PROVISIONING_ATTESTATION_HMAC_SECRET;
+  process.env.TENANT_PROVISIONING_ATTESTATION_KEY_ID = LOCAL_TEST_PROVISIONING_ATTESTATION_KEY_ID;
+  process.env.TENANT_PROVISIONING_ATTESTATION_HMAC_SECRET = LOCAL_TEST_PROVISIONING_ATTESTATION_SECRET;
+  try {
+    const created = await client.rpc("provision_tenant", { p_action: "provision", p_request: proof });
+    expect(created.error).toBeNull();
+    const tenantId = created.data.tenantId as string;
+    const snapshot = () => adminQuery<{ issued: string; expires: string; aligned: boolean }>(
+      `select m.invited_at::text as issued,m.invitation_expires_at::text as expires,
+
+        m.invitation_expires_at=i.expires_at as aligned
+       from public.tenant_provisioning_invites i join public.tenant_memberships m on m.id=i.membership_id
+       where i.tenant_id=$1`, [tenantId]);
+    expect((await snapshot())[0]).toMatchObject({ aligned: true });
+    const [originalIssue] = await snapshot();
+    for (const outcome of ["failed", "unknown", "requested"] as const) {
+      let reservedClock: Awaited<ReturnType<typeof snapshot>> | undefined;
+      const result = await provisioningCommandTestHooks.retryFirstAdminInviteWithDependencies({ tenantId }, {
+        client, deliverInvitation: async () => {
+          reservedClock = await snapshot();
+          expect(reservedClock[0]).toMatchObject({ aligned: true, issued: originalIssue.issued });
+          const [operation] = await adminQuery<{ aligned: boolean; issue_live: boolean }>(
+            `select o.invitation_expires_at=i.expires_at as aligned,
+              (o.invitation_expires_at-interval '168 hours') between clock_timestamp()-interval '1 minute' and clock_timestamp() as issue_live
+             from public.tenant_provisioning_invites i
+             join public.membership_admin_operations o on o.id=i.reservation_id where i.tenant_id=$1`, [tenantId]);
+          expect(operation).toEqual({ aligned: true, issue_live: true });
+          return outcome;
+        },
+      });
+      expect(result.ok).toBe(true);
+      expect(reservedClock).toBeDefined();
+      expect(await snapshot()).toEqual(reservedClock);
+      expect((await client.rpc("provision_tenant", { p_action: "reconcile", p_request: { tenant_id: tenantId } })).error).toBeNull();
+      expect(await snapshot()).toEqual(reservedClock);
+    }
+    let additionalDelivery = 0;
+    expect(await provisioningCommandTestHooks.retryFirstAdminInviteWithDependencies({ tenantId }, {
+      client, deliverInvitation: async () => { additionalDelivery += 1; return "requested" as const; },
+    })).toMatchObject({ ok: false, code: "PREVIEW_STALE" });
+    expect(additionalDelivery).toBe(0);
+  } finally {
+    if (previousKey === undefined) delete process.env.TENANT_PROVISIONING_ATTESTATION_KEY_ID; else process.env.TENANT_PROVISIONING_ATTESTATION_KEY_ID = previousKey;
+    if (previousSecret === undefined) delete process.env.TENANT_PROVISIONING_ATTESTATION_HMAC_SECRET; else process.env.TENANT_PROVISIONING_ATTESTATION_HMAC_SECRET = previousSecret;
+    await cleanupProvisionedRequest(input.request_id);
+    await cleanupPlatformOperatorFixture(fixture);
+  }
+});

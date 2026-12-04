@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { normalizeInvitationDeadline } from "@/features/admin-users/auth-email-callback";
 import { createRuntimeAdminUserService } from "@/server/auth/admin-user-service";
 import { findProvisioningBaseline } from "@/server/provisioning/baselines";
 import { provisioningAttestationSecretFromEnv, signProvisioningAttestation, type ProvisioningAttestation } from "@/server/provisioning/attestation";
@@ -55,7 +56,7 @@ type InvitationService = {
 
 type InvitationServiceFactory = (dependencies: {
   invitationRedirectBase: string;
-  prepareInvite: () => Promise<{ operationId: string; membershipId: string; attemptToken: string; delivery: string }>;
+  prepareInvite: () => Promise<{ operationId: string; membershipId: string; attemptToken: string; delivery: string; invitationDeadline?: string }>;
 }) => InvitationService;
 
 function invitationRedirectBase() {
@@ -69,6 +70,10 @@ async function deliverInvitation(
   token: string,
   createService: InvitationServiceFactory = createRuntimeAdminUserService,
 ) {
+  const policyPresent = Object.prototype.hasOwnProperty.call(reservation, "invitationPolicy");
+  const deadline = policyPresent && reservation.invitationPolicy === "seven_day_v1"
+    ? normalizeInvitationDeadline(reservation.expiresAt) : null;
+  if (policyPresent && !deadline) return "unknown" as const;
   const redirect = invitationRedirectBase();
   // A production deployment without its configured public origin must not
   // hand a relative callback to Auth. The reservation is reconciled as an
@@ -81,6 +86,7 @@ async function deliverInvitation(
       membershipId: reservation.membershipId,
       attemptToken: token,
       delivery: "invite",
+      ...(deadline ? { invitationDeadline: deadline } : {}),
     }),
   });
   try {
@@ -161,6 +167,8 @@ type Reservation = DurableRetryFacts & {
   normalizedEmail: string;
   membershipId: string;
   reservationId: string;
+  expiresAt?: string;
+  invitationPolicy?: string;
 };
 
 type RetryRenewal = {
@@ -303,6 +311,8 @@ async function retryFirstAdminInviteWithDependencies(input: { tenantId: string; 
       reserved.tenantId !== input.tenantId || typeof reserved.normalizedEmail !== "string" || typeof reserved.membershipId !== "string" ||
       typeof reserved.reservationId !== "string" || reserved.dispatchGeneration !== expectedDispatchGeneration
     ) return denied;
+    if (Object.prototype.hasOwnProperty.call(reserved, "invitationPolicy")
+        && (reserved.invitationPolicy !== "seven_day_v1" || !normalizeInvitationDeadline(reserved.expiresAt))) return denied;
     const outcome = await dependencies.deliverInvitation(reserved, token);
     const recorded = signed(`record_${outcome}`, actorUserId, { ...facts, tokenHash, reservationId: reserved.reservationId, dispatchGeneration: reserved.dispatchGeneration, outcome });
     const result = await client.rpc("provision_tenant", { p_action: `record_${outcome}`, p_request: { tenant_id: input.tenantId, reservation_id: reserved.reservationId, dispatch_generation: reserved.dispatchGeneration, attestation: recorded.attestation, attestation_signature: recorded.signature } });

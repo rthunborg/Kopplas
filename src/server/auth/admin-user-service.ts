@@ -1,7 +1,8 @@
 import { createClient } from "@supabase/supabase-js";
+import { invitationLandingUrl } from "@/features/admin-users/auth-email-callback";
 import { getSupabasePublicEnv } from "@/server/db/supabase-env";
 
-export type PreparedInvite = { operationId: string; membershipId: string; attemptToken: string; delivery: string };
+export type PreparedInvite = { operationId: string; membershipId: string; attemptToken: string; delivery: string; invitationDeadline?: string };
 export type ReconciledAdminUserOperation = { operationId: string; outcome: string; membershipMutationCount: number; delivery?: string };
 export type AdminUserServiceDependencies = {
   prepareInvite?: (input: Record<string, unknown>) => Promise<PreparedInvite>;
@@ -11,6 +12,7 @@ export type AdminUserServiceDependencies = {
   finalizeOperation?: (input: Record<string, unknown>) => Promise<void>;
   reconcileOperation?: (input: Record<string, unknown>) => Promise<ReconciledAdminUserOperation>;
   invitationRedirectBase?: string;
+  sevenDayTemplatesReady?: boolean;
 };
 
 export function createAdminUserService(deps: AdminUserServiceDependencies) {
@@ -20,7 +22,17 @@ export function createAdminUserService(deps: AdminUserServiceDependencies) {
       if (!deps.prepareInvite) throw new Error("admin user operation unavailable");
       const prepared = await deps.prepareInvite(input);
       const email = String(input.email ?? "");
-      const redirectTo = redirect(prepared);
+      let redirectTo: string;
+      if (Object.prototype.hasOwnProperty.call(prepared, "invitationDeadline")) {
+        const landing = deps.sevenDayTemplatesReady === true && deps.invitationRedirectBase
+          ? invitationLandingUrl({ origin: deps.invitationRedirectBase, membershipId: prepared.membershipId,
+            attempt: prepared.attemptToken, deadline: prepared.invitationDeadline, production: process.env.NODE_ENV === "production" })
+          : null;
+        if (!landing) return { operationId: prepared.operationId, membershipId: prepared.membershipId, outcome: "uncertain" as const };
+        redirectTo = landing;
+      } else {
+        redirectTo = redirect(prepared);
+      }
       let deliveryOutcome: "succeeded" | "uncertain" = "uncertain";
       try {
         if (prepared.delivery === "magic_link") {
@@ -88,6 +100,7 @@ export function createRuntimeAdminUserService(deps: Omit<AdminUserServiceDepende
   const auth = createClient(url, credential, { auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false } });
   return createAdminUserService({
     ...deps,
+    sevenDayTemplatesReady: process.env.INVITATION_SEVEN_DAY_TEMPLATES_READY === "true",
     inviteUserByEmail: async (email, options) => {
       const { error } = await auth.auth.admin.inviteUserByEmail(email, { redirectTo: options.redirectTo });
       if (error) throw error;

@@ -188,3 +188,58 @@ test("[P0] local Auth recovery email establishes a recovery session and persists
     if (userId) await auth.auth.admin.deleteUser(userId);
   }
 });
+
+
+// Presentation-only coverage. This context is intentionally unissued: no fixture
+// membership, recipient or Auth account is created, queried, sent to or activated.
+test.describe("Era anonymous durable invitation rendering", () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+  for (const scenario of ["landing", "invalid-context"] as const) {
+    test(`[P1] ${scenario} is passive and nonprivileged at desktop and phone`, async ({ page }, testInfo) => {
+      assertLocalStack();
+      const target = new URL("/invite/accept", callbackUrl(testInfo));
+      target.searchParams.set("purpose", "membership-invitation-v1");
+      target.searchParams.set("membershipId", scenario === "landing" ? randomUUID() : "invalid-context");
+      target.searchParams.set("attempt", scenario === "landing" ? "A".repeat(43) : "invalid-context");
+      // A caller-supplied date must never become a pre-auth deadline claim.
+      target.searchParams.set("deadline", "1999-01-01T00:00:00.000000Z");
+      expect((await page.context().cookies()).length).toBe(0);
+      let guardedPosts = 0;
+      const observe = (request: import("@playwright/test").Request) => {
+        const url = new URL(request.url());
+        if (request.method() === "POST" && (url.pathname === "/invite/accept"
+          || url.pathname.startsWith("/auth/invite/") || ["/auth/v1/otp", "/auth/v1/verify"].includes(url.pathname))) guardedPosts += 1;
+      };
+      page.on("request", observe);
+      try {
+        for (const viewport of [{ name: "desktop", width: 1440, height: 900 }, { name: "phone", width: 360, height: 640 }] as const) {
+          await page.setViewportSize({ width: viewport.width, height: viewport.height });
+          await page.goto(target.toString());
+          const main = page.getByRole("main");
+          await expect(main.getByRole("heading", { name: "Bekräfta inbjudan", exact: true })).toBeVisible();
+          await expect(main.locator("time")).toHaveCount(0);
+          await expect(main.getByText("1999-01-01", { exact: false })).toHaveCount(0);
+          await expect(main.getByRole("button", { name: "Aktivera åtkomst", exact: true })).toHaveCount(0);
+          await expect(main.getByLabel("Verifieringskod", { exact: true })).toHaveCount(0);
+          if (scenario === "landing") {
+            await expect(main.getByLabel("E-postadressen som fick inbjudan", { exact: true })).toBeVisible();
+            await expect(main.getByRole("button", { name: "Begär verifieringskod", exact: true })).toBeEnabled();
+            await expect(main.getByRole("button", { name: "Använd befintlig inloggning", exact: true })).toBeVisible();
+            await expect(main.getByRole("button", { name: "Börja om med en annan e-postadress", exact: true })).toBeVisible();
+            await expect(main.getByRole("alert")).toHaveCount(0);
+          } else {
+            await expect(main.getByRole("alert")).toHaveText("Inbjudan kan inte bekräftas.");
+            await expect(main.getByRole("textbox")).toHaveCount(0);
+            await expect(main.getByRole("button", { name: "Begär verifieringskod", exact: true })).toHaveCount(0);
+            await expect(main.getByRole("button", { name: "Använd befintlig inloggning", exact: true })).toHaveCount(0);
+          }
+          expect(guardedPosts).toBe(0);
+          expect((await page.context().cookies()).filter((cookie) => /^sb-.*-auth-token(?:\.\d+)?$/.test(cookie.name)).length).toBe(0);
+          await testInfo.attach(`era-invite-anonymous-${scenario}-${viewport.name}`, {
+            body: await page.screenshot(), contentType: "image/png",
+          });
+        }
+      } finally { page.off("request", observe); }
+    });
+  }
+});
