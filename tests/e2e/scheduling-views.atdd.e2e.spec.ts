@@ -2098,7 +2098,7 @@ test("[P1] 15.1-COMP-003 AC8 360x640 connected agenda/summary and failed save re
   await expect(h.editor.getByTestId("booking-description")).toHaveValue(draft); await expect(page.getByTestId("booking-save-status")).toHaveCount(0); expect(await h.sqlBookings()).toEqual(before);
   await h.editor.getByTestId("booking-retry").scrollIntoViewIfNeeded();
   {
-    const phoneSaveFailureMain = page.getByRole("main");
+    const phoneSaveFailureMain = page.locator("main#main-content");
     const phoneSaveFailurePane = h.editor.locator(".overflow-y-auto");
     const phoneSaveFailureScroll = { main: await phoneSaveFailureMain.evaluate(node => ({ x: node.scrollLeft, y: node.scrollTop })), page: await page.evaluate(() => ({ x: scrollX, y: scrollY })), pane: await phoneSaveFailurePane.evaluate(node => ({ x: node.scrollLeft, y: node.scrollTop })) };
     let phoneSaveFailureError: unknown, phoneSaveFailureFailed = false; const phoneSaveFailureCleanup: string[] = [];
