@@ -2101,22 +2101,22 @@ test("[P1] 15.1-COMP-003 AC8 360x640 connected agenda/summary and failed save re
     const phoneSaveFailureMain = page.locator("main#main-content");
     const phoneSaveFailurePane = h.editor.locator(".overflow-y-auto");
     const phoneSaveFailureScroll = { main: await phoneSaveFailureMain.evaluate(node => ({ x: node.scrollLeft, y: node.scrollTop })), page: await page.evaluate(() => ({ x: scrollX, y: scrollY })), pane: await phoneSaveFailurePane.evaluate(node => ({ x: node.scrollLeft, y: node.scrollTop })) };
-    let phoneSaveFailureError: unknown, phoneSaveFailureFailed = false; const phoneSaveFailureCleanup: string[] = [];
+    let phoneSaveFailureError: unknown, phoneSaveFailureFailed = false; const phoneSaveFailureCleanup: string[] = []; const phoneSaveFailureGeometry = createComp003PaneGeometryObserver(testInfo.retry);
     try {
       const phoneSaveFailureTarget = h.editor.getByTestId("booking-save-error");
       await expect(phoneSaveFailureTarget).toHaveCount(1);
       await expect(phoneSaveFailureTarget).toHaveText("Bokningen kunde inte sparas. Behåll utkastet och försök igen.");
       await phoneSaveFailureTarget.scrollIntoViewIfNeeded();
       await expect(phoneSaveFailureTarget).toBeInViewport({ ratio: 1 });
-      const phoneSaveFailureBox = await phoneSaveFailureTarget.boundingBox(); expect(phoneSaveFailureBox).not.toBeNull();
+      const phoneSaveFailureBox = await phoneSaveFailureTarget.boundingBox(); expect(phoneSaveFailureBox).not.toBeNull(); phoneSaveFailureGeometry.observe("alert", phoneSaveFailureBox);
       expect(phoneSaveFailureBox!.x).toBeGreaterThanOrEqual(0); expect(phoneSaveFailureBox!.x + phoneSaveFailureBox!.width).toBeLessThanOrEqual(360);
       expect(phoneSaveFailureBox!.y).toBeGreaterThanOrEqual(0); expect(phoneSaveFailureBox!.y + phoneSaveFailureBox!.height).toBeLessThanOrEqual(640);
-      const phoneSaveFailurePaneBox = await phoneSaveFailurePane.boundingBox(), phoneSaveFailureFooterBox = await h.editor.getByTestId("booking-retry").locator("..").boundingBox();
-      expect(phoneSaveFailurePaneBox).not.toBeNull(); expect(phoneSaveFailureFooterBox).not.toBeNull();
-      expect(phoneSaveFailureBox!.y).toBeGreaterThanOrEqual(Math.max(0, phoneSaveFailurePaneBox!.y));
-      expect(phoneSaveFailureBox!.y + phoneSaveFailureBox!.height).toBeLessThanOrEqual(Math.min(640, phoneSaveFailurePaneBox!.y + phoneSaveFailurePaneBox!.height, phoneSaveFailureFooterBox!.y));
+      phoneSaveFailureGeometry.before("PANE_BOX_READ"); const phoneSaveFailurePaneBox = await phoneSaveFailurePane.boundingBox(); phoneSaveFailureGeometry.observe("pane", phoneSaveFailurePaneBox); phoneSaveFailureGeometry.before("FOOTER_BOX_READ"); const phoneSaveFailureFooterBox = await h.editor.getByTestId("booking-retry").locator("..").boundingBox(); phoneSaveFailureGeometry.observe("footer", phoneSaveFailureFooterBox);
+      phoneSaveFailureGeometry.before("PANE_NOT_NULL"); expect(phoneSaveFailurePaneBox).not.toBeNull(); phoneSaveFailureGeometry.before("FOOTER_NOT_NULL"); expect(phoneSaveFailureFooterBox).not.toBeNull();
+      phoneSaveFailureGeometry.before("ALERT_TOP_GTE_PANE_TOP"); expect(phoneSaveFailureBox!.y).toBeGreaterThanOrEqual(Math.max(0, phoneSaveFailurePaneBox!.y));
+      phoneSaveFailureGeometry.before("ALERT_BOTTOM_LTE_LIMIT"); expect(phoneSaveFailureBox!.y + phoneSaveFailureBox!.height).toBeLessThanOrEqual(Math.min(640, phoneSaveFailurePaneBox!.y + phoneSaveFailurePaneBox!.height, phoneSaveFailureFooterBox!.y)); phoneSaveFailureGeometry.before("OUTSIDE");
       await attachVisual(page, testInfo, "phone-editor-save-failure");
-    } catch (failure) { phoneSaveFailureFailed = true; phoneSaveFailureError = failure; }
+    } catch (failure) { phoneSaveFailureFailed = true; phoneSaveFailureError = failure; phoneSaveFailureGeometry.annotate(testInfo); }
     finally {
       try { await phoneSaveFailurePane.evaluate((node, position) => node.scrollTo({ left: position.x, top: position.y, behavior: "instant" }), phoneSaveFailureScroll.pane); expect(await phoneSaveFailurePane.evaluate(node => ({ x: node.scrollLeft, y: node.scrollTop }))).toEqual(phoneSaveFailureScroll.pane); } catch { phoneSaveFailureCleanup.push("dialog-scroll"); }
       try { await phoneSaveFailureMain.evaluate((node, position) => node.scrollTo({ left: position.x, top: position.y, behavior: "instant" }), phoneSaveFailureScroll.main); expect(await phoneSaveFailureMain.evaluate(node => ({ x: node.scrollLeft, y: node.scrollTop }))).toEqual(phoneSaveFailureScroll.main); } catch { phoneSaveFailureCleanup.push("main-scroll"); }
@@ -2148,3 +2148,130 @@ test("[P1] 15.1-COMP-003 AC8 month density drilldown and long multi-assignee lab
   await h.block(h.ids.role).scrollIntoViewIfNeeded();
   await attachVisual(page, testInfo, "phone-long-multi-assignee-labels");
 });
+
+// Private COMP003 geometry witness; original failure and assertions remain authoritative.
+type Comp003PaneSite = "OUTSIDE" | "PANE_BOX_READ" | "FOOTER_BOX_READ" | "PANE_NOT_NULL" | "FOOTER_NOT_NULL" | "ALERT_TOP_GTE_PANE_TOP" | "ALERT_BOTTOM_LTE_LIMIT";
+type Comp003BoxState = "UNOBSERVED" | "NULL" | "PRESENT";
+type Comp003Interval = [number, number];
+type Comp003GeometryWitness = {
+  schemaVersion: 1;
+  retry: 0 | 1;
+  site: Exclude<Comp003PaneSite, "OUTSIDE">;
+  availability: "AVAILABLE" | "UNAVAILABLE";
+  reason: "NONE" | "ORIGINAL_BOX_READ_REJECTED" | "BOUND_UNAVAILABLE";
+  boxes: [Comp003BoxState, Comp003BoxState];
+  comparison: "NONE" | "NOT_NULL" | "GTE" | "LTE";
+  comparisonResult: boolean | null;
+  values: [Comp003Interval | null, Comp003Interval | null, Comp003Interval | null, Comp003Interval | null, Comp003Interval | null];
+  limitingMask: number;
+};
+
+const COMP003_PANE_ANNOTATION = "kopplas-comp003-pane-geometry-v1";
+const COMP003_GEOMETRY_SCALE = 1000;
+const COMP003_GEOMETRY_BOUND = 16384;
+
+function comp003BoxState(value: unknown): Comp003BoxState {
+  return value === undefined ? "UNOBSERVED" : value === null ? "NULL" : "PRESENT";
+}
+
+function comp003VerticalBox(value: unknown): { top: number; bottom: number } | null {
+  if (!value || typeof value !== "object") return null;
+  const y = Object.getOwnPropertyDescriptor(value, "y");
+  const height = Object.getOwnPropertyDescriptor(value, "height");
+  if (!y || !height || !("value" in y) || !("value" in height)) return null;
+  const top: unknown = y.value;
+  const size: unknown = height.value;
+  if (typeof top !== "number" || typeof size !== "number" || !Number.isFinite(top) || !Number.isFinite(size) || size < 0 || size > COMP003_GEOMETRY_BOUND) return null;
+  const bottom = top + size;
+  if (!Number.isFinite(bottom) || Math.abs(top) > COMP003_GEOMETRY_BOUND || Math.abs(bottom) > COMP003_GEOMETRY_BOUND) return null;
+  return { top, bottom };
+}
+
+function comp003Interval(value: number): Comp003Interval {
+  // Endpoints decode as Number(n / 1000), not the rounded scaled product.
+  let lower = Math.floor(value * COMP003_GEOMETRY_SCALE);
+  let upper = Math.ceil(value * COMP003_GEOMETRY_SCALE);
+  if (lower / COMP003_GEOMETRY_SCALE > value) lower--;
+  if (upper / COMP003_GEOMETRY_SCALE < value) upper++;
+  if (!Number.isSafeInteger(lower) || !Number.isSafeInteger(upper) || upper - lower > 1 || lower / COMP003_GEOMETRY_SCALE > value || upper / COMP003_GEOMETRY_SCALE < value) throw new Error("CLOSED_GEOMETRY_UNAVAILABLE");
+  return [lower, upper];
+}
+
+function projectComp003PaneGeometry(site: Comp003PaneSite, alert: unknown, pane: unknown, footer: unknown, retry: number): Comp003GeometryWitness | null {
+  if (site === "OUTSIDE") return null;
+  if (!["PANE_BOX_READ", "FOOTER_BOX_READ", "PANE_NOT_NULL", "FOOTER_NOT_NULL", "ALERT_TOP_GTE_PANE_TOP", "ALERT_BOTTOM_LTE_LIMIT"].includes(site)) return null;
+  if (retry !== 0 && retry !== 1) return null;
+  const paneState = comp003BoxState(pane), footerState = comp003BoxState(footer);
+  const observed = (state: Comp003BoxState) => state === "NULL" || state === "PRESENT";
+  const reachable = site === "PANE_BOX_READ" ? paneState === "UNOBSERVED" && footerState === "UNOBSERVED"
+    : site === "FOOTER_BOX_READ" ? observed(paneState) && footerState === "UNOBSERVED"
+    : site === "PANE_NOT_NULL" ? observed(paneState) && observed(footerState)
+    : site === "FOOTER_NOT_NULL" ? paneState === "PRESENT" && observed(footerState)
+    : paneState === "PRESENT" && footerState === "PRESENT";
+  if (!reachable) return null;
+  const witness: Comp003GeometryWitness = {
+    schemaVersion: 1,
+    retry,
+    site,
+    availability: "UNAVAILABLE",
+    reason: "BOUND_UNAVAILABLE",
+    boxes: [comp003BoxState(pane), comp003BoxState(footer)],
+    comparison: "NONE",
+    comparisonResult: null,
+    values: [null, null, null, null, null],
+    limitingMask: 0,
+  };
+  if (site === "PANE_BOX_READ" || site === "FOOTER_BOX_READ") {
+    witness.reason = "ORIGINAL_BOX_READ_REJECTED";
+    return witness;
+  }
+  if (site === "PANE_NOT_NULL" || site === "FOOTER_NOT_NULL") {
+    const observed = site === "PANE_NOT_NULL" ? pane : footer;
+    if (observed === undefined) return witness;
+    witness.availability = "AVAILABLE";
+    witness.reason = "NONE";
+    witness.comparison = "NOT_NULL";
+    witness.comparisonResult = observed !== null;
+    return witness;
+  }
+  const alertBox = comp003VerticalBox(alert);
+  const paneBox = comp003VerticalBox(pane);
+  const footerBox = comp003VerticalBox(footer);
+  if (!alertBox || !paneBox || !footerBox) return witness;
+  witness.availability = "AVAILABLE";
+  witness.reason = "NONE";
+  if (site === "ALERT_TOP_GTE_PANE_TOP") {
+    const expected = Math.max(0, paneBox.top);
+    witness.comparison = "GTE";
+    witness.comparisonResult = alertBox.top >= expected;
+    witness.values = [comp003Interval(alertBox.top), comp003Interval(expected), null, null, null];
+    return witness;
+  }
+  const expected = Math.min(640, paneBox.bottom, footerBox.top);
+  witness.comparison = "LTE";
+  witness.comparisonResult = alertBox.bottom <= expected;
+  witness.values = [comp003Interval(alertBox.bottom), comp003Interval(expected), comp003Interval(paneBox.bottom), comp003Interval(footerBox.top), [640000, 640000]];
+  witness.limitingMask = (expected === 640 ? 1 : 0) | (expected === paneBox.bottom ? 2 : 0) | (expected === footerBox.top ? 4 : 0);
+  return witness;
+}
+
+function createComp003PaneGeometryObserver(retry: number) {
+  let site: Comp003PaneSite = "OUTSIDE";
+  let alert: unknown;
+  let pane: unknown;
+  let footer: unknown;
+  return {
+    before(value: Comp003PaneSite) { site = value; },
+    observe(kind: "alert" | "pane" | "footer", box: unknown) {
+      if (kind === "alert") alert = box;
+      else if (kind === "pane") pane = box;
+      else footer = box;
+    },
+    annotate(info: { annotations: { type: string; description?: string }[] }) {
+      try {
+        const witness = projectComp003PaneGeometry(site, alert, pane, footer, retry);
+        if (witness) info.annotations.push({ type: COMP003_PANE_ANNOTATION, description: JSON.stringify(witness) });
+      } catch { /* Diagnostic loss cannot replace the original captured test error. */ }
+    },
+  };
+}
