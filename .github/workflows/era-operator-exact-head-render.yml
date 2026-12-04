@@ -1,0 +1,80 @@
+name: Era exact-head passive operator rendering
+run-name: era-operator-app141523d:${{ github.sha }}
+on:
+  push:
+    branches: [codex/diagnostic-era-operator-render-141523d-20261204]
+permissions:
+  contents: read
+concurrency:
+  group: era-operator-render-141523d-20261204
+  cancel-in-progress: false
+jobs:
+  operator_frames:
+    if: ${{ github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-operator-render-141523d-20261204' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SUPABASE_TEST_REQUIRED: "1"
+      BOOKING_CONFLICT_ATTESTATION_KEY_ID: test_v1
+      BOOKING_CONFLICT_ATTESTATION_HMAC_SECRET: local-test-only-booking-conflict-attestation-secret-v1
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    steps:
+      - name: Checkout carrier definition and reporting only
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.after }}
+          path: tooling
+          persist-credentials: false
+      - name: Checkout exact unchanged application and original tests
+        uses: actions/checkout@v4
+        with:
+          ref: 141523d6ff0675fc6b965e51e4977b2cb0488f38
+          path: app
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: app/.nvmrc
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - name: Exact source and exclusive capture intent
+        run: node "$GITHUB_WORKSPACE/tooling/scripts/ci/era-operator-render-closed.mjs" preflight
+      - run: pnpm install --frozen-lockfile
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.115.0
+      - name: Ordinary repo-cwd full local schema substrate
+        run: supabase start > /dev/null 2>&1
+      - name: Empty schema migrate seed and original exact completion verifier
+        run: |
+          set -euo pipefail
+          if ! supabase db reset > /dev/null 2>&1; then
+            node scripts/verify/check-local-supabase-reset.mjs > /dev/null 2>&1
+          fi
+          node scripts/verify/check-local-supabase-reset.mjs > /dev/null 2>&1
+      - name: Original pinned host-network browser service
+        run: node scripts/ci/browser-runtime.mjs start
+      - name: Two original passive requested-state cases once
+        timeout-minutes: 20
+        run: node "$GITHUB_WORKSPACE/tooling/scripts/ci/era-operator-render-closed.mjs" run
+      - name: Original owned browser service Stop
+        if: always()
+        run: node scripts/ci/browser-runtime.mjs stop
+      - name: Ordinary isolated local stack Stop
+        if: always()
+        run: supabase stop > /dev/null 2>&1
+      - name: Closed exact-app native facts and four original frames only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: era-operator-141523d-closed
+          path: |
+            ${{ runner.temp }}/era-operator-render-141523d/operator-native.json
+            ${{ runner.temp }}/era-operator-render-141523d/operator-runtime.json
+          if-no-files-found: error
+          retention-days: 7
