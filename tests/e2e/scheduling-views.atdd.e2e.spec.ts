@@ -2056,7 +2056,7 @@ test("[P1] 15.1-COMP-003 AC8 360x640 connected agenda/summary and failed save re
   }
   await h.open("Beläggning"); await expect(page.locator('[aria-label="Kapacitetssammanfattning"]:visible')).toBeVisible();
   {
-    const phoneCapacityMain = page.getByRole("main");
+    const phoneCapacityMain = page.locator("main#main-content");
     const phoneCapacityScroll = { main: await phoneCapacityMain.evaluate(node => ({ x: node.scrollLeft, y: node.scrollTop })), page: await page.evaluate(() => ({ x: scrollX, y: scrollY })) };
     let phoneCapacityError: unknown, phoneCapacityFailed = false; const phoneCapacityCleanup: string[] = [];
     try {
