@@ -241,3 +241,26 @@ describe("admin invitation delivery recovery", () => {
     expect(harness.resetPasswordForEmail).toHaveBeenCalledTimes(1);
   });
 });
+
+
+it("retains the old-procedure ABI hint without delivering again on durable replay", async () => {
+  harness.reset();
+  const previous = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role";
+  try {
+    const before = Date.now();
+    const first = await inviteAdminUserAction(ADMIN_USERS_INITIAL, inviteForm("issuance-168-hour"));
+    const after = Date.now();
+    expect(first).toMatchObject({ status: "success" });
+    const args = harness.rpc.mock.calls.find(([name]) => name === "admin_prepare_membership_invitation")?.[1];
+    const expiry = Date.parse(String(args?.p_expiry));
+    expect(expiry).toBeGreaterThanOrEqual(before + 3_600_000);
+    expect(expiry).toBeLessThanOrEqual(after + 3_600_000);
+    expect(harness.inviteUserByEmail).toHaveBeenCalledTimes(1);
+    expect(await inviteAdminUserAction(first, inviteForm("issuance-168-hour"))).toMatchObject({ status: "success" });
+    expect(harness.inviteUserByEmail).toHaveBeenCalledTimes(1);
+  } finally {
+    if (previous === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = previous;
+  }
+});

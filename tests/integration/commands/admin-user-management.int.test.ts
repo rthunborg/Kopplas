@@ -278,3 +278,258 @@ describe("Admin user management commands (Story 11.3)", () => {
     } finally { await cleanupFixture(fixture); }
   });
 });
+
+
+test("[P0] new invitations use one DB-issued 168-hour deadline while replay and legacy rows do not extend", async (testCtx) => {
+  if (skipUnlessStack(testCtx, await isLocalStackReachable())) return;
+  const { createTwoTenantFixture, cleanupFixture, makeAuthedServerClient } = await import("../../factories/tenants");
+  const { adminQuery } = await import("../../factories/admin-sql");
+  const fixture = await createTwoTenantFixture();
+  try {
+    const client = await makeAuthedServerClient(fixture.adminA);
+    const legacyId = crypto.randomUUID();
+    await adminQuery(`insert into public.tenant_memberships
+      (id,tenant_id,user_id,role,status,invited_email,invited_at,invitation_expires_at)
+      values ($1,$2,null,'montor','expired',$3,statement_timestamp()-interval '2 hours',statement_timestamp()-interval '1 hour')`,
+      [legacyId, fixture.tenantA.id, `legacy-${legacyId}@example.test`]);
+    const legacy = await adminQuery("select to_jsonb(m) as row from public.tenant_memberships m where id=$1", [legacyId]);
+    const operationId = crypto.randomUUID();
+    const email = `new-${operationId}@example.test`;
+    const prepare = (id: string, token: string, hint: string) => client.rpc("admin_prepare_membership_invitation", {
+      p_tenant_id: fixture.tenantA.id, p_email: email, p_roles: ["montor"], p_operation_id: id,
+      p_token_hash: token, p_expiry: hint,
+    });
+    const [issueFloor] = await adminQuery<{ at: string }>("select clock_timestamp()::text as at");
+    const first = await prepare(operationId, "1".repeat(64), new Date(Date.now() + 60_000).toISOString());
+    expect(first.data).toMatchObject({ invitationPolicy: "seven_day_v1" });
+    expect(first.error).toBeNull();
+    const membershipId = first.data.membershipId as string;
+    const snapshot = () => adminQuery<{ issued: string; expires: string; issue_live: boolean; aligned: boolean }>(
+      `select m.invited_at::text as issued,m.invitation_expires_at::text as expires,
+        m.invitation_expires_at between $3::timestamptz+interval '168 hours' and clock_timestamp()+interval '168 hours' as issue_live,
+        m.invitation_expires_at=o.invitation_expires_at as aligned
+       from public.tenant_memberships m join public.membership_admin_operations o on o.membership_id=m.id
+       where m.id=$1 and o.id=$2`, [membershipId, operationId, issueFloor.at]);
+    const original = await snapshot();
+    expect(original).toHaveLength(1);
+    expect(original[0]).toMatchObject({ issue_live: true, aligned: true });
+    expect((await client.rpc("admin_finalize_membership_operation", { p_operation_id: operationId, p_outcome: "uncertain" })).error).toBeNull();
+    const replay = await prepare(operationId, "2".repeat(64), new Date(Date.now() + 30 * 86_400_000).toISOString());
+    expect(replay.error).toBeNull();
+    expect(replay.data).toMatchObject({ membershipId, fresh: false, outcome: "uncertain" });
+    expect(await snapshot()).toEqual(original);
+    const nextId = crypto.randomUUID();
+    const next = await prepare(nextId, "3".repeat(64), new Date(Date.now() + 30 * 86_400_000).toISOString());
+    expect(next.error).toBeNull();
+    expect(next.data.membershipId === membershipId).toBe(false);
+    const [rotated] = await adminQuery<{ old_revoked: boolean; old_superseded: boolean; issue_live: boolean; aligned: boolean }>(
+      `select old.status='revoked' as old_revoked,previous.superseded_at is not null as old_superseded,
+        fresh.invitation_expires_at between $5::timestamptz+interval '168 hours' and clock_timestamp()+interval '168 hours' as issue_live,
+        fresh.invitation_expires_at=operation.invitation_expires_at as aligned
+       from public.tenant_memberships old join public.membership_admin_operations previous on previous.id=$2
+       cross join public.tenant_memberships fresh join public.membership_admin_operations operation on operation.id=$4 and operation.membership_id=fresh.id
+       where old.id=$1 and fresh.id=$3`, [membershipId, operationId, next.data.membershipId, nextId, issueFloor.at]);
+    expect(rotated).toEqual({ old_revoked: true, old_superseded: true, issue_live: true, aligned: true });
+    expect(await adminQuery("select to_jsonb(m) as row from public.tenant_memberships m where id=$1", [legacyId])).toEqual(legacy);
+  } finally { await cleanupFixture(fixture); }
+});
+
+
+// Recipient metadata is an advisory snapshot; only the unchanged locked accept RPC grants access.
+async function createRecipientReadScenario() {
+  const { createTwoTenantFixture, cleanupFixture, makeAuthedServerClient } = await import("../../factories/tenants");
+  const { adminQuery } = await import("../../factories/admin-sql");
+  const fixture = await createTwoTenantFixture();
+  try {
+    const membershipId = crypto.randomUUID();
+    const operationId = crypto.randomUUID();
+    const tokenHash = createHash("sha256").update(crypto.randomUUID()).digest("hex");
+    await adminQuery(`insert into public.tenant_memberships
+      (id,tenant_id,user_id,role,status,invited_email,invited_at,invitation_expires_at)
+      values ($1,$2,null,'montor','invited',$3,clock_timestamp(),clock_timestamp()+interval '168 hours')`,
+      [membershipId, fixture.tenantA.id, fixture.orphanUser.email]);
+    await adminQuery("insert into public.membership_roles(tenant_id,membership_id,role) values($1,$2,'montor')", [fixture.tenantA.id, membershipId]);
+    await adminQuery(`insert into public.membership_admin_operations
+      (id,tenant_id,actor_user_id,membership_id,action,outcome,invitation_token_hash,invitation_expires_at,created_at)
+      select $1,tenant_id,$2,id,'invite','succeeded',$3,invitation_expires_at,clock_timestamp()
+      from public.tenant_memberships where id=$4`, [operationId, fixture.adminA.id, tokenHash, membershipId]);
+    const client = await makeAuthedServerClient(fixture.orphanUser);
+    const read = (hash = tokenHash, id = membershipId) => client.rpc("read_current_membership_invitation", { p_membership_id: id, p_token_hash: hash });
+    const snapshot = () => adminQuery(`select jsonb_build_object(
+      'memberships',(select jsonb_agg(to_jsonb(m) order by m.id) from public.tenant_memberships m where tenant_id=any($1::uuid[])),
+      'operations',(select jsonb_agg(to_jsonb(o) order by o.id) from public.membership_admin_operations o where tenant_id=any($1::uuid[])),
+      'roles',(select jsonb_agg(to_jsonb(r) order by r.membership_id,r.role) from public.membership_roles r where tenant_id=any($1::uuid[])),
+      'audit',(select jsonb_agg(to_jsonb(a) order by a.id) from public.audit_events a where tenant_id=any($1::uuid[])),
+      'auth',(select jsonb_build_object('id',id,'email',email,'confirmed',email_confirmed_at,'updated',updated_at) from auth.users where id=$2)
+    ) as state`, [[fixture.tenantA.id, fixture.tenantB.id], fixture.orphanUser.id]);
+    return { fixture, cleanupFixture, makeAuthedServerClient, adminQuery, membershipId, operationId, tokenHash, client, read, snapshot };
+  } catch (error) {
+    await cleanupFixture(fixture);
+    throw error;
+  }
+}
+
+describe("recipient-only current membership invitation metadata", () => {
+  test("[P0] confirmed recipient without any active tenant reads only deadline/status with no writes", async (testCtx) => {
+    if (skipUnlessStack(testCtx, await isLocalStackReachable())) return;
+    const s = await createRecipientReadScenario();
+    try {
+      const [active] = await s.adminQuery<{ count: number }>("select count(*)::int as count from public.tenant_memberships where user_id=$1 and status='active'", [s.fixture.orphanUser.id]);
+      expect(active.count).toBe(0);
+      const before = await s.snapshot();
+      const result = await s.read();
+      expect(result.error).toBeNull();
+      expect(Object.keys(result.data).sort()).toEqual(["deadline", "status"]);
+      const [stored] = await s.adminQuery<{ deadline: string }>(`select to_char(invitation_expires_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as deadline from public.tenant_memberships where id=$1`, [s.membershipId]);
+      expect(result.data).toEqual({ deadline: stored.deadline, status: "current" });
+      expect((await s.read()).data).toEqual(result.data);
+      expect(await s.snapshot()).toEqual(before);
+    } finally { await s.cleanupFixture(s.fixture); }
+  });
+
+  test("[P0] wrong identity/hash/member and current unconfirmed Auth state give generic absence", async (testCtx) => {
+    if (skipUnlessStack(testCtx, await isLocalStackReachable())) return;
+    const s = await createRecipientReadScenario();
+    try {
+      const before = await s.snapshot();
+      const foreign = await s.makeAuthedServerClient(s.fixture.adminB);
+      for (const result of [await s.read("0".repeat(64)), await s.read("bad"), await s.read(s.tokenHash, crypto.randomUUID()), await foreign.rpc("read_current_membership_invitation", { p_membership_id: s.membershipId, p_token_hash: s.tokenHash })]) {
+        expect(result.error).toBeNull(); expect(result.data).toBeNull();
+      }
+      const anon = createClient(LOCAL_SUPABASE_URL, LOCAL_SUPABASE_ANON_KEY, { auth: { autoRefreshToken: false, persistSession: false } });
+      const denied = await anon.rpc("read_current_membership_invitation", { p_membership_id: s.membershipId, p_token_hash: s.tokenHash });
+      expect(denied.error).not.toBeNull(); expect(denied.data).toBeNull();
+      expect(await s.snapshot()).toEqual(before);
+      const [original] = await s.adminQuery<{ confirmed: string }>("select email_confirmed_at::text as confirmed from auth.users where id=$1", [s.fixture.orphanUser.id]);
+      await s.adminQuery("update auth.users set email_confirmed_at=null where id=$1", [s.fixture.orphanUser.id]);
+      try {
+        const unconfirmedBefore = await s.snapshot();
+        const unconfirmed = await s.read();
+        expect(unconfirmed.error).toBeNull(); expect(unconfirmed.data).toBeNull();
+        expect(await s.snapshot()).toEqual(unconfirmedBefore);
+      } finally { await s.adminQuery("update auth.users set email_confirmed_at=$2 where id=$1", [s.fixture.orphanUser.id, original.confirmed]); }
+    } finally { await s.cleanupFixture(s.fixture); }
+  });
+
+  test("[P0] revoked active disabled ended and mismatched recipient states disclose no metadata", async (testCtx) => {
+    if (skipUnlessStack(testCtx, await isLocalStackReachable())) return;
+    const s = await createRecipientReadScenario();
+    try {
+      for (const status of ["revoked", "active", "disabled", "ended"]) {
+        await s.adminQuery("update public.tenant_memberships set status=$2,user_id=$3 where id=$1", [s.membershipId, status, status === "active" ? s.fixture.orphanUser.id : null]);
+        const before = await s.snapshot();
+        const result = await s.read();
+        expect(result.error).toBeNull(); expect(result.data).toBeNull(); expect(await s.snapshot()).toEqual(before);
+      }
+      await s.adminQuery("update public.tenant_memberships set status='invited',user_id=null,invited_email=$2 where id=$1", [s.membershipId, s.fixture.adminB.email]);
+      const before = await s.snapshot();
+      expect((await s.read()).data).toBeNull(); expect(await s.snapshot()).toEqual(before);
+    } finally { await s.cleanupFixture(s.fixture); }
+  });
+
+  test("[P0] only the unique latest unsuperseded succeeded/uncertain issuance can match", async (testCtx) => {
+    if (skipUnlessStack(testCtx, await isLocalStackReachable())) return;
+    const s = await createRecipientReadScenario();
+    try {
+      for (const outcome of ["pending", "failed"]) {
+        await s.adminQuery("update public.membership_admin_operations set outcome=$2 where id=$1", [s.operationId, outcome]);
+        const before = await s.snapshot(); expect((await s.read()).data).toBeNull(); expect(await s.snapshot()).toEqual(before);
+      }
+      await s.adminQuery("update public.membership_admin_operations set outcome='uncertain' where id=$1", [s.operationId]);
+      expect((await s.read()).data.status).toBe("current");
+      await s.adminQuery("update public.membership_admin_operations set superseded_at=clock_timestamp() where id=$1", [s.operationId]);
+      expect((await s.read()).data).toBeNull();
+      await s.adminQuery("update public.membership_admin_operations set superseded_at=null where id=$1", [s.operationId]);
+      const replacementId = crypto.randomUUID(); const replacementHash = "f".repeat(64);
+      await s.adminQuery(`insert into public.membership_admin_operations
+        (id,tenant_id,actor_user_id,membership_id,action,outcome,invitation_token_hash,created_at)
+        select $1,tenant_id,actor_user_id,membership_id,'resend','pending',$2,created_at+interval '1 second'
+        from public.membership_admin_operations where id=$3`, [replacementId, replacementHash, s.operationId]);
+      // Even if an inconsistent old row was not superseded, its hash cannot win.
+      expect((await s.read()).data).toBeNull();
+      await s.adminQuery("update public.membership_admin_operations set outcome='succeeded' where id=$1", [replacementId]);
+      expect((await s.read()).data).toBeNull(); expect((await s.read(replacementHash)).data.status).toBe("current");
+      await s.adminQuery("update public.membership_admin_operations set created_at=(select created_at from public.membership_admin_operations where id=$2) where id=$1", [replacementId, s.operationId]);
+      expect((await s.read()).data).toBeNull(); expect((await s.read(replacementHash)).data).toBeNull();
+      await s.adminQuery("update public.membership_admin_operations set created_at=created_at+interval '1 second',tenant_id=$2 where id=$1", [replacementId, s.fixture.tenantB.id]);
+      expect((await s.read(replacementHash)).data).toBeNull();
+    } finally { await s.cleanupFixture(s.fixture); }
+  });
+
+  test("[P0] finite deadline and exact clock boundary classify without changing invitation state", async (testCtx) => {
+    if (skipUnlessStack(testCtx, await isLocalStackReachable())) return;
+    const s = await createRecipientReadScenario();
+    try {
+      for (const expression of ["null", "'infinity'::timestamptz", "'-infinity'::timestamptz"]) {
+        await s.adminQuery(`update public.tenant_memberships set invitation_expires_at=${expression} where id=$1`, [s.membershipId]);
+        const before = await s.snapshot(); expect((await s.read()).data).toBeNull(); expect(await s.snapshot()).toEqual(before);
+      }
+      for (const expression of ["clock_timestamp()-interval '1 microsecond'", "clock_timestamp()", "clock_timestamp()+interval '1 day'"]) {
+        await s.adminQuery(`update public.tenant_memberships set invitation_expires_at=${expression} where id=$1`, [s.membershipId]);
+        const before = await s.snapshot(); const result = await s.read();
+        expect(result.error).toBeNull(); expect(result.data.status).toBe(expression.endsWith("'1 day'") ? "current" : "expired");
+        expect(await s.snapshot()).toEqual(before);
+      }
+      await s.adminQuery("update public.tenant_memberships set status='expired' where id=$1", [s.membershipId]);
+      expect((await s.read()).data.status).toBe("expired");
+    } finally { await s.cleanupFixture(s.fixture); }
+  });
+
+  test("[P0] prior metadata never authorizes accept after expiry or supersession", async (testCtx) => {
+    if (skipUnlessStack(testCtx, await isLocalStackReachable())) return;
+    const s = await createRecipientReadScenario();
+    try {
+      expect((await s.read()).data.status).toBe("current");
+      await s.adminQuery("update public.tenant_memberships set invitation_expires_at=clock_timestamp() where id=$1", [s.membershipId]);
+      const accept = () => s.client.rpc("admin_accept_membership_invitation", { p_membership_id: s.membershipId, p_token_hash: s.tokenHash, p_user_id: s.fixture.orphanUser.id, p_email: s.fixture.orphanUser.email });
+      const expired = await accept(); expect(expired.error).toBeNull(); expect(expired.data).toBe(false);
+      await s.adminQuery("update public.tenant_memberships set status='invited',invitation_expires_at=clock_timestamp()+interval '1 day' where id=$1", [s.membershipId]);
+      expect((await s.read()).data.status).toBe("current");
+      await s.adminQuery("update public.membership_admin_operations set superseded_at=clock_timestamp() where id=$1", [s.operationId]);
+      const superseded = await accept(); expect(superseded.error).toBeNull(); expect(superseded.data).toBe(false);
+      const [row] = await s.adminQuery<{ status: string; user_id: string | null }>("select status,user_id from public.tenant_memberships where id=$1", [s.membershipId]);
+      expect(row).toEqual({ status: "invited", user_id: null });
+    } finally { await s.cleanupFixture(s.fixture); }
+  });
+
+  test("[P0] deadline reader reuses established managed postgres authority without role or ACL expansion", async (testCtx) => {
+    if (skipUnlessStack(testCtx, await isLocalStackReachable())) return;
+    const { adminQuery } = await import("../../factories/admin-sql");
+    const [catalogue] = await adminQuery<{
+      owner: string; bypasses_rls: boolean; definer: boolean; config: string[];
+      volatility: string; anon_execute: boolean; auth_execute: boolean;
+      service_execute: boolean; public_execute: boolean; owner_confirmation_read: boolean;
+      auth_table_owner: string; accept_owner: string; accept_definer: boolean;
+      accept_config: string[]; accept_body_md5: string; accept_definition_md5: string;
+    }>(`select r.rolname as owner,r.rolbypassrls as bypasses_rls,
+      p.prosecdef as definer,p.proconfig as config,p.provolatile as volatility,
+      has_function_privilege('anon',p.oid,'EXECUTE') as anon_execute,
+      has_function_privilege('authenticated',p.oid,'EXECUTE') as auth_execute,
+      has_function_privilege('service_role',p.oid,'EXECUTE') as service_execute,
+      exists(select 1 from aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a where a.grantee=0 and a.privilege_type='EXECUTE') as public_execute,
+      has_column_privilege(r.oid,'auth.users','email_confirmed_at','SELECT') as owner_confirmation_read,
+      (select pg_get_userbyid(relowner) from pg_class where oid='auth.users'::regclass) as auth_table_owner,
+      pg_get_userbyid(accept.proowner) as accept_owner,
+      accept.prosecdef as accept_definer,accept.proconfig as accept_config,
+      md5(replace(accept.prosrc,chr(13)||chr(10),chr(10))) as accept_body_md5,
+      md5(pg_get_functiondef(accept.oid)) as accept_definition_md5
+      from pg_proc p join pg_roles r on r.oid=p.proowner
+      cross join pg_proc accept
+      where p.oid='public.read_current_membership_invitation(uuid,text)'::regprocedure
+        and accept.oid='public.admin_accept_membership_invitation(uuid,text,uuid,text)'::regprocedure`);
+    expect(catalogue).toEqual({
+      owner: "postgres", bypasses_rls: true, definer: true, config: ['search_path=""'],
+      volatility: "v", anon_execute: false, auth_execute: true, service_execute: false,
+      public_execute: false, owner_confirmation_read: true, auth_table_owner: "supabase_auth_admin",
+      accept_owner: "postgres", accept_definer: true, accept_config: ['search_path=""'],
+      accept_body_md5: "f8d47c60f3bc94612d620a71e5feb50d",
+      // pg_get_functiondef is pinned separately from the normalized prosrc body.
+      accept_definition_md5: "b22f17590f52b58156b8416f899f9709",
+    });
+    const [unchanged] = await adminQuery<{ role_count: number; policy_count: number; grant_count: number }>(`select
+      (select count(*)::int from pg_roles where rolname='membership_invitation_reader') as role_count,
+      (select count(*)::int from pg_policies where policyname like 'membership_invitation_reader_%') as policy_count,
+      (select count(*)::int from information_schema.column_privileges where grantee='membership_invitation_reader') as grant_count`);
+    expect(unchanged).toEqual({ role_count: 0, policy_count: 0, grant_count: 0 });
+  });
+});

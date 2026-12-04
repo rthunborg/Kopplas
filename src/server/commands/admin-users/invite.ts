@@ -20,6 +20,7 @@ export async function inviteAdminUser(input: { email?: unknown; roles?: unknown;
   const attemptToken = randomBytes(32).toString("base64url");
   const tokenHash = createHash("sha256").update(attemptToken).digest("hex");
   const operationId = typeof input.operationId === "string" ? input.operationId : randomUUID();
+  // Legacy RPC ABI hint only. The upgraded procedure issues its own 168-hour deadline.
   const expiry = new Date(Date.now() + 60 * 60 * 1000).toISOString();
   const { data, error } = await client.rpc("admin_prepare_membership_invitation", {
     p_tenant_id: context.data.tenantId, p_email: input.email, p_roles: input.roles,
@@ -41,10 +42,27 @@ export async function inviteAdminUser(input: { email?: unknown; roles?: unknown;
       ? (reconciled as { outcome: string }).outcome : "";
     return reconciledOutcome === "succeeded" ? { ok: true as const, membershipId } : uncertain(membershipId, operationId, reconcileError ? "unavailable" : "observed");
   }
+  const prepared = data as Record<string, unknown>;
+  let invitationDeadline: string | undefined;
+  if (Object.hasOwn(prepared, "invitationPolicy")) {
+    const deadline = prepared.expiresAt;
+    // The upgraded RPC emits UTC ISO with six fractional digits; reject drift, not legacy-fallback.
+    if (prepared.invitationPolicy !== "seven_day_v1" || typeof deadline !== "string"
+        || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(deadline)) {
+      return uncertain(membershipId, operationId, "not_attempted");
+    }
+    const milliseconds = Date.parse(deadline);
+    if (!Number.isFinite(milliseconds) || milliseconds <= Date.now()
+        || new Date(milliseconds).toISOString() !== `${deadline.slice(0, 23)}Z`) {
+      return uncertain(membershipId, operationId, "not_attempted");
+    }
+    invitationDeadline = deadline;
+  }
   const redirect = redirectBase(); if (!redirect) return denied;
   const service = createRuntimeAdminUserService({
     invitationRedirectBase: redirect,
-    prepareInvite: async () => ({ operationId, membershipId, attemptToken, delivery: "invite" }),
+    prepareInvite: async () => ({ operationId, membershipId, attemptToken, delivery: "invite",
+      ...(invitationDeadline ? { invitationDeadline } : {}) }),
     finalizeOperation: async ({ outcome }) => { const { error: finalizeError } = await client.rpc("admin_finalize_membership_operation", { p_operation_id: operationId, p_outcome: outcome }); if (finalizeError) throw finalizeError; },
   });
   const result = await service.invite({ email: input.email });

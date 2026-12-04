@@ -786,13 +786,15 @@ export async function createRequestedInviteRenderFixture(attempt: 1 | 3): Promis
         outcome: "requested", keyId: LOCAL_TEST_PROVISIONING_ATTESTATION_KEY_ID, issuedAt,
         expiresAt: new Date(Date.parse(issuedAt) + 120_000).toISOString(),
       };
-      const recorded = await client.rpc("provision_tenant", { p_action: "record_requested", p_request: {
+      const recorded: { data: unknown; error: unknown } = await client.rpc("provision_tenant", { p_action: "record_requested", p_request: {
         tenant_id: tenantId, reservation_id: data.reservationId, dispatch_generation: generation,
         attestation, attestation_signature: signProvisioningAttestation(attestation, LOCAL_TEST_PROVISIONING_ATTESTATION_SECRET),
       } });
-      if (recorded.error || recorded.data?.tenantId !== tenantId
-          || recorded.data?.provisioningState !== "first_admin_invite_requested"
-          || recorded.data?.attemptNumber !== generation) throw new Error("REQUESTED_RENDER_RECORD_DENIED");
+      const recordedData = recorded.data;
+      if (recorded.error || !recordedData || typeof recordedData !== "object"
+          || !("tenantId" in recordedData) || recordedData.tenantId !== tenantId
+          || !("provisioningState" in recordedData) || recordedData.provisioningState !== "first_admin_invite_requested"
+          || !("attemptNumber" in recordedData) || recordedData.attemptNumber !== generation) throw new Error("REQUESTED_RENDER_RECORD_DENIED");
     }
     const [state] = await adminQuery<{ membership_id: string; valid: boolean }>(
       `select i.membership_id, (
