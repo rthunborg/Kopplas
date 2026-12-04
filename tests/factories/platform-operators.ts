@@ -853,3 +853,188 @@ export async function createRequestedInviteRenderFixture(attempt: 1 | 3): Promis
     throw new Error("REQUESTED_RENDER_SETUP_FAILED");
   }
 }
+
+/** Local real-mail recipient fixture; no rendered state or confirmed-session injection. */
+export interface NativeRecipientFirstAdminFixture {
+  readonly email: string;
+  readonly landingUrl: string;
+  readonly legacyTimelineControlled: true;
+  readonly renewedSameUnconfirmedIdentity: boolean;
+  readonly read: () => Promise<{ deadline: string; expired: boolean; active: boolean; intendedRole: boolean; intendedIdentity: boolean; ready: boolean }>;
+  readonly cleanup: () => Promise<void>;
+}
+let nativeRecipientFixtureActive = false;
+
+export async function createNativeRecipientFirstAdminFixture(
+  appOrigin: string, mode: "renewed-current" | "legacy-expired",
+): Promise<NativeRecipientFirstAdminFixture> {
+  assertLocalStack();
+  const origin = new URL(appOrigin);
+  const api = new URL(LOCAL_SUPABASE_URL), database = new URL(LOCAL_SUPABASE_DB_URL);
+  const loopback = new Set(["127.0.0.1", "localhost", "[::1]"]);
+  const recipient = "era-seven-day-capture-20261204@example.test";
+  if (origin.protocol !== "https:" || origin.hostname !== "127.0.0.1" || origin.username || origin.password
+      || origin.pathname !== "/" || origin.search || origin.hash || nativeRecipientFixtureActive
+      || requestedRenderFixtureActive || current !== null || localInvitationTokens.size !== 0
+      || api.protocol !== "http:" || !loopback.has(api.hostname) || api.username || api.password || api.search || api.hash
+      || !["postgres:", "postgresql:"].includes(database.protocol) || !loopback.has(database.hostname) || database.search || database.hash
+      || (mode !== "renewed-current" && mode !== "legacy-expired") || process.env.SUPABASE_TEST_REQUIRED !== "1"
+      || process.env.TENANT_PROVISIONING_ENABLED !== "true"
+      || process.env.INVITATION_SEVEN_DAY_TEMPLATES_READY !== "true") {
+    throw new Error("NATIVE_RECIPIENT_LOCAL_READINESS_REQUIRED");
+  }
+  const [policy] = await adminQuery<{ current: boolean }>(`select
+    to_regprocedure('public.read_current_membership_invitation(uuid,text)') is not null
+    and position('seven_day_v1' in pg_get_functiondef('public.provision_tenant(text,jsonb)'::regprocedure))>0 as current`);
+  if (!policy.current) throw new Error("NATIVE_RECIPIENT_CURRENT_168H_SCHEMA_REQUIRED");
+  const [present] = await adminQuery<{ count: number }>(
+    "select count(*)::int as count from auth.users where lower(email)=$1", [recipient]);
+  if (present.count !== 0) throw new Error("NATIVE_RECIPIENT_EXISTS_HOLD_NO_REPLAY");
+  nativeRecipientFixtureActive = true;
+  const input = { ...await createStrictProvisioningRequest(), first_admin_email: recipient,
+    legal_name: "SYNTHETIC native recipient boundary AB" };
+  const owned = await createPlatformOperatorFixture();
+  const previousLast = lastProvisionedTenantId;
+  current = owned;
+  let tenantId: string | null = null, userId: string | null = null, membershipId: string | null = null;
+  let cleanupDone = false, started = false, lastSend = 0;
+  const cleanup = async () => {
+    if (cleanupDone) return;
+    if (current !== owned) throw new Error("NATIVE_RECIPIENT_CUSTODY_MISMATCH");
+    const requests = await adminQuery<{ tenant_id: string }>(
+      "select tenant_id from public.tenant_provisioning_requests where request_id=$1 and actor_user_id=$2",
+      [input.request_id, owned.operator.id]);
+    if (requests.length > 1 || (tenantId && requests[0] && requests[0].tenant_id !== tenantId)) throw new Error("NATIVE_RECIPIENT_CUSTODY_MISMATCH");
+    tenantId = requests[0]?.tenant_id ?? tenantId;
+    if (started && !tenantId) throw new Error("NATIVE_RECIPIENT_PROVISION_UNKNOWN_RETAIN_CUSTODY");
+    const ownUsers = await adminQuery<{ id: string }>("select id from auth.users where lower(email)=$1", [recipient]);
+    if (ownUsers.length > 1 || (userId && ownUsers[0] && ownUsers[0].id !== userId)) throw new Error("NATIVE_RECIPIENT_IDENTITY_UNKNOWN_RETAIN_CUSTODY");
+    if (!userId && ownUsers.length !== 0) throw new Error("NATIVE_RECIPIENT_IDENTITY_UNKNOWN_RETAIN_CUSTODY");
+    userId = ownUsers[0]?.id ?? userId;
+    if (tenantId) await cleanupProvisionedTenantFixture(tenantId);
+    if (userId) { const result = await admin().auth.admin.deleteUser(userId); if (result.error) throw new Error("NATIVE_RECIPIENT_AUTH_CLEANUP_UNVERIFIED"); }
+    await cleanupPlatformOperatorFixture(owned);
+    const [remaining] = await adminQuery<{ tenants: number; users: number; requests: number }>(
+      `select (select count(*)::int from public.tenants where id=$1) as tenants,
+       (select count(*)::int from auth.users where id=$2 or lower(email)=$3) as users,
+       (select count(*)::int from public.tenant_provisioning_requests where request_id=$4) as requests`,
+      [tenantId, userId, recipient, input.request_id]);
+    if (Object.values(remaining).some(value => value !== 0)) { current = owned; throw new Error("NATIVE_RECIPIENT_CLEANUP_UNVERIFIED"); }
+    if (lastProvisionedTenantId === tenantId) lastProvisionedTenantId = previousLast;
+    nativeRecipientFixtureActive = false; cleanupDone = true;
+  };
+  try {
+    const { createAdminUserService } = await import("@/server/auth/admin-user-service");
+    const { invitationLandingUrl } = await import("@/features/admin-users/auth-email-callback");
+    const client = await makePlatformOperatorClient(owned.operator);
+    started = true;
+    const created = await executeApprovedProvisioning(input);
+    tenantId = created.tenantId;
+    const issue = async (renewal: boolean) => {
+      // Only a new authorized generation permits the second provider dispatch.
+      // SMTP rate is respected, never globally changed or immediately retried.
+      if (lastSend) await new Promise(resolve => setTimeout(resolve, Math.max(0, 65_000 - (Date.now() - lastSend))));
+      const token = randomBytes(32).toString("base64url");
+      const tokenHash = createHash("sha256").update(token).digest("hex");
+      let data: Record<string, unknown>;
+      if (!renewal) data = (await reserveFirstDispatchForTest(owned, tenantId!, token)).data;
+      else {
+        const [facts] = await adminQuery<{ request_id: string; canonical_request_hash: string; preview_hash: string; approval_generation: number; normalized_organization_number: string; provisioning_baseline_id: string; provisioning_baseline_version: number; provisioning_baseline_content_hash: string }>(
+          `select r.request_id,r.canonical_request_hash,r.preview_hash,r.approval_generation,t.normalized_organization_number,t.provisioning_baseline_id,t.provisioning_baseline_version,t.provisioning_baseline_content_hash
+           from public.tenant_provisioning_requests r join public.tenants t on t.id=r.tenant_id where r.tenant_id=$1 and r.actor_user_id=$2`, [tenantId, owned.operator.id]);
+        if (!facts || facts.request_id !== input.request_id || facts.approval_generation !== 1) throw new Error("NATIVE_RECIPIENT_RENEWAL_BINDING");
+        const issuedAt = new Date().toISOString();
+        const attestation: ProvisioningAttestation = { action: "reserve_dispatch", actorUserId: owned.operator.id,
+          requestId: facts.request_id, requestHash: facts.canonical_request_hash, organizationNumber: facts.normalized_organization_number,
+          firstAdminEmail: "", previewHash: prepared(input).preview.preview_hash, explicitApproval: true,
+          baselineId: facts.provisioning_baseline_id, baselineVersion: facts.provisioning_baseline_version, baselineContentHash: facts.provisioning_baseline_content_hash,
+          tokenHash, reservationId: "", dispatchGeneration: 0, approvalGeneration: 2, outcome: "",
+          keyId: LOCAL_TEST_PROVISIONING_ATTESTATION_KEY_ID, issuedAt, expiresAt: new Date(Date.parse(issuedAt) + 120_000).toISOString() };
+        const reserved = await client.rpc("provision_tenant", { p_action: "reserve_dispatch", p_request: {
+          tenant_id: tenantId, token_hash: tokenHash, explicit_approval: true, preview_hash: attestation.previewHash,
+          attestation, attestation_signature: signProvisioningAttestation(attestation, LOCAL_TEST_PROVISIONING_ATTESTATION_SECRET) } });
+        if (reserved.error || !reserved.data) throw new Error("NATIVE_RECIPIENT_RENEWAL_DENIED");
+        data = reserved.data as Record<string, unknown>;
+      }
+      if (data.tenantId !== tenantId || data.normalizedEmail !== recipient || data.role !== "tenant_admin"
+          || data.invitationPolicy !== "seven_day_v1" || typeof data.expiresAt !== "string"
+          || typeof data.membershipId !== "string" || typeof data.reservationId !== "string"
+          || data.dispatchGeneration !== 1 || data.approvalGeneration !== (renewal ? 2 : 1)
+          || (membershipId && membershipId !== data.membershipId)) throw new Error("NATIVE_RECIPIENT_ISSUE_BINDING");
+      membershipId = data.membershipId;
+      const landing = invitationLandingUrl({ origin: origin.origin, production: true, membershipId,
+        attempt: token, deadline: data.expiresAt });
+      if (!landing) throw new Error("NATIVE_RECIPIENT_CALLBACK_UNAVAILABLE");
+      const service = createAdminUserService({
+        sevenDayTemplatesReady: process.env.INVITATION_SEVEN_DAY_TEMPLATES_READY === "true",
+        invitationRedirectBase: `${origin.origin}/auth/invite/confirm`,
+        prepareInvite: async () => ({ operationId: String(data.reservationId), membershipId: membershipId!,
+          attemptToken: token, delivery: "invite", invitationDeadline: String(data.expiresAt) }),
+        inviteUserByEmail: async (email, options) => { const result = await admin().auth.admin.inviteUserByEmail(email, options); if (result.error) throw result.error;
+          if (!result.data.user || result.data.user.email !== recipient || result.data.user.email_confirmed_at
+              || (userId && result.data.user.id !== userId)) throw new Error("NATIVE_RECIPIENT_NOT_SAME_UNCONFIRMED");
+          userId = result.data.user.id; },
+        signInWithOtp: async request => { const result = await admin().auth.signInWithOtp(request); if (result.error) throw result.error; },
+      });
+      lastSend = Date.now();
+      const delivered = await service.invite({ email: recipient });
+      const outcome = delivered.outcome === "succeeded" ? "requested" : "unknown";
+      const issuedAt = new Date().toISOString();
+      const proof: ProvisioningAttestation = { action: `record_${outcome}`, actorUserId: owned.operator.id,
+        requestId: String(data.requestId), requestHash: String(data.requestHash), organizationNumber: String(data.organizationNumber),
+        firstAdminEmail: "", previewHash: String(data.previewHash), explicitApproval: false,
+        baselineId: String(data.baselineId), baselineVersion: Number(data.baselineVersion), baselineContentHash: String(data.baselineContentHash),
+        tokenHash, reservationId: String(data.reservationId), dispatchGeneration: 1, approvalGeneration: renewal ? 2 : 1, outcome,
+        keyId: LOCAL_TEST_PROVISIONING_ATTESTATION_KEY_ID, issuedAt, expiresAt: new Date(Date.parse(issuedAt) + 120_000).toISOString() };
+      const recorded = await client.rpc("provision_tenant", { p_action: `record_${outcome}`, p_request: {
+        tenant_id: tenantId, reservation_id: data.reservationId, dispatch_generation: 1,
+        attestation: proof, attestation_signature: signProvisioningAttestation(proof, LOCAL_TEST_PROVISIONING_ATTESTATION_SECRET) } });
+      if (recorded.error || outcome !== "requested" || !userId) throw new Error("NATIVE_RECIPIENT_MAIL_UNKNOWN_NO_REPLAY");
+      return landing;
+    };
+    let landingUrl = await issue(false);
+    // Controlled owned-row legacy timeline, not fake system time and not a
+    // claim that 25 wall-clock hours elapsed. No winning user is confirmed here.
+    await adminSession(async ({ query }) => {
+      await query("begin");
+      try {
+        const rows = await query<{ ok: boolean }>(`select m.status='invited' and m.user_id is null and u.email_confirmed_at is null as ok
+          from public.tenant_memberships m join public.tenant_provisioning_invites i on i.membership_id=m.id
+          join auth.users u on u.id=$3 and lower(u.email)=$4
+          where m.id=$1 and m.tenant_id=$2 and i.reservation_id is not null for update of m,i,u`, [membershipId, tenantId, userId, recipient]);
+        if (rows.length !== 1 || !rows[0].ok) throw new Error("NATIVE_RECIPIENT_CLOCK_CUSTODY");
+        await query(`update public.tenant_memberships set invited_at=clock_timestamp()-interval '25 hours',
+          invitation_expires_at=clock_timestamp()-interval '1 hour' where id=$1 and tenant_id=$2`, [membershipId, tenantId]);
+        await query(`update public.tenant_provisioning_invites i set expires_at=m.invitation_expires_at
+          from public.tenant_memberships m where i.membership_id=m.id and i.tenant_id=$1`, [tenantId]);
+        await query(`update public.membership_admin_operations o set created_at=m.invited_at,invitation_expires_at=m.invitation_expires_at
+          from public.tenant_memberships m where o.membership_id=m.id and m.id=$1 and o.tenant_id=$2`, [membershipId, tenantId]);
+        await query(`update auth.users set invited_at=clock_timestamp()-interval '25 hours',confirmation_sent_at=clock_timestamp()-interval '25 hours'
+          where id=$1 and lower(email)=$2 and email_confirmed_at is null`, [userId, recipient]);
+        await query("commit");
+      } catch { await query("rollback"); throw new Error("NATIVE_RECIPIENT_CLOCK_SETUP_REFUSED"); }
+    });
+    const initialUserId = userId;
+    if (mode === "renewed-current") landingUrl = await issue(true);
+    const read = async () => {
+      const [row] = await adminQuery<{ deadline: string; expired: boolean; active: boolean; intendedRole: boolean; intendedIdentity: boolean; ready: boolean }>(
+        `select to_char(m.invitation_expires_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as deadline,
+         m.invitation_expires_at<=clock_timestamp() as expired,m.status='active' as active,
+         (m.role='tenant_admin' and exists(select 1 from public.membership_roles r where r.membership_id=m.id and r.role='tenant_admin')) as "intendedRole",
+         m.user_id=$3 as "intendedIdentity",t.provisioning_state='ready' as ready
+         from public.tenant_memberships m join public.tenants t on t.id=m.tenant_id where m.id=$1 and m.tenant_id=$2`, [membershipId, tenantId, userId]);
+      if (!row) throw new Error("NATIVE_RECIPIENT_READBACK_UNAVAILABLE");
+      return { ...row, intendedIdentity: row.intendedIdentity === true };
+    };
+    const state = await read();
+    if (state.active || state.ready || !state.intendedRole || state.expired !== (mode === "legacy-expired")
+        || userId !== initialUserId) throw new Error("NATIVE_RECIPIENT_STATE_BINDING");
+    return { email: recipient, landingUrl, legacyTimelineControlled: true,
+      renewedSameUnconfirmedIdentity: mode === "renewed-current" && userId === initialUserId, read, cleanup };
+  } catch {
+    try { await cleanup(); } catch {
+      throw Object.assign(new Error("NATIVE_RECIPIENT_SETUP_AND_CLEANUP_UNRESOLVED"), { cleanup });
+    }
+    throw new Error("NATIVE_RECIPIENT_SETUP_FAILED");
+  }
+}

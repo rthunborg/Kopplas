@@ -5,7 +5,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Page, type TestInfo } from "./native-recipient-network-fixture";
 import { createClient } from "@supabase/supabase-js";
 import { adminQuery } from "../../factories/admin-sql";
 import {
@@ -240,6 +240,183 @@ test.describe("Era anonymous durable invitation rendering", () => {
           });
         }
       } finally { page.off("request", observe); }
+    });
+  }
+});
+
+/** Native real local Auth + DB supplement, not the passive/unissued render cases. */
+test.describe("Era native recipient first-admin supplement", () => {
+  test.describe.configure({ mode: "serial" });
+  test.use({ storageState: { cookies: [], origins: [] }, trace: "off", video: "off", screenshot: "off" });
+  for (const mode of ["renewed-current", "legacy-expired"] as const) {
+    test(`[P0] ${mode}: native short code, guarded deadline and intended first-admin outcome`, async ({ page }, testInfo) => {
+      test.setTimeout(mode === "renewed-current" ? 360_000 : 180_000);
+      assertLocalStack();
+      if (process.env.SUPABASE_TEST_REQUIRED !== "1" || process.env.TENANT_PROVISIONING_ENABLED !== "true" || process.env.INVITATION_SEVEN_DAY_TEMPLATES_READY !== "true"
+          || !/^http:\/\/127\.0\.0\.1(?::\d+)?$/.test(MAILPIT_URL)) throw new Error("NATIVE_RECIPIENT_RUNTIME_NOT_QUALIFIED");
+      const configured = testInfo.project.use.baseURL;
+      if (typeof configured !== "string") throw new Error("NATIVE_RECIPIENT_HTTPS_ORIGIN_REQUIRED");
+      const app = new URL(configured);
+      if (app.protocol !== "https:" || app.hostname !== "127.0.0.1" || app.username || app.password || app.search || app.hash
+          || app.pathname !== "/" || process.env.NEXT_PUBLIC_APP_URL !== app.origin) throw new Error("NATIVE_RECIPIENT_HTTPS_ORIGIN_REQUIRED");
+      const { createNativeRecipientFirstAdminFixture } = await import("../../factories/platform-operators");
+      const email = "era-seven-day-capture-20261204@example.test";
+      const captured = new Set<string>();
+      let stage = "SETUP", failedStage: string | null = null, cleanupFailed = false;
+      let cookieCleanupFailed = false, ownedCleanupFailed = false;
+      let owned: Awaited<ReturnType<typeof createNativeRecipientFirstAdminFixture>> | undefined;
+      const json = async (suffix: string, init?: RequestInit): Promise<unknown> => {
+        const response = await fetch(`${MAILPIT_URL}${suffix}`, { ...init, redirect: "error", signal: AbortSignal.timeout(3_000) });
+        if (!response.ok) throw new Error("NATIVE_CAPTURE_API_UNAVAILABLE");
+        const chunks: Uint8Array[] = []; let size = 0;
+        if (response.body) { const reader = response.body.getReader(); try { for (;;) { const next = await reader.read(); if (next.done) break;
+          size += next.value.length; if (size > 131_072) throw new Error("NATIVE_CAPTURE_CAP"); chunks.push(next.value); } } finally { reader.releaseLock(); } }
+        return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      };
+      const messages = async () => {
+        const body = await json("/api/v1/messages") as { total?: number; messages?: MailMessage[] };
+        if (!Array.isArray(body.messages) || body.messages.length > 20 || body.total !== body.messages.length) throw new Error("NATIVE_CAPTURE_INVENTORY_UNAVAILABLE");
+        return body.messages;
+      };
+      const baseline = new Set((await messages()).map(item => item.ID));
+      const detail = async (item: MailMessage) => {
+        if (!item.ID || !/^[A-Za-z0-9-]{1,128}$/.test(item.ID) || baseline.has(item.ID)) throw new Error("NATIVE_CAPTURE_CUSTODY");
+        const body = await json(`/api/v1/message/${item.ID}`) as { To?: Array<{ Address?: string }>; Text?: string };
+        if (body.To?.length !== 1 || body.To[0].Address !== email) throw new Error("NATIVE_CAPTURE_RECIPIENT");
+        captured.add(item.ID); if (captured.size > 6) throw new Error("NATIVE_CAPTURE_COUNT");
+        return body;
+      };
+      const codeAfter = async (before: Set<string | undefined>) => {
+        const until = Date.now() + 15_000;
+        while (Date.now() < until) {
+          const matches = (await messages()).filter(item => item.ID && !before.has(item.ID) && item.To?.some(to => to.Address === email));
+          if (matches.length > 1) throw new Error("NATIVE_CAPTURE_AMBIGUOUS_CODE");
+          if (matches[0]) {
+            const body = await detail(matches[0]);
+            const codes = [...String(body.Text ?? "").matchAll(/(?:^|\D)(\d{8})(?!\d)/g)];
+            if (codes.length !== 1) throw new Error("NATIVE_CAPTURE_CODE_TEMPLATE_UNAVAILABLE");
+            return codes[0][1];
+          }
+          await new Promise(resolve => setTimeout(resolve, 250));
+        }
+        throw new Error("NATIVE_CAPTURE_CODE_UNAVAILABLE");
+      };
+      // Secret arguments are transient evaluation inputs. No fill log, trace,
+      // video, automatic failure screenshot, or attached code/email is retained.
+      const enter = async (label: string, value: string) => {
+        await page.getByLabel(label, { exact: true }).evaluate((element, input) => {
+          if (!(element instanceof HTMLInputElement)) throw new Error("NATIVE_INPUT_UNAVAILABLE");
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+          if (!setter) throw new Error("NATIVE_INPUT_UNAVAILABLE");
+          setter.call(element, input); element.dispatchEvent(new Event("input", { bubbles: true }));
+          element.dispatchEvent(new Event("change", { bubbles: true }));
+        }, value);
+      };
+      const main = page.getByRole("main");
+      const shot = async (state: "code-error" | "code-entry" | "current" | "expired") => {
+        // Every allowed capture has no visible actual code or recipient address.
+        expect(await main.locator('input[type="email"]').count() === 0).toBe(true);
+        const code = main.getByLabel("Verifieringskod", { exact: true });
+        expect(await code.count() === 0 || await code.inputValue() === "").toBe(true);
+        for (const viewport of [{ name: "desktop", width: 1440, height: 900 }, { name: "phone", width: 360, height: 640 }] as const) {
+          await page.setViewportSize({ width: viewport.width, height: viewport.height });
+          await expect(main.getByRole("heading", { name: "Bekräfta inbjudan", exact: true })).toBeVisible();
+          await testInfo.attach(`era-native-recipient-${state}-${viewport.name}`, { body: await page.screenshot(), contentType: "image/png" });
+        }
+      };
+      try {
+        owned = await createNativeRecipientFirstAdminFixture(app.origin, mode);
+        expect(owned.legacyTimelineControlled).toBe(true);
+        expect(owned.renewedSameUnconfirmedIdentity === (mode === "renewed-current")).toBe(true);
+        for (const item of await messages()) if (item.ID && !baseline.has(item.ID) && item.To?.some(to => to.Address === email)) await detail(item);
+        stage = "NATIVE_CODE_ENTRY";
+        // Real configured one-minute provider spacing; no global TTL/time change.
+        await new Promise(resolve => setTimeout(resolve, 65_000));
+        await page.goto(owned.landingUrl).catch(() => { throw new Error("NATIVE_LANDING_NAVIGATION_UNAVAILABLE"); });
+        await expect(main.getByRole("heading", { name: "Bekräfta inbjudan", exact: true })).toBeVisible();
+        await expect(main.locator("time")).toHaveCount(0);
+        const firstBefore = new Set((await messages()).map(item => item.ID));
+        await enter("E-postadressen som fick inbjudan", email);
+        await main.getByRole("button", { name: "Begär verifieringskod", exact: true }).click();
+        await expect(main.getByLabel("Verifieringskod", { exact: true })).toBeVisible();
+        let freshCode = await codeAfter(firstBefore);
+        if (mode === "renewed-current") {
+          stage = "REAL_NONMATCHING_CODE_REFUSAL";
+          const wrong = freshCode === "00000000" ? "11111111" : "00000000";
+          freshCode = "";
+          await enter("Verifieringskod", wrong);
+          await main.getByRole("button", { name: "Verifiera inloggning", exact: true }).click();
+          await expect(main.getByRole("alert")).toHaveText("Verifieringen kunde inte bekräftas.");
+          await expect(main.getByRole("button", { name: "Begär en ny kod", exact: true })).toBeEnabled();
+          await expect(main.getByRole("button", { name: "Börja om med en annan e-postadress", exact: true })).toBeEnabled();
+          await enter("Verifieringskod", ""); await shot("code-error");
+          stage = "EXPLICIT_NEW_CODE_CLEARS_STALE_ERROR";
+          const prior = await owned.read();
+          await main.getByRole("button", { name: "Begär en ny kod", exact: true }).click();
+          await expect(main.getByRole("alert")).toHaveCount(0);
+          expect(await main.getByLabel("Verifieringskod", { exact: true }).inputValue() === "").toBe(true);
+          const after = await owned.read();expect(after.deadline === prior.deadline && !after.active && !after.ready).toBe(true);
+          await shot("code-entry");
+          // Neutral request UI is not a claim that the rate-limited provider sent.
+          stage = "RESTART_CLEARS_NATIVE_ATTEMPT";
+          await main.getByRole("button", { name: "Börja om med en annan e-postadress", exact: true }).click();
+          await expect(main.getByRole("alert")).toHaveCount(0);await expect(main.locator("time")).toHaveCount(0);
+          await expect(main.getByLabel("Verifieringskod", { exact: true })).toHaveCount(0);
+          expect(await main.getByLabel("E-postadressen som fick inbjudan", { exact: true }).inputValue() === "").toBe(true);
+          await new Promise(resolve => setTimeout(resolve, 65_000));
+          const before = new Set((await messages()).map(item => item.ID));
+          await enter("E-postadressen som fick inbjudan", email);
+          await main.getByRole("button", { name: "Begär verifieringskod", exact: true }).click();
+          freshCode = await codeAfter(before);
+        }
+        stage = "ACTUAL_CODE_VERIFIED_GUARDED_METADATA";
+        await enter("Verifieringskod", freshCode);freshCode = "";
+        await main.getByRole("button", { name: "Verifiera inloggning", exact: true }).click();
+        await expect(main.locator("time")).toHaveCount(1);
+        const metadata = await owned.read();
+        expect(await main.locator("time").getAttribute("datetime") === metadata.deadline).toBe(true);
+        await main.getByRole("button", { name: "Kontrollera inbjudan igen", exact: true }).click();
+        expect(await main.locator("time").getAttribute("datetime") === metadata.deadline).toBe(true);
+        if (mode === "legacy-expired") {
+          stage = "VERIFIED_EXPIRED_NO_ACTIVATION";
+          await expect(main.getByText("Inbjudan har gått ut. Ett nytt godkännande måste begäras från den som bjöd in dig.", { exact: true })).toBeVisible();
+          await expect(main.getByRole("button", { name: "Aktivera åtkomst", exact: true })).toHaveCount(0);
+          expect(metadata.expired && !metadata.active && !metadata.intendedIdentity && metadata.intendedRole && !metadata.ready).toBe(true);
+          await shot("expired");
+        } else {
+          stage = "VERIFIED_CURRENT_INTENDED_FIRST_ADMIN";
+          expect(!metadata.expired && !metadata.active && metadata.intendedRole && !metadata.ready).toBe(true);
+          await expect(main.getByRole("button", { name: "Aktivera åtkomst", exact: true })).toBeEnabled();
+          await shot("current");
+          stage = "FINAL_ACCEPT_REVALIDATES_ROLE_IDENTITY_AND_READY";
+          await main.getByRole("button", { name: "Aktivera åtkomst", exact: true }).click();
+          await expect(main.getByRole("status").filter({ hasText: "Åtkomsten är aktiverad." })).toBeVisible();
+          const active = await owned.read();expect(active.active && active.intendedIdentity && active.intendedRole && active.ready).toBe(true);
+        }
+      } catch (failure) { failedStage = stage;
+        if (!owned && (!(failure instanceof Error) || failure.message !== "NATIVE_RECIPIENT_SETUP_FAILED")) cleanupFailed = true;
+      }
+      finally {
+        try { await page.context().clearCookies(); } catch { cookieCleanupFailed = true; }
+        try { if (owned) await owned.cleanup(); } catch { ownedCleanupFailed = true; }
+        try {
+          for (const item of await messages()) if (item.ID && !baseline.has(item.ID) && item.To?.some(to => to.Address === email)) await detail(item);
+          const ids = [...captured];
+          if (ids.length) {
+            if (ids.length > 6 || new Set(ids).size !== ids.length || ids.some(id => baseline.has(id) || !/^[A-Za-z0-9-]{1,128}$/.test(id))) throw new Error("NATIVE_CAPTURE_CLEANUP_CUSTODY");
+            const removed = await fetch(`${MAILPIT_URL}/api/v1/messages`, { method: "DELETE", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ IDs: ids }), redirect: "error", signal: AbortSignal.timeout(3_000) });
+            if (!removed.ok || (await messages()).some(item => item.ID && captured.has(item.ID))) throw new Error("NATIVE_CAPTURE_CLEANUP_UNVERIFIED");
+          }
+        } catch { cleanupFailed = true; }
+      }
+      // Preserve native failure and cleanup failure independently without raw
+      // Auth errors, callback URLs, emails, codes or DOM input values in reports.
+      const failures = [failedStage ? new Error(`NATIVE_RECIPIENT_DOM_${failedStage}`) : null,
+        cookieCleanupFailed ? new Error("NATIVE_RECIPIENT_BROWSER_COOKIE_CLEANUP_UNVERIFIED") : null,
+        ownedCleanupFailed ? new Error("NATIVE_RECIPIENT_FIXTURE_CLEANUP_UNVERIFIED") : null,
+        cleanupFailed ? new Error("NATIVE_RECIPIENT_CLEANUP_UNVERIFIED") : null].filter((value): value is Error => value !== null);
+      if (failures.length) throw new AggregateError(failures, "NATIVE_RECIPIENT_PROOF_FAILED");
     });
   }
 });

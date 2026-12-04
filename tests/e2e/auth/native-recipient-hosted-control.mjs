@@ -1,0 +1,125 @@
+import { execFileSync, spawn } from "node:child_process";
+import { createHash, X509Certificate } from "node:crypto";
+import { closeSync, constants, cpSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+export const BASE = "1a912b1e6adb8fd66cb4a7219623b58fa293fe69";
+export const REF = "refs/heads/codex/diagnostic-era-native-recipient-https-20261204";
+export const ORIGIN = "https://127.0.0.1:58343";
+export const PROJECT = "era_native_recipient_20261204";
+export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
+export const RECIPIENT = "era-seven-day-capture-20261204@example.test";
+export const sha = b => createHash("sha256").update(b).digest("hex");
+export function assertHosted(env = process.env, platform = process.platform) {
+  if (["DEBUG", "PWDEBUG", "PW_TEST_CONNECT_HEADERS", "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS", "NODE_USE_ENV_PROXY"].some(k => Boolean(env[k])) || env.NODE_TLS_REJECT_UNAUTHORIZED === "0" || (env.PW_TEST_CONNECT_WS_ENDPOINT && env.PW_TEST_CONNECT_WS_ENDPOINT !== "ws://127.0.0.1:33171/")) throw new Error("CARRIER_LOG_TRUST_OR_ENDPOINT_OVERRIDE_REFUSED");
+  if (platform !== "linux" || env.CI !== "true" || env.GITHUB_ACTIONS !== "true" || env.RUNNER_ENVIRONMENT !== "github-hosted" || env.GITHUB_REPOSITORY !== "rthunborg/Kopplas" || env.GITHUB_EVENT_NAME !== "push" || env.GITHUB_REF !== REF || env.GITHUB_RUN_ATTEMPT !== "1" || env.GITHUB_JOB !== "recipient" || !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? "") || !/^\d+$/.test(env.GITHUB_RUN_ID ?? "")) throw new Error("EXACT_HOSTED_PUSH_REQUIRED");
+}
+export function runtimeRoot() {
+  if (!process.env.RUNNER_TEMP || !isAbsolute(process.env.RUNNER_TEMP)) throw new Error("RUNNER_TEMP_REQUIRED");
+  return join(process.env.RUNNER_TEMP, "era-native-recipient-20261204");
+}
+const save = (f, value) => {
+  const fd = openSync(f, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+  try { writeFileSync(fd, typeof value === "string" ? value : JSON.stringify(value)); fsyncSync(fd); } finally { closeSync(fd); }
+};
+const cmd = (name, args, timeout = 60_000, env = process.env) => execFileSync(name, args, { timeout, maxBuffer: 1024 * 1024, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env });
+const owner = () => `${process.env.GITHUB_RUN_ID}:1:recipient`;
+export function deriveProfile(raw) {
+  const replace = (before, after) => { if (raw.split(before).length !== 2) throw new Error("PROFILE_SOURCE_SEAM_CHANGED"); raw = raw.replace(before, after); };
+  replace('project_id = "kopplas"', `project_id = "${PROJECT}"`);
+  replace('site_url = "http://127.0.0.1:3000/"', `site_url = "${ORIGIN}/"`);
+  replace('additional_redirect_urls = ["http://127.0.0.1:3000/auth/invite/confirm", "http://127.0.0.1:3100/auth/invite/confirm"]', `additional_redirect_urls = ["${ORIGIN}/auth/invite/confirm", "${ORIGIN}/invite/accept"]`);
+  replace('[local_smtp]\nenabled = true', '[local_smtp]\nenabled = false');
+  replace('email_sent = 2', 'email_sent = 12');
+  // Match the exact email section, never the SMS/recovery/session policies.
+  const start = raw.indexOf('[auth.email]\n'), end = raw.indexOf('[auth.email.template.invite]');
+  if (start < 0 || end < start) throw new Error("EMAIL_PROFILE_SECTION_REQUIRED");
+  let block = raw.slice(start, end);
+  for (const [before, after] of [['enable_confirmations = false', 'enable_confirmations = true'], ['max_frequency = "1s"', 'max_frequency = "60s"'], ['otp_length = 6', 'otp_length = 8']]) {
+    if (block.split(before).length !== 2) throw new Error("EMAIL_SOURCE_SEAM_CHANGED"); block = block.replace(before, after);
+  }
+  block = block.replace('# [auth.email.smtp]\n# enabled = true\n# host = "smtp.sendgrid.net"\n# port = 587\n# user = "apikey"\n# pass = "env(SENDGRID_API_KEY)"\n# admin_email = "admin@email.com"\n# sender_name = "Admin"', '[auth.email.smtp]\nenabled = true\nhost = "era-native-mailpit"\nport = 1025\nuser = ""\npass = ""\nadmin_email = "noreply@example.test"\nsender_name = "SYNTHETIC Era capture"');
+  if (!block.includes('host = "era-native-mailpit"') || !block.includes('otp_expiry = 3600')) throw new Error("SMTP_FIXED_PROFILE_REQUIRED");
+  return raw.slice(0, start) + block + raw.slice(end);
+}
+async function localEnv() {
+  const t = await import(pathToFileURL(join(process.cwd(), "tests/support/test-env.ts")).href);
+  if (t.LOCAL_SUPABASE_URL !== "http://127.0.0.1:54321" || t.LOCAL_SUPABASE_DB_URL !== "postgresql://postgres:postgres@127.0.0.1:54322/postgres") throw new Error("EXACT_LOCAL_DATABASE_REQUIRED");
+  for (const [token, role] of [[t.LOCAL_SUPABASE_ANON_KEY, "anon"], [t.LOCAL_SUPABASE_SERVICE_ROLE_KEY, "service_role"]]) {
+    const body = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString());
+    if (body.iss !== "supabase-demo" || body.role !== role) throw new Error("LOCAL_TEST_KEYS_ONLY");
+  }
+  return { ...process.env, NEXT_PUBLIC_APP_URL: ORIGIN, NEXT_PUBLIC_SUPABASE_URL: t.LOCAL_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY: t.LOCAL_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY: t.LOCAL_SUPABASE_SERVICE_ROLE_KEY,
+    TENANT_PROVISIONING_ATTESTATION_KEY_ID: t.LOCAL_TEST_PROVISIONING_ATTESTATION_KEY_ID, TENANT_PROVISIONING_ATTESTATION_HMAC_SECRET: t.LOCAL_TEST_PROVISIONING_ATTESTATION_SECRET,
+    TENANT_PROVISIONING_ENABLED: "true", SUPABASE_TEST_REQUIRED: "1", INVITATION_SEVEN_DAY_TEMPLATES_READY: "true", E2E_JOB_EVENTS_FETCH_FAULT_STARTUP: "false" };
+}
+function prepare() {
+  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+  if (event.created !== true || event.deleted !== false || event.forced !== false || event.after !== process.env.GITHUB_SHA) throw new Error("FIRST_CREATE_PUSH_ONLY");
+  if (cmd("git", ["rev-parse", "HEAD"]).trim() !== process.env.GITHUB_SHA) throw new Error("CHECKOUT_HEAD_REQUIRED");
+  cmd("git", ["merge-base", "--is-ancestor", BASE, "HEAD"]);
+  cmd("git", ["diff", "--exit-code", BASE, "HEAD", "--", "src", "supabase/migrations", "supabase/seed.sql", "supabase/templates", "supabase/config.toml", "pnpm-lock.yaml", "package.json", ".github/workflows/ci.yml", "scripts/ci/browser-runtime.mjs"]);
+  const root = runtimeRoot(); mkdirSync(root, { mode: 0o700 });
+  save(join(root, "prepare-intent.json"), { owner: owner(), head: process.env.GITHUB_SHA, event: "created_exact_branch_push", base: BASE });
+  mkdirSync(join(root, "supabase"));
+  for (const item of ["migrations", "seed.sql", "templates"]) cpSync(join("supabase", item), join(root, "supabase", item), { recursive: true, errorOnExist: true, force: false });
+  const original = readFileSync("supabase/config.toml", "utf8").replaceAll("\r\n", "\n");
+  save(join(root, "supabase/config.toml"), deriveProfile(original));
+  save(join(root, "profile-provenance.json"), { owner: owner(), head: process.env.GITHUB_SHA, originalSHA256: sha(Buffer.from(original)), profileSHA256: sha(readFileSync(join(root, "supabase/config.toml"))), origin: ORIGIN, OTP: 8, OTPSeconds: 3600, minimumSendSeconds: 60, emailCeiling: 12, templatesCopiedUnchanged: true, productionOrHostedKeys: false });
+}
+function certificate() {
+  const root = runtimeRoot(), cert = new X509Certificate(readFileSync(join(root, "loopback.cer")));
+  if (cert.ca || cert.checkIP("127.0.0.1") !== "127.0.0.1" || cert.subjectAltName !== "IP Address:127.0.0.1" || Date.parse(cert.validTo) - Date.now() > 46 * 60_000 || Date.parse(cert.validTo) < Date.now() + 15 * 60_000) throw new Error("LOOPBACK_CERTIFICATE_IDENTITY_REQUIRED");
+  if ((statSync(join(root, "loopback.pfx")).mode & 0o077) !== 0) throw new Error("PRIVATE_PFX_MODE_REQUIRED");
+  save(join(root, "certificate.json"), { spki: createHash("sha256").update(cert.publicKey.export({ type: "spki", format: "der" })).digest("base64"), certSHA256: sha(cert.raw), origin: ORIGIN, validTo: cert.validTo, nonCA: true, serverOnly: true });
+}
+function startMailpit() {
+  const network = `supabase_network_${PROJECT}`;
+  const inspected = JSON.parse(cmd("docker", ["network", "inspect", network]));
+  if (inspected.length !== 1 || inspected[0].Name !== network || !/^[a-f0-9]{64}$/.test(inspected[0].Id)) throw new Error("CLI_PROJECT_NETWORK_REQUIRED");
+  cmd("docker", ["pull", MAIL_IMAGE], 240_000);
+  const id = cmd("docker", ["create", "--network", inspected[0].Id, "--network-alias", "era-native-mailpit", "--label", `kopplas.era-native-owner=${owner()}`, "--read-only", "--tmpfs", "/data:rw,mode=0700", "--log-driver", "none", "--publish", "127.0.0.1:54324:8025", "--env", "MP_DATABASE=/data/mailpit.db", "--env", "MP_MAX_MESSAGES=0", "--env", "MP_SMTP_ALLOWED_RECIPIENTS=^era-seven-day-capture-20261204@example[.]test$", "--env", "MP_SMTP_MAX_RECIPIENTS=1", "--env", "MP_SMTP_DISABLE_RDNS=true", "--env", "MP_SMTP_RELAY_ALL=false", MAIL_IMAGE]).trim();
+  if (!/^[a-f0-9]{64}$/.test(id)) throw new Error("MAILPIT_CREATED_ID_REQUIRED");
+  save(join(runtimeRoot(), "mailpit-owned.json"), { owner: owner(), id, image: MAIL_IMAGE, networkId: inspected[0].Id });
+  cmd("docker", ["start", id]);
+}
+async function ready() {
+  const auth = JSON.parse(cmd("docker", ["inspect", `supabase_auth_${PROJECT}`]));
+  if (auth.length !== 1 || !auth[0].State.Running) throw new Error("AUTH_CONTAINER_REQUIRED");
+  const env = Object.fromEntries(auth[0].Config.Env.map(v => { const i = v.indexOf("="); return [v.slice(0, i), v.slice(i + 1)]; }));
+  for (const [k, v] of Object.entries({ GOTRUE_SITE_URL: ORIGIN + "/", GOTRUE_MAILER_AUTOCONFIRM: "false", GOTRUE_MAILER_OTP_LENGTH: "8", GOTRUE_MAILER_OTP_EXP: "3600", GOTRUE_SMTP_HOST: "era-native-mailpit", GOTRUE_SMTP_PORT: "1025", GOTRUE_RATE_LIMIT_EMAIL_SENT: "12" })) if (env[k] !== v) throw new Error("AUTH_EFFECTIVE_PROFILE_REFUSED");
+  if (!["60s", "1m0s"].includes(env.GOTRUE_SMTP_MAX_FREQUENCY)) throw new Error("NATIVE_SEND_SPACING_REQUIRED");
+  for (const key of ["GOTRUE_MAILER_TEMPLATES_INVITE", "GOTRUE_MAILER_TEMPLATES_MAGIC_LINK", "GOTRUE_MAILER_TEMPLATES_CONFIRMATION"]) if (!env[key]) throw new Error("NATIVE_TEMPLATE_ENDPOINT_REQUIRED");
+  const response = await fetch("http://127.0.0.1:54324/api/v1/messages", { signal: AbortSignal.timeout(3_000), redirect: "error" });
+  const data = await response.text(); if (!response.ok || data.length > 65_536) throw new Error("MAILPIT_READINESS_REFUSED");
+  const inbox = JSON.parse(data); if (inbox.total !== 0 || !Array.isArray(inbox.messages) || inbox.messages.length) throw new Error("EMPTY_PRIVATE_INBOX_REQUIRED");
+  save(join(runtimeRoot(), "local-ready.json"), { owner: owner(), head: process.env.GITHUB_SHA, authProfile: true, fullSchemaVerifierRequiredByWorkflow: true, syntheticEmptyCapture: true });
+}
+async function run() {
+  const root = runtimeRoot(); if (!existsSync(join(root, "local-ready.json"))) throw new Error("LOCAL_READY_REQUIRED");
+  save(join(root, "run-intent.json"), { owner: owner(), head: process.env.GITHUB_SHA, selectedCases: 2, once: true });
+  const env = await localEnv();
+  cmd(process.execPath, ["node_modules/next/dist/bin/next", "build"], 300_000, env);
+  const cli = "node_modules/@playwright/test/cli.js", config = "tests/e2e/auth/playwright.native-recipient-https.config.ts";
+  const listing = JSON.parse(cmd(process.execPath, [cli, "test", "--config", config, "--list", "--reporter=json"], 30_000, env));
+  const names = []; const visit = suites => { for (const suite of suites ?? []) { for (const spec of suite.specs ?? []) names.push(spec.title); visit(suite.suites); } }; visit(listing.suites);
+  if (listing.errors?.length || names.length !== 2 || !names.includes("[P0] renewed-current: native short code, guarded deadline and intended first-admin outcome") || !names.includes("[P0] legacy-expired: native short code, guarded deadline and intended first-admin outcome")) throw new Error("EXACT_TWO_TEST_COLLECTION_REQUIRED");
+  const child = spawn(process.execPath, [cli, "test", "--config", config], { env, stdio: "ignore" });
+  const timer = setTimeout(() => child.kill("SIGTERM"), 720_000);
+  const force = setTimeout(() => child.kill("SIGKILL"), 735_000);
+  let code; try { code = await new Promise((done, reject) => { child.once("error", reject); child.once("exit", done); }); } finally { clearTimeout(timer); clearTimeout(force); }
+  if (code !== 0) throw new Error("NATIVE_RECIPIENT_ATTEMPT_FAILED");
+  const output = JSON.parse(readFileSync(join(root, "native-recipient-result.json"), "utf8"));
+  if (output.status !== "passed" || !output.producerValid || output.selectedCases.length !== 2) throw new Error("NATIVE_RECIPIENT_RESULT_FAILED");
+}
+function stop() {
+  const f = join(runtimeRoot(), "mailpit-owned.json"); if (!existsSync(f)) return;
+  const own = JSON.parse(readFileSync(f, "utf8")), actual = JSON.parse(cmd("docker", ["inspect", own.id]))[0];
+  if (own.owner !== owner() || actual.Id !== own.id || actual.Config.Image !== MAIL_IMAGE || actual.Config.Labels["kopplas.era-native-owner"] !== owner()) throw new Error("MAILPIT_STOP_OWNER_REFUSED");
+  cmd("docker", ["stop", "--time", "10", own.id]);
+}
+export async function main(mode) {
+  assertHosted();
+  if (mode === "prepare") prepare(); else if (mode === "certificate") certificate(); else if (mode === "mailpit") startMailpit(); else if (mode === "ready") await ready(); else if (mode === "run") await run(); else if (mode === "stop") stop(); else throw new Error("EXACT_MODE_REQUIRED");
+}
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv[2]).catch(() => { console.error("ERA_NATIVE_CARRIER_REFUSED_OR_INCOMPLETE"); process.exitCode = 1; });
