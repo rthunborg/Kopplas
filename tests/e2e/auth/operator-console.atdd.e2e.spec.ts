@@ -238,3 +238,65 @@ test.describe("PR72 operator recovery", () => {
     });
   }
 });
+
+
+// Read-only rendered recovery affordances; setup records synthetic outcomes, not sent invitations.
+import { createRequestedInviteRenderFixture } from "../../factories/platform-operators";
+
+test.describe("ADR-B010 requested retry rendered affordances", () => {
+  test.describe.configure({ mode: "serial" });
+  for (const attempt of [1, 3] as const) {
+    test(`requested unexpired attempt ${attempt} retains guarded affordance without sending`, async ({ page }, testInfo) => {
+      const baseURL = testInfo.project.use.baseURL;
+      if (typeof baseURL !== "string" || !["127.0.0.1", "localhost", "[::1]"].includes(new URL(baseURL).hostname)) {
+        throw new Error("REQUESTED_RENDER_APP_NOT_LOCAL");
+      }
+      const owned = await createRequestedInviteRenderFixture(attempt);
+      let primary: unknown;
+      let failed = false;
+      let mutationPosts = 0;
+      const observeRequest = (request: import("@playwright/test").Request) => {
+        if (request.method() === "POST" && new URL(request.url()).pathname.startsWith("/operator")) mutationPosts += 1;
+      };
+      try {
+        await signIn(page, owned.operator);
+        const before = await owned.readDigest();
+        page.on("request", observeRequest);
+        for (const viewport of [{ name: "desktop", width: 1440, height: 900 }, { name: "phone", width: 360, height: 640 }] as const) {
+          await page.setViewportSize({ width: viewport.width, height: viewport.height });
+          await page.goto(`/operator/${owned.tenantId}`);
+          await expect(page.getByRole("heading", { name: owned.legalName, exact: true })).toBeVisible();
+          await expect(page.getByRole("status")).toHaveText("Inbjudan har begärts");
+          await expect(page.getByText(`Försök: ${attempt}`, { exact: true })).toBeVisible();
+          const affordance = page.getByRole("button", { name: attempt === 1 ? "Försök igen" : "Förhandsgranska ny inbjudan", exact: true });
+          await waitForHydrated(affordance);
+          await expect(affordance).toBeEnabled();
+          await expect(affordance).toBeInViewport({ ratio: 1 });
+          await expect(page.getByRole("button", { name: "Kontrollera status", exact: true })).toHaveCount(0);
+          await expect(page.getByRole("button", { name: "Godkänn ny inbjudan", exact: true })).toHaveCount(0);
+          await expect(page.getByRole("button", { name: attempt === 1 ? "Förhandsgranska ny inbjudan" : "Försök igen", exact: true })).toHaveCount(0);
+          if (attempt === 3) await expect(page.getByText("En ny förhandsgranskning och ett nytt godkännande krävs före försök 4. Äldre länkar är ogiltiga.", { exact: true })).toBeVisible();
+          // No recovery/preview/approval interaction and no screenshot of a credential form.
+          const captureId = `era-requested-attempt${attempt}-${viewport.name}`;
+          await testInfo.attach(captureId, { body: await page.screenshot(), contentType: "image/png" });
+        }
+        expect(mutationPosts).toBe(0);
+        expect(await owned.readDigest()).toBe(before);
+      } catch (error) {
+        failed = true;
+        primary = error;
+      } finally {
+        page.off("request", observeRequest);
+        try { await owned.cleanup(); } catch {
+          const cleanupFailure = Object.assign(new Error("REQUESTED_RENDER_CLEANUP_NOT_VERIFIED"), {
+            fixtureCustody: { tenantId: owned.tenantId, requestId: owned.requestId, membershipId: owned.membershipId },
+            cleanup: owned.cleanup,
+          });
+          if (failed) throw new AggregateError([primary, cleanupFailure], "REQUESTED_RENDER_PRIMARY_AND_CLEANUP_FAILED");
+          throw cleanupFailure;
+        }
+      }
+      if (failed) throw primary;
+    });
+  }
+});
