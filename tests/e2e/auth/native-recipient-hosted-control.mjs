@@ -3,8 +3,8 @@ import { createHash, X509Certificate } from "node:crypto";
 import { closeSync, constants, cpSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-export const BASE = "8b1153c2aca5e2863deace29c2aacd594b42f413";
-export const REF = "refs/heads/codex/diagnostic-era-native-recipient-https-startup-20261204";
+export const BASE = "5fcb26c106d3360fed59c28b39ba31ef115745da";
+export const REF = "refs/heads/codex/diagnostic-era-native-recipient-https-smtp-20261204";
 export const ORIGIN = "https://127.0.0.1:58343";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
@@ -38,7 +38,7 @@ export function deriveProfile(raw) {
   for (const [before, after] of [['enable_confirmations = false', 'enable_confirmations = true'], ['max_frequency = "1s"', 'max_frequency = "60s"'], ['otp_length = 6', 'otp_length = 8']]) {
     if (block.split(before).length !== 2) throw new Error("EMAIL_SOURCE_SEAM_CHANGED"); block = block.replace(before, after);
   }
-  block = block.replace('# [auth.email.smtp]\n# enabled = true\n# host = "smtp.sendgrid.net"\n# port = 587\n# user = "apikey"\n# pass = "env(SENDGRID_API_KEY)"\n# admin_email = "admin@email.com"\n# sender_name = "Admin"', '[auth.email.smtp]\nenabled = true\nhost = "era-native-mailpit"\nport = 1025\nuser = ""\npass = ""\nadmin_email = "noreply@example.test"\nsender_name = "SYNTHETIC Era capture"');
+  block = block.replace('# [auth.email.smtp]\n# enabled = true\n# host = "smtp.sendgrid.net"\n# port = 587\n# user = "apikey"\n# pass = "env(SENDGRID_API_KEY)"\n# admin_email = "admin@email.com"\n# sender_name = "Admin"', '[auth.email.smtp]\nenabled = true\nhost = "era-native-mailpit"\nport = 1025\nuser = "fixture-no-auth-user"\npass = "fixture-no-auth-password"\nadmin_email = "noreply@example.test"\nsender_name = "SYNTHETIC Era capture"');
   if (!block.includes('host = "era-native-mailpit"') || !block.includes('otp_expiry = 3600')) throw new Error("SMTP_FIXED_PROFILE_REQUIRED");
   return raw.slice(0, start) + block + raw.slice(end);
 }
@@ -91,7 +91,7 @@ async function ready() {
   const auth = JSON.parse(cmd("docker", ["inspect", `supabase_auth_${PROJECT}`]));
   if (auth.length !== 1 || !auth[0].State.Running) throw new Error("AUTH_CONTAINER_REQUIRED");
   const env = Object.fromEntries(auth[0].Config.Env.map(v => { const i = v.indexOf("="); return [v.slice(0, i), v.slice(i + 1)]; }));
-  for (const [k, v] of Object.entries({ GOTRUE_SITE_URL: ORIGIN + "/", GOTRUE_MAILER_AUTOCONFIRM: "false", GOTRUE_MAILER_OTP_LENGTH: "8", GOTRUE_MAILER_OTP_EXP: "3600", GOTRUE_SMTP_HOST: "era-native-mailpit", GOTRUE_SMTP_PORT: "1025", GOTRUE_RATE_LIMIT_EMAIL_SENT: "12" })) if (env[k] !== v) throw new Error("AUTH_EFFECTIVE_PROFILE_REFUSED");
+  for (const [k, v] of Object.entries({ GOTRUE_SITE_URL: ORIGIN + "/", GOTRUE_MAILER_AUTOCONFIRM: "false", GOTRUE_MAILER_OTP_LENGTH: "8", GOTRUE_MAILER_OTP_EXP: "3600", GOTRUE_SMTP_HOST: "era-native-mailpit", GOTRUE_SMTP_PORT: "1025", GOTRUE_SMTP_USER: "fixture-no-auth-user", GOTRUE_SMTP_PASS: "fixture-no-auth-password", GOTRUE_RATE_LIMIT_EMAIL_SENT: "12" })) if (env[k] !== v) throw new Error("AUTH_EFFECTIVE_PROFILE_REFUSED");
   if (!["60s", "1m0s"].includes(env.GOTRUE_SMTP_MAX_FREQUENCY)) throw new Error("NATIVE_SEND_SPACING_REQUIRED");
   for (const key of ["GOTRUE_MAILER_TEMPLATES_INVITE", "GOTRUE_MAILER_TEMPLATES_MAGIC_LINK", "GOTRUE_MAILER_TEMPLATES_CONFIRMATION"]) if (!env[key]) throw new Error("NATIVE_TEMPLATE_ENDPOINT_REQUIRED");
   const response = await fetch("http://127.0.0.1:54324/api/v1/messages", { signal: AbortSignal.timeout(3_000), redirect: "error" });
