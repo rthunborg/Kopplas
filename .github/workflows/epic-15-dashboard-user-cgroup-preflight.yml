@@ -1,0 +1,45 @@
+name: Epic 15 Dashboard cgroup manager identity V04
+
+on:
+  push:
+    branches:
+      - codex/diagnostic-e15-dashboard-manager-identity-20261205
+
+permissions: {}
+
+jobs:
+  dashboard-manager-identity:
+    if: >-
+      ${{ true &&
+      github.repository == 'rthunborg/Kopplas' &&
+      github.repository_id == '1269069679' &&
+      github.ref == 'refs/heads/codex/diagnostic-e15-dashboard-manager-identity-20261205' &&
+      github.event_name == 'push' && github.run_attempt == '1' &&
+      github.actor == 'rthunborg' && github.actor_id == '53317458' &&
+      github.triggering_actor == 'rthunborg' &&
+      github.event.created == true && github.event.forced == false && github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Load only the manager identity prefix
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: /scripts/ci/dashboard-user-cgroup-preflight.py
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+          fetch-tags: false
+          persist-credentials: false
+          show-progress: false
+          set-safe-directory: false
+      - name: Check manager identity once
+        shell: bash --noprofile --norc -e -o pipefail {0}
+        run: |
+          /usr/bin/sha256sum --status --check <<'PIN'
+          e35dd4c1799a49624e98498165217bd6146020f9e1b55376d9eb91224c2c0d03  scripts/ci/dashboard-user-cgroup-preflight.py
+          PIN
+          exec /usr/bin/python3 -I -S scripts/ci/dashboard-user-cgroup-preflight.py
