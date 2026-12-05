@@ -1,0 +1,334 @@
+name: Epic 15 AC9 inert owned-container witness
+
+on:
+  push:
+    branches:
+      - codex/diag-e15-ac9-owned-container-witness-20261205
+    paths:
+      - .github/workflows/epic-15-ac9-owned-container-witness.yml
+
+permissions: {}
+
+jobs:
+  ac9-owned-container-witness:
+    if: >-
+      ${{ true &&
+      github.repository == 'rthunborg/Kopplas' && github.repository_id == '1269069679' &&
+      github.ref == 'refs/heads/codex/diag-e15-ac9-owned-container-witness-20261205' &&
+      github.event_name == 'push' && github.run_attempt == '1' &&
+      github.actor == 'rthunborg' && github.actor_id == '53317458' &&
+      github.triggering_actor == 'rthunborg' &&
+      github.event.created == true && github.event.forced == false && github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Load exact creation commit and its sole parent
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          fetch-tags: false
+          persist-credentials: false
+          show-progress: false
+          set-safe-directory: false
+      - name: Qualify only the exact inert owned-container pair
+        shell: bash --noprofile --norc -e -o pipefail {0}
+        run: |
+          /usr/bin/python3 -I -S - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import secrets
+          import stat
+          import subprocess
+          import time
+          from types import ModuleType
+
+          PREFIX = "scripts/diagnostics/ac9-owned-container-witness"
+          WORKFLOW = ".github/workflows/epic-15-ac9-owned-container-witness.yml"
+          TITLE = "AC9 inert owned-container witness"
+          REF = "refs/heads/codex/diag-e15-ac9-owned-container-witness-20261205"
+          PARENT = "997dbcd0e3eb7c825682cbe48b329337c1e6333c"
+          OUTER_SHA = "ce4f51462c1c5a88a0f043036fdaae1bf29310ab38d200454199757408e53e8f"
+          WORKER_SHA = "fa673dd74af8a3022d6fa596a36d9bf47510ac0fc8d2a49b46f9609c9450daf6"
+          DOCKER_SHA = "6435ff9214bf8e0931078fb0980809728cac0a54a526d4f28a26d3e48132b58d"
+          IMAGE = "mcr.microsoft.com/playwright@sha256:cf0daee9b994042e011bc29f20cdff1a9f682a039b43fcd738f7d8a9d3bcd9d6"
+          CONFIG = "sha256:89924b46ec81c1c0eb0055a7d72790b8067a16a5d0d0512e8117a01aa4a5d7ee"
+          KEYS = {"readiness", "create", "term", "forcedKill", "settlement", "attachClientExit", "attachFrames", "state"}
+
+
+          def need(ok):
+              if not ok:
+                  raise ValueError("AC9_WITNESS_REFUSED")
+
+
+          def fingerprint(s):
+              return s.st_dev, s.st_ino, s.st_size, s.st_mode, s.st_uid, s.st_gid, s.st_mtime_ns, s.st_ctime_ns
+
+
+          def read_fixed(path, cap, digest=None, root_mode=None):
+              before = path.lstat()
+              need(stat.S_ISREG(before.st_mode) and before.st_size <= cap)
+              if root_mode is not None:
+                  need(before.st_uid == before.st_gid == 0 and stat.S_IMODE(before.st_mode) == root_mode)
+              fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+              try:
+                  need(fingerprint(os.fstat(fd)) == fingerprint(before))
+                  with os.fdopen(os.dup(fd), "rb") as source:
+                      data = source.read(cap + 1)
+                  need(len(data) == before.st_size and fingerprint(os.fstat(fd)) == fingerprint(before)
+                       and fingerprint(path.lstat()) == fingerprint(before))
+              finally:
+                  os.close(fd)
+              if digest is not None:
+                  need(hashlib.sha256(data).hexdigest() == digest)
+              return data, before
+
+
+          def bind(env):
+              head = env.get("GITHUB_SHA", "")
+              run = env.get("GITHUB_RUN_ID", "")
+              fixed = {"GITHUB_ACTIONS":"true", "RUNNER_ENVIRONMENT":"github-hosted",
+                       "GITHUB_REPOSITORY":"rthunborg/Kopplas", "GITHUB_REPOSITORY_ID":"1269069679",
+                       "GITHUB_REF":REF, "GITHUB_EVENT_NAME":"push", "GITHUB_RUN_ATTEMPT":"1",
+                       "GITHUB_ACTOR":"rthunborg", "GITHUB_ACTOR_ID":"53317458",
+                       "GITHUB_TRIGGERING_ACTOR":"rthunborg", "GITHUB_JOB":"ac9-owned-container-witness"}
+              need(all(env.get(k)==v for k,v in fixed.items()) and re.fullmatch("[a-f0-9]{40}",head)
+                   and re.fullmatch("[1-9][0-9]{0,19}",run))
+              event_raw, _ = read_fixed(Path(env["GITHUB_EVENT_PATH"]), 262144)
+              event = json.loads(event_raw)
+              need(event["before"]=="0"*40 and event["after"]==head and event["ref"]==REF
+                   and event["created"] is True and event["deleted"] is False and event["forced"] is False
+                   and event["repository"]["id"]==1269069679 and event["repository"]["full_name"]=="rthunborg/Kopplas"
+                   and event["sender"]["id"]==53317458 and event["sender"]["login"]=="rthunborg")
+              return head, run
+
+
+          def git(*args):
+              native = subprocess.run(["/usr/bin/git", "--no-optional-locks", *args], capture_output=True,
+                                      timeout=5, cwd=os.environ["GITHUB_WORKSPACE"], check=True,
+                                      env={"PATH":"/usr/bin:/bin", "LC_ALL":"C", "GIT_CONFIG_NOSYSTEM":"1"})
+              need(len(native.stdout)<=4096 and not native.stderr)
+              return native.stdout.decode("ascii").strip()
+
+
+          def source_scope(head):
+              need(git("rev-parse","HEAD")==head and git("rev-list","--parents","-n","1","HEAD")==head+" "+PARENT)
+              paths = [WORKFLOW, PREFIX + "/outer.py", PREFIX + "/worker.snapshot"]
+              need(git("diff-tree","--no-commit-id","--name-status","-r","HEAD") ==
+                   chr(10).join("A" + chr(9) + path for path in paths))
+              for path in paths:
+                  need(git("ls-tree","HEAD",path).startswith("100644 blob "))
+              workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)
+              outer, _ = read_fixed(workspace / paths[1], 32768, OUTER_SHA)
+              worker, _ = read_fixed(workspace / paths[2], 8192, WORKER_SHA)
+              return outer, worker
+
+
+          DOCKER_CONFIG_BYTES = b'{"auths":{"mcr.microsoft.com":{}}}' + bytes([10])
+
+
+          def bind_docker_config(module, scratch):
+              uid, gid = os.getuid(), os.getgid()
+              flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+              config_dir = scratch / "docker-config"
+              config_file = config_dir / "config.json"
+              need(scratch.is_absolute() and uid == os.geteuid() and gid == os.getegid())
+
+              def owned_directory(info, mode):
+                  return (stat.S_ISDIR(info.st_mode) and info.st_uid == uid and info.st_gid == gid
+                          and stat.S_IMODE(info.st_mode) == mode)
+
+              root = os.open(scratch, flags)
+              try:
+                  root_info = os.fstat(root)
+                  need(owned_directory(root_info, 0o700)
+                       and fingerprint(scratch.lstat()) == fingerprint(root_info))
+                  os.mkdir("docker-config", 0o700, dir_fd=root)
+                  directory = os.open("docker-config", flags, dir_fd=root)
+                  try:
+                      need(owned_directory(os.fstat(directory), 0o700) and not os.listdir(directory))
+                      file_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+                      with os.fdopen(os.open("config.json", file_flags, 0o600, dir_fd=directory), "wb") as target:
+                          target.write(DOCKER_CONFIG_BYTES)
+                          target.flush()
+                          os.fchmod(target.fileno(), 0o400)
+                      os.fchmod(directory, 0o500)
+                      directory_pin = fingerprint(os.fstat(directory))
+                      file_pin = fingerprint(os.stat("config.json", dir_fd=directory, follow_symlinks=False))
+                  finally:
+                      os.close(directory)
+              finally:
+                  os.close(root)
+
+              def verify():
+                  current_root = scratch.lstat()
+                  need(owned_directory(current_root, 0o700)
+                       and (current_root.st_dev, current_root.st_ino) == (root_info.st_dev, root_info.st_ino))
+                  directory = os.open(config_dir, flags)
+                  try:
+                      need(fingerprint(os.fstat(directory)) == directory_pin
+                           and fingerprint(config_dir.lstat()) == directory_pin
+                           and os.listdir(directory) == ["config.json"])
+                      data, info = read_fixed(config_file, len(DOCKER_CONFIG_BYTES))
+                      need(data == DOCKER_CONFIG_BYTES and fingerprint(info) == file_pin
+                           and info.st_uid == uid and info.st_gid == gid and stat.S_IMODE(info.st_mode) == 0o400
+                           and fingerprint(os.stat("config.json", dir_fd=directory, follow_symlinks=False)) == file_pin
+                           and fingerprint(os.fstat(directory)) == directory_pin
+                           and fingerprint(config_dir.lstat()) == directory_pin)
+                  finally:
+                      os.close(directory)
+
+              verify()
+              exact_env = {"PATH":"/usr/bin:/bin", "LC_ALL":"C", "DOCKER_CONFIG":str(config_dir)}
+              module.ENV = exact_env.copy()
+              original_check = module.check_host
+
+              def check_host():
+                  original_check()
+                  try:
+                      need(module.ENV == exact_env)
+                      verify()
+                  except (OSError, ValueError):
+                      raise module.Refused() from None
+
+              module.check_host = check_host
+
+
+          def owned_environment(module):
+              uname = os.uname()
+              need(uname.sysname=="Linux" and uname.machine=="x86_64" and os.getuid()==os.geteuid()==1001
+                   and os.getgid()==os.getegid() and os.getgid()>0)
+              os_release, _ = read_fixed(Path("/usr/lib/os-release"),8192)
+              need(b"ID=ubuntu" in os_release.splitlines() and b'VERSION_ID="24.04"' in os_release.splitlines())
+              _, tool = read_fixed(Path("/usr/bin/docker"),128*1024*1024,DOCKER_SHA,0o755)
+              endpoint = Path("/run/docker.sock").lstat()
+              need(stat.S_ISSOCK(endpoint.st_mode) and endpoint.st_uid==0
+                   and stat.S_IMODE(endpoint.st_mode)==0o660 and os.path.samefile("/var/run/docker.sock","/run/docker.sock"))
+              tool_id = [tool.st_dev,tool.st_ino]
+              endpoint_id = [endpoint.st_dev,endpoint.st_ino]
+              module.HOST_PIN = (tuple(tool_id),tuple(endpoint_id))
+
+              def api(value):
+                  need(type(value) is str and re.fullmatch(r"[0-9]{1,2}.[0-9]{1,3}",value))
+                  return tuple(int(part) for part in value.split("."))
+
+              def version(raw):
+                  row=json.loads(raw)
+                  client,server=row["Client"],row["Server"]
+                  need(client["Version"]=="28.0.4" and client["Os"]=="linux" and client["Arch"]=="amd64"
+                       and api(client["ApiVersion"])>=(1,41) and server["Os"]=="linux"
+                       and server["Arch"]=="amd64" and api(server["ApiVersion"])>=(1,41))
+
+              def daemon(raw):
+                  row=json.loads(raw)
+                  need(row["Name"]==uname.nodename and row["OSType"]=="linux" and row["Architecture"]=="x86_64"
+                       and row["CgroupVersion"]=="2" and row["DockerRootDir"]=="/var/lib/docker"
+                       and row["Swarm"]["LocalNodeState"]=="inactive"
+                       and type(row["SecurityOptions"]) is list and not any("rootless" in v for v in row["SecurityOptions"]))
+              module.command(("version","--format","{{json .}}"),time.monotonic()+1,16384,version)
+              template='{"Name":{{json .Name}},"OSType":{{json .OSType}},"Architecture":{{json .Architecture}},"CgroupVersion":{{json .CgroupVersion}},"DockerRootDir":{{json .DockerRootDir}},"Swarm":{{json .Swarm}},"SecurityOptions":{{json .SecurityOptions}}}'
+              module.command(("info","--format",template),time.monotonic()+1,8192,daemon)
+              return tool_id,endpoint_id
+
+
+          def stage_image(module):
+              deadline=time.monotonic()+45
+              capture=module.Capture((*module.DOCKER,"image","pull","--platform=linux/amd64",IMAGE),16384,deadline)
+              try:
+                  capture.wait(deadline)
+                  need(capture.exit_code()==0 and not capture.err)
+              finally:
+                  capture.close()
+              def verify(raw):
+                  [image]=json.loads(raw)
+                  need(image["Id"]==CONFIG and image["Os"]=="linux" and image["Architecture"]=="amd64"
+                       and IMAGE in image["RepoDigests"])
+              module.command(("image","inspect",CONFIG),time.monotonic()+1,16384,verify)
+
+
+          def local_binding(module, head, run, worker, tool, endpoint, scratch):
+              # Runtime identity record only. Execution authority must already be established by the armed
+              # workflow's reviewed first-create source/effect allocation and trusted event/source gate.
+              nonce=secrets.token_hex(16)
+              fields=dict(repository="rthunborg/Kopplas",head=head,ref=REF,run=run,
+                          job="ac9-owned-container-witness",actor="rthunborg",nonce=nonce)
+              expectation={"graceful":0,"forced":137}
+              receipt=dict(fields,kind="E15_AC9_INERT_OWNED_CONTAINER_ONCE",attempt=1,imageConfig=CONFIG,
+                           workerSHA256=WORKER_SHA,attachExpected=expectation,dockerToolSHA256=DOCKER_SHA)
+              raw=json.dumps(receipt,separators=(",",":")).encode()
+              for name,value in (("worker.snapshot",worker),("reviewed-native-effect-authority.json",raw)):
+                  with (scratch/name).open("xb") as file:
+                      file.write(value)
+                      file.flush()
+                      os.fsync(file.fileno())
+              module.ACTIVATION=dict(fields,authority=hashlib.sha256(raw).hexdigest(),uid=os.getuid(),gid=os.getgid(),
+                                     node="/usr/bin/node",dockerTool=tool,dockerEndpoint=endpoint,
+                                     dockerToolSHA256=DOCKER_SHA,attachExpected=expectation)
+
+
+          def closed_result(result):
+              need(type(result) is dict and set(result)=={"state","controls"}
+                   and result["state"] in ("QUALIFIED","UNAVAILABLE") and type(result["controls"]) is list
+                   and 1<=len(result["controls"])<=2)
+              enums = {"readiness":{"OBSERVED","UNAVAILABLE"}, "create":{"NOT_DISPATCHED","UNCERTAIN","RETURNED_UNVERIFIED","OWNED"},
+                       "term":{"NOT_REQUESTED","NOT_DISPATCHED","UNCERTAIN","ACKNOWLEDGED"},
+                       "forcedKill":{"NOT_REQUESTED","NOT_DISPATCHED","UNCERTAIN","ACKNOWLEDGED"},
+                       "settlement":{"VERIFIED","UNKNOWN"}, "attachFrames":{"UNAVAILABLE","READY","REAPED"},
+                       "state":{"QUALIFIED","UNAVAILABLE"}}
+              for control in result["controls"]:
+                  need(type(control) is dict and set(control)==KEYS
+                       and all(control[key] in allowed for key,allowed in enums.items())
+                       and ((type(control["attachClientExit"]) is int and control["attachClientExit"] in (0,137))
+                            or control["attachClientExit"] in ("OTHER","UNAVAILABLE")))
+              def qualified(control, index):
+                  return control == {"readiness":"OBSERVED", "create":"OWNED", "term":"ACKNOWLEDGED",
+                                     "forcedKill":"ACKNOWLEDGED" if index else "NOT_REQUESTED",
+                                     "settlement":"VERIFIED", "attachClientExit":137 if index else 0,
+                                     "attachFrames":"READY" if index else "REAPED", "state":"QUALIFIED"}
+              need(all(control["state"]!="QUALIFIED" or qualified(control,index)
+                       for index,control in enumerate(result["controls"])))
+              need((result["state"]=="QUALIFIED")== (len(result["controls"])==2 and all(
+                  qualified(control,index) for index,control in enumerate(result["controls"]))))
+              return result
+
+
+          def main():
+              try:
+                  head,run=bind(os.environ)
+              except Exception:
+                  return 2
+              stage="SOURCE"
+              try:
+                  outer,worker=source_scope(head)
+                  scratch=Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)/("ac9-inert-"+run+"-1")
+                  scratch.mkdir(mode=0o700,exist_ok=False)
+                  module=ModuleType("ac9_exact_v06")
+                  module.__file__=str(scratch/"outer.py")
+                  exec(compile(outer,module.__file__,"exec"),module.__dict__)
+                  need(module.ACTIVATION is None and module.CONFIG==CONFIG and module.WORKER_SHA==WORKER_SHA)
+                  stage="DAEMON_SCOPE"
+                  bind_docker_config(module,scratch)
+                  tool,endpoint=owned_environment(module)
+                  stage="IMAGE"
+                  stage_image(module)
+                  stage="CONTAINMENT"
+                  local_binding(module,head,run,worker,tool,endpoint,scratch)
+                  data=closed_result(module.main())
+              except Exception:
+                  data={"state":"UNAVAILABLE","controls":[]}
+              body=dict(schema=1,kind="AC9_INERT_OWNED_CONTAINER_WITNESS",head=head,run=run,attempt=1,
+                        job="ac9-owned-container-witness",stage=stage,acceptanceCredit=0,**data)
+              print(f"::notice file={WORKFLOW},line=1,col=1,title={TITLE}::"+json.dumps(body,separators=(",",":")))
+              return 0 if data["state"]=="QUALIFIED" else 1
+
+
+          if __name__=="__main__":
+              raise SystemExit(main())
+          PY
