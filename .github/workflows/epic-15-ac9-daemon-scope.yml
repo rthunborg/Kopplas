@@ -1,0 +1,374 @@
+name: Epic 15 AC9 daemon-scope read-only prefix
+
+on:
+  push:
+    branches:
+      - codex/diag-e15-ac9-daemon-scope-20261205
+    paths:
+      - .github/workflows/epic-15-ac9-daemon-scope.yml
+
+permissions: {}
+
+jobs:
+  ac9-daemon-scope:
+    if: >-
+      ${{ true &&
+      github.repository == 'rthunborg/Kopplas' && github.repository_id == '1269069679' &&
+      github.ref == 'refs/heads/codex/diag-e15-ac9-daemon-scope-20261205' &&
+      github.event_name == 'push' && github.run_attempt == '1' &&
+      github.actor == 'rthunborg' && github.actor_id == '53317458' &&
+      github.triggering_actor == 'rthunborg' &&
+      github.event.created == true && github.event.forced == false && github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha }}
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+
+    steps:
+      - name: Observe only the AC9 daemon-scope prefix once
+        shell: bash --noprofile --norc -e -o pipefail {0}
+        run: |
+          /usr/bin/python3 -I -S - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import selectors
+          import stat
+          import subprocess
+          import sys
+          import time
+
+          WORKFLOW = ".github/workflows/epic-15-ac9-daemon-scope.yml"
+          TITLE = "AC9 daemon-scope prefix"
+          REF = "refs/heads/codex/diag-e15-ac9-daemon-scope-20261205"
+          DOCKER_SHA = "6435ff9214bf8e0931078fb0980809728cac0a54a526d4f28a26d3e48132b58d"
+          DOCKER = ("/usr/bin/docker", "--host=unix:///var/run/docker.sock")
+          ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+          HOST_PIN = None
+          VERSION_COMMAND = ("version", "--format", "{{json .}}")
+          INFO_TEMPLATE = '{"Name":{{json .Name}},"OSType":{{json .OSType}},"Architecture":{{json .Architecture}},"CgroupVersion":{{json .CgroupVersion}},"DockerRootDir":{{json .DockerRootDir}},"Swarm":{{json .Swarm}},"SecurityOptions":{{json .SecurityOptions}}}'
+          INFO_COMMAND = ("info", "--format", INFO_TEMPLATE)
+
+
+          class Refused(ValueError):
+              pass
+
+
+          class NotStarted(Refused):
+              pass
+
+
+          class DeadlineRefused(NotStarted):
+              pass
+
+
+          def may_launch(deadline):
+              if now() >= deadline:
+                  raise DeadlineRefused()
+
+
+          def need(predicate):
+              if not predicate:
+                  raise Refused()
+
+
+          def fingerprint(s):
+              return s.st_dev, s.st_ino, s.st_size, s.st_mode, s.st_uid, s.st_gid, s.st_mtime_ns, s.st_ctime_ns
+
+
+          def read_fixed(path, cap, digest=None, root_mode=None):
+              before = path.lstat()
+              need(stat.S_ISREG(before.st_mode) and before.st_size <= cap)
+              if root_mode is not None:
+                  need(before.st_uid == before.st_gid == 0 and stat.S_IMODE(before.st_mode) == root_mode)
+              fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+              try:
+                  need(fingerprint(os.fstat(fd)) == fingerprint(before))
+                  with os.fdopen(os.dup(fd), "rb") as source:
+                      data = source.read(cap + 1)
+                  need(len(data) == before.st_size and fingerprint(os.fstat(fd)) == fingerprint(before)
+                       and fingerprint(path.lstat()) == fingerprint(before))
+              finally:
+                  os.close(fd)
+              if digest is not None:
+                  need(hashlib.sha256(data).hexdigest() == digest)
+              return data, before
+
+
+          def bind(env):
+              head = env.get("GITHUB_SHA", "")
+              run = env.get("GITHUB_RUN_ID", "")
+              fixed = {"GITHUB_ACTIONS":"true", "RUNNER_ENVIRONMENT":"github-hosted",
+                       "GITHUB_REPOSITORY":"rthunborg/Kopplas", "GITHUB_REPOSITORY_ID":"1269069679",
+                       "GITHUB_REF":REF, "GITHUB_EVENT_NAME":"push", "GITHUB_RUN_ATTEMPT":"1",
+                       "GITHUB_ACTOR":"rthunborg", "GITHUB_ACTOR_ID":"53317458",
+                       "GITHUB_TRIGGERING_ACTOR":"rthunborg", "GITHUB_JOB":"ac9-daemon-scope"}
+              need(all(env.get(k)==v for k,v in fixed.items()) and re.fullmatch("[a-f0-9]{40}",head)
+                   and re.fullmatch("[1-9][0-9]{0,19}",run))
+              event_raw, _ = read_fixed(Path(env["GITHUB_EVENT_PATH"]), 262144)
+              event = json.loads(event_raw)
+              need(event["before"]=="0"*40 and event["after"]==head and event["ref"]==REF
+                   and event["created"] is True and event["deleted"] is False and event["forced"] is False
+                   and event["repository"]["id"]==1269069679 and event["repository"]["full_name"]=="rthunborg/Kopplas"
+                   and event["sender"]["id"]==53317458 and event["sender"]["login"]=="rthunborg")
+              return head, run
+
+
+          def wipe(buf):
+              buf[:] = b"\0" * len(buf)
+
+
+          def now():
+              return time.monotonic()
+
+
+          def check_host():
+              need(HOST_PIN is not None)
+              tool = os.stat(DOCKER[0], follow_symlinks=False)
+              endpoint = os.stat("/run/docker.sock", follow_symlinks=False)
+              need(stat.S_ISREG(tool.st_mode) and stat.S_ISSOCK(endpoint.st_mode)
+                   and (tool.st_dev, tool.st_ino) == HOST_PIN[0]
+                   and (endpoint.st_dev, endpoint.st_ino) == HOST_PIN[1]
+                   and os.path.samefile("/var/run/docker.sock", "/run/docker.sock"))
+
+
+          class Capture:
+              def __init__(self, argv, cap, deadline):
+                  self.cap = cap
+                  self.out, self.err = bytearray(), bytearray()
+                  self.select = selectors.DefaultSelector()
+                  self.child = None
+                  try:
+                      try:
+                          check_host()
+                      except (OSError, Refused):
+                          raise NotStarted() from None
+                      may_launch(deadline)
+                      self.child = subprocess.Popen(
+                          argv, env=ENV, cwd="/", stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, close_fds=True,
+                      )
+                      for pipe, buf in ((self.child.stdout, self.out), (self.child.stderr, self.err)):
+                          os.set_blocking(pipe.fileno(), False)
+                          self.select.register(pipe, selectors.EVENT_READ, buf)
+                  except BaseException:
+                      self.close()
+                      raise
+
+              def pump(self, deadline):
+                  may_launch(deadline)
+                  if not self.select.get_map():
+                      time.sleep(max(0, min(deadline - now(), 0.01)))
+                      return
+                  for key, _ in self.select.select(max(0, min(deadline - now(), 0.01))):
+                      chunk = bytearray(256)
+                      try:
+                          n = key.fileobj.readinto(chunk)
+                          if n is None:
+                              continue
+                          if n == 0:
+                              self.select.unregister(key.fileobj)
+                          else:
+                              need(len(key.data) + n <= self.cap)
+                              key.data.extend(memoryview(chunk)[:n])
+                      finally:
+                          wipe(chunk)
+
+              def complete(self):
+                  return not self.select.get_map() and self.child.poll() is not None
+
+              def wait(self, deadline):
+                  while not self.complete():
+                      self.pump(deadline)
+                  may_launch(deadline)
+
+              def exit_code(self):
+                  need(self.complete())
+                  code = self.child.returncode
+                  need(type(code) is int)
+                  return code
+
+              def close(self):
+                  if self.child is not None:
+                      if self.child.poll() is None:
+                          # Only the exact locally spawned read-only client is eligible for termination.
+                          self.child.kill()
+                          try:
+                              self.child.wait(timeout=0.25)
+                          except subprocess.TimeoutExpired:
+                              pass
+                      for pipe in (self.child.stdout, self.child.stderr):
+                          pipe.close()
+                  self.select.close()
+                  wipe(self.out)
+                  wipe(self.err)
+
+
+          def command(args, deadline, cap, decode):
+              need(args in (VERSION_COMMAND, INFO_COMMAND))
+              cutoff = min(deadline, now() + 1)
+              capture = Capture((*DOCKER, *args), cap, cutoff)
+              try:
+                  capture.wait(cutoff)
+                  need(capture.exit_code() == 0 and not capture.err)
+                  check_host()
+                  may_launch(cutoff)
+                  value = decode(capture.out)
+                  may_launch(cutoff)
+                  return value
+              finally:
+                  capture.close()
+
+
+          DOCKER_CONFIG_BYTES = b'{"auths":{"mcr.microsoft.com":{}}}' + bytes([10])
+
+
+          def bind_docker_config(module, scratch, mark):
+              uid, gid = os.getuid(), os.getgid()
+              flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+              config_dir = scratch / "docker-config"
+              config_file = config_dir / "config.json"
+              need(scratch.is_absolute() and uid == os.geteuid() and gid == os.getegid())
+
+              def owned_directory(info, mode):
+                  return (stat.S_ISDIR(info.st_mode) and info.st_uid == uid and info.st_gid == gid
+                          and stat.S_IMODE(info.st_mode) == mode)
+
+              root = os.open(scratch, flags)
+              try:
+                  root_info = os.fstat(root)
+                  need(owned_directory(root_info, 0o700)
+                       and fingerprint(scratch.lstat()) == fingerprint(root_info))
+                  os.mkdir("docker-config", 0o700, dir_fd=root)
+                  directory = os.open("docker-config", flags, dir_fd=root)
+                  try:
+                      need(owned_directory(os.fstat(directory), 0o700) and not os.listdir(directory))
+                      file_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+                      with os.fdopen(os.open("config.json", file_flags, 0o600, dir_fd=directory), "wb") as target:
+                          target.write(DOCKER_CONFIG_BYTES)
+                          target.flush()
+                          os.fchmod(target.fileno(), 0o400)
+                      os.fchmod(directory, 0o500)
+                      directory_pin = fingerprint(os.fstat(directory))
+                      file_pin = fingerprint(os.stat("config.json", dir_fd=directory, follow_symlinks=False))
+                  finally:
+                      os.close(directory)
+              finally:
+                  os.close(root)
+
+              def verify():
+                  current_root = scratch.lstat()
+                  need(owned_directory(current_root, 0o700)
+                       and (current_root.st_dev, current_root.st_ino) == (root_info.st_dev, root_info.st_ino))
+                  directory = os.open(config_dir, flags)
+                  try:
+                      need(fingerprint(os.fstat(directory)) == directory_pin
+                           and fingerprint(config_dir.lstat()) == directory_pin
+                           and os.listdir(directory) == ["config.json"])
+                      data, info = read_fixed(config_file, len(DOCKER_CONFIG_BYTES))
+                      need(data == DOCKER_CONFIG_BYTES and fingerprint(info) == file_pin
+                           and info.st_uid == uid and info.st_gid == gid and stat.S_IMODE(info.st_mode) == 0o400
+                           and fingerprint(os.stat("config.json", dir_fd=directory, follow_symlinks=False)) == file_pin
+                           and fingerprint(os.fstat(directory)) == directory_pin
+                           and fingerprint(config_dir.lstat()) == directory_pin)
+                  finally:
+                      os.close(directory)
+
+              verify()
+              exact_env = {"PATH":"/usr/bin:/bin", "LC_ALL":"C", "DOCKER_CONFIG":str(config_dir)}
+              module.ENV = exact_env.copy()
+              original_check = module.check_host
+
+              def check_host():
+                  original_check()
+                  try:
+                      need(module.ENV == exact_env)
+                      verify()
+                  except (OSError, ValueError):
+                      mark("CONFIG_BIND_OR_RECHECK")
+                      raise module.Refused() from None
+
+              module.check_host = check_host
+
+
+          def owned_environment(module, mark):
+              mark("RUNNER_RELEASE_IDENTITY")
+              uname = os.uname()
+              need(uname.sysname=="Linux" and uname.machine=="x86_64" and os.getuid()==os.geteuid()==1001
+                   and os.getgid()==os.getegid() and os.getgid()>0)
+              os_release, _ = read_fixed(Path("/usr/lib/os-release"),8192)
+              need(b"ID=ubuntu" in os_release.splitlines() and b'VERSION_ID="24.04"' in os_release.splitlines())
+              mark("CLI_BINARY_PIN")
+              _, tool = read_fixed(Path("/usr/bin/docker"),128*1024*1024,DOCKER_SHA,0o755)
+              mark("SOCKET_IDENTITY")
+              endpoint = Path("/run/docker.sock").lstat()
+              need(stat.S_ISSOCK(endpoint.st_mode) and endpoint.st_uid==0
+                   and stat.S_IMODE(endpoint.st_mode)==0o660 and os.path.samefile("/var/run/docker.sock","/run/docker.sock"))
+              tool_id = [tool.st_dev,tool.st_ino]
+              endpoint_id = [endpoint.st_dev,endpoint.st_ino]
+              module.HOST_PIN = (tuple(tool_id),tuple(endpoint_id))
+
+              def api(value):
+                  need(type(value) is str and re.fullmatch(r"[0-9]{1,2}.[0-9]{1,3}",value))
+                  return tuple(int(part) for part in value.split("."))
+
+              def version(raw):
+                  mark("VERSION_PROFILE")
+                  row=json.loads(raw)
+                  client,server=row["Client"],row["Server"]
+                  need(client["Version"]=="28.0.4" and client["Os"]=="linux" and client["Arch"]=="amd64"
+                       and api(client["ApiVersion"])>=(1,41) and server["Os"]=="linux"
+                       and server["Arch"]=="amd64" and api(server["ApiVersion"])>=(1,41))
+
+              def daemon(raw):
+                  mark("INFO_PROFILE")
+                  row=json.loads(raw)
+                  need(row["Name"]==uname.nodename and row["OSType"]=="linux" and row["Architecture"]=="x86_64"
+                       and row["CgroupVersion"]=="2" and row["DockerRootDir"]=="/var/lib/docker"
+                       and row["Swarm"]["LocalNodeState"]=="inactive"
+                       and type(row["SecurityOptions"]) is list and not any("rootless" in v for v in row["SecurityOptions"]))
+              mark("VERSION_CAPTURE")
+              module.command(VERSION_COMMAND,time.monotonic()+1,16384,version)
+              mark("INFO_CAPTURE")
+              module.command(INFO_COMMAND,time.monotonic()+1,8192,daemon)
+              return tool_id,endpoint_id
+
+
+          def witness_state(module, scratch):
+              stage = "CONFIG_BIND_OR_RECHECK"
+
+              def mark(value):
+                  nonlocal stage
+                  stage = value
+
+              try:
+                  scratch.mkdir(mode=0o700, exist_ok=False)
+                  bind_docker_config(module, scratch, mark)
+                  owned_environment(module, mark)
+              except DeadlineRefused:
+                  return "UNAVAILABLE", stage, "NATIVE_DEADLINE"
+              except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError, RecursionError):
+                  reason = "NATIVE_REFUSED" if stage in ("VERSION_CAPTURE", "INFO_CAPTURE") else "CHECK_REFUSED"
+                  return "UNAVAILABLE", stage, reason
+              return "OBSERVED", "COMPLETE", "NONE"
+
+
+          def main():
+              try:
+                  _, run = bind(os.environ)
+                  scratch = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True) / ("ac9-daemon-scope-" + run + "-1")
+              except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                  return 2
+              state, stage, reason = witness_state(sys.modules[__name__], scratch)
+              body = {"schema": 1, "kind": "AC9_DAEMON_SCOPE_PREFIX", "state": state,
+                      "stage": stage, "reason": reason, "acceptanceCredit": 0}
+              print(f"::notice file={WORKFLOW},line=1,col=1,title={TITLE}::" + json.dumps(body, separators=(",", ":")))
+              return 0 if state == "OBSERVED" else 1
+
+
+          if __name__ == "__main__":
+              raise SystemExit(main())
+          PY
