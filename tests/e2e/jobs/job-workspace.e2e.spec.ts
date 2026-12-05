@@ -739,7 +739,7 @@ test.describe("Story 35.4 representative AuditTrail", () => {
       await withWorkspaceFixture(async f => {
         const jobId = f.jobs.both.id;
         // Genuine checked transitions append DB-owned events; no direct history INSERT.
-        for (const status of ["in_progress", "done", "cancelled"] as const) {
+        for (const status of ["in_progress", "created", viewport.width === 1280 ? "done" : "cancelled"] as const) {
           const updated = await runCommand(updateJob, { client: f.fx.plannerClient as never,
             input: { id: jobId, status }, correlationId: crypto.randomUUID() });
           expect(updated.ok).toBe(true);
