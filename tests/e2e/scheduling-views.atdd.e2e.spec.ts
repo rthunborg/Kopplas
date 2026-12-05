@@ -2030,7 +2030,7 @@ test("[P1] 15.1-COMP-003 AC8 360x640 connected agenda/summary and failed save re
   await h.seed(); await page.setViewportSize({ width: 360, height: 640 }); await h.open("Schema");
   await expect(page.locator('[aria-label="Agenda"]:visible')).toBeVisible(); await expect(h.block(h.ids.role)).toContainText(h.scenario.assigneeLabels[0]!);
   {
-    const phoneAgendaMain = page.getByRole("main");
+    const phoneAgendaMain = page.locator("main#main-content");
     const phoneAgendaScroll = { main: await phoneAgendaMain.evaluate(node => ({ x: node.scrollLeft, y: node.scrollTop })), page: await page.evaluate(() => ({ x: scrollX, y: scrollY })) };
     let phoneAgendaError: unknown, phoneAgendaFailed = false; const phoneAgendaCleanup: string[] = [];
     try {
@@ -2056,7 +2056,7 @@ test("[P1] 15.1-COMP-003 AC8 360x640 connected agenda/summary and failed save re
   }
   await h.open("Beläggning"); await expect(page.locator('[aria-label="Kapacitetssammanfattning"]:visible')).toBeVisible();
   {
-    const phoneCapacityMain = page.getByRole("main");
+    const phoneCapacityMain = page.locator("main#main-content");
     const phoneCapacityScroll = { main: await phoneCapacityMain.evaluate(node => ({ x: node.scrollLeft, y: node.scrollTop })), page: await page.evaluate(() => ({ x: scrollX, y: scrollY })) };
     let phoneCapacityError: unknown, phoneCapacityFailed = false; const phoneCapacityCleanup: string[] = [];
     try {
@@ -2098,7 +2098,7 @@ test("[P1] 15.1-COMP-003 AC8 360x640 connected agenda/summary and failed save re
   await expect(h.editor.getByTestId("booking-description")).toHaveValue(draft); await expect(page.getByTestId("booking-save-status")).toHaveCount(0); expect(await h.sqlBookings()).toEqual(before);
   await h.editor.getByTestId("booking-retry").scrollIntoViewIfNeeded();
   {
-    const phoneSaveFailureMain = page.getByRole("main");
+    const phoneSaveFailureMain = page.locator("main#main-content");
     const phoneSaveFailurePane = h.editor.locator(".overflow-y-auto");
     const phoneSaveFailureScroll = { main: await phoneSaveFailureMain.evaluate(node => ({ x: node.scrollLeft, y: node.scrollTop })), page: await page.evaluate(() => ({ x: scrollX, y: scrollY })), pane: await phoneSaveFailurePane.evaluate(node => ({ x: node.scrollLeft, y: node.scrollTop })) };
     let phoneSaveFailureError: unknown, phoneSaveFailureFailed = false; const phoneSaveFailureCleanup: string[] = [];
