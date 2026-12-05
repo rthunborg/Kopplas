@@ -1,0 +1,43 @@
+(function parentProgram(childSource) {
+  const { spawn } = require("node:child_process");
+  const mode = process.argv[1];
+  if (process.pid !== 1 || !["graceful", "forced"].includes(mode)) process.exit(2);
+  const child = spawn(process.execPath, ["-e", childSource, mode], {
+    detached: true,
+    stdio: ["ignore", "ignore", "ignore", "ipc"],
+  });
+  let ready = false;
+  let closing = false;
+  let failed = false;
+  const readiness = setTimeout(fail, 700);
+  const expiry = setTimeout(fail, 4700);
+  function finish(code) {
+    clearTimeout(readiness);
+    clearTimeout(expiry);
+    process.exit(code);
+  }
+  function fail() {
+    if (failed) return;
+    failed = true;
+    closing = true;
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    finish(2);
+  }
+  child.once("error", fail);
+  child.once("exit", (code, signal) => {
+    if (!ready || !closing || code !== 0 || signal !== null) return finish(2);
+    process.stdout.write("AC9_PARENT_REAPED_V03\n", () => finish(0));
+  });
+  process.on("SIGTERM", () => {
+    if (mode === "forced") return;
+    if (!ready || closing) return fail();
+    closing = true;
+    if (!child.kill("SIGTERM")) finish(2);
+  });
+  child.once("message", value => {
+    if (value !== "AC9_CHILD_READY_V03" || closing) return fail();
+    ready = true;
+    clearTimeout(readiness);
+    process.stdout.write("AC9_PARENT_READY_V03\n");
+  });
+})("(function childProgram() {\n  const mode = process.argv[1];\n  if (!process.connected || ![\"graceful\", \"forced\"].includes(mode)) process.exit(2);\n  process.on(\"SIGTERM\", () => { if (mode === \"graceful\") process.exit(0); });\n  process.once(\"disconnect\", () => process.exit(2));\n  setTimeout(() => process.exit(2), 5000);\n  process.send(\"AC9_CHILD_READY_V03\");\n})()")
