@@ -516,14 +516,17 @@ test.describe("15.6 Min dag essential production-server journeys", () => {
       await link.click();
       await expect(page).toHaveURL(new RegExp(`/jobs/${f.otherJob.id}(?:\\?|$)`));
       await expect(page.getByTestId("job-workspace-header")).toContainText(f.otherJob.title);
-      await adminQuery("update public.jobs set status='done' where tenant_id=$1 and id=$2", [f.fx.base.tenantA.id, f.otherJob.id]);
+      // Keep the membership-only job open: terminal exclusion and membership
+      // loss use distinct existing fixture jobs, without reopening a done row.
+      await adminQuery("update public.jobs set status='done' where tenant_id=$1 and id=$2", [f.fx.base.tenantA.id, f.job.id]);
       await openDay(page);
-      await expect(ownJobs(page).getByTestId(`my-day-job-${f.otherJob.id}`)).toHaveCount(0);
-      await adminQuery("update public.jobs set status='created' where tenant_id=$1 and id=$2", [f.fx.base.tenantA.id, f.otherJob.id]);
+      await expect(ownJobs(page).getByTestId(`my-day-job-${f.job.id}`)).toHaveCount(0);
+      await expect(row).toBeVisible(); // Positive open-job presence before membership loss.
       await adminQuery("update public.job_members set archived_at=now() where tenant_id=$1 and job_id=$2 and person_profile_id=$3",
         [f.fx.base.tenantA.id, f.otherJob.id, f.fx.ownProfile.id]);
       await openDay(page);
       await expect(ownJobs(page).getByTestId(`my-day-job-${f.otherJob.id}`)).toHaveCount(0);
+      await expect(ownJobs(page).getByTestId(`my-day-job-${f.job.id}`)).toHaveCount(0);
     });
   });
 

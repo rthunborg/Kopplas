@@ -50,7 +50,7 @@ import {
   type FixtureTenant,
 } from "../../factories/tenants";
 import { adminSelectAuditEvents } from "../../factories/audit-events";
-import { adminQuery } from "../../factories/admin-sql";
+import { adminQuery, adminSession } from "../../factories/admin-sql";
 import { isLocalStackReachable } from "../../support/test-env";
 import { skipUnlessStack } from "../../support/stack-gate";
 import { expectDatabaseOwnedTimestamp, readDatabaseNow } from "../../support/database-time";
@@ -67,6 +67,99 @@ import type { CommandClock } from "@/server/commands/clock";
 const ACCEPTED_ISO = "2026-07-10T08:30:00.000Z";
 const fixedClock: CommandClock = { now: () => new Date("2026-07-10T09:00:00.000Z") };
 const SOURCE_SENT_TOTAL_ORE = 125_000; // < 10 digits (R-717)
+
+const JOB_STATUSES = ["created", "in_progress", "done", "cancelled"] as const;
+const TERMINAL_STATUSES = ["done", "cancelled"] as const;
+const JOB_ACTORS = ["Admin", "Projektledare"] as const;
+type JobStatus = (typeof JOB_STATUSES)[number];
+type JobActor = (typeof JOB_ACTORS)[number];
+type SqlSession = { query: typeof adminQuery };
+type SqlOutcome = { ok: true } | { ok: false; code: string | undefined };
+type JobSnapshot = {
+  job: Record<string, unknown>;
+  events: Record<string, unknown>[];
+  audits: Record<string, unknown>[];
+};
+
+const TERMINAL_EXITS = TERMINAL_STATUSES.flatMap(from =>
+  JOB_STATUSES.filter(to => to !== from).map(to => ({ from, to })),
+);
+const OPEN_TRANSITIONS = (["created", "in_progress"] as const).flatMap(from =>
+  JOB_STATUSES.filter(to => to !== from).map(to => ({ from, to })),
+);
+
+async function jobSnapshot(jobId: string, sql: SqlSession = { query: adminQuery }): Promise<JobSnapshot> {
+  const rows = await sql.query<{ snapshot: JobSnapshot }>(
+    `select jsonb_build_object(
+       'job', (select to_jsonb(job) from public.jobs job where job.id=$1),
+       'events', coalesce((select jsonb_agg(to_jsonb(event) order by event.id)
+         from public.job_events event where event.job_id=$1), '[]'::jsonb),
+       'audits', coalesce((select jsonb_agg(to_jsonb(audit) order by audit.id)
+         from public.audit_events audit where audit.target_type='job' and audit.target_id=$1), '[]'::jsonb)
+     ) as snapshot`,
+    [jobId],
+  );
+  expect(rows).toHaveLength(1);
+  expect(rows[0].snapshot.job).not.toBeNull();
+  return rows[0].snapshot;
+}
+
+async function inJobTransaction(run: (sql: SqlSession) => Promise<void>): Promise<void> {
+  await adminSession(async sql => {
+    await sql.query("begin isolation level read committed");
+    try {
+      await sql.query("set local statement_timeout='8s'");
+      await sql.query("set local lock_timeout='6s'");
+      await sql.query("set local idle_in_transaction_session_timeout='15s'");
+      await run(sql);
+    } finally {
+      await sql.query("rollback");
+    }
+  });
+}
+
+async function asJobActor(sql: SqlSession, userId: string): Promise<void> {
+  await sql.query("select set_config('request.jwt.claim.sub',$1,true), set_config('request.jwt.claims',$2,true)",
+    [userId, JSON.stringify({ sub: userId, role: "authenticated" })]);
+  await sql.query("set local role authenticated");
+}
+
+async function checkedJobSql(
+  sql: SqlSession, tenantId: string, userId: string, jobId: string,
+  patch: Record<string, unknown>, correlationId: string,
+): Promise<void> {
+  const rows = await sql.query<{ id: string }>(
+    "select public.update_job_with_audit($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::jsonb,$6::timestamptz) as id",
+    [tenantId, userId, correlationId, jobId, JSON.stringify(patch), fixedClock.now().toISOString()],
+  );
+  expect(rows).toEqual([{ id: jobId }]);
+}
+
+function settledSql(operation: Promise<void>): Promise<SqlOutcome> {
+  return operation.then(() => ({ ok: true }), (error: unknown) => ({
+    ok: false,
+    code: typeof error === "object" && error !== null && "code" in error ? String(error.code) : undefined,
+  }));
+}
+
+async function waitForJobLock(holder: SqlSession, waitingPid: number, holdingPid: number): Promise<void> {
+  const deadline = performance.now() + 3_000;
+  while (performance.now() < deadline) {
+    await holder.query("select pg_stat_clear_snapshot()");
+    const observed = await holder.query<{ blocked: boolean }>(
+      `select exists(select 1 from pg_stat_activity
+        where pid=$1 and wait_event_type='Lock' and $2=any(pg_blocking_pids(pid))) as blocked`,
+      [waitingPid, holdingPid],
+    );
+    if (observed[0]?.blocked) return;
+  }
+  throw new Error("Required independent job lock wait was not observed within the bound");
+}
+
+function protectedJobFacts(snapshot: JobSnapshot): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(snapshot.job).filter(([key]) =>
+    !["title", "status", "planned_start_date", "planned_end_date", "updated_at"].includes(key)));
+}
 
 describe("7.3-INT-02 + AC3: updateJob — allowed edits audited, immutable refs non-editable, tenant-isolated (R-708/R-710/R-711)", () => {
   let stackUp = false;
@@ -153,6 +246,375 @@ describe("7.3-INT-02 + AC3: updateJob — allowed edits audited, immutable refs 
     expect(jobs.length).toBe(1);
     return String(jobs[0]?.id);
   }
+
+  function actorClient(actor: JobActor): TestServerClient {
+    return actor === "Admin" ? clientA : projectManager;
+  }
+
+  function actorId(actor: JobActor): string {
+    return actor === "Admin" ? fx.adminA.id : fx.orphanUser.id;
+  }
+
+  async function freshJob(): Promise<string> {
+    return seedJob(fx.tenantA, clientA, "556100-0017");
+  }
+
+  async function historicalJob(status: JobStatus): Promise<string> {
+    const jobId = await freshJob();
+    const before = await jobSnapshot(jobId);
+    await adminQuery("update public.jobs set status=$2 where id=$1 and tenant_id=$3",
+      [jobId, status, fx.tenantA.id]);
+    const after = await jobSnapshot(jobId);
+    expect(after.job.status).toBe(status);
+    expect(protectedJobFacts(after)).toEqual(protectedJobFacts(before));
+    expect(after.events).toEqual(before.events);
+    expect(after.audits).toEqual(before.audits);
+    return jobId;
+  }
+
+  describe("17.1 permanent terminal status prerequisite", () => {
+    for (const actor of JOB_ACTORS) {
+      for (const origin of ["checked", "historical"] as const) {
+        for (const { from, to } of TERMINAL_EXITS) {
+          it(`[P0] ${actor} ${origin} terminal ${from} -> ${to} is generic VALIDATION_FAILED with exact rollback`, async testCtx => {
+            if (skipUnlessStack(testCtx, stackUp)) return;
+            const jobId = origin === "historical" ? await historicalJob(from) : await freshJob();
+            if (origin === "checked") {
+              const entered = await runCommand(updateJob, {
+                client: actorClient(actor) as never, clock: fixedClock, correlationId: crypto.randomUUID(),
+                input: { id: jobId, status: from },
+              });
+              expect(entered.ok).toBe(true);
+            }
+            const before = await jobSnapshot(jobId);
+            const correlationId = crypto.randomUUID();
+            const result = await runCommand(updateJob, {
+              client: actorClient(actor) as never, clock: fixedClock, correlationId,
+              input: { id: jobId, status: to, title: "Must roll back with the rejected transition" },
+            });
+            expect(result.ok).toBe(false);
+            if (!result.ok) {
+              expect(result.code).toBe("VALIDATION_FAILED");
+              expect(JSON.stringify(result)).not.toMatch(/23514|JOB_TERMINAL_STATUS_IMMUTABLE|public\.jobs|Must roll back/);
+            }
+            expect(await jobSnapshot(jobId)).toEqual(before);
+            expect(await adminSelectAuditEvents({ correlationId })).toEqual([]);
+          });
+        }
+      }
+
+      for (const { from, to } of OPEN_TRANSITIONS) {
+        it(`[P0] ${actor} legal ${from} -> ${to} preserves facts and commits one event and audit`, async testCtx => {
+          if (skipUnlessStack(testCtx, stackUp)) return;
+          const jobId = await historicalJob(from);
+          const before = await jobSnapshot(jobId);
+          const correlationId = crypto.randomUUID();
+          const result = await runCommand(updateJob, {
+            client: actorClient(actor) as never, clock: fixedClock, correlationId,
+            input: { id: jobId, status: to },
+          });
+          expect(result.ok).toBe(true);
+          const after = await jobSnapshot(jobId);
+          expect(after.job.status).toBe(to);
+          expect(protectedJobFacts(after)).toEqual(protectedJobFacts(before));
+          expect(after.events.filter(event => !before.events.some(prior => prior.id === event.id)))
+            .toEqual([expect.objectContaining({ event_type: to, job_id: jobId, tenant_id: fx.tenantA.id })]);
+          expect(after.events).toHaveLength(before.events.length + 1);
+          expect(after.audits).toHaveLength(before.audits.length + 1);
+          expect(await adminSelectAuditEvents({ correlationId })).toEqual([
+            expect.objectContaining({ command: "job.update", event_type: "job.updated", target_id: jobId,
+              actor_user_id: actorId(actor), tenant_id: fx.tenantA.id, metadata: {} }),
+          ]);
+        });
+      }
+
+      for (const status of JOB_STATUSES) {
+        it(`[P0] ${actor} ${status} same-status, permitted edits and id-only preserve the existing contract`, async testCtx => {
+          if (skipUnlessStack(testCtx, stackUp)) return;
+          const jobId = await historicalJob(status);
+          const before = await jobSnapshot(jobId);
+          for (const patch of [
+            { status },
+            { title: "Permitted edit", planned_start_date: "2026-12-10", planned_end_date: "2026-12-11" },
+            { title: null, planned_start_date: null, planned_end_date: null },
+          ]) {
+            const correlationId = crypto.randomUUID();
+            const previous = await jobSnapshot(jobId);
+            expect((await runCommand(updateJob, {
+              client: actorClient(actor) as never, clock: fixedClock, correlationId,
+              input: { id: jobId, ...patch },
+            })).ok).toBe(true);
+            const after = await jobSnapshot(jobId);
+            expect(after.job).toMatchObject(patch);
+            expect(after.job.status).toBe(status);
+            expect(protectedJobFacts(after)).toEqual(protectedJobFacts(before));
+            expect(after.events).toEqual(before.events);
+            expect(after.audits).toHaveLength(previous.audits.length + 1);
+            expect(await adminSelectAuditEvents({ correlationId })).toEqual([
+              expect.objectContaining({ event_type: "job.updated", target_id: jobId, metadata: {} }),
+            ]);
+          }
+          const beforeNoop = await jobSnapshot(jobId);
+          const correlationId = crypto.randomUUID();
+          expect((await runCommand(updateJob, {
+            client: actorClient(actor) as never, clock: fixedClock, correlationId, input: { id: jobId },
+          })).ok).toBe(true);
+          expect(await jobSnapshot(jobId)).toEqual(beforeNoop);
+          expect(await adminSelectAuditEvents({ correlationId })).toEqual([]);
+        });
+      }
+
+      for (const rollback of ["explicit", "terminal rejection"] as const) {
+        it(`[P0] ${actor} ${rollback} restores the entire row, lifecycle and audit transaction`, async testCtx => {
+          if (skipUnlessStack(testCtx, stackUp)) return;
+          const jobId = await freshJob();
+          const before = await jobSnapshot(jobId);
+          const correlationId = crypto.randomUUID();
+          await inJobTransaction(async sql => {
+            await asJobActor(sql, actorId(actor));
+            await checkedJobSql(sql, fx.tenantA.id, actorId(actor), jobId,
+              { status: "done", title: "Transaction-local change" }, correlationId);
+            await sql.query("reset role");
+            const inside = await jobSnapshot(jobId, sql);
+            expect(inside.job.status).toBe("done");
+            expect(inside.events).toHaveLength(before.events.length + 1);
+            expect(inside.audits).toHaveLength(before.audits.length + 1);
+            if (rollback === "terminal rejection") {
+              await asJobActor(sql, actorId(actor));
+              await expect(checkedJobSql(sql, fx.tenantA.id, actorId(actor), jobId,
+                { status: "created" }, crypto.randomUUID())).rejects.toMatchObject({ code: "23514" });
+            }
+          });
+          expect(await jobSnapshot(jobId)).toEqual(before);
+          expect(await adminSelectAuditEvents({ correlationId })).toEqual([]);
+        });
+      }
+    }
+
+    for (const { from, to } of TERMINAL_EXITS) {
+      it(`[P0] ordinary service_role SQL historical ${from} -> ${to} raises fixed 23514 and preserves exact state`, async testCtx => {
+        if (skipUnlessStack(testCtx, stackUp)) return;
+        const jobId = await historicalJob(from);
+        const before = await jobSnapshot(jobId);
+        await inJobTransaction(async sql => {
+          await sql.query("set local role service_role");
+          await expect(sql.query("update public.jobs set status=$2,title='Rejected SQL edit' where id=$1", [jobId, to]))
+            .rejects.toMatchObject({ code: "23514", message: "JOB_TERMINAL_STATUS_IMMUTABLE" });
+        });
+        expect(await jobSnapshot(jobId)).toEqual(before);
+      });
+    }
+
+    for (const status of JOB_STATUSES) {
+      it(`[P0] ordinary SQL ${status} same-status and nonstatus edits remain allowed without invented lifecycle facts`, async testCtx => {
+        if (skipUnlessStack(testCtx, stackUp)) return;
+        const jobId = await historicalJob(status);
+        const before = await jobSnapshot(jobId);
+        await adminQuery("update public.jobs set status=$2 where id=$1", [jobId, status]);
+        await adminQuery("update public.jobs set title='Ordinary allowed edit',planned_start_date='2026-12-10',planned_end_date='2026-12-11' where id=$1", [jobId]);
+        const after = await jobSnapshot(jobId);
+        expect(after.job).toMatchObject({ status, title: "Ordinary allowed edit", planned_start_date: "2026-12-10", planned_end_date: "2026-12-11" });
+        expect(protectedJobFacts(after)).toEqual(protectedJobFacts(before));
+        expect(after.events).toEqual(before.events);
+        expect(after.audits).toEqual(before.audits);
+      });
+    }
+
+    it("[P0] effective terminal trigger, helper security, ACL and prior trigger order are intact", async testCtx => {
+      if (skipUnlessStack(testCtx, stackUp)) return;
+      const triggers = await adminQuery<{
+        tgname: string; tgenabled: string; tgtype: number; columns: string[];
+        function_name: string; no_predicate: boolean;
+      }>(`select trigger.tgname,trigger.tgenabled,trigger.tgtype,procedure.proname as function_name,
+          trigger.tgqual is null as no_predicate,
+          array(select attribute.attname::text from unnest(trigger.tgattr::smallint[]) with ordinality as target(attnum,position)
+            join pg_attribute attribute on attribute.attrelid=trigger.tgrelid and attribute.attnum=target.attnum
+            order by target.position) as columns
+        from pg_trigger trigger join pg_proc procedure on procedure.oid=trigger.tgfoid
+        where trigger.tgrelid='public.jobs'::regclass and not trigger.tgisinternal order by trigger.tgname`);
+      expect(triggers).toEqual([
+        { tgname: "job_type_one_way", tgenabled: "O", tgtype: 19, columns: ["type"], function_name: "job_type_one_way_internal", no_predicate: true },
+        { tgname: "jobs_set_updated_at", tgenabled: "O", tgtype: 19, columns: [], function_name: "set_updated_at", no_predicate: true },
+        { tgname: "jobs_source_ref_lock", tgenabled: "O", tgtype: 19, columns: [], function_name: "enforce_job_source_ref_lock", no_predicate: true },
+        { tgname: "jobs_status_terminal_guard", tgenabled: "O", tgtype: 19, columns: ["status"], function_name: "job_status_terminal_guard_internal", no_predicate: true },
+      ]);
+      const helpers = await adminQuery<{
+        arguments: number; result: string; security_definer: boolean; configuration: string[];
+        language: string; same_owner: boolean; body: string;
+      }>(`select procedure.pronargs as arguments,procedure.prorettype::regtype::text as result,
+          procedure.prosecdef as security_definer,procedure.proconfig as configuration,
+          language.lanname as language,procedure.proowner=relation.relowner as same_owner,procedure.prosrc as body
+        from pg_proc procedure join pg_language language on language.oid=procedure.prolang
+        cross join pg_class relation where procedure.oid='public.job_status_terminal_guard_internal()'::regprocedure
+          and relation.oid='public.jobs'::regclass`);
+      expect(helpers).toHaveLength(1);
+      expect(helpers[0]).toMatchObject({ arguments: 0, result: "trigger", security_definer: false,
+        configuration: ['search_path=""'], language: "plpgsql", same_owner: true });
+      expect(helpers[0].body.replace(/\s+/g, " ").trim()).toBe(
+        "begin if old.status in ('done', 'cancelled') and new.status is distinct from old.status then raise exception 'JOB_TERMINAL_STATUS_IMMUTABLE' using errcode = '23514'; end if; return new; end;",
+      );
+      const grants = await adminQuery<{ grantee: string; privilege_type: string }>(
+        `select case when acl.grantee=0 then 'PUBLIC' else acl.grantee::regrole::text end as grantee,acl.privilege_type
+         from pg_proc procedure cross join lateral aclexplode(coalesce(procedure.proacl,acldefault('f',procedure.proowner))) acl
+         where procedure.oid='public.job_status_terminal_guard_internal()'::regprocedure and acl.grantee<>procedure.proowner`,
+      );
+      expect(grants).toEqual([]);
+      const permissions = await adminQuery<{
+        role_name: string; helper_execute: boolean; rpc_execute: boolean;
+        job_insert: boolean; job_update: boolean; event_insert: boolean; event_update: boolean;
+      }>(`select role_name,
+          has_function_privilege(role_name,'public.job_status_terminal_guard_internal()','EXECUTE') as helper_execute,
+          has_function_privilege(role_name,'public.update_job_with_audit(uuid,uuid,uuid,uuid,jsonb,timestamptz)','EXECUTE') as rpc_execute,
+          has_table_privilege(role_name,'public.jobs','INSERT') as job_insert,
+          has_table_privilege(role_name,'public.jobs','UPDATE') as job_update,
+          has_table_privilege(role_name,'public.job_events','INSERT') as event_insert,
+          has_table_privilege(role_name,'public.job_events','UPDATE') as event_update
+        from unnest(array['anon','authenticated','service_role']) role_name order by role_name`);
+      expect(permissions).toEqual([
+        { role_name: "anon", helper_execute: false, rpc_execute: false, job_insert: false, job_update: false, event_insert: false, event_update: false },
+        { role_name: "authenticated", helper_execute: false, rpc_execute: true, job_insert: false, job_update: false, event_insert: false, event_update: false },
+        { role_name: "service_role", helper_execute: false, rpc_execute: false, job_insert: true, job_update: true, event_insert: true, event_update: true },
+      ]);
+    });
+
+    for (const role of ["montor", "disabled"] as const) {
+      it(`[P0] ${role} checked SQL authority is denied without row, lifecycle or audit effects`, async testCtx => {
+        if (skipUnlessStack(testCtx, stackUp)) return;
+        const jobId = await freshJob();
+        const before = await jobSnapshot(jobId);
+        const correlationId = crypto.randomUUID();
+        await inJobTransaction(async sql => {
+          if (role === "montor") {
+            await sql.query("update public.tenant_memberships set role='montor' where tenant_id=$1 and user_id=$2", [fx.tenantA.id, fx.orphanUser.id]);
+          } else {
+            await sql.query("update public.tenant_memberships set status='disabled',disabled_at=statement_timestamp() where tenant_id=$1 and user_id=$2", [fx.tenantA.id, fx.orphanUser.id]);
+          }
+          await asJobActor(sql, fx.orphanUser.id);
+          await expect(checkedJobSql(sql, fx.tenantA.id, fx.orphanUser.id, jobId, { status: "done" }, correlationId))
+            .rejects.toMatchObject({ code: "42501" });
+        });
+        expect(await jobSnapshot(jobId)).toEqual(before);
+        expect(await adminSelectAuditEvents({ correlationId })).toEqual([]);
+      });
+    }
+
+    for (const actor of JOB_ACTORS) {
+      for (const terminal of TERMINAL_STATUSES) {
+        it(`[P0] ${actor} waiting writer observes committed ${terminal} and cannot reopen`, async testCtx => {
+          if (skipUnlessStack(testCtx, stackUp)) return;
+          const jobId = await freshJob();
+          const before = await jobSnapshot(jobId);
+          const winnerCorrelation = crypto.randomUUID();
+          const waitingCorrelation = crypto.randomUUID();
+          await inJobTransaction(async holder => {
+            const [{ pid: holdingPid }] = await holder.query<{ pid: number }>("select pg_backend_pid() as pid");
+            await holder.query("select id from public.jobs where id=$1 for update", [jobId]);
+            await inJobTransaction(async waiter => {
+              const [{ pid: waitingPid }] = await waiter.query<{ pid: number }>("select pg_backend_pid() as pid");
+              expect(waitingPid).not.toBe(holdingPid);
+              await asJobActor(waiter, actorId(actor));
+              const pending = settledSql(checkedJobSql(waiter, fx.tenantA.id, actorId(actor), jobId,
+                { status: "in_progress" }, waitingCorrelation));
+              try {
+                await waitForJobLock(holder, waitingPid, holdingPid);
+                await asJobActor(holder, fx.adminA.id);
+                await checkedJobSql(holder, fx.tenantA.id, fx.adminA.id, jobId, { status: terminal }, winnerCorrelation);
+                await holder.query("commit");
+                expect(await pending).toEqual({ ok: false, code: "23514" });
+              } finally {
+                await holder.query("rollback");
+                await pending;
+              }
+            });
+          });
+          const after = await jobSnapshot(jobId);
+          expect(after.job.status).toBe(terminal);
+          expect(protectedJobFacts(after)).toEqual(protectedJobFacts(before));
+          expect(after.events).toHaveLength(before.events.length + 1);
+          expect(after.events.filter(event => !before.events.some(prior => prior.id === event.id)))
+            .toEqual([expect.objectContaining({ event_type: terminal })]);
+          expect(after.audits).toHaveLength(before.audits.length + 1);
+          expect(await adminSelectAuditEvents({ correlationId: winnerCorrelation })).toHaveLength(1);
+          expect(await adminSelectAuditEvents({ correlationId: waitingCorrelation })).toEqual([]);
+        });
+      }
+
+      it(`[P0] ${actor} waiting writer can proceed after the terminal transaction rolls back`, async testCtx => {
+        if (skipUnlessStack(testCtx, stackUp)) return;
+        const jobId = await freshJob();
+        const before = await jobSnapshot(jobId);
+        const winnerCorrelation = crypto.randomUUID();
+        const waitingCorrelation = crypto.randomUUID();
+        await inJobTransaction(async holder => {
+          const [{ pid: holdingPid }] = await holder.query<{ pid: number }>("select pg_backend_pid() as pid");
+          await asJobActor(holder, fx.adminA.id);
+          await checkedJobSql(holder, fx.tenantA.id, fx.adminA.id, jobId, { status: "done" }, winnerCorrelation);
+          await holder.query("reset role");
+          await inJobTransaction(async waiter => {
+            const [{ pid: waitingPid }] = await waiter.query<{ pid: number }>("select pg_backend_pid() as pid");
+            expect(waitingPid).not.toBe(holdingPid);
+            await asJobActor(waiter, actorId(actor));
+            const pending = settledSql(checkedJobSql(waiter, fx.tenantA.id, actorId(actor), jobId,
+              { status: "in_progress" }, waitingCorrelation));
+            try {
+              await waitForJobLock(holder, waitingPid, holdingPid);
+              await holder.query("rollback");
+              expect(await pending).toEqual({ ok: true });
+              await waiter.query("reset role");
+              const inside = await jobSnapshot(jobId, waiter);
+              expect(inside.job.status).toBe("in_progress");
+              expect(inside.events).toHaveLength(before.events.length + 1);
+              expect(inside.audits).toHaveLength(before.audits.length + 1);
+            } finally {
+              await holder.query("rollback");
+              await pending;
+            }
+          });
+        });
+        expect(await jobSnapshot(jobId)).toEqual(before);
+        expect(await adminSelectAuditEvents({ correlationId: winnerCorrelation })).toEqual([]);
+        expect(await adminSelectAuditEvents({ correlationId: waitingCorrelation })).toEqual([]);
+      });
+    }
+
+    it("[P0] required current Projektledare authority is rechecked after the observed job-lock wait", async testCtx => {
+      if (skipUnlessStack(testCtx, stackUp)) return;
+      const jobId = await freshJob();
+      const before = await jobSnapshot(jobId);
+      const correlationId = crypto.randomUUID();
+      const membership = await adminQuery<{ id: string; role: string }>(
+        "select id,role from public.tenant_memberships where tenant_id=$1 and user_id=$2 and status='active'",
+        [fx.tenantA.id, fx.orphanUser.id]);
+      expect(membership).toHaveLength(1);
+      expect(membership[0].role).toBe("projektledare");
+      try {
+        await inJobTransaction(async holder => {
+          const [{ pid: holdingPid }] = await holder.query<{ pid: number }>("select pg_backend_pid() as pid");
+          await holder.query("select id from public.jobs where id=$1 for update", [jobId]);
+          await inJobTransaction(async waiter => {
+            const [{ pid: waitingPid }] = await waiter.query<{ pid: number }>("select pg_backend_pid() as pid");
+            expect(waitingPid).not.toBe(holdingPid);
+            await asJobActor(waiter, fx.orphanUser.id);
+            const pending = settledSql(checkedJobSql(waiter, fx.tenantA.id, fx.orphanUser.id, jobId,
+              { title: "Requires current authority after waiting" }, correlationId));
+            try {
+              await waitForJobLock(holder, waitingPid, holdingPid);
+              await holder.query("update public.tenant_memberships set role='montor' where id=$1 and status='active'", [membership[0].id]);
+              await holder.query("commit");
+              expect(await pending).toEqual({ ok: false, code: "42501" });
+            } finally {
+              await holder.query("rollback");
+              await pending;
+            }
+          });
+        });
+      } finally {
+        await adminQuery("update public.tenant_memberships set role=$2 where id=$1", [membership[0].id, membership[0].role]);
+      }
+      expect(await jobSnapshot(jobId)).toEqual(before);
+      expect(await adminSelectAuditEvents({ correlationId })).toEqual([]);
+    });
+  });
 
   // ── AC3: LIVE-command tenant-isolation negatives (negatives BEFORE positives) ────────────────
 
@@ -272,10 +734,10 @@ describe("7.3-INT-02 + AC3: updateJob — allowed edits audited, immutable refs 
       client: projectManager as never,
       clock: fixedClock,
       correlationId,
-      input: { id: jobId, title: "Projektledarens �ndring" },
+      input: { id: jobId, title: "Projektledarens ändring" },
     });
     expect(result.ok).toBe(true);
-    expect((await adminSelectJobRow(jobId))?.title).toBe("Projektledarens �ndring");
+    expect((await adminSelectJobRow(jobId))?.title).toBe("Projektledarens ändring");
     expect(await adminSelectAuditEvents({ correlationId })).toHaveLength(1);
   });
 
