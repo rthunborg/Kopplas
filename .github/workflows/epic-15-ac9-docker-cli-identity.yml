@@ -1,0 +1,206 @@
+name: Epic 15 AC9 Docker CLI installation identity
+
+on:
+  push:
+    branches:
+      - codex/diag-e15-ac9-docker-cli-identity-20261205
+    paths:
+      - .github/workflows/epic-15-ac9-docker-cli-identity.yml
+
+permissions: {}
+
+jobs:
+  ac9-docker-cli-identity:
+    if: >-
+      ${{ true &&
+      github.repository == 'rthunborg/Kopplas' &&
+      github.repository_id == '1269069679' &&
+      github.event_name == 'push' && github.run_attempt == '1' &&
+      github.ref == 'refs/heads/codex/diag-e15-ac9-docker-cli-identity-20261205' &&
+      github.actor == 'rthunborg' && github.actor_id == '53317458' &&
+      github.triggering_actor == 'rthunborg' &&
+      github.event.created == true && github.event.forced == false && github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha }}
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Observe fixed installed Docker CLI identity once
+        shell: bash --noprofile --norc -e -o pipefail {0}
+        run: |
+          exec /usr/bin/python3 -I -S - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          import selectors
+          import stat
+          import subprocess
+          import time
+
+          PATH = '.github/workflows/epic-15-ac9-docker-cli-identity.yml'
+          TITLE = 'AC9 Docker CLI installation identity'
+          DOCKER = '/usr/bin/docker'
+          DPKG = '/usr/bin/dpkg-query'
+          BYTES_CAP = 128 * 1024 * 1024
+          PACKAGES = {'docker-ce-cli', 'docker.io', 'moby-cli'}
+
+
+          class Refused(Exception):
+              pass
+
+
+          def need(condition, reason):
+              if not condition:
+                  raise Refused(reason)
+
+
+          def identity(env, uid, euid, sysname, machine):
+              head, run = env.get('GITHUB_SHA', ''), env.get('GITHUB_RUN_ID', '')
+              required = {
+                  'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
+                  'GITHUB_REPOSITORY': 'rthunborg/Kopplas', 'GITHUB_REPOSITORY_ID': '1269069679',
+                  'GITHUB_EVENT_NAME': 'push', 'GITHUB_RUN_ATTEMPT': '1',
+                  'GITHUB_REF': 'refs/heads/codex/diag-e15-ac9-docker-cli-identity-20261205',
+                  'GITHUB_ACTOR': 'rthunborg', 'GITHUB_ACTOR_ID': '53317458',
+                  'GITHUB_TRIGGERING_ACTOR': 'rthunborg', 'GITHUB_JOB': 'ac9-docker-cli-identity',
+              }
+              need(all(env.get(k) == v for k, v in required.items())
+                   and re.fullmatch('[a-f0-9]{40}', head) and re.fullmatch('[1-9][0-9]{0,19}', run),
+                   'UNBOUND')
+              need(sysname == 'Linux' and machine == 'x86_64' and type(uid) is int
+                   and 0 < uid <= 65535 and uid == euid, 'RUNNER_IDENTITY')
+              return head, run, uid
+
+
+          def time_left(deadline):
+              remaining = deadline - time.monotonic()
+              need(remaining > 0, 'DEADLINE')
+              return remaining
+
+
+          def native(args, deadline):
+              tool = os.lstat(DPKG)
+              need(stat.S_ISREG(tool.st_mode) and tool.st_uid == tool.st_gid == 0
+                   and stat.S_IMODE(tool.st_mode) == 0o755, 'PACKAGE_LOOKUP')
+              time_left(deadline)
+              child = subprocess.Popen([DPKG, *args], cwd='/', env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'},
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE, close_fds=True)
+              out, err = bytearray(), bytearray()
+              selector = selectors.DefaultSelector()
+              try:
+                  for pipe, body in ((child.stdout, out), (child.stderr, err)):
+                      os.set_blocking(pipe.fileno(), False)
+                      selector.register(pipe, selectors.EVENT_READ, body)
+                  while selector.get_map():
+                      for key, _ in selector.select(time_left(deadline)):
+                          chunk = bytearray(256)
+                          try:
+                              count = key.fileobj.readinto(chunk)
+                              if count == 0:
+                                  selector.unregister(key.fileobj)
+                              elif count is not None:
+                                  need(len(key.data) + count <= 4096, 'PACKAGE_LOOKUP')
+                                  key.data.extend(memoryview(chunk)[:count])
+                          finally:
+                              chunk[:] = bytes(len(chunk))
+                  need(child.wait(timeout=time_left(deadline)) == 0 and not err, 'PACKAGE_LOOKUP')
+                  time_left(deadline)
+                  return out.decode('ascii')
+              except subprocess.TimeoutExpired:
+                  raise Refused('DEADLINE') from None
+              finally:
+                  if child.poll() is None:
+                      child.kill()
+                      try:
+                          child.wait(timeout=0.25)
+                      except subprocess.TimeoutExpired:
+                          pass
+                  selector.close()
+                  child.stdout.close()
+                  child.stderr.close()
+                  for buf in (out, err):
+                      buf[:] = bytes(len(buf))
+
+
+          def package(run, deadline):
+              owner = run(('-S', DOCKER), deadline)
+              entry = re.fullmatch(r'([a-z0-9][a-z0-9.-]{0,63})(?::amd64)?: /usr/bin/docker\n', owner)
+              need(entry is not None and entry[1] in PACKAGES, 'PACKAGE_OWNER')
+              name = entry[1]
+              result = run(('-W', '-f=${db:Status-Status}|${binary:Package}|${Version}|${Architecture}\\n', name), deadline)
+              row = re.fullmatch(r'installed\|([a-z0-9][a-z0-9.-]{0,63})(?::amd64)?\|([a-zA-Z0-9][a-zA-Z0-9.+:~_-]{0,95})\|amd64\n', result)
+              need(row is not None and row[1] == name, 'PACKAGE_METADATA')
+              return name, row[2]
+
+
+          def fingerprint(s):
+              return s.st_dev, s.st_ino, s.st_mode, s.st_uid, s.st_gid, s.st_size, s.st_mtime_ns, s.st_ctime_ns
+
+
+          def hash_cli(deadline):
+              snapshot = os.lstat(DOCKER)
+              need(stat.S_ISREG(snapshot.st_mode) and stat.S_IMODE(snapshot.st_mode) == 0o755
+                   and snapshot.st_uid == snapshot.st_gid == 0 and 0 < snapshot.st_size <= BYTES_CAP,
+                   'FILE_IDENTITY')
+              time_left(deadline)
+              fd = os.open(DOCKER, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+              block = bytearray(65536)
+              try:
+                  before = os.fstat(fd)
+                  need(fingerprint(snapshot) == fingerprint(before), 'FILE_CHANGED')
+                  digest = hashlib.sha256()
+                  with os.fdopen(os.dup(fd), 'rb', buffering=0) as source:
+                      total = 0
+                      while True:
+                          time_left(deadline)
+                          count = source.readinto(block)
+                          if not count:
+                              break
+                          total += count
+                          need(total <= before.st_size <= BYTES_CAP, 'FILE_CHANGED')
+                          digest.update(memoryview(block)[:count])
+                  need(total == before.st_size and fingerprint(os.fstat(fd)) == fingerprint(before)
+                       and fingerprint(os.lstat(DOCKER)) == fingerprint(before), 'FILE_CHANGED')
+                  time_left(deadline)
+                  return digest.hexdigest()
+              finally:
+                  block[:] = bytes(len(block))
+                  os.close(fd)
+
+
+          def observe(bound, run=native, hasher=hash_cli):
+              head, run_id, uid = bound
+              base = {'schema': 1, 'kind': 'AC9_DOCKER_CLI_INSTALLATION_IDENTITY', 'head': head,
+                      'run': run_id, 'attempt': 1, 'job': 'ac9-docker-cli-identity', 'runnerUid': uid}
+              deadline = time.monotonic() + 5.0
+              try:
+                  name, version = package(run, deadline)
+                  sha = hasher(deadline)
+                  need(isinstance(sha, str) and re.fullmatch('[a-f0-9]{64}', sha), 'FILE_IDENTITY')
+                  return dict(base, state='OBSERVED', reason='NONE', package=name, version=version,
+                              arch='amd64', ownerUid=0, ownerGid=0, mode='0755', sha256=sha)
+              except Refused as e:
+                  reason = e.args[0]
+              except (OSError, UnicodeError, subprocess.SubprocessError, ValueError):
+                  reason = 'NATIVE_UNAVAILABLE'
+              return dict(base, state='REFUSED', reason=reason, package=None, version=None,
+                          arch=None, ownerUid=None, ownerGid=None, mode=None, sha256=None)
+
+
+          def main():
+              uname = os.uname()
+              try:
+                  bound = identity(os.environ, os.getuid(), os.geteuid(), uname.sysname, uname.machine)
+              except Refused:
+                  return 2
+              result = observe(bound)
+              print(f'::notice file={PATH},line=1,col=1,title={TITLE}::' + json.dumps(result, separators=(',', ':')))
+              return 0 if result['state'] == 'OBSERVED' else 1
+
+
+          if __name__ == '__main__':
+              raise SystemExit(main())
+          PY
