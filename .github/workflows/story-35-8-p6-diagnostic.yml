@@ -1,0 +1,114 @@
+name: Story 35.8 exact P6 authorization readiness diagnostic
+on:
+  push:
+    branches: [codex/diagnostic-35-8-p6-runtime-process-20261206]
+    paths:
+      - .github/workflows/story-35-8-p6-diagnostic.yml
+permissions:
+  contents: read
+jobs:
+  p6-auth-readiness:
+    if: true && github.repository == 'rthunborg/Kopplas' && github.repository_id == '1269069679' && github.actor == 'rthunborg' && github.actor_id == '53317458' && github.triggering_actor == 'rthunborg' && github.event.created && !github.event.forced && !github.event.deleted && github.event.before == '0000000000000000000000000000000000000000' && github.run_attempt == '1' && github.event.after == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      SUPABASE_TEST_REQUIRED: '1'
+      BOOKING_CONFLICT_ATTESTATION_KEY_ID: test_v1
+      BOOKING_CONFLICT_ATTESTATION_HMAC_SECRET: local-test-only-booking-conflict-attestation-secret-v1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the creation push and exact isolated source scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/codex/diagnostic-35-8-p6-runtime-process-20261206
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 75d3236c74f04275acf00926cda434236943b1f6"
+          git diff-tree --no-commit-id --name-only -r HEAD | diff -u <(printf '%s\n' \
+            .github/workflows/story-35-8-p6-diagnostic.yml \
+            scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs \
+            tests/e2e/calculations/calculation-mutation-safety.e2e.spec.ts) -
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Install pinned repository dependencies
+        run: pnpm install --frozen-lockfile
+      - uses: supabase/setup-cli@v1
+        with:
+          version: '2.115.0'
+      - name: Bind the same-job stock application driver runtime
+        id: runtime
+        timeout-minutes: 1
+        env:
+          CALENDAR_FEED_CI_DISPOSABLE_STACK: ${{ github.run_id }}:${{ github.run_attempt }}:${{ github.job }}
+        run: node scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs --runtime-bind
+      - name: Stage exact pinned Chromium without starting a service
+        timeout-minutes: 9
+        env:
+          CALENDAR_FEED_CI_DISPOSABLE_STACK: ${{ github.run_id }}:${{ github.run_attempt }}:${{ github.job }}
+        run: '"${{ steps.runtime.outputs.node }}" scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs --stage'
+      - name: Start the isolated synthetic Supabase stack
+        id: stack
+        env:
+          CALENDAR_FEED_CI_DISPOSABLE_STACK: ${{ github.run_id }}:${{ github.run_attempt }}:${{ github.job }}
+        run: |
+          set -euo pipefail
+          "${{ steps.runtime.outputs.node }}" scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs --stack-intent
+          supabase start >/dev/null 2>&1
+      - name: Apply the existing migration and seed readiness gate
+        run: |
+          for attempt in 1 2 3; do
+            if supabase db reset >/dev/null 2>&1; then exit 0; fi
+            if node scripts/verify/check-local-supabase-reset.mjs >/dev/null 2>&1; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then sleep 15; fi
+          done
+          exit 1
+      - name: Verify the same migration, seed and Auth state
+        run: node scripts/verify/check-local-supabase-reset.mjs >/dev/null 2>&1
+      - name: Observe only the one P6 authorization readiness case
+        id: probe
+        timeout-minutes: 15
+        env:
+          CALENDAR_FEED_CI_DISPOSABLE_STACK: ${{ github.run_id }}:${{ github.run_attempt }}:${{ github.job }}
+        run: '"${{ steps.runtime.outputs.node }}" scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs'
+      - name: Stop the owned synthetic stack
+        id: owned_stop
+        if: ${{ always() && steps.stack.outcome != 'skipped' }}
+        env:
+          CALENDAR_FEED_CI_DISPOSABLE_STACK: ${{ github.run_id }}:${{ github.run_attempt }}:${{ github.job }}
+        run: node scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs --stop-stack
+      - name: Retain only the closed stock runtime binding
+        if: ${{ !cancelled() && (steps.runtime.outcome == 'success' || steps.runtime.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: story-35-8-p6-driver-runtime-closed
+          path: |
+            ${{ runner.temp }}/p6-driver-runtime-closed.json
+            ${{ runner.temp }}/p6-driver-runtime-final.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retain only the closed diagnostic report
+        if: ${{ !cancelled() && (steps.probe.outcome == 'success' || steps.probe.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: story-35-8-p6-auth-readiness-closed
+          path: ${{ runner.temp }}/p6-auth-readiness-closed.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Emit only the closed media Check notice after owned Stop
+        if: ${{ always() && !cancelled() && (steps.probe.outcome == 'success' || steps.probe.outcome == 'failure') }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CALENDAR_FEED_CI_DISPOSABLE_STACK: ${{ github.run_id }}:${{ github.run_attempt }}:${{ github.job }}
+          P6_MEDIA_PENDING: ${{ steps.probe.outputs.p6_media_notice }}
+          P6_MEDIA_STOP_OUTCOME: ${{ steps.owned_stop.outcome }}
+        run: '"${{ steps.runtime.outputs.node }}" scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs --media-notice'
