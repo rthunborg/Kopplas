@@ -150,44 +150,101 @@ All required DB, catalog, migration/reset, full integration/RLS, recovery, unit,
 
 HALT: `blocked`, blocking condition `implementation verification failed: unavailable admitted runtime; post-wait authority scope gap`. Parent retains native state/report/heartbeat ownership. `followup_review_recommended=false` reflects no scored review pass; independent High review is still mandatory. Deferred review finding count: 0. No development-complete, Material-admitted or release-ready result is claimed. Required gates are blockers, not deferred release polish.
 
+## Current disposition for 2026-12-06
+
+This dated evidence summary supersedes the earlier blocked narrative as the current disposition. The original checkpoint history and native state remain intact.
+
+Exact `9b212db4` ordinary run `47656965490`, attempt 1, passed seven ordinary jobs and skipped four specialist jobs. The terminal receipt supplies job and step outcomes. The full-baseline frontend applicability check exited 0 with `not-applicable`.
+
+The Windows failures and approved split results remain part of the evidence. Final independent review, operative documentary allocation and the Coordinator's completion gate are pending. Material usage and release remain held with `release_ready=false`.
+
 ## Suggested Review Order
 
-Author: this assigned Sol High implementation delegate. Refreshed against the final four-path source checkpoint relative to `ef547716e690e65b4615562431be5b544778c6fc`; execution and review limits are recorded above.
+### 2026-12-06 — Source and evidence refresh
+
+The existing admitted implementation worker prepared this documentary reconciliation. This trail binds final authored candidate `9b212db4c8b4423c923055710ceca47f52719f72`, sole parent `4b984d08d8a1776162a15acfbd2b702da8b0840b`, against admitted product base `997dbcd0e3eb7c825682cbe48b329337c1e6333c`.
+
+The approved product and acceptance contract at `82731e4da16ea8adf74f87174c270a5754c37dab` is unchanged. Earlier planning, implementation, blocked-review and failed-verification sections remain historical evidence. Development completion remains pending.
 
 ### Enforce permanence at the shared database boundary
 
-The existing command keeps its checked RPC and generic error mapper. The reviewed additive trigger binds enabled ordinary status writers without widening the terminal policy to unrelated edits or manufacturing historical facts.
+The enabled status trigger rejects changes away from `done` or `cancelled` while preserving existing rules for unrelated edits and lifecycle facts. The command retains its audited RPC and generic error mapper.
 
-- `src/server/commands/jobs/jobs.ts:78` — `await executeJobAuditedMutation`: existing live command entry to the audited RPC.
-- `supabase/migrations/20261204101125_story_17_1_permanent_terminal_job_status_guard.sql:11` — `if old.status`: exact terminal-change predicate before mutation effects.
-- `supabase/migrations/20261204101125_story_17_1_permanent_terminal_job_status_guard.sql:20` — `revoke all`: closes direct helper execution without changing table or RPC grants.
-- `src/server/commands/jobs/jobs-audit-db.ts:10` — `VALIDATION_FAILED`: existing fixed SQLSTATE mapping.
+- `src/server/commands/jobs/jobs.ts:78` — `await executeJobAuditedMutation`: existing checked command entry.
+- `supabase/migrations/20261204101125_story_17_1_permanent_terminal_job_status_guard.sql:11` — `if old.status`: terminal-change predicate.
+- `supabase/migrations/20261204101125_story_17_1_permanent_terminal_job_status_guard.sql:20` — `revoke all`: closed trigger-helper execution ACL.
+- `src/server/commands/jobs/jobs-audit-db.ts:10` — `VALIDATION_FAILED`: existing generic SQLSTATE mapping.
 
 ### Preserve legitimate behavior and atomic effects
 
-Full row/event/audit snapshots make rejected and rolled-back operations observable, while the legal/same-state cases retain protected facts, existing audited edits and id-only no-op behavior. Actual effective catalog assertions cover the trigger's firing column, order, function body/security and role privileges; they remain unexecuted.
+Review complete persisted row/event/audit snapshots, legitimate edits, same-status behavior and id-only no-op behavior. Catalogue assertions cover the effective enabled trigger, invocation security, search path, ACL and prior trigger order.
 
-- `tests/integration/commands/update-job.int.test.ts:91` — `async function jobSnapshot`: reads all persisted row, event and audit facts together.
-- `tests/integration/commands/update-job.int.test.ts:279` — `VALIDATION_FAILED`: six exits through both authorized roles and historical/checked origins.
+- `tests/integration/commands/update-job.int.test.ts:91` — `async function jobSnapshot`: observes persisted facts together.
+- `tests/integration/commands/update-job.int.test.ts:279` — `VALIDATION_FAILED`: terminal exits through both authorized roles and historical/checked origins.
 - `tests/integration/commands/update-job.int.test.ts:368` — `restores the entire row`: explicit and error-driven surrounding transaction rollback.
-- `tests/integration/commands/update-job.int.test.ts:423` — `effective terminal trigger`: enabled catalog and unchanged effective ACL/order assertions.
+- `tests/integration/commands/update-job.int.test.ts:423` — `effective terminal trigger`: effective catalogue, security, ACL and order.
 
-### Keep lock-wait evidence and the unresolved authority gate honest
+### Recheck authority and terminal state after the job-lock wait
 
-The contention tests use separate real connections, bounded waits and refreshed PostgreSQL activity snapshots before releasing the blocker. The post-wait denial remains a required failing expectation until separately reconciled product authority exists; no runtime behavior is inferred from this source inspection.
+The final migration preserves the checked writer and its entry role check, adding the same role predicate immediately after lock acquisition and missing-row handling, before mutation. The earlier unresolved-authority narrative documents the earlier checkpoint.
 
-- `tests/integration/commands/update-job.int.test.ts:145` — `async function waitForJobLock`: observes the exact waiting and blocking backend pair.
-- `tests/integration/commands/update-job.int.test.ts:503` — `waiting writer observes committed`: terminal winner/state recheck assertion.
-- `tests/integration/commands/update-job.int.test.ts:542` — `waiting writer can proceed`: rollback control and final exact restoration.
-- `tests/integration/commands/update-job.int.test.ts:580` — `required current Projektledare authority`: unchanged required post-wait denial assertion and scope gap.
+- `supabase/migrations/20261204101125_story_17_1_permanent_terminal_job_status_guard.sql:27` — `create or replace function public.update_job_with_audit`: effective writer replacement.
+- `supabase/migrations/20261204101125_story_17_1_permanent_terminal_job_status_guard.sql:46` — `perform public.story_11_2_assert_job_roles`: post-lock authority recheck.
+- `tests/integration/commands/update-job.int.test.ts:145` — `async function waitForJobLock`: observes the exact waiting/blocking backend pair.
+- `tests/integration/commands/update-job.int.test.ts:503` and `tests/integration/commands/update-job.int.test.ts:542` — committed-terminal and rollback controls.
+- `tests/integration/commands/update-job.int.test.ts:580` — `required current Projektledare authority`: defensive post-wait role-loss acceptance on the corrected candidate.
 
 ### Prove the two My Day filters independently
 
-E05 keeps the booking-related job terminal and the distinct membership-only job open, positively visible before archival. The exact reviewed postimage and inverse preserve all other assertions and cleanup. Production-server browser proof is still required.
+E05 leaves the booking-related job terminal and positively checks the distinct open membership-only job before archiving that membership. Preserve the full scenario, pending branch, designation, marker, navigation and cleanup.
 
-- `tests/e2e/my-day.e2e.spec.ts:494` — `15.6-E05`: existing full scenario and pending branch.
+- `tests/e2e/my-day.e2e.spec.ts:494` — `15.6-E05`: complete existing scenario.
 - `tests/e2e/my-day.e2e.spec.ts:523` — `f.job.id`: terminal job absent after reload.
-- `tests/e2e/my-day.e2e.spec.ts:524` — `toBeVisible`: independent positive open-job proof before membership loss.
-- `tests/e2e/my-day.e2e.spec.ts:529` — `f.job.id`: terminal absence retained after the membership-only row disappears.
+- `tests/e2e/my-day.e2e.spec.ts:524` — `toBeVisible`: independent positive open-job proof.
+- `tests/e2e/my-day.e2e.spec.ts:529` — `f.job.id`: terminal absence retained after membership loss.
 
-Evidence: source pins, bounded inverse, Node 22 syntax/static guards and applicability checks only, as enumerated above. Limits: 0 executed runtime tests, no collected runner counts, no build/typecheck/lint, no DB/catalog/rollback/contention observation, no browser/hosted acceptance and no independent implementation review yet. The required runtime and authority gates remain blocking; this trail is author guidance, not approval.
+### Preserve genuine AuditTrail history at both existing viewports
+
+The `4b984d08` fixture correction retains both registrations, all assertions and cleanup. Each job moves through `in_progress`, then `created`, then one terminal status. Desktop uses `done` and phone uses `cancelled`. Creation plus three genuine checked transitions retain four history rows.
+
+- `tests/e2e/jobs/job-workspace.e2e.spec.ts:742` — `viewport.width === 1280`: legal status sequence with the terminal state last.
+- `tests/e2e/jobs/job-workspace.e2e.spec.ts:768` — `events.rows.slice(-3)`: compact newest-three assertion.
+- `tests/e2e/jobs/job-workspace.e2e.spec.ts:774` — `assertRows(full, events.rows)`: full history with preserved identity, Swedish labels and exact Stockholm-time assertions.
+
+### Review only the two Windows normalization reads in the final child
+
+The complete `4b984d08` → `9b212db4` delta is confined to this test file. SQL, fixture data, guards, assertions and unrelated bytes are unchanged. Exact derivation and inverse were verified.
+
+- `tests/unit/scripts/ci/with-calendar-feed-runtime.test.ts:2099` — first repaired test declaration; line 2100 normalizes the migration read before the existing exact comparison.
+- `tests/unit/scripts/ci/with-calendar-feed-runtime.test.ts:2344` — second repaired test declaration; line 2348 normalizes the adapter before the existing fragment split.
+
+### Keep execution credit on its actual revision
+
+| Revision and evidence | Recorded result |
+| --- | --- |
+| `616da25a`, run `47535518847`, attempt 1 | Targeted DB matrix 54, catalogue/ACL 1, rollback/contention 13 and My Day E05 1 passed, with zero failed/skipped/unrun in those scopes. Ordinary smoke had two unexpected results attributed to Job Workspace at file level. Exact historical assertions remain unknown. |
+| `4b984d08`, run `47545708410`, attempt 1 | Ordinary checkpoint passed. Closed DB counts: 2,436 registered, 2,384 executed/passed, zero failed, 52 skipped/unexecuted. Browser: 206 executed/expected passes, zero failures, flaky cases, skips or global errors. Both AuditTrail viewports passed first attempt. Recovery-storage-loader evidence is job-level. |
+| Windows `4b984d08`, original full wrapper | Native exit 1: 4,050 registered, 4,047 passed, two failed, one skipped. BMAD, Auto-BMAD, build and bundle did not start. Original failure identities were not retained. |
+| Windows `4b984d08`, unit-only diagnostic | Native exit 1 with the same aggregate. The diagnostic identified declarations 2099 and 2344; it did not recover the original wrapper’s discarded assertions. |
+| Windows `9b212db4`, approved split | Two repaired cases passed. BMAD 2 and Auto-BMAD 41/10/5 passed. First build failed after compilation at static generation and left bundle unrun by fail-fast stop. A separate build and bundle invocation passed with exits 0/0. First-build cause remains unknown. |
+| Hosted `9b212db4`, run `47656965490`, attempt 1 | Completed successfully. All seven ordinary jobs passed, including Verify, DB, recovery-storage-loader and essential E2E. Four specialist jobs were skipped. Evidence is at job and step level. |
+
+The Root-approved local evidence follows the split route. The full local `verify:development` wrapper failed on `4b984d08` and was unrun on `9b212db4`. The listed hosted execution revisions remain the source of execution credit.
+
+Dashboard, exhaustive browser and specialist modes skipped on the old ordinary checkpoint supply no execution or release credit. The retained local stack stopped at predecessor migration `20261021102723_calendar_feed_preparsed_actor_identity.sql`, ledger 115/125, with `SOURCE_ACL_NOT_COMPARABLE`; the candidate migration, seed and four local checkpoints remained unrun.
+
+### Reconcile review, custody and completion without releasing held effects
+
+Carry forward the scoped independent reviews with their original evidence. These cover six-path High review at `84661bfd`, qualified lockfile boundary at `616da25a`, exact AuditTrail source review at `4b984d08`, and the separately High-reviewed, holder-consented two-read correction at `9b212db4`. Final independent evidence and documentary-postimage review remains pending.
+
+- `_bmad-output/specs/spec-job-terminal-status-prerequisite/stories/1-enforce-permanent-terminal-job-status-before-material-usage-admission.md:76` — prerequisite completion contract. Only executed passes earn coverage.
+- `_bmad-output/auto-bmad/state/spec-job-terminal-status-prerequisite-1.yaml:100` — retained recorded native hold.
+- `_bmad-output/auto-bmad/reports/spec-job-terminal-status-prerequisite-1.md:8` — historical blocked disposition to preserve, with a dated appendix rather than a rewritten result.
+- `.agents/skills/auto-bmad/scripts/delivery_gate.py:14` — truthful executed evidence and independent-review contract.
+- `scripts/quality/completion-gate.mjs:7` — normal pre-transition route with the full recorded baseline.
+
+The full-baseline local frontend applicability check exited 0 with `not-applicable` on `9b212db4` against `997dbcd0e3eb7c825682cbe48b329337c1e6333c`. See `root-17-1-exact-9b-frontend-applicability-20261206.json` SHA-256 `10e051b4cb6f3f2a91b66bfb19464f7d16b40a69e04cd685a18d6183c34bc7eb`. The exact terminal receipt is `root-17-1-exact-9b-ordinary-terminal-20261206.json` SHA-256 `d264f26efea74285aeff09357732bdcd9727baea7319789465680bfc04373d3d`.
+
+At this dated author handoff, final independent evidence review, documentary allocation and the Coordinator's completion gate remain pending. Development completion, integration, migration application, release and Material usage admission remain held.
+
+Independent High evidence/document review passed on 2026-12-06T14:23:03.119Z, receipt dot-17-1-ordinary-local-wrapper-20261205/independent-final-evidence-document-review-9b212db4-20261206-01.json SHA-256 d2b24988fbc8f83872b4009dae07f9d3d493b9991fa5a26cb2f6bd76ed1946fc, against exact terminal-bound snapshot0553c087 and its three pinned postimages. This supersedes only pending-independent-review language in the preserved author handoff above. It does not itself grant documentary writes, native completion, integration, migration/application, production, release or Material admission; release_ready=false.
