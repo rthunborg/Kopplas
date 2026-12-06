@@ -1,0 +1,42 @@
+name: Epic 15 AC9 ordinary synthetic settlement preflight
+
+on:
+  push:
+    branches:
+      - codex/diag-e15-ac9-ordinary-subreeper-20261206
+    paths:
+      - .github/workflows/epic-15-ac9-ordinary-subreeper-preflight.yml
+
+permissions: {}
+
+jobs:
+  ac9-ordinary-subreeper-preflight:
+    if: >-
+      ${{ true &&
+      github.repository == 'rthunborg/Kopplas' && github.repository_id == '1269069679' &&
+      github.ref == 'refs/heads/codex/diag-e15-ac9-ordinary-subreeper-20261206' &&
+      github.event_name == 'push' && github.run_attempt == '1' &&
+      github.actor == 'rthunborg' && github.actor_id == '53317458' &&
+      github.triggering_actor == 'rthunborg' &&
+      github.event.created == true && github.event.forced == false && github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Load exact creation commit and its sole parent
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          fetch-tags: false
+          persist-credentials: false
+          show-progress: false
+          set-safe-directory: false
+      - name: Qualify the exact ordinary synthetic settlement pair
+        shell: bash --noprofile --norc -e -o pipefail {0}
+        run: >-
+          /usr/bin/timeout --kill-after=1s 20s /usr/bin/python3 -I -B -S
+          scripts/diagnostics/ac9-ordinary-subreeper-preflight/outer.py 2>/dev/null
