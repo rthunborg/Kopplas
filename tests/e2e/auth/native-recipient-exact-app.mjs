@@ -3,13 +3,24 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { isAbsolute, join, resolve } from "node:path";
-export const APP_HEAD = "141523d6ff0675fc6b965e51e4977b2cb0488f38";
+export const APP_HEAD = "997dbcd0e3eb7c825682cbe48b329337c1e6333c";
 export const APP_TREE = "500cbb7af027b800c8d0e7dfcc7b97439f19ea66";
 export const APP_INDEX = "2f63f11e50c3d1d5785e9848de6750ecb82d2191b7a669d6adf828f025df4e2f";
-export const EXACT_REF = "refs/heads/codex/diagnostic-era-recipient-fresh-health-20261204";
+export const EXACT_REF = "refs/heads/codex/diagnostic-era-legacy-recovery-997-20261207";
 const need = (condition, code) => { if (!condition) throw new Error(code); };
 const sha = value => createHash("sha256").update(value).digest("hex");
 const PINS = Object.freeze({
+  "src/server/commands/admin-users/lifecycle.ts": Object.freeze({"bytes":4544,"sha256":"4277bc08f73888cb0415defb3037319aa1ca26575ab20fefa92c6e4b49b72bb2"}),
+  "src/server/auth/admin-user-service.ts": Object.freeze({"bytes":6760,"sha256":"35c0cc27a650f085e817d0cd031734372b0df3a859247019935a815c3bfc10a6"}),
+  "src/components/admin-users/UserDetailPanel.tsx": Object.freeze({"bytes":5671,"sha256":"c5450c853effa58243d7da7fb665bbb7a495048fcbca62a480803e25bb4f5f80"}),
+  "src/app/auth/invite/confirm/route.ts": Object.freeze({"bytes":2017,"sha256":"670b65bd64310eda97d07e3e9c6943d68ec54814db1aaf9c139ce9d0df525f4b"}),
+  "src/app/auth/invite/complete/page.tsx": Object.freeze({"bytes":2576,"sha256":"bbceec6b5fc518aa5f9e6662968fa4ee43e24e4fbd8bf3a1c72fcda8743d9557"}),
+  "src/app/(auth)/password/update/page.tsx": Object.freeze({"bytes":1837,"sha256":"a20b91b99e1ba71006ff5282b297d2950c7c134e8dbef3fbea3f9c2085a382b8"}),
+  "src/app/(auth)/login/page.tsx": Object.freeze({"bytes":7505,"sha256":"efc0b8e8b839d6228cd7fec1609296796b627763c1c9b84c7e6ba67199073b25"}),
+  "src/server/db/supabase-browser-client.ts": Object.freeze({"bytes":1074,"sha256":"6355dc3b82e867add7b9e8447fbcba2669f3d692858716cfc3d9ed573284646b"}),
+  "supabase/config.toml": Object.freeze({"bytes":17832,"sha256":"2e705621c89872cc0291e3ee54a08e55e072a14272b43e6248874650549bdfed"}),
+  "supabase/templates/magic-link.html": Object.freeze({"bytes":1001,"sha256":"908ea4d031fb412ecb3afa81c05076d0b52ba7a2335b34b40c48ab234839a522"}),
+  "supabase/templates/confirmation.html": Object.freeze({"bytes":490,"sha256":"b5d1eba2f923a472d461e680cceceafecadde221a70b030356610f0567136a76"}),
   "tests/factories/admin-sql.ts": Object.freeze({"bytes": 11802, "sha256": "3ffbb092b6fc3f03785c6359aae47a8e686a0d0878ad3baf8c8ef70319aec4fd"}),
   "tests/factories/tenants.ts": Object.freeze({"bytes": 443, "sha256": "8ccfada21f2288d1165cd1b1e4c9d8576ec5e18579bd9833f769dcf0c303ad7b"}),
   "tests/support/test-env.ts": Object.freeze({"bytes": 12006, "sha256": "03d3b8abaf7e7546321b4fa9ed444174fbe8abb27915c26991c6b577a6d515a0"}),
@@ -29,7 +40,7 @@ const git = (cwd, args) => execFileSync("git", ["-C", cwd, ...args], { timeout: 
 export function exactAppBinding() {
   const env = process.env, { app, tooling } = appLocations();
   need(process.platform === "linux" && env.CI === "true" && env.GITHUB_ACTIONS === "true" && env.RUNNER_ENVIRONMENT === "github-hosted" && env.GITHUB_REPOSITORY === "rthunborg/Kopplas" && env.GITHUB_EVENT_NAME === "push" && env.GITHUB_REF === EXACT_REF && env.GITHUB_RUN_ATTEMPT === "1" && env.GITHUB_JOB === "recipient" && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? "") && env.GITHUB_SHA !== APP_HEAD && /^[1-9][0-9]{0,19}$/.test(env.GITHUB_RUN_ID ?? ""), "EXACT_APP_HOSTED_CONTEXT_REQUIRED");
-  need(["DEBUG", "PWDEBUG", "PW_TEST_CONNECT_HEADERS", "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS", "NODE_USE_ENV_PROXY", "VERCEL", "VERCEL_ENV"].every(k => !env[k]) && env.NODE_TLS_REJECT_UNAUTHORIZED !== "0", "EXACT_APP_OVERRIDE_REFUSED");
+  need(["DEBUG", "PWDEBUG", "PW_TEST_CONNECT_HEADERS", "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS", "NODE_USE_ENV_PROXY", "VERCEL", "VERCEL_ENV"].every(k => !env[k]) && env.PW_TEST_REPORTER === undefined && env.PW_TEST_CONNECT_EXPOSE_NETWORK === undefined && env.NODE_TLS_REJECT_UNAUTHORIZED !== "0", "EXACT_APP_OVERRIDE_REFUSED");
   need(realpathSync(app) === resolve(app) && realpathSync(tooling) === resolve(tooling) && realpathSync(process.cwd()) === realpathSync(app), "EXACT_APP_PHYSICAL_CWD_REQUIRED");
   need(git(app, ["rev-parse", "HEAD"]).trim() === APP_HEAD && git(app, ["rev-parse", "HEAD^{tree}"]).trim() === APP_TREE && git(tooling, ["rev-parse", "HEAD"]).trim() === env.GITHUB_SHA, "EXACT_APP_AND_CARRIER_HEAD_REQUIRED");
   need(git(app, ["status", "--porcelain", "--untracked-files=no"]) === "" && git(tooling, ["status", "--porcelain", "--untracked-files=no"]) === "", "EXACT_APP_AND_CARRIER_TRACKED_CLEAN_REQUIRED");

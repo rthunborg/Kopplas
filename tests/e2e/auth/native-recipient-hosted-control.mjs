@@ -1,15 +1,23 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
-import { closeSync, constants, cpSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { chmodSync, closeSync, constants, cpSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, statSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { assertHosted, runtimeRoot, ORIGIN, REF } from "./native-recipient-runtime-metadata.mjs";
+import { assertHosted, requireNativeBrowserEndpoint, runtimeRoot, ORIGIN, REF } from "./native-recipient-runtime-metadata.mjs";
 import { appLocations, exactAppBinding, bindToolingDependencies, requireSingleDependencyGraph } from "./native-recipient-exact-app.mjs";
+import { LEGACY_RECIPIENT, LEGACY_RESULT, LEGACY_RUNTIME, admitLegacyPair, readClosed, requireLegacyAdmission,
+  requireLegacyListing, requireLegacySources } from "./legacy-recovery-closed.mjs";
 export { assertHosted, runtimeRoot, ORIGIN, REF };
-export const BASE = "a055f602aa83f4aada6517c9b03a4f049fe2a174";
+export const BASE = "815b4f02f7af1dc274319dc5e6f1d10a574b6fa1";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
-export const RECIPIENT = "era-seven-day-capture-20261204@example.test";
+const recipientPattern = `^${LEGACY_RECIPIENT.replaceAll(".", "[.]")}$`;
+const exactChanges = ["M\t.github/workflows/era-native-recipient-https.yml", ...[
+  ["A", "legacy-passwordless-recovery-native.e2e.spec.ts"], ["A", "legacy-recovery-closed-reporter.ts"],
+  ["A", "legacy-recovery-closed.mjs"], ["M", "native-recipient-exact-app.mjs"], ["M", "native-recipient-hosted-control.mjs"],
+  ["M", "native-recipient-runtime-metadata.mjs"], ["A", "onboarding-owned-issuer.ts"],
+  ["M", "playwright.native-recipient-https.config.ts"],
+].map(([status, name]) => `${status}\ttests/e2e/auth/${name}`)].join("\n");
 export const sha = b => createHash("sha256").update(b).digest("hex");
 const save = (f, value) => {
   const fd = openSync(f, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
@@ -47,13 +55,14 @@ async function localEnv() {
     TENANT_PROVISIONING_ENABLED: "true", SUPABASE_TEST_REQUIRED: "1", INVITATION_SEVEN_DAY_TEMPLATES_READY: "true", E2E_JOB_EVENTS_FETCH_FAULT_STARTUP: "false" };
 }
 function prepare() {
+  requireLegacyAdmission();
   const source = requireSingleDependencyGraph(); const { tooling } = appLocations();
+  requireLegacySources(tooling);
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
   if (event.created !== true || event.deleted !== false || event.forced !== false || event.after !== process.env.GITHUB_SHA) throw new Error("FIRST_CREATE_PUSH_ONLY");
   if (cmd("git", ["-C", tooling, "rev-parse", "HEAD"]).trim() !== process.env.GITHUB_SHA) throw new Error("CHECKOUT_HEAD_REQUIRED");
   if (cmd("git", ["-C", tooling, "rev-list", "--parents", "-n", "1", "HEAD"]).trim() !== process.env.GITHUB_SHA + " " + BASE) throw new Error("EXACT_SINGLE_CARRIER_PARENT_REQUIRED");
-  const expectedCarrierChanges = "M\t.github/workflows/era-native-recipient-https.yml\nM\ttests/e2e/auth/native-recipient-exact-app.mjs\nM\ttests/e2e/auth/native-recipient-hosted-control.mjs\nM\ttests/e2e/auth/native-recipient-network-fixture.ts\nM\ttests/e2e/auth/native-recipient-runtime-metadata.mjs";
-  if (cmd("git", ["-C", tooling, "diff-tree", "--no-commit-id", "--name-status", "--no-renames", "-r", "HEAD"]).trim() !== expectedCarrierChanges) throw new Error("EXACT_FIVE_PATH_CARRIER_CHANGES_REQUIRED");
+  if (cmd("git", ["-C", tooling, "diff-tree", "--no-commit-id", "--name-status", "--no-renames", "-r", "HEAD"]).trim() !== exactChanges) throw new Error("LEGACY_EXACT_CARRIER_CHANGES_REQUIRED");
   cmd("git", ["-C", tooling, "diff", "--exit-code", BASE, "HEAD", "--", "src", "supabase/migrations", "supabase/seed.sql", "supabase/templates", "supabase/config.toml", "supabase/cli-profile.yaml", "pnpm-lock.yaml", "package.json", ".github/workflows/ci.yml", "scripts/ci/browser-runtime.mjs"]);
   const cliProfile = readFileSync("supabase/cli-profile.yaml");
   const cliProfileLFSHA256 = sha(Buffer.from(cliProfile.toString("utf8").replaceAll("\r\n", "\n")));
@@ -64,6 +73,7 @@ function prepare() {
   for (const item of ["migrations", "seed.sql", "templates", "cli-profile.yaml"]) cpSync(join("supabase", item), join(root, "supabase", item), { recursive: true, errorOnExist: true, force: false });
   if (!readFileSync(join(root, "supabase", "cli-profile.yaml")).equals(cliProfile)) throw new Error("CLI_PROFILE_COPY_IDENTITY_REFUSED");
   const original = readFileSync("supabase/config.toml", "utf8").replaceAll("\r\n", "\n");
+  if (original.includes("[auth.email.template.recovery]")) throw new Error("LEGACY_DEFAULT_RECOVERY_TEMPLATE_REQUIRED");
   save(join(root, "supabase/config.toml"), deriveProfile(original));
   save(join(root, "profile-provenance.json"), { owner: owner(), head: process.env.GITHUB_SHA, originalSHA256: sha(Buffer.from(original)), profileSHA256: sha(readFileSync(join(root, "supabase/config.toml"))), origin: ORIGIN, OTP: 8, OTPSeconds: 3600, minimumSendSeconds: 60, emailCeiling: 12, templatesCopiedUnchanged: true, cliProfileLFSHA256, cliProfileCopiedUnchanged: true, productionOrHostedKeys: false });
 }
@@ -74,26 +84,42 @@ function certificate() {
   save(join(root, "certificate.json"), { spki: createHash("sha256").update(cert.publicKey.export({ type: "spki", format: "der" })).digest("base64"), certSHA256: sha(cert.raw), origin: ORIGIN, validTo: cert.validTo, nonCA: true, serverOnly: true });
 }
 function startMailpit() {
+  requireLegacyAdmission();
   const network = `supabase_network_${PROJECT}`;
   const inspected = JSON.parse(cmd("docker", ["network", "inspect", network]));
   if (inspected.length !== 1 || inspected[0].Name !== network || !/^[a-f0-9]{64}$/.test(inspected[0].Id)) throw new Error("CLI_PROJECT_NETWORK_REQUIRED");
   cmd("docker", ["pull", MAIL_IMAGE], 240_000);
-  const id = cmd("docker", ["create", "--network", inspected[0].Id, "--network-alias", "era-native-mailpit", "--label", `kopplas.era-native-owner=${owner()}`, "--read-only", "--tmpfs", "/data:rw,mode=0700", "--log-driver", "none", "--publish", "127.0.0.1:54324:8025", "--env", "MP_DATABASE=/data/mailpit.db", "--env", "MP_MAX_MESSAGES=0", "--env", "MP_SMTP_ALLOWED_RECIPIENTS=^era-seven-day-capture-20261204@example[.]test$", "--env", "MP_SMTP_MAX_RECIPIENTS=1", "--env", "MP_SMTP_DISABLE_RDNS=true", "--env", "MP_SMTP_RELAY_ALL=false", MAIL_IMAGE]).trim();
+  const id = cmd("docker", ["create", "--network", inspected[0].Id, "--network-alias", "era-native-mailpit", "--label", `kopplas.era-native-owner=${owner()}`, "--read-only", "--tmpfs", "/data:rw,mode=0700", "--log-driver", "none", "--publish", "127.0.0.1:54324:8025", "--env", "MP_DATABASE=/data/mailpit.db", "--env", "MP_MAX_MESSAGES=0", "--env", `MP_SMTP_ALLOWED_RECIPIENTS=${recipientPattern}`, "--env", "MP_SMTP_MAX_RECIPIENTS=1", "--env", "MP_SMTP_DISABLE_RDNS=true", "--env", "MP_SMTP_RELAY_ALL=false", MAIL_IMAGE]).trim();
   if (!/^[a-f0-9]{64}$/.test(id)) throw new Error("MAILPIT_CREATED_ID_REQUIRED");
   save(join(runtimeRoot(), "mailpit-owned.json"), { owner: owner(), id, image: MAIL_IMAGE, networkId: inspected[0].Id });
   cmd("docker", ["start", id]);
 }
 async function ready() {
+  requireLegacyAdmission();
   const auth = JSON.parse(cmd("docker", ["inspect", `supabase_auth_${PROJECT}`]));
   if (auth.length !== 1 || !auth[0].State.Running) throw new Error("AUTH_CONTAINER_REQUIRED");
   const env = Object.fromEntries(auth[0].Config.Env.map(v => { const i = v.indexOf("="); return [v.slice(0, i), v.slice(i + 1)]; }));
   for (const [k, v] of Object.entries({ GOTRUE_SITE_URL: ORIGIN + "/", GOTRUE_MAILER_AUTOCONFIRM: "false", GOTRUE_MAILER_OTP_LENGTH: "8", GOTRUE_MAILER_OTP_EXP: "3600", GOTRUE_SMTP_HOST: "era-native-mailpit", GOTRUE_SMTP_PORT: "1025", GOTRUE_SMTP_USER: "fixture-no-auth-user", GOTRUE_SMTP_PASS: "fixture-no-auth-password", GOTRUE_RATE_LIMIT_EMAIL_SENT: "12" })) if (env[k] !== v) throw new Error("AUTH_EFFECTIVE_PROFILE_REFUSED");
   if (!["60s", "1m0s"].includes(env.GOTRUE_SMTP_MAX_FREQUENCY)) throw new Error("NATIVE_SEND_SPACING_REQUIRED");
+  if (env.GOTRUE_MAILER_TEMPLATES_RECOVERY || env.GOTRUE_DISABLE_SIGNUP !== "false") throw new Error("LEGACY_EFFECTIVE_AUTH_PROFILE_REFUSED");
   for (const key of ["GOTRUE_MAILER_TEMPLATES_INVITE", "GOTRUE_MAILER_TEMPLATES_MAGIC_LINK", "GOTRUE_MAILER_TEMPLATES_CONFIRMATION"]) if (!env[key]) throw new Error("NATIVE_TEMPLATE_ENDPOINT_REQUIRED");
+  const ownership = readClosed(readFileSync(join(runtimeRoot(), "mailpit-owned.json")));
+  if (ownership.owner !== owner() || ownership.image !== MAIL_IMAGE || !/^[a-f0-9]{64}$/.test(ownership.id)
+      || !/^[a-f0-9]{64}$/.test(ownership.networkId)) throw new Error("LEGACY_CAPTURE_OWNERSHIP_REFUSED");
+  const capture = JSON.parse(cmd("docker", ["inspect", ownership.id]));
+  const network = `supabase_network_${PROJECT}`;
+  if (capture.length !== 1 || capture[0].Id !== ownership.id || capture[0].Config.Image !== MAIL_IMAGE || !capture[0].State.Running
+      || capture[0].Config.Labels?.["kopplas.era-native-owner"] !== owner() || capture[0].NetworkSettings.Networks?.[network]?.NetworkID !== ownership.networkId
+      || auth[0].NetworkSettings.Networks?.[network]?.NetworkID !== ownership.networkId) throw new Error("LEGACY_CAPTURE_IDENTITY_REFUSED");
+  const captureEnv = Object.fromEntries(capture[0].Config.Env.map(v => { const i = v.indexOf("="); return [v.slice(0, i), v.slice(i + 1)]; }));
+  if (captureEnv.MP_SMTP_ALLOWED_RECIPIENTS !== recipientPattern || captureEnv.MP_SMTP_MAX_RECIPIENTS !== "1"
+      || captureEnv.MP_SMTP_RELAY_ALL !== "false" || captureEnv.MP_SMTP_RELAY_CONFIG || captureEnv.MP_SMTP_AUTH_FILE
+      || captureEnv.MP_SMTP_AUTH_ACCEPT_ANY === "true") throw new Error("LEGACY_CAPTURE_EFFECTIVE_POLICY_REFUSED");
   const response = await fetch("http://127.0.0.1:54324/api/v1/messages", { signal: AbortSignal.timeout(3_000), redirect: "error" });
   const data = await response.text(); if (!response.ok || data.length > 65_536) throw new Error("MAILPIT_READINESS_REFUSED");
   const inbox = JSON.parse(data); if (inbox.total !== 0 || !Array.isArray(inbox.messages) || inbox.messages.length) throw new Error("EMPTY_PRIVATE_INBOX_REQUIRED");
-  save(join(runtimeRoot(), "local-ready.json"), { owner: owner(), head: process.env.GITHUB_SHA, authProfile: true, fullSchemaVerifierRequiredByWorkflow: true, syntheticEmptyCapture: true });
+  save(join(runtimeRoot(), "local-ready.json"), { owner: owner(), head: process.env.GITHUB_SHA, authProfile: true,
+    fullSchemaVerifierRequiredByWorkflow: true, syntheticEmptyCapture: true, defaultRecoveryTemplate: true, captureRecipientsBound: true });
 }
 /** Fixed run-bound metadata only. Methods never throw or retain error/output values. */
 export function createRecipientRunStages(input) {
@@ -163,7 +189,9 @@ export function createRecipientRunStages(input) {
 }
 
 async function run() {
+  requireLegacyAdmission(); requireNativeBrowserEndpoint();
   const source = requireSingleDependencyGraph(), { app, tooling } = appLocations();
+  requireLegacySources(tooling);
   const prepared = JSON.parse(readFileSync(join(runtimeRoot(), "prepare-intent.json"), "utf8"));
   if (JSON.stringify(prepared.source) !== JSON.stringify(source)) throw new Error("EXACT_APP_PREPARE_INTENT_REQUIRED");
   const root = runtimeRoot();
@@ -172,9 +200,10 @@ async function run() {
   let intentOwned = false;
   try {
     stages.enter("RUN_ENTRY", "ENTRY_CHECK");
-    if (!existsSync(join(root, "local-ready.json"))) throw new Error("LOCAL_READY_REQUIRED");
-    save(join(root, "run-intent.json"), { owner: owner(), head: process.env.GITHUB_SHA, selectedCases: 2, once: true, source });
-    intentOwned = true;
+    const local = readClosed(readFileSync(join(root, "local-ready.json")));
+    if (local.owner !== owner() || local.head !== process.env.GITHUB_SHA || local.authProfile !== true
+        || local.fullSchemaVerifierRequiredByWorkflow !== true || local.syntheticEmptyCapture !== true
+        || local.defaultRecoveryTemplate !== true || local.captureRecipientsBound !== true) throw new Error("LOCAL_READY_REQUIRED");
     stages.pass("RUN_ENTRY");
     stages.enter("LOCAL_ENV", "LOCAL_ENV");
     const env = await localEnv();
@@ -182,15 +211,18 @@ async function run() {
     stages.enter("BUILD", "BUILD_COMMAND");
     cmd(process.execPath, ["node_modules/next/dist/bin/next", "build"], 300_000, env);
     stages.syncZero("BUILD"); stages.pass("BUILD");
+    const buildIdSHA256 = readLegacyBuild(app);
+    save(join(root, "run-intent.json"), { owner: owner(), head: process.env.GITHUB_SHA, selectedCases: 1, once: true, source, buildIdSHA256 });
+    intentOwned = true;
     const cli = join(app, "node_modules/@playwright/test/cli.js"), config = join(tooling, "tests/e2e/auth/playwright.native-recipient-https.config.ts");
     stages.enter("LIST", "LIST_COMMAND");
     const listingText = cmd(process.execPath, [cli, "test", "--config", config, "--list", "--reporter=json"], 30_000, env);
     stages.syncZero("LIST"); stages.point("LIST", "LIST_PARSE");
     const listing = JSON.parse(listingText);
     stages.point("LIST", "LIST_SHAPE");
-    const names = []; const visit = suites => { for (const suite of suites ?? []) { for (const spec of suite.specs ?? []) names.push(spec.title); visit(suite.suites); } }; visit(listing.suites);
     stages.point("LIST", "LIST_GUARD");
-    if (listing.errors?.length || names.length !== 2 || !names.includes("[P0] renewed-current: native short code, guarded deadline and intended first-admin outcome") || !names.includes("[P0] legacy-expired: native short code, guarded deadline and intended first-admin outcome")) throw new Error("EXACT_TWO_TEST_COLLECTION_REQUIRED");
+    requireLegacyListing(listing);
+    if (readLegacyBuild(app) !== buildIdSHA256) throw new Error("LEGACY_PRELAUNCH_BUILD_DRIFT");
     stages.pass("LIST");
     stages.enter("NATIVE", "NATIVE_WAIT_OR_SPAWN");
     const child = spawn(process.execPath, [cli, "test", "--config", config], { cwd: app, env, stdio: "ignore" });
@@ -201,17 +233,22 @@ async function run() {
     const force = setTimeout(() => { forced = true; child.kill("SIGKILL"); }, 735_000);
     let code; try { code = await closed; } finally { clearTimeout(timer); clearTimeout(force); }
     const after = exactAppBinding();
-    save(join(root, "native-recipient-runtime.json"), { schemaVersion: 1, kind: "ERA_RECIPIENT_EXACT_APP_CHILD_RUNTIME", source, nativeExit: Number.isInteger(code) ? code : null, nativeCloseObserved: closeObserved, signal: closeSignal === null ? null : "PRESENT", appUnchanged: JSON.stringify(after) === JSON.stringify(source), deadline, forced, groupSettlement: "UNKNOWN_NOT_INFERRED_FROM_CHILD_CLOSE", workflowStops: "EXTERNAL_PROVIDER_READBACK_REQUIRED", rawOutputRetained: false, acceptance: false });
-    if (!closeObserved || closeSignal !== null || deadline || forced || JSON.stringify(after) !== JSON.stringify(source)) throw new Error("NATIVE_RECIPIENT_CLOSE_OR_APP_BINDING_FAILED");
+    let buildUnchanged = false;
+    try { buildUnchanged = readLegacyBuild(app) === buildIdSHA256; } catch { /* No current build proof. */ }
+    save(join(root, LEGACY_RUNTIME), { schemaVersion: 1, kind: "ERA_LEGACY_RECOVERY_CHILD_RUNTIME", source, buildIdSHA256, buildUnchanged,
+      nativeExit: Number.isInteger(code) ? code : null, nativeCloseObserved: closeObserved, signal: closeSignal === null ? null : "PRESENT",
+      appUnchanged: JSON.stringify(after) === JSON.stringify(source), deadline, forced, groupSettlement: "UNKNOWN_NOT_INFERRED_FROM_CHILD_CLOSE",
+      workflowStops: "EXTERNAL_PROVIDER_READBACK_REQUIRED", rawOutputRetained: false, acceptance: false });
+    if (!closeObserved || closeSignal !== null || deadline || forced || !buildUnchanged || JSON.stringify(after) !== JSON.stringify(source)) throw new Error("NATIVE_RECIPIENT_CLOSE_OR_APP_BINDING_FAILED");
     stages.exit(code); stages.point("NATIVE", "NATIVE_GUARD");
     if (code !== 0) throw new Error("NATIVE_RECIPIENT_ATTEMPT_FAILED");
     stages.pass("NATIVE");
     stages.enter("NATIVE_REPORT", "REPORT_READ");
-    const outputText = readFileSync(join(root, "native-recipient-result.json"), "utf8");
+    const raw = fixedLegacyInput(join(root, LEGACY_RESULT));
     stages.point("NATIVE_REPORT", "REPORT_PARSE");
-    const output = JSON.parse(outputText);
+    const pair = admitLegacyPair(raw, fixedLegacyInput(join(root, LEGACY_RUNTIME)), fixedLegacyInput(join(root, "run-intent.json")), source, owner(), buildIdSHA256);
     stages.point("NATIVE_REPORT", "REPORT_GUARD");
-    if (output.status !== "passed" || !output.producerValid || output.originalPNGs !== 8 || output.selectedCases.length !== 2 || JSON.stringify(output.source) !== JSON.stringify(source)) throw new Error("NATIVE_RECIPIENT_RESULT_FAILED");
+    if (pair.report.status !== "passed") throw new Error("NATIVE_RECIPIENT_RESULT_FAILED");
     stages.pass("NATIVE_REPORT");
     stages.enter("COMPLETE", "COMPLETE"); stages.pass("COMPLETE");
   } catch (error) {
@@ -231,6 +268,58 @@ function stop() {
   if (own.owner !== owner() || actual.Id !== own.id || actual.Config.Image !== MAIL_IMAGE || actual.Config.Labels["kopplas.era-native-owner"] !== owner()) throw new Error("MAILPIT_STOP_OWNER_REFUSED");
   cmd("docker", ["stop", "--time", "10", own.id]);
 }
+const legacyPairFiles = [LEGACY_RESULT, LEGACY_RUNTIME];
+const legacyPairRefused = () => { throw new Error("LEGACY_ARTIFACT_PAIR_REFUSED"); };
+
+function fixedLegacyInput(path) {
+  const before = lstatSync(path, { bigint: true });
+  if (!before.isFile() || before.isSymbolicLink() || before.size < 1n || before.size > 4096n) legacyPairRefused();
+  const identity = item => [item.dev, item.ino, item.size, item.mtimeNs, item.ctimeNs].map(String).join(":");
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    if (identity(fstatSync(fd, { bigint: true })) !== identity(before)) legacyPairRefused();
+    const raw = Buffer.alloc(Number(before.size)); let at = 0;
+    while (at < raw.length) { const size = readSync(fd, raw, at, raw.length - at); if (!size) legacyPairRefused(); at += size; }
+    if (readSync(fd, Buffer.alloc(1), 0, 1) !== 0 || identity(fstatSync(fd, { bigint: true })) !== identity(before)
+        || identity(lstatSync(path, { bigint: true })) !== identity(before)) legacyPairRefused();
+    return raw;
+  } finally { closeSync(fd); }
+}
+
+export function stageLegacyPair(root, source, expectedOwner, buildId, output) {
+  if (!lstatSync(root).isDirectory() || typeof output !== "string" || !isAbsolute(output) || !lstatSync(output).isFile()) legacyPairRefused();
+  const stage = join(root, "legacy-pair-upload"), buffers = [];
+  try {
+    for (const name of [...legacyPairFiles, "run-intent.json"]) buffers.push(fixedLegacyInput(join(root, name)));
+    admitLegacyPair(...buffers, source, expectedOwner, buildId);
+    mkdirSync(stage, { mode: 0o700 });
+    for (const [index, name] of legacyPairFiles.entries()) {
+      const target = join(stage, name);
+      save(target, buffers[index].toString("utf8"));
+      chmodSync(target, 0o444);
+      if (!fixedLegacyInput(target).equals(buffers[index])) legacyPairRefused();
+    }
+    const entries = readdirSync(stage);
+    if (entries.length !== legacyPairFiles.length || !legacyPairFiles.every(name => entries.includes(name))) legacyPairRefused();
+    chmodSync(stage, 0o555);
+    const fd = openSync(output, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW);
+    try { writeFileSync(fd, "ready=true\n"); fsyncSync(fd); } finally { closeSync(fd); }
+  } finally { for (const buffer of buffers) buffer.fill(0); }
+}
+
+function readLegacyBuild(app) {
+  const bytes = readFileSync(join(app, ".next/BUILD_ID"));
+  if (bytes.length < 1 || bytes.length > 256) legacyPairRefused();
+  return sha(bytes);
+}
+
+function legacyPairStage() {
+  requireLegacyAdmission();
+  const source = requireSingleDependencyGraph(), { app, tooling } = appLocations();
+  requireLegacySources(tooling);
+  stageLegacyPair(runtimeRoot(), source, owner(), readLegacyBuild(app), process.env.GITHUB_OUTPUT);
+}
+
 export const SUBSTRATE_OUTPUT_CAP = 256 * 1024;
 const SIGNATURES = [
   ["LEGACY_PROFILE_LOAD_TEXT", /\bLegacyProfileLoadError\b/],
@@ -309,6 +398,7 @@ async function captureSubstrate(operation) {
   });
 }
 async function substrate(operation) {
+  if (operation === "start") requireLegacyAdmission();
   const root = runtimeRoot(), intent = JSON.parse(readFileSync(join(root, "prepare-intent.json"), "utf8"));
   if (intent.owner !== owner() || intent.head !== process.env.GITHUB_SHA || intent.base !== BASE) throw new Error("SUBSTRATE_SOURCE_INTENT_REQUIRED");
   const provenance = JSON.parse(readFileSync(join(root, "profile-provenance.json"), "utf8"));
@@ -323,6 +413,7 @@ async function substrate(operation) {
 export async function main(mode) {
   assertHosted();
   if (mode === "bind-dependencies") { bindToolingDependencies(); return; }
+  if (mode === "legacy-pair-stage") { legacyPairStage(); return; }
   if (mode === "substrate-start") await substrate("start"); else if (mode === "substrate-stop") await substrate("stop"); else if (mode === "prepare") prepare(); else if (mode === "certificate") certificate(); else if (mode === "mailpit") startMailpit(); else if (mode === "ready") await ready(); else if (mode === "run") await run(); else if (mode === "stop") stop(); else throw new Error("EXACT_MODE_REQUIRED");
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv[2]).catch(() => { console.error("ERA_NATIVE_CARRIER_REFUSED_OR_INCOMPLETE"); process.exitCode = 1; });
