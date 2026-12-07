@@ -8,11 +8,23 @@ import { appLocations, exactAppBinding, bindToolingDependencies, requireSingleDe
 import { LEGACY_RECIPIENT, LEGACY_RESULT, LEGACY_RUNTIME, admitLegacyPair, readClosed, requireLegacyAdmission,
   requireLegacyListing, requireLegacySources } from "./legacy-recovery-closed.mjs";
 export { assertHosted, runtimeRoot, ORIGIN, REF };
-export const BASE = "e7af9d793159d1aba71ac3c35396eb3864066b52";
+export const BASE = "cee51d0d9243cea8fb37eef7edc7b57d68646ec6";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
+const LEGACY_AUTH_IMAGES = new Set([
+  "public.ecr.aws/supabase/gotrue:v2.195.0", "supabase/gotrue:v2.195.0", "ghcr.io/supabase/gotrue:v2.195.0",
+]);
+export function requireLegacyAuthImage(identity) {
+  if (!identity || !LEGACY_AUTH_IMAGES.has(identity.reference)
+      || typeof identity.contentId !== "string" || !/^sha256:[a-f0-9]{64}$/.test(identity.contentId)
+      || typeof identity.containerId !== "string" || !/^[a-f0-9]{64}$/.test(identity.containerId)) {
+    throw new Error("LEGACY_AUTH_IMAGE_IDENTITY_REFUSED");
+  }
+  return identity;
+}
 const recipientPattern = `^${LEGACY_RECIPIENT.replaceAll(".", "[.]")}$`;
 const exactChanges = ["M\t.github/workflows/era-native-recipient-https.yml", ...[
+  ["M", "legacy-passwordless-recovery-native.e2e.spec.ts"],
   ["M", "legacy-recovery-closed.mjs"],
   ["M", "native-recipient-exact-app.mjs"],
   ["M", "native-recipient-hosted-control.mjs"],
@@ -98,6 +110,7 @@ async function ready() {
   requireLegacyAdmission();
   const auth = JSON.parse(cmd("docker", ["inspect", `supabase_auth_${PROJECT}`]));
   if (auth.length !== 1 || !auth[0].State.Running) throw new Error("AUTH_CONTAINER_REQUIRED");
+  const authImage = requireLegacyAuthImage({ reference: auth[0].Config?.Image, contentId: auth[0].Image, containerId: auth[0].Id });
   const env = Object.fromEntries(auth[0].Config.Env.map(v => { const i = v.indexOf("="); return [v.slice(0, i), v.slice(i + 1)]; }));
   for (const [k, v] of Object.entries({ GOTRUE_SITE_URL: ORIGIN + "/", GOTRUE_MAILER_AUTOCONFIRM: "false", GOTRUE_MAILER_OTP_LENGTH: "8", GOTRUE_MAILER_OTP_EXP: "3600", GOTRUE_SMTP_HOST: "era-native-mailpit", GOTRUE_SMTP_PORT: "1025", GOTRUE_SMTP_USER: "fixture-no-auth-user", GOTRUE_SMTP_PASS: "fixture-no-auth-password", GOTRUE_RATE_LIMIT_EMAIL_SENT: "12" })) if (env[k] !== v) throw new Error("AUTH_EFFECTIVE_PROFILE_REFUSED");
   if (!["60s", "1m0s"].includes(env.GOTRUE_SMTP_MAX_FREQUENCY)) throw new Error("NATIVE_SEND_SPACING_REQUIRED");
@@ -119,7 +132,7 @@ async function ready() {
   const data = await response.text(); if (!response.ok || data.length > 65_536) throw new Error("MAILPIT_READINESS_REFUSED");
   const inbox = JSON.parse(data); if (inbox.total !== 0 || !Array.isArray(inbox.messages) || inbox.messages.length) throw new Error("EMPTY_PRIVATE_INBOX_REQUIRED");
   save(join(runtimeRoot(), "local-ready.json"), { owner: owner(), head: process.env.GITHUB_SHA, authProfile: true,
-    fullSchemaVerifierRequiredByWorkflow: true, syntheticEmptyCapture: true, defaultRecoveryTemplate: true, captureRecipientsBound: true });
+    fullSchemaVerifierRequiredByWorkflow: true, syntheticEmptyCapture: true, defaultRecoveryTemplate: true, captureRecipientsBound: true, authImage });
 }
 /** Fixed run-bound metadata only. Methods never throw or retain error/output values. */
 export function createRecipientRunStages(input) {
@@ -204,6 +217,7 @@ async function run() {
     if (local.owner !== owner() || local.head !== process.env.GITHUB_SHA || local.authProfile !== true
         || local.fullSchemaVerifierRequiredByWorkflow !== true || local.syntheticEmptyCapture !== true
         || local.defaultRecoveryTemplate !== true || local.captureRecipientsBound !== true) throw new Error("LOCAL_READY_REQUIRED");
+    requireLegacyAuthImage(local.authImage);
     stages.pass("RUN_ENTRY");
     stages.enter("LOCAL_ENV", "LOCAL_ENV");
     const env = await localEnv();

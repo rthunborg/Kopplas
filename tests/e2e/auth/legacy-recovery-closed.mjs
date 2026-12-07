@@ -120,7 +120,7 @@ export function positiveLegacyTrace(trace) {
 }
 
 export function requireLegacySources(tooling) {
-  for (const [file, bytes, sha] of [[LEGACY_FILE, 26_038, "010e8f0cdb9e2986d606516c9993debf7ef507b3ea9c0d8cccaf74dd0daabb75"],
+  for (const [file, bytes, sha] of [[LEGACY_FILE, 26_383, "0ec3f1e2589155de21ebcc884766b56c38afd6eb910f589084dfb836169b5777"],
     ["onboarding-owned-issuer.ts", 7_037, "34fc8c4ccfdee65f91c97b957d7677276b90e2876cc00f7cfb1e8f021a63e429"]]) {
     const value = readFileSync(join(tooling, "tests/e2e/auth", file));
     if (value.length !== bytes || createHash("sha256").update(value).digest("hex") !== sha) refuse();

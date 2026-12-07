@@ -120,12 +120,6 @@ async function ownedMailbox() {
   };
 }
 
-function otpFrom(mail: MailBody) {
-  const codes = [...(mail.Text ?? "").matchAll(/(?:^|\D)(\d{8})(?!\d)/g)];
-  if (codes.length !== 1) throw new Error("LEGACY_OTP_AMBIGUOUS");
-  return codes[0][1];
-}
-
 function confirmationLink(mail: MailBody) {
   const unique = new Map<string, URL>();
   const content = `${mail.Text ?? ""}\n${mail.HTML ?? ""}`;
@@ -315,17 +309,21 @@ test("LEGACY_ADMIN_RESET_PASSWORDLESS_OTP_RECIPIENT", async ({ browser, context 
     issuer = enrollOnboardingIssuer();
     const fixture = await issuer.provision();
     stage = "OTP_ACTIVATION";
-    const otpStart = performance.now();
     setupAttempted = true;
-    const requested = await provider.auth.signInWithOtp({ email: RECIPIENT, options: { shouldCreateUser: true,
-      emailRedirectTo: `${APP}/invite/accept?purpose=membership-invitation-auth-v1`, data: { [OWNER_FIELD]: marker } } });
-    if (requested.error) throw new Error("LEGACY_OTP_SEND");
+    // GoTrue creates an unconfirmed passwordless user here without delivering the generated invite.
+    const { data: { user: created }, error: createError } = await service.auth.admin.generateLink({ type: "invite", email: RECIPIENT,
+      options: { redirectTo: CALLBACK, data: { [OWNER_FIELD]: marker } } });
+    if (createError || !created || created.email !== RECIPIENT || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(created.id)) throw new Error("LEGACY_PASSWORDLESS_SEED");
+    recipientId = created.id;
     setupAcknowledged = true;
-    const before = await boundRecipient(marker);
-    recipientId = before.id;
+    const before = await boundRecipient(marker, recipientId);
     trace.unconfirmedBeforeOtp = !before.confirmed && !before.hasPassword;
     expect(trace.unconfirmedBeforeOtp).toBe(true);
-    const verified = await provider.auth.verifyOtp({ email: RECIPIENT, token: otpFrom(await mail.take()), type: "email" });
+    const otpStart = performance.now();
+    // Invite verification would assign a temporary password. Native recovery verification confirms this user without one.
+    if ((await provider.auth.resetPasswordForEmail(RECIPIENT, { redirectTo: CALLBACK })).error) throw new Error("LEGACY_OTP_SEND");
+    const firstRecoveryAck = performance.now();
+    const verified = await provider.auth.verifyOtp({ type: "recovery", token_hash: confirmationLink(await mail.take()).searchParams.get("token")! });
     expect(!verified.error && verified.data.session?.user.id === recipientId && verified.data.user?.id === recipientId).toBe(true);
     trace.otpElapsedMs = Math.round(performance.now() - otpStart);
     const confirmed = await boundRecipient(marker, recipientId);
@@ -352,7 +350,7 @@ test("LEGACY_ADMIN_RESET_PASSWORDLESS_OTP_RECIPIENT", async ({ browser, context 
     await sender.page.goto(`/admin/users/${membershipId}`);
     const reset = sender.page.getByRole("button", { name: "Återställ inloggning", exact: true });
     await ready(reset);
-    await new Promise(resolve => setTimeout(resolve, Math.max(0, 65_000 - (performance.now() - otpStart))));
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, 65_000 - (performance.now() - firstRecoveryAck))));
     const resetStarted = performance.now();
     await reset.click();
     await expect(sender.page.getByText("Ändringen har bekräftats.", { exact: true })).toBeVisible();
