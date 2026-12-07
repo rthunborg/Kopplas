@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { assertHosted, runtimeRoot, ORIGIN, REF } from "./native-recipient-runtime-metadata.mjs";
 import { appLocations, exactAppBinding, bindToolingDependencies, requireSingleDependencyGraph } from "./native-recipient-exact-app.mjs";
 export { assertHosted, runtimeRoot, ORIGIN, REF };
-export const BASE = "b416723b580b0a3d9dc4270ebe86284c1daded6b";
+export const BASE = "c639aebd19f770fef30344aeb354a03607edb9eb";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
 export const RECIPIENT = "era-seven-day-capture-20261204@example.test";

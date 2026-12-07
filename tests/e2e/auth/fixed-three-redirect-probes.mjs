@@ -275,6 +275,11 @@ export async function runFixedRedirectGuardProbes(browser) {
         if (mode === 'ALLOW') must(arrived && rootAllowed === 2 && contextDenied === 0 && fetchDenied === 0 && linkKind !== null);
         else {
           must(!arrived && linkedDenied === 1 && linkKind !== null);
+          // Restore a browser-local document after the denied navigation before evaluating the probes.
+          primaryPhase = 'POPUP'; primarySite = 'PAGE_BLANK_CHECK';
+          await page.goto('about:blank', { waitUntil: 'domcontentloaded', timeout: left() });
+          const initiator = (await bounded(cdp.send('Page.getFrameTree'), left()))?.frameTree?.frame;
+          must(!invalid && page.url() === 'about:blank' && initiator?.url === 'about:blank' && initiator.id === frameId);
           const gateBefore = popupDenied;
           primaryPhase = 'POPUP'; primarySite = 'POPUP_EVALUATE';
           const popupMs = left();

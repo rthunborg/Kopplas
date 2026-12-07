@@ -2,7 +2,7 @@ name: Era fixed native redirect guard probes
 run-name: era-fixed-fetch-probes:${{ github.sha }}
 on:
   push:
-    branches: [codex/diagnostic-era-fixed-fetch-refusal-20261207]
+    branches: [codex/diagnostic-era-fixed-fetch-popup-initiator-20261207]
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   recipient:
-    if: ${{ true && github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-fixed-fetch-refusal-20261207' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
+    if: ${{ true && github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-fixed-fetch-popup-initiator-20261207' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:

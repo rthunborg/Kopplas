@@ -6,7 +6,7 @@ import { isAbsolute, join, resolve } from "node:path";
 export const APP_HEAD = "141523d6ff0675fc6b965e51e4977b2cb0488f38";
 export const APP_TREE = "500cbb7af027b800c8d0e7dfcc7b97439f19ea66";
 export const APP_INDEX = "2f63f11e50c3d1d5785e9848de6750ecb82d2191b7a669d6adf828f025df4e2f";
-export const EXACT_REF = "refs/heads/codex/diagnostic-era-fixed-fetch-refusal-20261207";
+export const EXACT_REF = "refs/heads/codex/diagnostic-era-fixed-fetch-popup-initiator-20261207";
 const need = (condition, code) => { if (!condition) throw new Error(code); };
 const sha = value => createHash("sha256").update(value).digest("hex");
 const PINS = Object.freeze({
