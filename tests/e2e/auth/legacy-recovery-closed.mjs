@@ -92,9 +92,14 @@ export function createLegacyTraceObservation() {
 }
 
 export function observeLegacyAttachment(attachments) {
-  if (attachments.length !== 1) return { state: attachments.length ? "ATTACHMENT_MULTIPLE" : "ATTACHMENT_ABSENT", trace: null };
-  const [item] = attachments;
-  if (item.name !== LEGACY_ATTACHMENT || item.contentType !== "application/json" || item.path !== undefined || !Buffer.isBuffer(item.body))
+  let item;
+  for (const candidate of attachments) {
+    if (candidate.name !== LEGACY_ATTACHMENT) continue;
+    if (item !== undefined) return { state: "ATTACHMENT_MULTIPLE", trace: null };
+    item = candidate;
+  }
+  if (item === undefined) return { state: "ATTACHMENT_ABSENT", trace: null };
+  if (item.contentType !== "application/json" || item.path !== undefined || !Buffer.isBuffer(item.body))
     return { state: "IDENTITY_REFUSED", trace: null };
   try { return { state: "ACCEPTED", trace: readLegacyTrace(item.body) }; }
   catch { return { state: "SCHEMA_REFUSED", trace: null }; }

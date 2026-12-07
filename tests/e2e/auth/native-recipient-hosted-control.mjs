@@ -8,13 +8,11 @@ import { appLocations, exactAppBinding, bindToolingDependencies, requireSingleDe
 import { LEGACY_RECIPIENT, LEGACY_RESULT, LEGACY_RUNTIME, admitLegacyPair, readClosed, requireLegacyAdmission,
   requireLegacyListing, requireLegacySources } from "./legacy-recovery-closed.mjs";
 export { assertHosted, runtimeRoot, ORIGIN, REF };
-export const BASE = "c30bac299486c3babe298084294e2a4d5f1d642b";
+export const BASE = "e7af9d793159d1aba71ac3c35396eb3864066b52";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
 const recipientPattern = `^${LEGACY_RECIPIENT.replaceAll(".", "[.]")}$`;
 const exactChanges = ["M\t.github/workflows/era-native-recipient-https.yml", ...[
-  ["M", "legacy-passwordless-recovery-native.e2e.spec.ts"],
-  ["M", "legacy-recovery-closed-reporter.ts"],
   ["M", "legacy-recovery-closed.mjs"],
   ["M", "native-recipient-exact-app.mjs"],
   ["M", "native-recipient-hosted-control.mjs"],
