@@ -1,12 +1,12 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
-import { closeSync, constants, cpSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, cpSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { assertHosted, runtimeRoot, ORIGIN, REF } from "./native-recipient-runtime-metadata.mjs";
 import { appLocations, exactAppBinding, bindToolingDependencies, requireSingleDependencyGraph } from "./native-recipient-exact-app.mjs";
 export { assertHosted, runtimeRoot, ORIGIN, REF };
-export const BASE = "a055f602aa83f4aada6517c9b03a4f049fe2a174";
+export const BASE = "815b4f02f7af1dc274319dc5e6f1d10a574b6fa1";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
 export const RECIPIENT = "era-seven-day-capture-20261204@example.test";
@@ -52,7 +52,7 @@ function prepare() {
   if (event.created !== true || event.deleted !== false || event.forced !== false || event.after !== process.env.GITHUB_SHA) throw new Error("FIRST_CREATE_PUSH_ONLY");
   if (cmd("git", ["-C", tooling, "rev-parse", "HEAD"]).trim() !== process.env.GITHUB_SHA) throw new Error("CHECKOUT_HEAD_REQUIRED");
   if (cmd("git", ["-C", tooling, "rev-list", "--parents", "-n", "1", "HEAD"]).trim() !== process.env.GITHUB_SHA + " " + BASE) throw new Error("EXACT_SINGLE_CARRIER_PARENT_REQUIRED");
-  const expectedCarrierChanges = "M\t.github/workflows/era-native-recipient-https.yml\nM\ttests/e2e/auth/native-recipient-exact-app.mjs\nM\ttests/e2e/auth/native-recipient-hosted-control.mjs\nM\ttests/e2e/auth/native-recipient-network-fixture.ts\nM\ttests/e2e/auth/native-recipient-runtime-metadata.mjs";
+  const expectedCarrierChanges = "M\t.github/workflows/era-native-recipient-https.yml\nA\ttests/e2e/auth/fixed-three-redirect-probes.mjs\nM\ttests/e2e/auth/native-recipient-exact-app.mjs\nA\ttests/e2e/auth/native-recipient-fixed-probe-entry.mjs\nM\ttests/e2e/auth/native-recipient-hosted-control.mjs\nM\ttests/e2e/auth/native-recipient-runtime-metadata.mjs";
   if (cmd("git", ["-C", tooling, "diff-tree", "--no-commit-id", "--name-status", "--no-renames", "-r", "HEAD"]).trim() !== expectedCarrierChanges) throw new Error("EXACT_FIVE_PATH_CARRIER_CHANGES_REQUIRED");
   cmd("git", ["-C", tooling, "diff", "--exit-code", BASE, "HEAD", "--", "src", "supabase/migrations", "supabase/seed.sql", "supabase/templates", "supabase/config.toml", "supabase/cli-profile.yaml", "pnpm-lock.yaml", "package.json", ".github/workflows/ci.yml", "scripts/ci/browser-runtime.mjs"]);
   const cliProfile = readFileSync("supabase/cli-profile.yaml");
@@ -320,9 +320,205 @@ async function substrate(operation) {
   if (observed.decision !== "NATIVE_ZERO_COMPLETE_NO_FAILURE_SIGNATURE") throw new Error("SUBSTRATE_NATIVE_REFUSED_OR_UNCERTAIN");
 }
 
+
+const fixedKeys = (value, names) => value !== null && Object.getPrototypeOf(value) === Object.prototype
+  && Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name));
+const fixedInt = (value, max) => Number.isSafeInteger(value) && value >= 0 && value <= max;
+/** Pure closed projection of this one fixed native child; no error strings or raw fallback. */
+export function projectFixedProbeChild(child, source) {
+  const native = { exit: fixedInt(child.status, 255) ? child.status : null,
+    signal: child.signal === null ? null : ["SIGTERM", "SIGKILL"].includes(child.signal) ? child.signal : "OTHER",
+    error: !child.error ? "NONE" : ["ETIMEDOUT", "ENOBUFS", "ENOENT", "EACCES"].includes(child.error.code) ? child.error.code : "OTHER",
+    stdoutBytes: Buffer.isBuffer(child.stdout) ? Math.min(child.stdout.length, 4097) : null,
+    closeKnown: child.closeKnown === true, stdoutClosed: child.stdoutClosed === true,
+    deadline: child.deadline === true, forced: child.forced === true, overflow: child.overflow === true };
+  let record = null, shape = false;
+  try {
+    const raw = child.stdout;
+    if (!Buffer.isBuffer(raw) || raw.length < 1 || raw.length > 4096) throw Error();
+    const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));
+    if (!Buffer.from(JSON.stringify(value) + "\n").equals(raw)
+      || !fixedKeys(value, ["kind", "status", "stage", "sourceDigest", "probe", "clientDisconnected", "browserServiceStop", "acceptance"])
+      || value.kind !== "ERA_FIXED_REDIRECT_PROBE_BRIDGE_V1" || !["OBSERVED", "UNAVAILABLE"].includes(value.status)
+      || !["INACTIVE", "SOURCE", "CONNECT", "PROBE", "DISCONNECT", "COMPLETE"].includes(value.stage)
+      || !(value.sourceDigest === null || value.sourceDigest === sha(Buffer.from(JSON.stringify(source))))
+      || typeof value.clientDisconnected !== "boolean" || value.browserServiceStop !== "EXISTING_EXTERNAL_CONTROLLER"
+      || value.acceptance !== 0) throw Error();
+    const item = value.probe;
+    if (item !== null) {
+      if (!fixedKeys(item, ["kind", "status", "stage", "fault", "scenarios", "positiveProviderToCallback", "samePortPathDenied", "outsideOriginDenied", "popupAndSubframeInitialDenied", "localDeniedArrivals", "externalSinkArrivals", "contextsClosed", "listenersClosed", "originalProviderRedirects", "sourceRuntimeBinding", "applicationAcceptance"])
+        || item.kind !== "ERA_FIXED_THREE_REDIRECT_PROBES_V2" || !["OBSERVED", "UNAVAILABLE"].includes(item.status)
+        || !["LISTENERS", "ALLOW", "LOCAL_DENY", "SINK_DENY", "COMPLETE"].includes(item.stage)
+        || !["NONE", "DEADLINE", "EVENT_CAP", "FRAME_IDENTITY_UNAVAILABLE", "REDIRECT_LINK_UNAVAILABLE", "GUARD_EVIDENCE_UNAVAILABLE", "GUARD_OPERATION_UNAVAILABLE", "SETTLEMENT_UNAVAILABLE"].includes(item.fault)
+        || !fixedInt(item.scenarios, 3) || !fixedInt(item.localDeniedArrivals, 96) || !fixedInt(item.externalSinkArrivals, 96)
+        || !["positiveProviderToCallback", "samePortPathDenied", "outsideOriginDenied", "popupAndSubframeInitialDenied", "contextsClosed", "listenersClosed", "originalProviderRedirects"].every(key => typeof item[key] === "boolean")
+        || item.sourceRuntimeBinding !== "EXISTING_CONTROLLER_REQUIRED" || item.applicationAcceptance !== 0) throw Error();
+      if (item.status === "OBSERVED" && (item.stage !== "COMPLETE" || item.fault !== "NONE" || item.scenarios !== 3
+        || item.localDeniedArrivals !== 0 || item.externalSinkArrivals !== 0
+        || !["positiveProviderToCallback", "samePortPathDenied", "outsideOriginDenied", "popupAndSubframeInitialDenied", "contextsClosed", "listenersClosed", "originalProviderRedirects"].every(key => item[key] === true))) throw Error();
+    }
+    if (value.status === "OBSERVED" && (value.stage !== "COMPLETE" || value.sourceDigest !== sha(Buffer.from(JSON.stringify(source)))
+      || value.clientDisconnected !== true || item?.status !== "OBSERVED")) throw Error();
+    record = value; shape = true;
+  } catch { /* Invalid raw bytes are never retained. */ }
+  return { native, shape, record, passed: native.exit === 0 && native.signal === null && native.error === "NONE"
+    && native.closeKnown && native.stdoutClosed && !native.deadline && !native.forced && !native.overflow
+    && shape && record.status === "OBSERVED" };
+}
+/** One fixed direct child; bounded TERM/KILL and final close/pipe refusal. */
+async function captureFixedProbe(entry, app) {
+  const buffers = [], timers = [];
+  let child = null, bytes = 0, status = null, signal = null, error = null;
+  let closeKnown = false, stdoutClosed = false, deadline = false, forced = false, overflow = false;
+  let resolveDone;
+  const done = new Promise(resolve => { resolveDone = resolve; });
+  const maybeDone = () => { if (closeKnown && stdoutClosed) resolveDone(); };
+  const safeKill = signal => { if (child?.pid && !closeKnown) { try { child.kill(signal); } catch { error = { code: "OTHER" }; } } };
+  const force = () => { if (child?.pid && !closeKnown) { forced = true; safeKill("SIGKILL"); } };
+  let termRequested = false;
+  const terminate = () => { deadline = true; safeKill("SIGTERM"); if (!termRequested) { termRequested = true; timers.push(setTimeout(force, 2000)); } };
+  try {
+    child = spawn(process.execPath, [entry], { cwd: app, env: process.env, stdio: ["ignore", "pipe", "ignore"] });
+    child.once("error", value => { error = { code: value?.code }; if (!child.pid) child.stdout?.destroy(); maybeDone(); });
+    child.once("close", (code, value) => { status = code; signal = value; closeKnown = true; maybeDone(); });
+    child.stdout.on("data", chunk => {
+      bytes += chunk.length;
+      if (bytes <= 4096) buffers.push(Buffer.from(chunk));
+      else { overflow = true; terminate(); }
+      chunk.fill(0);
+    });
+    child.stdout.once("error", () => { error = { code: "OTHER" }; terminate(); child.stdout.destroy(); });
+    child.stdout.once("close", () => { stdoutClosed = true; maybeDone(); });
+    timers.push(setTimeout(terminate, 21_000));
+    timers.push(setTimeout(force, 23_000));
+    timers.push(setTimeout(() => { force(); child.stdout.destroy(); child.unref(); resolveDone(); }, 25_000));
+    await done;
+    return { status, signal, error, closeKnown, stdoutClosed, deadline, forced, overflow,
+      stdout: overflow ? Buffer.alloc(4097) : Buffer.concat(buffers) };
+  } catch { return { status, signal, error: { code: "OTHER" }, closeKnown, stdoutClosed, deadline, forced, overflow, stdout: Buffer.alloc(0) }; }
+  finally {
+    for (const timer of timers) clearTimeout(timer);
+    for (const buffer of buffers) buffer.fill(0);
+    if (child && (!closeKnown || !stdoutClosed)) { safeKill("SIGKILL"); child.stdout?.destroy(); child.unref(); }
+  }
+}
+async function fixedProbe() {
+  const source = requireSingleDependencyGraph(), { app, tooling } = appLocations(), root = runtimeRoot();
+  const intent = JSON.parse(readFileSync(join(root, "prepare-intent.json"), "utf8"));
+  if (intent.owner !== owner() || intent.head !== source.carrierHead || intent.base !== BASE
+    || JSON.stringify(intent.source) !== JSON.stringify(source)) throw Error("PROBE_CURRENT_SOURCE_INTENT_REQUIRED");
+  const entry = join(tooling, "tests/e2e/auth/native-recipient-fixed-probe-entry.mjs");
+  const child = await captureFixedProbe(entry, app);
+  try {
+    const result = projectFixedProbeChild(child, source);
+    const body = { schemaVersion: 1, kind: "ERA_FIXED_FETCH_PROBE_NATIVE_CLOSED", source,
+      owner: owner(), ...result, applicationOrAuthAcceptance: 0, browserServiceStop: "SEPARATE_ALWAYS_STEP" };
+    const raw = Buffer.from(JSON.stringify(body));
+    if (raw.length > 4096) throw Error("PROBE_CLOSED_RECORD_CAP");
+    save(join(root, "fetch-probe-closed.json"), raw.toString("utf8"));
+    if (!result.passed) process.exitCode = result.native.exit !== null && result.native.exit > 0 ? result.native.exit : 1;
+  } finally { if (Buffer.isBuffer(child.stdout)) child.stdout.fill(0); }
+}
+async function fixedProbeStopReadback() {
+  const source = requireSingleDependencyGraph(), root = runtimeRoot();
+  let status = "UNAVAILABLE", identityVerified = false, running = null, nativeInspect = null;
+  try {
+    const receipt = JSON.parse(readFileSync(join(process.env.RUNNER_TEMP, "browser-runtime-recipient.json"), "utf8"));
+    if (receipt.owner !== owner() || !/^[a-f0-9]{64}$/.test(receipt.containerId ?? "")) throw Error();
+    const actual = JSON.parse(cmd("docker", ["inspect", receipt.containerId], 15_000));
+    const { validateFixedContainer } = await import("./native-recipient-fixed-tls-browser.mjs");
+    if (!Array.isArray(actual) || actual.length !== 1) throw Error();
+    validateFixedContainer(actual[0], owner(), receipt.containerId, join(root, "tls-browser-launch-options.json"));
+    nativeInspect = 0; identityVerified = true;
+    if (typeof actual[0].State?.Running !== "boolean") throw Error();
+    running = actual[0].State.Running; status = running ? "RUNNING" : "NOT_RUNNING";
+  } catch { /* No Docker body/env/log or exception text is emitted. */ }
+  const record = { schemaVersion: 1, kind: "ERA_FIXED_FETCH_PROBE_STOP_READBACK", source,
+    owner: owner(), nativeInspect, identityVerified, running, status, physicalGroupSettlement: "UNKNOWN", acceptance: 0 };
+  const raw = Buffer.from(JSON.stringify(record));
+  if (raw.length > 4096) throw Error("PROBE_STOP_RECORD_CAP");
+  save(join(root, "fetch-probe-stop-closed.json"), raw.toString("utf8"));
+  if (status !== "NOT_RUNNING") process.exitCode = 1;
+}
+
+/** Exact two-member admission; successful packaging never changes the native probe verdict. */
+export function admitFixedProbePair(probeRaw, stopRaw, source, expectedOwner) {
+  const read = raw => {
+    if (!Buffer.isBuffer(raw) || raw.length < 1 || raw.length > 4096) throw Error("PROBE_PAIR_REFUSED");
+    const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));
+    if (!Buffer.from(JSON.stringify(value)).equals(raw)) throw Error("PROBE_PAIR_REFUSED");
+    return value;
+  };
+  const probe = read(probeRaw), stop = read(stopRaw);
+  if (!fixedKeys(probe, ["schemaVersion", "kind", "source", "owner", "native", "shape", "record", "passed", "applicationOrAuthAcceptance", "browserServiceStop"])
+    || probe.schemaVersion !== 1 || probe.kind !== "ERA_FIXED_FETCH_PROBE_NATIVE_CLOSED"
+    || JSON.stringify(probe.source) !== JSON.stringify(source) || probe.owner !== expectedOwner
+    || probe.applicationOrAuthAcceptance !== 0 || probe.browserServiceStop !== "SEPARATE_ALWAYS_STEP"
+    || typeof probe.shape !== "boolean" || typeof probe.passed !== "boolean"
+    || !fixedKeys(probe.native, ["exit", "signal", "error", "stdoutBytes", "closeKnown", "stdoutClosed", "deadline", "forced", "overflow"])
+    || !(probe.native.exit === null || fixedInt(probe.native.exit, 255))
+    || ![null, "SIGTERM", "SIGKILL", "OTHER"].includes(probe.native.signal)
+    || !["NONE", "ETIMEDOUT", "ENOBUFS", "ENOENT", "EACCES", "OTHER"].includes(probe.native.error)
+    || !(probe.native.stdoutBytes === null || fixedInt(probe.native.stdoutBytes, 4097))
+    || !["closeKnown", "stdoutClosed", "deadline", "forced", "overflow"].every(key => typeof probe.native[key] === "boolean")) throw Error("PROBE_PAIR_REFUSED");
+  if (probe.record === null) {
+    if (probe.shape || probe.passed) throw Error("PROBE_PAIR_REFUSED");
+  } else {
+    const raw = Buffer.from(JSON.stringify(probe.record) + "\n");
+    const result = projectFixedProbeChild({ ...probe.native, status: probe.native.exit,
+      error: probe.native.error === "NONE" ? undefined : { code: probe.native.error }, stdout: raw }, source);
+    if (!result.shape || !probe.shape || result.passed !== probe.passed || probe.native.stdoutBytes !== raw.length) throw Error("PROBE_PAIR_REFUSED");
+  }
+  if (!fixedKeys(stop, ["schemaVersion", "kind", "source", "owner", "nativeInspect", "identityVerified", "running", "status", "physicalGroupSettlement", "acceptance"])
+    || stop.schemaVersion !== 1 || stop.kind !== "ERA_FIXED_FETCH_PROBE_STOP_READBACK"
+    || JSON.stringify(stop.source) !== JSON.stringify(source) || stop.owner !== expectedOwner
+    || ![null, 0].includes(stop.nativeInspect) || typeof stop.identityVerified !== "boolean"
+    || ![null, true, false].includes(stop.running) || !["UNAVAILABLE", "RUNNING", "NOT_RUNNING"].includes(stop.status)
+    || stop.physicalGroupSettlement !== "UNKNOWN" || stop.acceptance !== 0
+    || (stop.identityVerified ? stop.nativeInspect !== 0 : stop.nativeInspect !== null)
+    || (stop.status === "UNAVAILABLE" ? stop.running !== null
+      : !stop.identityVerified || stop.nativeInspect !== 0 || stop.running !== (stop.status === "RUNNING"))) throw Error("PROBE_PAIR_REFUSED");
+  return true;
+}
+function fixedClosedInput(path) {
+  const before = lstatSync(path, { bigint: true });
+  if (!before.isFile() || before.isSymbolicLink() || before.size < 1n || before.size > 4096n) throw Error("PROBE_PAIR_FILE_REFUSED");
+  const identity = item => [item.dev, item.ino, item.size, item.mtimeNs, item.ctimeNs].map(String).join(":");
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    if (identity(fstatSync(fd, { bigint: true })) !== identity(before)) throw Error("PROBE_PAIR_FILE_DRIFT");
+    const raw = Buffer.alloc(Number(before.size)); let at = 0;
+    while (at < raw.length) { const n = readSync(fd, raw, at, raw.length - at); if (!n) throw Error("PROBE_PAIR_FILE_DRIFT"); at += n; }
+    if (readSync(fd, Buffer.alloc(1), 0, 1) !== 0 || identity(fstatSync(fd, { bigint: true })) !== identity(before)
+      || identity(lstatSync(path, { bigint: true })) !== identity(before)) throw Error("PROBE_PAIR_FILE_DRIFT");
+    return raw;
+  } finally { closeSync(fd); }
+}
+function fixedProbePairStage() {
+  const source = requireSingleDependencyGraph(), root = runtimeRoot(), stage = join(root, "fetch-probe-upload");
+  const files = ["fetch-probe-closed.json", "fetch-probe-stop-closed.json"], buffers = [];
+  try {
+    for (const name of files) buffers.push(fixedClosedInput(join(root, name)));
+    admitFixedProbePair(buffers[0], buffers[1], source, owner());
+    // No directory/output eligibility exists before both admitted records pass.
+    mkdirSync(stage, { mode: 0o700 });
+    for (let i = 0; i < files.length; i++) {
+      const target = join(stage, files[i]); save(target, buffers[i].toString("utf8")); chmodSync(target, 0o444);
+      if (!fixedClosedInput(target).equals(buffers[i])) throw Error("PROBE_PAIR_COPY_DRIFT");
+    }
+    const entries = readdirSync(stage);
+    if (entries.length !== 2 || !files.every(name => entries.includes(name))) throw Error("PROBE_PAIR_EXACT_TWO_REQUIRED");
+    chmodSync(stage, 0o555);
+    if (typeof process.env.GITHUB_OUTPUT !== "string" || !process.env.GITHUB_OUTPUT.startsWith("/")) throw Error("PROBE_PAIR_OUTPUT_REQUIRED");
+    const fd = openSync(process.env.GITHUB_OUTPUT, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW);
+    try { writeFileSync(fd, "ready=true\n"); fsyncSync(fd); } finally { closeSync(fd); }
+  } finally { for (const buffer of buffers) buffer.fill(0); }
+}
+
 export async function main(mode) {
   assertHosted();
+  if (!["bind-dependencies", "prepare", "certificate", "substrate-start", "mailpit", "ready", "probe", "probe-stop-readback", "probe-pair-stage", "stop", "substrate-stop"].includes(mode)) throw Error("PROBE_ONLY_MODE_REQUIRED");
   if (mode === "bind-dependencies") { bindToolingDependencies(); return; }
-  if (mode === "substrate-start") await substrate("start"); else if (mode === "substrate-stop") await substrate("stop"); else if (mode === "prepare") prepare(); else if (mode === "certificate") certificate(); else if (mode === "mailpit") startMailpit(); else if (mode === "ready") await ready(); else if (mode === "run") await run(); else if (mode === "stop") stop(); else throw new Error("EXACT_MODE_REQUIRED");
+  if (mode === "probe-pair-stage") fixedProbePairStage(); else if (mode === "probe") await fixedProbe(); else if (mode === "probe-stop-readback") await fixedProbeStopReadback(); else if (mode === "substrate-start") await substrate("start"); else if (mode === "substrate-stop") await substrate("stop"); else if (mode === "prepare") prepare(); else if (mode === "certificate") certificate(); else if (mode === "mailpit") startMailpit(); else if (mode === "ready") await ready(); else if (mode === "run") await run(); else if (mode === "stop") stop(); else throw new Error("EXACT_MODE_REQUIRED");
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv[2]).catch(() => { console.error("ERA_NATIVE_CARRIER_REFUSED_OR_INCOMPLETE"); process.exitCode = 1; });
