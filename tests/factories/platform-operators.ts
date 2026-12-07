@@ -529,7 +529,7 @@ export async function inspectProvisioningAuditForTest(): Promise<Record<string, 
 
 /** Exercises Epic 11's real acceptance RPC and the provisioning-ready trigger. */
 export async function acceptProvisionedFirstAdminForTest(): Promise<Record<string, unknown>> {
-  const accepted = await createAcceptedProvisionedFirstAdminFixture();
+  const accepted = await createAcceptedProvisionedFirstAdminFixture({ proveInitialPassword: true });
   try {
     const [membership] = await adminQuery<{ status: string; user_id: string | null }>(
       "select status,user_id from public.tenant_memberships where tenant_id=$1 and user_id=$2",
@@ -560,10 +560,14 @@ export async function acceptProvisionedFirstAdminForTest(): Promise<Record<strin
  */
 export async function createAcceptedProvisionedFirstAdminFixture(options: {
   readonly beforeProvisioning?: (base: TwoTenantFixture) => Promise<void>;
+  readonly proveInitialPassword?: boolean;
 } = {}): Promise<AcceptedProvisionedFirstAdminFixture> {
   const input = await createStrictProvisioningRequest();
   const password = `Pw-${crypto.randomUUID()}-Aa1!`;
-  const created = await admin().auth.admin.createUser({
+  const invite = options.proveInitialPassword
+    ? await admin().auth.admin.generateLink({ type: "invite", email: input.first_admin_email })
+    : null;
+  const created = invite ?? await admin().auth.admin.createUser({
     email: input.first_admin_email,
     password,
     email_confirm: true,
@@ -605,14 +609,34 @@ export async function createAcceptedProvisionedFirstAdminFixture(options: {
     const retainedRawToken = localInvitationTokens.get(provisioned.tenantId);
     if (!retainedRawToken) failure("INVITATION_TOKEN_NOT_RETAINED");
     const tokenHash = createHash("sha256").update(retainedRawToken).digest("hex");
-    const accepted = await adminSession(async ({ query }) => {
-      await query("select set_config('request.jwt.claim.sub', $1, false)", [authUser.id]);
-      const rows = await query<{ accepted: boolean }>(
-        "select public.admin_accept_membership_invitation($1::uuid,$2::text,$3::uuid,$4::text) as accepted",
-        [invitation.membership_id, tokenHash, authUser.id, input.first_admin_email],
-      );
-      return rows[0]?.accepted === true;
-    });
+    const accept = {
+      p_membership_id: invitation.membership_id, p_token_hash: tokenHash,
+      p_user_id: authUser.id, p_email: input.first_admin_email,
+    };
+    if (invite?.data.properties) {
+      // Real GoTrue invitation session, without a mail delivery or a synthetic
+      // JWT claim. Even the Auth password write cannot promote this session.
+      const emailSession = await makePlatformOperatorClient(null);
+      const verification = await emailSession.auth.verifyOtp({ type: "invite", token_hash: invite.data.properties.hashed_token });
+      if (verification.error || verification.data.user?.id !== authUser.id) failure("FIRST_ADMIN_AUTH_PROOF_MISSING");
+      const requirePending = async () => {
+        const denied = await emailSession.rpc("admin_accept_membership_invitation", accept);
+        const [pending] = await adminQuery<{ status: string; user_id: string | null; provisioning_state: string }>(
+          "select m.status,m.user_id,t.provisioning_state from public.tenant_memberships m join public.tenants t on t.id=m.tenant_id where m.id=$1",
+          [invitation.membership_id],
+        );
+        if (denied.error || denied.data !== false || pending?.status !== "invited"
+          || pending.user_id !== null || pending.provisioning_state === "ready") failure("FIRST_ADMIN_PASSWORD_GATE_FAILED");
+      };
+      await requirePending();
+      const updated = await emailSession.auth.updateUser({ password });
+      if (updated.error || updated.data.user?.id !== authUser.id) failure("FIRST_ADMIN_PASSWORD_SETUP_FAILED");
+      await requirePending();
+    }
+
+    const passwordSession = await makePlatformOperatorClient(authUser);
+    const result = await passwordSession.rpc("admin_accept_membership_invitation", accept);
+    const accepted = !result.error && result.data === true;
     const tenant = await admin().from("tenants").select("provisioning_state").eq("id", provisioned.tenantId).single();
     const [membership] = await adminQuery<{ status: string; user_id: string | null }>("select status,user_id from public.tenant_memberships where id=$1", [invitation.membership_id]);
     if (!accepted || tenant.data?.provisioning_state !== "ready" || membership?.status !== "active" || membership.user_id !== authUser.id) failure("FIRST_ADMIN_ACCEPTANCE_FAILED");

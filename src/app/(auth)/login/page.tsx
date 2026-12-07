@@ -7,12 +7,13 @@
  * users; no magic-link-only flow). On success the browser client persists the session in
  * cookies (via `@supabase/ssr`) and we redirect via the server-derived root landing (`/`),
  * where the SERVER layout re-resolves tenant context as the authority (the client never
- * decides authorization). Phase A scope: no signup, no password-reset UI.
+ * decides authorization).
  *
  * This is a `"use client"` module: it uses ONLY the browser Supabase client (anon key) —
  * never the service-role key (the containment guard enforces this).
  */
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { createSupabaseBrowserClient } from "@/server/db/supabase-browser-client";
 
@@ -156,6 +157,9 @@ export default function LoginPage() {
             {submitting ? "Loggar in…" : "Logga in"}
           </button>
         </form>
+        <Link href="/password/reset" className="mt-ds-5 inline-flex min-h-control-lg items-center text-body font-medium underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
+          Glömt lösenord?
+        </Link>
       </div>
     </main>
   );

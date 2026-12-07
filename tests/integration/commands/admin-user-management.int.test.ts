@@ -370,6 +370,48 @@ async function createRecipientReadScenario() {
 }
 
 describe("recipient-only current membership invitation metadata", () => {
+  test("[P0] only password authentication activates an ordinary invitation even when the recipient already has a password", async (testCtx) => {
+    if (skipUnlessStack(testCtx, await isLocalStackReachable())) return;
+    const s = await createRecipientReadScenario();
+    try {
+      const options = { auth: { autoRefreshToken: false, persistSession: false } };
+      const admin = createClient(LOCAL_SUPABASE_URL, LOCAL_SUPABASE_SERVICE_ROLE_KEY, options);
+      const emailSession = createClient(LOCAL_SUPABASE_URL, LOCAL_SUPABASE_ANON_KEY, options);
+      const link = await admin.auth.admin.generateLink({ type: "magiclink", email: s.fixture.orphanUser.email });
+      expect(link.error).toBeNull();
+      const verified = await emailSession.auth.verifyOtp({ type: "magiclink", token_hash: link.data.properties!.hashed_token });
+      expect(verified.error).toBeNull();
+      expect(verified.data.user?.id).toBe(s.fixture.orphanUser.id);
+      const editable = await emailSession.auth.updateUser({ data: { amr: [{ method: "password" }], passwordAuthenticated: true } });
+      expect(editable.error).toBeNull();
+
+      const target = { p_membership_id: s.membershipId, p_token_hash: s.tokenHash };
+      const accept = { ...target, p_user_id: s.fixture.orphanUser.id, p_email: s.fixture.orphanUser.email };
+      const metadata = await emailSession.rpc("read_current_membership_invitation", target);
+      expect(metadata.error).toBeNull();
+      expect(metadata.data).toMatchObject({ status: "current" });
+      expect((await emailSession.rpc("read_current_membership_invitation", { ...target, p_token_hash: "0".repeat(64) })).data).toBeNull();
+      const anon = createClient(LOCAL_SUPABASE_URL, LOCAL_SUPABASE_ANON_KEY, options);
+      const before = await s.snapshot();
+      for (const unauthenticated of [anon, admin]) {
+        const denied = await unauthenticated.rpc("admin_accept_membership_invitation", accept);
+        // Existing effective grants can differ by environment. A caller
+        // without the signed recipient proof must never be able to activate.
+        if (denied.error) expect(denied.data).toBeNull();
+        else expect(denied.data).toBe(false);
+      }
+      const denied = await emailSession.rpc("admin_accept_membership_invitation", accept);
+      expect(denied.error).toBeNull();
+      expect(denied.data).toBe(false);
+      expect(await s.snapshot()).toEqual(before);
+      const passwordSession = await s.makeAuthedServerClient(s.fixture.orphanUser);
+      const accepted = await passwordSession.rpc("admin_accept_membership_invitation", accept);
+      expect(accepted.error).toBeNull();
+      expect(accepted.data).toBe(true);
+      expect((await passwordSession.rpc("admin_accept_membership_invitation", accept)).data).toBe(false);
+    } finally { await s.cleanupFixture(s.fixture); }
+  });
+
   test("[P0] confirmed recipient without any active tenant reads only deadline/status with no writes", async (testCtx) => {
     if (skipUnlessStack(testCtx, await isLocalStackReachable())) return;
     const s = await createRecipientReadScenario();
@@ -511,6 +553,9 @@ describe("recipient-only current membership invitation metadata", () => {
       (select pg_get_userbyid(relowner) from pg_class where oid='auth.users'::regclass) as auth_table_owner,
       pg_get_userbyid(accept.proowner) as accept_owner,
       accept.prosecdef as accept_definer,accept.proconfig as accept_config,
+      has_function_privilege('authenticated',accept.oid,'EXECUTE') as accept_auth_execute,
+      coalesce((select bool_or(a.grantee=0 and a.privilege_type='EXECUTE')
+        from aclexplode(coalesce(accept.proacl,acldefault('f',accept.proowner))) a),false) as accept_public_execute,
       md5(replace(accept.prosrc,chr(13)||chr(10),chr(10))) as accept_body_md5,
       coalesce(accept.pronamespace='public'::regnamespace and accept.proname='admin_accept_membership_invitation'
         and accept.prokind='f' and accept.prolang=(select oid from pg_language where lanname='plpgsql')
@@ -534,7 +579,9 @@ describe("recipient-only current membership invitation metadata", () => {
       volatility: "v", anon_execute: false, auth_execute: true, service_execute: false,
       public_execute: false, owner_confirmation_read: true, auth_table_owner: "supabase_auth_admin",
       accept_owner: "postgres", accept_definer: true, accept_config: ['search_path=""'],
-      accept_body_md5: "f8d47c60f3bc94612d620a71e5feb50d",
+      accept_auth_execute: true, accept_public_execute: false,
+      accept_body_md5: "c7d5a86f18b2baf150c367029253cf62",
+      // Reversing the signed-AMR check restores the prior body exactly (f8d47c60f3bc94612d620a71e5feb50d).
       // Managed full-definition MD5 b22f17590f52b58156b8416f899f9709 remains release evidence.
       // Its local difference is not attributed to whitespace; exact body and effective header are required.
       accept_header_qualified: true,
@@ -562,6 +609,8 @@ describe("recipient-only current membership invitation metadata", () => {
             ["accept_owner", "ACCEPT_OWNER"],
             ["accept_definer", "ACCEPT_DEFINER"],
             ["accept_config", "ACCEPT_CONFIG"],
+            ["accept_auth_execute", "ACCEPT_AUTH_EXECUTE"],
+            ["accept_public_execute", "ACCEPT_PUBLIC_EXECUTE"],
             ["accept_body_md5", "ACCEPT_BODY_MD5"],
             ["accept_header_qualified", "ACCEPT_HEADER_QUALIFIED"],
           ] as const;

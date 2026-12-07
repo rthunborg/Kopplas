@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveAuthEmailCallbackDestination, resolveTrustedAuthEmailCallbackOrigin } from "@/features/admin-users/auth-email-callback";
+import { passwordRecoveryCallbackUrl, resolveAuthEmailCallbackDestination, resolveTrustedAuthEmailCallbackOrigin } from "@/features/admin-users/auth-email-callback";
 
-test("auth email callback sends recovery sessions to password update", () => {
-  assert.equal(resolveAuthEmailCallbackDestination({ type: "recovery", membershipId: "ignored", attempt: "ignored" }), "/password/update");
+test("an unsigned recovery hint only leads to a fresh request", () => {
+  assert.equal(resolveAuthEmailCallbackDestination({ type: "recovery", membershipId: "ignored", attempt: "ignored" }), "/password/update?link=invalid");
 });
 
 test("auth email callback preserves only invitation context on the same-origin acceptance route", () => {
@@ -17,6 +17,12 @@ test("auth email callback uses the deployment-owned origin and fails closed for 
   assert.equal(resolveTrustedAuthEmailCallbackOrigin("https://app.example.test/path", "https://host-header.example.test", true), "https://app.example.test");
   assert.equal(resolveTrustedAuthEmailCallbackOrigin(undefined, "http://127.0.0.1:3000", false), "http://127.0.0.1:3000");
   assert.equal(resolveTrustedAuthEmailCallbackOrigin(undefined, "https://host-header.example.test", true), null);
+  assert.equal(passwordRecoveryCallbackUrl("http://insecure.example.test", "https://host-header.example.test", true), null);
+  assert.equal(passwordRecoveryCallbackUrl("https://app.example.test", "https://host-header.example.test", true), "https://app.example.test/auth/invite/confirm");
+  assert.equal(passwordRecoveryCallbackUrl("http://127.0.0.1:3100", "http://127.0.0.1:3100", true), null);
+  assert.equal(passwordRecoveryCallbackUrl("http://127.0.0.1:3100", "http://127.0.0.1:3100", true, "https://managed.supabase.co"), null);
+  assert.equal(passwordRecoveryCallbackUrl("http://127.0.0.1:3100", "http://127.0.0.1:3100", true, "http://127.0.0.1:54321"), "http://127.0.0.1:3100/auth/invite/confirm");
+  assert.equal(passwordRecoveryCallbackUrl("http://127.0.0.1:3100", "https://host-header.example.test", true, "http://127.0.0.1:54321"), null);
 });
 
 
@@ -86,6 +92,7 @@ test("expired or rejected code can explicitly request fresh proof without retain
     request: async () => { requests += 1; return { status: "success" as const, email: "synthetic@example.test", message: "Neutral request" }; },
     verify: async () => { verifies += 1; return { status: "error" as const, message: "Code expired or rejected" }; },
     existing: async () => { operations += 1; throw new Error("not selected"); },
+    password: async () => { throw new Error("not selected"); },
     inspect: async () => { throw new Error("not selected after rejected code"); },
   };
   const form = (intent: string) => { const data = new FormData(); data.set("intent", intent); data.set("email", "synthetic@example.test"); return data; };
@@ -108,6 +115,7 @@ test("wrong-account verification may restart and new request never inherits auth
     request: async () => ({ status: "success" as const, email: "intended@example.test", message: "Neutral request" }),
     verify: async () => ({ status: "success" as const, message: "Auth verified; membership not accepted" }),
     existing: async () => { existing += 1; return { status: "error" as const, message: "No existing session" }; },
+    password: async () => { throw new Error("not selected"); },
     inspect: async () => null,
   };
   const authenticated = await resolveInvitationContinuation(initial, data, actions);
@@ -126,23 +134,32 @@ test("wrong-account verification may restart and new request never inherits auth
 });
 
 
-test("authenticated invitation metadata is only closed deadline/status from the guarded read RPC", async () => {
+test("invitation metadata derives password readiness from the same signed identity", async () => {
   const { readInvitationMetadata } = await import("@/features/admin-users/auth-email-callback");
   const input = { membershipId: "aa15496b-1ca0-4fda-a126-47527539325e", tokenHash: "a".repeat(64) };
   let reads = 0; let sends = 0; let writes = 0;
-  let data: unknown = { deadline: "2099-12-11T12:34:56.123456Z", status: "current" };
+  const deadline = "2099-12-11T12:34:56.123456Z";
+  const userId = "f1d969c2-9c2a-49fa-9d6f-d2ede4ceb54a";
+  let claims = { sub: userId, amr: [{ method: "otp" }] };
+  let data: unknown = { deadline, status: "current" };
   const client = { auth: {
     signInWithOtp: async () => { sends += 1; return { error: null }; },
     verifyOtp: async () => { sends += 1; return { error: null }; },
-    getUser: async () => ({ error: null, data: { user: { email: "synthetic@example.test", email_confirmed_at: "2026-01-01" } } }),
+    getUser: async () => ({ error: null, data: { user: { id: userId, email: "synthetic@example.test", email_confirmed_at: "2026-01-01" } } }),
+    getClaims: async () => ({ error: null, data: { claims } }),
   }, rpc: async (name: string, args: unknown) => {
     reads += 1; assert.equal(name, "read_current_membership_invitation");
     assert.deepEqual(args, { p_membership_id: input.membershipId, p_token_hash: input.tokenHash }); return { data, error: null };
   }, accept: async () => { writes += 1; } };
-  assert.deepEqual(await readInvitationMetadata(input, client), data);
+  assert.deepEqual(await readInvitationMetadata(input, client), { deadline, status: "current", passwordAuthenticated: false });
+  claims = { sub: userId, amr: [{ method: "password" }] };
+  assert.deepEqual(await readInvitationMetadata(input, client), { deadline, status: "current", passwordAuthenticated: true });
+  claims = { sub: "wrong-subject", amr: [{ method: "password" }] };
+  assert.deepEqual(await readInvitationMetadata(input, client), { deadline, status: "current", passwordAuthenticated: false });
+  assert.equal(await readInvitationMetadata(input, client, "wrong-subject"), null);
   data = { deadline: "2000-01-01T00:00:00Z", status: "expired" };
-  assert.deepEqual(await readInvitationMetadata(input, client), { deadline: "2000-01-01T00:00:00.000000Z", status: "expired" });
-  for (const invalid of [null, [], { deadline: "invalid", status: "current" }, { deadline: "2099-01-01T00:00:00Z", status: "active" }, { deadline: "2099-01-01T00:00:00Z", status: "current", email: "unexpected@example.test" }]) {
+  assert.deepEqual(await readInvitationMetadata(input, client), { deadline: "2000-01-01T00:00:00.000000Z", status: "expired", passwordAuthenticated: false });
+  for (const invalid of [null, [], { deadline: "invalid", status: "current" }, { deadline, status: "active" }, { deadline, status: "current", email: "unexpected@example.test" }]) {
     data = invalid; assert.equal(await readInvitationMetadata(input, client), null);
   }
   const before = reads;
@@ -155,11 +172,12 @@ test("metadata absence cannot promote authentication to an invitation grant and 
   const { resolveInvitationContinuation } = await import("@/features/admin-users/auth-email-callback");
   const state = { phase: "email" as const, status: "idle" as const, message: "", revision: 0 };
   let inspections = 0;
-  const metadata = { deadline: "2099-01-01T00:00:00.000000Z", status: "current" as const };
+  const metadata = { deadline: "2099-01-01T00:00:00.000000Z", status: "current" as const, passwordAuthenticated: false };
   const operations = {
     request: async () => ({ status: "success" as const, email: "synthetic@example.test", message: "Neutral" }),
     verify: async () => ({ status: "success" as const, message: "Auth only" }),
     existing: async () => ({ status: "success" as const, message: "Auth only" }),
+    password: async () => { throw new Error("not selected"); },
     inspect: async () => { inspections += 1; return inspections === 1 ? null : metadata; },
   };
   const form = new FormData(); form.set("intent", "existing");

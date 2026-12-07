@@ -1,7 +1,7 @@
 {{- if eq .RedirectTo (printf "%sinvite/accept?purpose=membership-invitation-auth-v1" .SiteURL) -}}
 <h2>Verifiera din inloggning till Kopplas</h2>
 <p>Ange engångskoden på inbjudningssidan: {{ .Token }}</p>
-<p>Koden är kortlivad. Inbjudans registrerade giltighetstid ändras inte.</p>
+<p>Koden är kortlivad. Efter verifieringen behöver du logga in med lösenord för att aktivera åtkomsten. Inbjudans registrerade giltighetstid ändras inte.</p>
 {{- else -}}<h2>Confirm your email address</h2>
 
 <p>Follow the link below to confirm this email address and finish signing up.</p>

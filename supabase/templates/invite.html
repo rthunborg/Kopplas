@@ -6,9 +6,9 @@
 {{- end -}}{{- end -}}{{- end -}}
 {{- if $deadline -}}
 <h2>Du har bjudits in till Kopplas</h2>
-<p>Inbjudans registrerade sista giltighetstid är {{ $deadline }} (UTC). Den aktuella inbjudan kontrolleras efter inloggning.</p>
+<p>Inbjudans registrerade sista giltighetstid är {{ $deadline }} (UTC). Använd e-postadressen som fick inbjudan. Logga in med ditt lösenord eller välj ett via återställning innan du aktiverar åtkomsten.</p>
 <p><a href="{{ .RedirectTo }}">Öppna inbjudan</a></p>
 {{- else -}}<h2>Du har bjudits in till Kopplas</h2>
-<p>Följ länken för att logga in och bekräfta din åtkomst till företaget.</p>
+<p>Följ länken och logga in med lösenord för att aktivera din åtkomst till företaget. Om du saknar lösenord kan du välja ett via återställning och öppna inbjudan igen.</p>
 <p><a href="{{ .ConfirmationURL }}">Acceptera inbjudan</a></p>
 {{end}}

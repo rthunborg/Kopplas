@@ -53,14 +53,11 @@ export async function changeMembershipLifecycle(input: {
       return uncertain(operationId, reconcileError ? "unavailable" : "observed", reconciledOutcome === "uncertain" || reconciledOutcome === "pending");
     }
     if (outcome !== "pending") return denied;
-    const { data: member, error: memberError } = await client.from("tenant_memberships")
-      .select("invited_email").eq("id", input.membershipId).maybeSingle();
-    if (memberError || !member || typeof member.invited_email !== "string") return denied;
     const redirect = redirectBase(); if (!redirect) return denied;
     const reset = await createRuntimeAdminUserService({
       invitationRedirectBase: redirect,
       finalizeOperation: async ({ outcome }) => { const { error: finalizeError } = await client.rpc("admin_finalize_membership_operation", { p_operation_id: operationId, p_outcome: outcome }); if (finalizeError) throw finalizeError; },
-    }).reset({ email: member.invited_email, operationId });
+    }).reset({ membershipId: input.membershipId, tenantId: context.data.tenantId, actorId: context.data.userId, operationId });
     return reset.outcome === "succeeded" ? { ok: true as const } : uncertain(operationId, "not_attempted");
   } catch { return denied; }
 }

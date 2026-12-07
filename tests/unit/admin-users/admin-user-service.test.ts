@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createHash } from "node:crypto";
+
+const resetScope = (operationId: string) => ({ operationId, tenantId: "tenant", membershipId: "membership", actorId: "admin" });
 
 test("[P0] commits one durable invite operation and audit before invoking Supabase Auth", async () => {
     const { createAdminUserService } = await import("@/server/auth/admin-user-service");
@@ -160,19 +163,37 @@ test("[P0] keeps prepared context without throwing when both provider delivery a
 test("[P0] finalizes password-reset delivery as succeeded or uncertain without surfacing provider details", async () => {
   const { createAdminUserService } = await import("@/server/auth/admin-user-service");
   const finalized: unknown[] = [];
+  let preparedDigest: string | undefined;
+  const acknowledged: string[] = [];
   const service = createAdminUserService({
+    invitationRedirectBase: "https://app.example.test/auth/invite/confirm",
     inviteUserByEmail: async () => undefined,
+    prepareResetDelivery: async ({ operationId, tokenDigest, ...scope }) => {
+      assert.deepEqual(scope, { tenantId: "tenant", membershipId: "membership", actorId: "admin" });
+      preparedDigest = tokenDigest;
+      return operationId === "successful-reset" ? "works@example.test" : "fails@example.test";
+    },
     resetPasswordForEmail: async (email, options) => {
       if (email === "fails@example.test") throw new Error("provider temporarily unavailable");
-      assert.equal(options.redirectTo, "/auth/invite/confirm");
+      const callback = new URL(options.redirectTo);
+      assert.equal(callback.pathname, "/auth/admin-recovery");
+      const credential = callback.searchParams.get("intent") ?? "";
+      assert.match(credential, /^[0-9a-f]{64}$/);
+      assert.equal(createHash("sha256").update(credential).digest("hex"), preparedDigest);
+    },
+    acknowledgeResetDelivery: async ({ operationId, tokenDigest }) => {
+      assert.equal(tokenDigest, preparedDigest);
+      acknowledged.push(operationId);
+      return true;
     },
     finalizeOperation: async (input) => {
       finalized.push(input);
     },
   });
 
-  assert.deepEqual(await service.reset({ email: "works@example.test", operationId: "successful-reset" }), { outcome: "succeeded" });
-  assert.deepEqual(await service.reset({ email: "fails@example.test", operationId: "uncertain-reset" }), { outcome: "uncertain" });
+  assert.deepEqual(await service.reset(resetScope("successful-reset")), { outcome: "succeeded" });
+  assert.deepEqual(await service.reset(resetScope("uncertain-reset")), { outcome: "uncertain" });
+  assert.deepEqual(acknowledged, ["successful-reset"]);
   assert.deepEqual(finalized, [
     { operationId: "successful-reset", outcome: "succeeded" },
     { operationId: "uncertain-reset", outcome: "uncertain" },
@@ -184,12 +205,15 @@ test("[P0] keeps a reset operation reconcilable when the success finalizer respo
   let deliveries = 0;
   const finalized: unknown[] = [];
   const service = createAdminUserService({
+    invitationRedirectBase: "https://app.example.test/auth/invite/confirm",
     inviteUserByEmail: async () => undefined,
+    prepareResetDelivery: async () => "reset@example.test",
+    acknowledgeResetDelivery: async () => true,
     resetPasswordForEmail: async () => { deliveries += 1; },
     finalizeOperation: async (input) => { finalized.push(input); throw new Error("database response lost"); },
   });
 
-  const result = await service.reset({ email: "reset@example.test", operationId: "reset-finalizer-loss" });
+  const result = await service.reset(resetScope("reset-finalizer-loss"));
 
   assert.deepEqual(result, { outcome: "uncertain" });
   assert.equal(deliveries, 1);
@@ -223,16 +247,45 @@ test("present invalid invitation deadline refuses before provider or contradicto
   }
 });
 
-test("existing-account seven-day fallback retains the same landing and does not change reset", async () => {
+test("existing-account seven-day fallback retains the same landing and uses separate reset intent", async () => {
   const { createAdminUserService } = await import("@/server/auth/admin-user-service");
   let target = ""; let reset = "";
   const service = createAdminUserService({ sevenDayTemplatesReady: true, invitationRedirectBase: "https://app.example.test/auth/invite/confirm",
     prepareInvite: async () => ({ operationId: "operation", membershipId: "aa15496b-1ca0-4fda-a126-47527539325e", attemptToken: "A".repeat(43), delivery: "invite", invitationDeadline: "2099-01-01T00:00:00.000Z" }),
     inviteUserByEmail: async () => { throw new Error("User already registered"); },
     signInWithOtp: async (input) => { assert.equal(input.options.shouldCreateUser, false); target = input.options.emailRedirectTo; },
+    prepareResetDelivery: async () => "synthetic@example.test",
+    acknowledgeResetDelivery: async () => true,
     resetPasswordForEmail: async (_email, options) => { reset = options.redirectTo; } });
   assert.equal((await service.invite({ email: "synthetic@example.test" })).outcome, "succeeded");
   assert.match(target, /membership-invitation-v1/);
-  await service.reset({ email: "synthetic@example.test", operationId: "reset" });
-  assert.equal(reset, "https://app.example.test/auth/invite/confirm");
+  await service.reset(resetScope("reset"));
+  assert.match(reset, /^https:\/\/app\.example\.test\/auth\/admin-recovery\?intent=[0-9a-f]{64}$/);
+});
+
+test("refuses to dispatch an unbound admin email when the exact intent cannot be prepared", async () => {
+  const { createAdminUserService } = await import("@/server/auth/admin-user-service");
+  const service = createAdminUserService({
+    invitationRedirectBase: "https://app.example.test/auth/invite/confirm",
+    inviteUserByEmail: async () => undefined,
+    prepareResetDelivery: async () => null,
+    acknowledgeResetDelivery: async () => assert.fail("provider acceptance is required"),
+    resetPasswordForEmail: async () => assert.fail("provider must not be called"),
+  });
+  assert.deepEqual(await service.reset(resetScope("unbound")), { outcome: "uncertain" });
+});
+
+test("a native success does not report delivery when acknowledgment cannot be confirmed", async () => {
+  const { createAdminUserService } = await import("@/server/auth/admin-user-service");
+  const effects: string[] = [];
+  const service = createAdminUserService({
+    invitationRedirectBase: "https://app.example.test/auth/invite/confirm",
+    inviteUserByEmail: async () => undefined,
+    prepareResetDelivery: async () => "synthetic@example.test",
+    resetPasswordForEmail: async () => { effects.push("provider"); },
+    acknowledgeResetDelivery: async () => { effects.push("acknowledge"); return false; },
+    finalizeOperation: async ({ outcome }) => { effects.push(String(outcome)); },
+  });
+  assert.deepEqual(await service.reset(resetScope("unacknowledged")), { outcome: "uncertain" });
+  assert.deepEqual(effects, ["provider", "acknowledge", "uncertain"]);
 });

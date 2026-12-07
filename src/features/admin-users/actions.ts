@@ -58,20 +58,20 @@ export async function verifyInvitationCodeAction(_: InvitationAuthenticationStat
   try {
     const { createSupabaseServerClient } = await import("@/server/db/supabase-server-client");
     const ok = await verifyInvitationAuthentication({ membershipId: form.get("membershipId"), attempt: form.get("attempt"), email: form.get("email"), code: form.get("code") }, await createSupabaseServerClient());
-    return ok ? { status: "success", message: "Inloggningen är bekräftad. Kontrollera och aktivera därefter inbjudan." }
+    return ok ? { status: "success", message: "Din e-postadress är verifierad." }
       : { status: "error", message: "Verifieringen kunde inte bekräftas." };
   } catch { return { status: "error", message: "Verifieringen kunde inte bekräftas." }; }
 }
 
 /** Existing session reuse is an explicit POST; final RPC independently verifies matching email. */
 export async function useExistingInvitationSessionAction(_: InvitationAuthenticationState, form: FormData): Promise<InvitationAuthenticationState> {
-  const { isInvitationContext, hasConfirmedInvitationSession } = await import("./auth-email-callback");
-  if (!isInvitationContext(form.get("membershipId"), form.get("attempt"))) return { status: "error", message: "Inbjudan kan inte bekräftas." };
+  const { isInvitationCredential, hasConfirmedInvitationSession } = await import("./auth-email-callback");
+  if (!isInvitationCredential(form.get("membershipId"), form.get("attempt"))) return { status: "error", message: "Inbjudan kan inte bekräftas." };
   try {
     const { createSupabaseServerClient } = await import("@/server/db/supabase-server-client");
     return await hasConfirmedInvitationSession(await createSupabaseServerClient())
-      ? { status: "success", message: "Inloggningen är bekräftad. Inbjudan kontrolleras när du aktiverar åtkomst." }
-      : { status: "error", message: "Ingen bekräftad inloggning kunde användas. Verifiera din e-postadress." };
+      ? { status: "success", message: "Inloggningen är bekräftad." }
+      : { status: "error", message: "Ingen bekräftad inloggning kunde användas. Logga in med lösenord eller verifiera din e-postadress." };
   } catch { return { status: "error", message: "Inloggningen kunde inte bekräftas." }; }
 }
 
@@ -82,6 +82,15 @@ export async function continueInvitationAuthenticationAction(previous: import(".
     request: requestInvitationCodeAction,
     verify: verifyInvitationCodeAction,
     existing: useExistingInvitationSessionAction,
+    password: async (data) => {
+      const { createSupabaseServerClient } = await import("@/server/db/supabase-server-client");
+      const { authenticateInvitationPassword } = await import("@/server/commands/admin-users/invitation-password");
+      try {
+        return await authenticateInvitationPassword(data, await createSupabaseServerClient());
+      } catch {
+        return "Inloggningen kunde inte bekräftas. Försök igen.";
+      }
+    },
     inspect: readInvitationMetadataAction,
   });
 }
@@ -89,9 +98,9 @@ export async function continueInvitationAuthenticationAction(previous: import(".
 
 /** No service role, lookup expansion or activation. Old-schema absence stays generic in durable mode. */
 export async function readInvitationMetadataAction(form: FormData): Promise<import("./auth-email-callback").InvitationMetadata | null> {
-  const { isInvitationContext, readInvitationMetadata } = await import("./auth-email-callback");
+  const { isInvitationCredential, readInvitationMetadata } = await import("./auth-email-callback");
   const membershipId = form.get("membershipId"); const attempt = form.get("attempt");
-  if (!isInvitationContext(membershipId, attempt) || typeof attempt !== "string") return null;
+  if (!isInvitationCredential(membershipId, attempt) || typeof attempt !== "string") return null;
   try {
     const { createHash } = await import("node:crypto");
     const { createSupabaseServerClient } = await import("@/server/db/supabase-server-client");

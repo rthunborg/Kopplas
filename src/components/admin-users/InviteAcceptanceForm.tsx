@@ -6,11 +6,20 @@ import type { InvitationContinuationState } from "@/features/admin-users/auth-em
 import { continueInvitationAuthenticationAction, acceptAdminInvitationAction, type InvitationAcceptanceActionState } from "@/features/admin-users/actions";
 
 const INITIAL: InvitationAcceptanceActionState = { status: "idle", message: "" };
+const secondary = "min-h-control-lg rounded-control border border-border-strong px-ds-5 font-medium text-text-primary disabled:bg-inset disabled:text-text-disabled focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink";
+const primary = "min-h-control-lg rounded-control bg-ink px-ds-5 font-medium text-inverse-text hover:bg-n-800 disabled:bg-inset disabled:text-text-disabled focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink";
+const field = "mt-ds-4 block min-h-control-lg w-full rounded-control border-0 bg-sunken px-ds-5 text-body text-text-primary focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink";
 
-export function InviteAcceptanceForm({ membershipId, attempt }: { membershipId: string; attempt: string }) {
+function InviteAcceptanceForm({ membershipId, attempt }: { membershipId: string; attempt: string }) {
   const [state, action, pending] = useActionState(acceptAdminInvitationAction, INITIAL);
-  if (state.status === "success") return <section className="mt-3" aria-live="polite"><p role="status">{state.message}</p><Link className="mt-4 inline-block text-blue-700" href="/">Fortsätt</Link></section>;
-  return <form action={action} className="mt-3"><p>Din inloggning är bekräftad. Åtkomsten aktiveras först när inbjudan fortfarande är giltig.</p><input type="hidden" name="membershipId" value={membershipId}/><input type="hidden" name="attempt" value={attempt}/>{state.status === "error" && <p role="alert" className="mt-3">{state.message}</p>}<button disabled={pending} className="mt-4 rounded bg-blue-700 px-4 py-2 text-white">{pending ? "Aktiverar…" : "Aktivera åtkomst"}</button></form>;
+  if (state.status === "success") return <section className="mt-ds-5"><p role="status">{state.message}</p><Link className="mt-ds-4 inline-block underline" href="/">Fortsätt</Link></section>;
+  return <form action={action} className="mt-ds-5" aria-busy={pending}>
+    <p>Du är inloggad med lösenord. Aktivera åtkomsten medan inbjudan fortfarande gäller.</p>
+    <input type="hidden" name="membershipId" value={membershipId} />
+    <input type="hidden" name="attempt" value={attempt} />
+    {state.status === "error" && <p role="alert" className="mt-ds-4">{state.message}</p>}
+    <button disabled={pending} className={`mt-ds-5 ${primary}`}>{pending ? "Aktiverar…" : "Aktivera åtkomst"}</button>
+  </form>;
 }
 
 
@@ -23,24 +32,33 @@ export function InvitationContinuationForm({ membershipId, attempt }: { membersh
 function InvitationAuthenticationStep({ membershipId, attempt, onRestart }: { membershipId: string; attempt: string; onRestart: () => void }) {
   const initial: InvitationContinuationState = { phase: "email", status: "idle", message: "", revision: 0 };
   const [state, action, pending] = useActionState(continueInvitationAuthenticationAction, initial);
-  const secondary = "min-h-control-lg rounded-control border border-border-strong px-4 font-medium text-text-primary disabled:bg-inset disabled:text-text-disabled focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink";
-  const primary = "min-h-control-lg rounded-control bg-ink px-4 font-medium text-white hover:bg-n-800 disabled:bg-inset disabled:text-text-disabled focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink";
-  const field = "mt-1 block min-h-control-lg w-full rounded-control border-0 bg-sunken px-3 text-body text-text-primary focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink";
   const context = <><input type="hidden" name="membershipId" value={membershipId} /><input type="hidden" name="attempt" value={attempt} /></>;
-  return <section>
+  const passwordForm = <form action={action} className="mt-ds-6 grid gap-ds-5" aria-busy={pending}>
+    {context}<input type="hidden" name="intent" value="password" />
+    <label>E-post<input name="email" type="email" autoComplete="username" required maxLength={254} className={field} /></label>
+    <label>Lösenord<input name="password" type="password" autoComplete="current-password" required className={field} /></label>
+    <button disabled={pending} className={primary}>{pending ? "Kontrollerar…" : "Logga in med lösenord"}</button>
+    <Link href="/password/reset" className="underline underline-offset-4">Välj eller återställ lösenord</Link>
+  </form>;
+  return <section className="mt-ds-5">
     {state.phase === "authenticated" ? <>
       {state.metadata && <p>Registrerad sista giltighetstid: <time dateTime={state.metadata.deadline}>{state.metadata.deadline}</time> (UTC). Status: {state.metadata.status === "current" ? "aktuell vid kontrollen" : "utgången"}.</p>}
       <p role={state.status === "error" ? "alert" : "status"}>{state.message}</p>
-      {state.metadata?.status === "current" && <InviteAcceptanceForm membershipId={membershipId} attempt={attempt} />}
+      {state.metadata?.status === "current" && (state.metadata.passwordAuthenticated
+        ? <InviteAcceptanceForm membershipId={membershipId} attempt={attempt} />
+        : passwordForm)}
+      {!state.metadata && passwordForm}
       <form action={action} className="mt-4">{context}<input type="hidden" name="intent" value="inspect" />
         <button disabled={pending} className={secondary}>Kontrollera inbjudan igen</button>
       </form>
     </> : <>
       {state.phase === "email" ? <>
+        {passwordForm}
         <form action={action} className="mt-4">{context}<input type="hidden" name="intent" value="existing" />
           <button disabled={pending} className={secondary}>Använd befintlig inloggning</button>
         </form>
-        <form action={action} className="mt-4 grid gap-3">{context}<input type="hidden" name="intent" value="request" />
+        <form action={action} className="mt-ds-6 grid gap-ds-5">{context}<input type="hidden" name="intent" value="request" />
+          <p>Du kan kontrollera inbjudans giltighet genom att verifiera e-postadressen.</p>
           <label>E-postadressen som fick inbjudan<input name="email" type="email" autoComplete="email" required maxLength={254} className={field} /></label>
           <button disabled={pending} className={primary}>{pending ? "Kontrollerar…" : "Begär verifieringskod"}</button>
         </form>

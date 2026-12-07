@@ -7,7 +7,7 @@ export function resolveAuthEmailCallbackDestination(input: {
   membershipId: string | null;
   attempt: string | null;
 }): string {
-  if (input.type === "recovery") return "/password/update";
+  if (input.type === "recovery") return "/password/update?link=invalid";
 
   const target = new URL("/invite/accept", "http://kopplas.local");
   if (input.membershipId) target.searchParams.set("membershipId", input.membershipId);
@@ -20,17 +20,18 @@ export function resolveTrustedAuthEmailCallbackOrigin(
   configuredAppUrl: string | undefined,
   requestOrigin: string,
   isProduction: boolean,
+  supabaseUrl?: string,
 ): string | null {
+  // The documented local production-mode runner uses HTTP for both services.
+  // Require exact configured/request origin equality and a loopback Auth URL.
+  const loopbackHttp = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/;
   if (configuredAppUrl) {
-    try {
-      const configured = new URL(configuredAppUrl);
-      if (configured.protocol === "http:" || configured.protocol === "https:") return configured.origin;
-    } catch {
-      // Production must fail closed below; non-production retains the request
-      // origin for the documented local callback runner.
-    }
+    const localOrigin = invitationOrigin(configuredAppUrl, false);
+    if (localOrigin && localOrigin === requestOrigin && loopbackHttp.test(localOrigin)
+        && supabaseUrl && loopbackHttp.test(supabaseUrl.replace(/\/$/, ""))) return localOrigin;
+    return invitationOrigin(configuredAppUrl, isProduction);
   }
-  return isProduction ? null : requestOrigin;
+  return isProduction ? null : invitationOrigin(requestOrigin, false);
 }
 
 
@@ -43,6 +44,17 @@ const invitationAttempt = /^[A-Za-z0-9_-]{43}$/;
 export function isInvitationContext(membershipId: unknown, attempt: unknown): membershipId is string {
   return typeof membershipId === "string" && invitationUuid.test(membershipId)
     && typeof attempt === "string" && invitationAttempt.test(attempt);
+}
+
+/** Historic mail can use a legacy attempt. All formats still require the issued hash. */
+export function isInvitationCredential(membershipId: unknown, attempt: unknown): membershipId is string {
+  return typeof membershipId === "string" && invitationUuid.test(membershipId)
+    && typeof attempt === "string" && /^[A-Za-z0-9_-]{32,64}$/.test(attempt);
+}
+
+export function passwordRecoveryCallbackUrl(configured: string | undefined, requestOrigin: string, production: boolean, supabaseUrl?: string): string | null {
+  const origin = resolveTrustedAuthEmailCallbackOrigin(configured, requestOrigin, production, supabaseUrl);
+  return origin ? new URL("/auth/invite/confirm", origin).toString() : null;
 }
 
 /** Preserve the DB's UTC microseconds, not a new clock calculated at delivery. */
@@ -95,16 +107,17 @@ export type InvitationAuthClient = { auth: {
   getUser: () => Promise<{ error: unknown; data: { user: { email?: string | null; email_confirmed_at?: string | null } | null } }>;
 } };
 
-function invitationEmail(value: unknown): string | null {
-  return typeof value === "string" && value.length <= 254 && /^\S+@\S+\.\S+$/.test(value)
-    ? value.trim().toLowerCase() : null;
+export function normalizeAuthEmail(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const email = value.trim().toLowerCase();
+  return email.length <= 254 && /^\S+@\S+\.\S+$/.test(email) ? email : null;
 }
 
 /** Existing public Auth transport only; never resolves a recipient through privileged data. */
 export async function requestInvitationAuthentication(input: { membershipId: unknown; attempt: unknown; email: unknown; configuredOrigin: string; production: boolean }, client: InvitationAuthClient): Promise<string | null> {
-  const email = invitationEmail(input.email);
+  const email = normalizeAuthEmail(input.email);
   const target = invitationAuthenticationUrl(input.configuredOrigin, input.production);
-  if (!isInvitationContext(input.membershipId, input.attempt) || !email || !target) return null;
+  if (!isInvitationCredential(input.membershipId, input.attempt) || !email || !target) return null;
   try {
     await client.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: target } });
   } catch { /* No app-level account/delivery oracle; explicit retry remains available. */ }
@@ -112,8 +125,8 @@ export async function requestInvitationAuthentication(input: { membershipId: unk
 }
 
 export async function verifyInvitationAuthentication(input: { membershipId: unknown; attempt: unknown; email: unknown; code: unknown }, client: InvitationAuthClient): Promise<boolean> {
-  const email = invitationEmail(input.email);
-  if (!isInvitationContext(input.membershipId, input.attempt) || !email || typeof input.code !== "string" || !/^\d{6,10}$/.test(input.code)) return false;
+  const email = normalizeAuthEmail(input.email);
+  if (!isInvitationCredential(input.membershipId, input.attempt) || !email || typeof input.code !== "string" || !/^\d{6,10}$/.test(input.code)) return false;
   try {
     const { error } = await client.auth.verifyOtp({ email, token: input.code, type: "email" });
     if (error) return false;
@@ -123,7 +136,7 @@ export async function verifyInvitationAuthentication(input: { membershipId: unkn
   } catch { return false; }
 }
 
-export async function hasConfirmedInvitationSession(client: InvitationAuthClient): Promise<boolean> {
+export async function hasConfirmedInvitationSession(client: { auth: Pick<InvitationAuthClient["auth"], "getUser"> }): Promise<boolean> {
   try {
     const verified = await client.auth.getUser();
     return !verified.error && Boolean(verified.data.user?.email_confirmed_at);
@@ -131,22 +144,39 @@ export async function hasConfirmedInvitationSession(client: InvitationAuthClient
 }
 
 
-export type InvitationMetadata = { deadline: string; status: "current" | "expired" };
+export type InvitationMetadata = {
+  deadline: string;
+  status: "current" | "expired";
+  passwordAuthenticated: boolean;
+};
 
 /** Authenticated presentation only; SQL independently binds actual confirmed identity and attempt. */
-export async function readInvitationMetadata(input: { membershipId: unknown; tokenHash: unknown }, client: InvitationAuthClient & {
-  rpc: (name: string, input: { p_membership_id: string; p_token_hash: string }) => PromiseLike<{ data: unknown; error: unknown }>;
-}): Promise<InvitationMetadata | null> {
+export type InvitationMetadataClient = {
+  auth: {
+    getUser: () => Promise<{ data: { user: { id: string; email_confirmed_at?: string | null } | null }; error: unknown }>;
+    getClaims: () => Promise<{ data: { claims: { sub: string; amr?: unknown } } | null; error: unknown }>;
+  };
+  rpc: (name: "read_current_membership_invitation", input: { p_membership_id: string; p_token_hash: string }) => PromiseLike<{ data: unknown; error: unknown }>;
+};
+
+export async function readInvitationMetadata(input: { membershipId: unknown; tokenHash: unknown }, client: InvitationMetadataClient, expectedUserId?: string): Promise<InvitationMetadata | null> {
   if (typeof input.membershipId !== "string" || !invitationUuid.test(input.membershipId)
       || typeof input.tokenHash !== "string" || !/^[0-9a-f]{64}$/.test(input.tokenHash)) return null;
   try {
-    if (!await hasConfirmedInvitationSession(client)) return null;
+    const verified = await client.auth.getUser();
+    const recipient = verified.data.user;
+    if (verified.error || !recipient?.email_confirmed_at || (expectedUserId && recipient.id !== expectedUserId)) return null;
     const result = await client.rpc("read_current_membership_invitation", { p_membership_id: input.membershipId, p_token_hash: input.tokenHash });
     if (result.error || !result.data || typeof result.data !== "object" || Array.isArray(result.data)) return null;
     const row = result.data as Record<string, unknown>;
     if (Object.keys(row).sort().join(",") !== "deadline,status" || (row.status !== "current" && row.status !== "expired")) return null;
     const deadline = normalizeInvitationDeadline(row.deadline, Number.NEGATIVE_INFINITY);
-    return deadline ? { deadline, status: row.status } : null;
+    if (!deadline) return null;
+    const verifiedClaims = await client.auth.getClaims();
+    const claims = verifiedClaims.data?.claims;
+    const passwordAuthenticated = !verifiedClaims.error && claims?.sub === recipient.id
+      && Array.isArray(claims.amr) && claims.amr.some((entry) => entry?.method === "password");
+    return { deadline, status: row.status, passwordAuthenticated };
   } catch { return null; }
 }
 
@@ -163,6 +193,7 @@ type InvitationContinuationOperations = {
   request: (state: { status: "idle"; message: string }, form: FormData) => Promise<{ status: "idle" | "success" | "error"; message: string; email?: string }>;
   verify: (state: { status: "idle"; message: string }, form: FormData) => Promise<{ status: "idle" | "success" | "error"; message: string }>;
   existing: (state: { status: "idle"; message: string }, form: FormData) => Promise<{ status: "idle" | "success" | "error"; message: string }>;
+  password: (form: FormData) => Promise<string | null>;
   inspect: (form: FormData) => Promise<InvitationMetadata | null>;
 };
 
@@ -175,7 +206,8 @@ export async function resolveInvitationContinuation(previous: InvitationContinua
     return metadata
       ? { phase: "authenticated", status: "success", metadata, message: metadata.status === "expired"
         ? "Inbjudan har gått ut. Ett nytt godkännande måste begäras från den som bjöd in dig."
-        : "Inbjudan har kontrollerats. Åtkomsten kontrolleras på nytt när du aktiverar den.", revision }
+        : metadata.passwordAuthenticated ? "Inbjudan har kontrollerats."
+          : "Inbjudan har kontrollerats. Åtkomsten aktiveras först när du har loggat in med lösenord.", revision }
       : { phase: "authenticated", status: "error", message: "Inbjudan kunde inte bekräftas för den här inloggningen. Kontrollera igen eller börja om med rätt e-postadress.", revision };
   };
   if (form.get("intent") === "request") {
@@ -186,12 +218,18 @@ export async function resolveInvitationContinuation(previous: InvitationContinua
   if (form.get("intent") === "verify") {
     const result = await operations.verify(initial, form);
     if (result.status === "success") return inspected();
-    const email = invitationEmail(form.get("email"));
+    const email = normalizeAuthEmail(form.get("email"));
     return { ...result, phase: "code", ...(email ? { email } : {}), revision: previous.revision };
   }
   if (form.get("intent") === "existing") {
     const result = await operations.existing(initial, form);
     return result.status === "success" ? inspected() : { ...result, phase: "email", revision };
+  }
+  if (form.get("intent") === "password") {
+    const message = await operations.password(form);
+    if (!message) return inspected();
+    const metadata = await operations.inspect(form);
+    return { phase: metadata ? "authenticated" : "email", status: "error", message, revision, ...(metadata ? { metadata } : {}) };
   }
   if (form.get("intent") === "inspect") return inspected();
   return { phase: "email", status: "error", message: "Verifieringen kunde inte påbörjas.", revision };

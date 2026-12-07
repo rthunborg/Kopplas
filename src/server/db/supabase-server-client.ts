@@ -14,10 +14,17 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { getSupabasePublicEnv } from "./supabase-env";
+import { scopedServerAuthCookies, type ServerAuthCookieScope } from "./supabase-cookie-scope";
 
-export async function createSupabaseServerClient() {
+export async function createSupabaseServerClient(scope?: ServerAuthCookieScope, readOnly = false) {
   const { url, anonKey } = getSupabasePublicEnv();
   const cookieStore = await cookies();
+  if (scope) {
+    return createServerClient(url, anonKey, {
+      cookieOptions: scope,
+      cookies: scopedServerAuthCookies(cookieStore, scope, readOnly),
+    });
+  }
 
   return createServerClient(url, anonKey, {
     cookies: {

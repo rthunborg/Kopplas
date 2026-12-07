@@ -1,7 +1,9 @@
 import { createClient } from "@supabase/supabase-js";
 import { invitationLandingUrl } from "@/features/admin-users/auth-email-callback";
 import { getSupabasePublicEnv } from "@/server/db/supabase-env";
+import { adminRecoveryHandoffPath, adminRecoveryParameter, newRecoverySecret, recoverySecretDigest } from "@/server/auth/admin-recovery-intent";
 
+type ResetOperation = { operationId: string; actorId: string; tenantId: string; membershipId: string };
 export type PreparedInvite = { operationId: string; membershipId: string; attemptToken: string; delivery: string; invitationDeadline?: string };
 export type ReconciledAdminUserOperation = { operationId: string; outcome: string; membershipMutationCount: number; delivery?: string };
 export type AdminUserServiceDependencies = {
@@ -9,6 +11,8 @@ export type AdminUserServiceDependencies = {
   inviteUserByEmail: (email: string, options: { redirectTo: string }) => Promise<unknown>;
   signInWithOtp?: (input: { email: string; options: { shouldCreateUser: false; emailRedirectTo: string } }) => Promise<unknown>;
   resetPasswordForEmail?: (email: string, options: { redirectTo: string }) => Promise<unknown>;
+  prepareResetDelivery?: (input: ResetOperation & { tokenDigest: string }) => Promise<string | null>;
+  acknowledgeResetDelivery?: (input: { operationId: string; tokenDigest: string }) => Promise<boolean>;
   finalizeOperation?: (input: Record<string, unknown>) => Promise<void>;
   reconcileOperation?: (input: Record<string, unknown>) => Promise<ReconciledAdminUserOperation>;
   invitationRedirectBase?: string;
@@ -70,11 +74,22 @@ export function createAdminUserService(deps: AdminUserServiceDependencies) {
       if (!deps.reconcileOperation) throw new Error("admin user operation unavailable");
       return deps.reconcileOperation(input);
     },
-    async reset(input: { email: string; operationId: string }) {
-      if (!deps.resetPasswordForEmail) throw new Error("admin user operation unavailable");
+    async reset(input: ResetOperation) {
       let deliveryOutcome: "succeeded" | "uncertain" = "uncertain";
       try {
-        await deps.resetPasswordForEmail(input.email, { redirectTo: deps.invitationRedirectBase ?? "/auth/invite/confirm" });
+        if (!deps.prepareResetDelivery || !deps.acknowledgeResetDelivery || !deps.resetPasswordForEmail || !deps.invitationRedirectBase) {
+          throw new Error("admin user operation unavailable");
+        }
+        const callback = new URL(adminRecoveryHandoffPath, deps.invitationRedirectBase);
+        const token = newRecoverySecret();
+        const tokenDigest = recoverySecretDigest(token);
+        const email = await deps.prepareResetDelivery({ ...input, tokenDigest });
+        if (!email) throw new Error("admin user operation unavailable");
+        callback.searchParams.set(adminRecoveryParameter, token);
+        await deps.resetPasswordForEmail(email, { redirectTo: callback.toString() });
+        if (!await deps.acknowledgeResetDelivery({ operationId: input.operationId, tokenDigest })) {
+          throw new Error("admin reset delivery acknowledgement unavailable");
+        }
         deliveryOutcome = "succeeded";
       } catch {
         // The durable operation remains the recovery boundary. A provider
@@ -93,11 +108,15 @@ export function createAdminUserService(deps: AdminUserServiceDependencies) {
 }
 
 /** Server-only Supabase Auth administration adapter. It is never imported by a client path. */
-export function createRuntimeAdminUserService(deps: Omit<AdminUserServiceDependencies, "inviteUserByEmail" | "signInWithOtp" | "resetPasswordForEmail">) {
+function createServerAdminAuthClient() {
   const { url } = getSupabasePublicEnv();
   const credential = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!credential) throw new Error("admin user operation unavailable");
-  const auth = createClient(url, credential, { auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false } });
+  return createClient(url, credential, { auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false } });
+}
+
+export function createRuntimeAdminUserService(deps: Omit<AdminUserServiceDependencies, "inviteUserByEmail" | "signInWithOtp" | "resetPasswordForEmail" | "prepareResetDelivery" | "acknowledgeResetDelivery">) {
+  const auth = createServerAdminAuthClient();
   return createAdminUserService({
     ...deps,
     sevenDayTemplatesReady: process.env.INVITATION_SEVEN_DAY_TEMPLATES_READY === "true",
@@ -109,9 +128,45 @@ export function createRuntimeAdminUserService(deps: Omit<AdminUserServiceDepende
       const { error } = await auth.auth.signInWithOtp(input);
       if (error) throw error;
     },
+    prepareResetDelivery: async (input) => {
+      if (process.env.ADMIN_RECOVERY_TEMPLATE_READY !== "true") return null;
+      const { data, error } = await auth.rpc("admin_prepare_password_recovery", {
+        p_operation_id: input.operationId,
+        p_actor_id: input.actorId,
+        p_tenant_id: input.tenantId,
+        p_membership_id: input.membershipId,
+        p_token_digest: input.tokenDigest,
+      });
+      if (error) throw error;
+      return typeof data === "string" ? data : null;
+    },
+    acknowledgeResetDelivery: async ({ operationId, tokenDigest }) => {
+      const { data, error } = await auth.rpc("admin_acknowledge_password_recovery", {
+        p_operation_id: operationId, p_token_digest: tokenDigest,
+      });
+      if (error) throw error;
+      return data === true;
+    },
     resetPasswordForEmail: async (email, options) => {
       const { error } = await auth.auth.resetPasswordForEmail(email, { redirectTo: options.redirectTo });
       if (error) throw error;
     },
   });
+}
+
+/** Call only after the confirmation route validates its same-origin opaque handoff. */
+export function createAdminRecoveryReservation(intent: string, confirmationDigest: string) {
+  const client = createServerAdminAuthClient();
+  const args = { p_token_digest: recoverySecretDigest(intent), p_confirmation_digest: confirmationDigest };
+  return {
+    reserve: async (): Promise<"pending" | "reserved" | "invalid"> => {
+      const result = await client.rpc("admin_password_recovery_confirmation", { ...args, p_action: "reserve" });
+      if (result.error) throw result.error;
+      return result.data === "reserved" || result.data === "pending" ? result.data : "invalid";
+    },
+    release: async () => {
+      const { error } = await client.rpc("admin_password_recovery_confirmation", { ...args, p_action: "release" });
+      if (error) throw error;
+    },
+  } as const;
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { resolveAuthEmailCallbackDestination } from "@/features/admin-users/auth-email-callback";
 import { createSupabaseBrowserClient } from "@/server/db/supabase-browser-client";
@@ -13,6 +14,7 @@ import { createSupabaseBrowserClient } from "@/server/db/supabase-browser-client
 export default function CompleteAuthEmailCallbackPage() {
   const router = useRouter();
   const [message, setMessage] = useState("Verifierar länken…");
+  const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -31,8 +33,13 @@ export default function CompleteAuthEmailCallbackPage() {
       // implicit-flow fragment. Keep credentials out of history before creating
       // the client, then let its public Auth API validate and persist the pair.
       window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+      if (type === "recovery") {
+        router.replace(destination);
+        return;
+      }
       if (!accessToken || !refreshToken) {
-        setMessage("Länken kunde inte bekräftas. Begär en ny länk och försök igen.");
+        setMessage("Länken kunde inte bekräftas.");
+        setUnavailable(true);
         return;
       }
       const auth = createSupabaseBrowserClient();
@@ -40,7 +47,8 @@ export default function CompleteAuthEmailCallbackPage() {
       const verified = !error && data.session ? await auth.auth.getUser() : { data: { user: null }, error };
       if (!active) return;
       if (error || !data.session || verified.error || !verified.data.user) {
-        setMessage("Länken kunde inte bekräftas. Begär en ny länk och försök igen.");
+        setMessage("Länken kunde inte bekräftas.");
+        setUnavailable(true);
         return;
       }
       // Refresh first so the cookie persisted by the browser client is visible
@@ -53,5 +61,8 @@ export default function CompleteAuthEmailCallbackPage() {
     return () => { active = false; };
   }, [router]);
 
-  return <main className="mx-auto max-w-md p-6"><p role="status">{message}</p></main>;
+  return <main className="mx-auto w-full max-w-sm px-gutter-field py-ds-8">
+    <p role={unavailable ? "alert" : "status"}>{message}</p>
+    {unavailable && <Link className="mt-ds-5 inline-block underline" href="/password/reset">Begär en ny återställningslänk</Link>}
+  </main>;
 }

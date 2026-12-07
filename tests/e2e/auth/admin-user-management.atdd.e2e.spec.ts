@@ -88,8 +88,9 @@ test.describe("Story 11.3 administrativ användarhantering", () => {
     await logIn(page, fixture.adminUserManagement.invitationAcceptance.user);
     const { membershipId, attemptToken } = fixture.adminUserManagement.invitationAcceptance;
     await page.goto(`/invite/accept?membershipId=${membershipId}&attempt=${attemptToken}`);
+    await page.getByRole("button", { name: "Använd befintlig inloggning" }).click();
     await page.getByRole("button", { name: "Aktivera åtkomst" }).click();
-    await expect(page.getByRole("status")).toHaveText("Åtkomsten är aktiverad.");
+    await expect(page.getByText("Åtkomsten är aktiverad.", { exact: true })).toBeVisible();
     await page.getByRole("link", { name: "Fortsätt" }).click();
     await expect(page).toHaveURL(/\/dashboard$/);
   });
