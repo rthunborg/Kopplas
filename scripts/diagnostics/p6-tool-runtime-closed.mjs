@@ -55,8 +55,14 @@ function validate(record) {
     need(runner !== null && Object.values(tools).every(Boolean) && pythonPackage !== null && path !== null && failure === null);
     return;
   }
-  need(exact(failure,["phase","condition","role","pathClass"]) && Object.hasOwn(PHASE_ROLE,failure.phase)
+  const packageProcess = failure?.phase === "PYTHON_PACKAGE" && failure.condition === "PROCESS";
+  const failureKeys = ["phase","condition","role","pathClass"];
+  if (packageProcess) failureKeys.push("process");
+  need(exact(failure,failureKeys) && Object.hasOwn(PHASE_ROLE,failure.phase)
     && failure.role === PHASE_ROLE[failure.phase] && CONDITIONS[failure.phase].includes(failure.condition));
+  if (packageProcess) need(exact(failure.process,["site","reason"])
+    && ["DPKG_OWNER","DPKG_VERSION"].includes(failure.process.site)
+    && ["PROCESS_ERROR","NATIVE_STATUS","SIGNAL_PRESENT","STDOUT_INVALID","STDERR_PRESENT"].includes(failure.process.reason));
   const index = Object.keys(PHASE_ROLE).indexOf(failure.phase);
   const completed = (stage) => index > Object.keys(PHASE_ROLE).indexOf(stage);
   need(Boolean(runner) === completed("RUNNER") && Boolean(tools.node) === completed("NODE")

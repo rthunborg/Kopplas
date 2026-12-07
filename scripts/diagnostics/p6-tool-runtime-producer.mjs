@@ -67,11 +67,32 @@ export function projectTool(role, entry, uid, version) {
     fdSha256:sha(entry.id),continuity:true};
 }
 
-function fixedCapture(program,args,env,limit) {
-  const result = spawnSync(program,args,{env,timeout:5000,maxBuffer:limit,stdio:["ignore","pipe","pipe"]});
-  match(!result.error && result.status === 0 && result.signal === null && Buffer.isBuffer(result.stdout)
-    && result.stdout.length > 0 && result.stdout.length <= limit && result.stderr?.length === 0,"PROCESS");
+const packageProcessFaults = new WeakMap();
+export const packageProcessDetail = error => packageProcessFaults.get(error);
+
+export function fixedCaptureResult(result,limit,packageSite) {
+  const accepted = !result.error && result.status === 0 && result.signal === null && Buffer.isBuffer(result.stdout)
+    && result.stdout.length > 0 && result.stdout.length <= limit && result.stderr?.length === 0;
+  if (!accepted && packageSite !== undefined) {
+    // A native signaled child has no exit status. Distinguish it before the generic status failure.
+    const signaled = result.status === null && typeof result.signal === "string" && result.signal.length > 0;
+    const reason = result.error ? "PROCESS_ERROR"
+      : signaled ? "SIGNAL_PRESENT"
+      : result.status !== 0 ? "NATIVE_STATUS"
+      : result.signal !== null ? "SIGNAL_PRESENT"
+      : !Buffer.isBuffer(result.stdout) || result.stdout.length === 0 || result.stdout.length > limit ? "STDOUT_INVALID"
+      : "STDERR_PRESENT";
+    const error = Error("PROCESS");
+    packageProcessFaults.set(error,{site:packageSite,reason});
+    throw error;
+  }
+  match(accepted,"PROCESS");
   return result.stdout.toString("utf8");
+}
+
+function fixedCapture(program,args,env,limit,packageSite) {
+  const result = spawnSync(program,args,{env,timeout:5000,maxBuffer:limit,stdio:["ignore","pipe","pipe"]});
+  return fixedCaptureResult(result,limit,packageSite);
 }
 
 const PYTHON_PROBE = `import hashlib,json,os,stat,sys
@@ -176,10 +197,10 @@ function main(env) {
     result.tools.python = {...actualPython.record,version:pythonProbe.version};
 
     phase="PYTHON_PACKAGE";
-    const owner = fixedCapture("/usr/bin/dpkg-query",["-S",PYTHON],env,1024);
+    const owner = fixedCapture("/usr/bin/dpkg-query",["-S",PYTHON],env,1024,"DPKG_OWNER");
     match([ "python3.12-minimal: "+PYTHON+"\n", "python3.12-minimal:amd64: "+PYTHON+"\n" ].includes(owner),"PACKAGE");
     const packageRow = fixedCapture("/usr/bin/dpkg-query",
-      ["-W","-f=${Package}\t${Version}\t${Architecture}\t${Status}\n","python3.12-minimal"],env,1024);
+      ["-W","-f=${Package}\t${Version}\t${Architecture}\t${Status}\n","python3.12-minimal"],env,1024,"DPKG_VERSION");
     const pkg = /^python3\.12-minimal\t(3\.12\.\d{1,3}-[A-Za-z0-9.+~:]{1,80})\tamd64\tinstall ok installed\n$/.exec(packageRow);
     match(pkg && pkg[1].startsWith(pythonProbe.version+"-"),"PACKAGE");
     result.pythonPackage = pkg[1];
@@ -212,6 +233,8 @@ function main(env) {
     const condition = tokens.includes(error?.message) ? error.message : "UNCLASSIFIED";
     const pathClass = condition === "PATH_CLASS" ? "UNQUALIFIED" : result.tools[role]?.pathClass ?? null;
     result.failure = {phase,condition,role,pathClass};
+    const processDetail = packageProcessDetail(error);
+    if (processDetail !== undefined) result.failure.process = processDetail;
   }
   writeFileSync(posix.join(env.RUNNER_TEMP,MEMBER),encode(result),{flag:"wx",mode:0o600});
   if (result.outcome === "REFUSED") process.exitCode = 1;
