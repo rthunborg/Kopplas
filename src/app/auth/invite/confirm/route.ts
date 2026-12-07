@@ -14,7 +14,9 @@ export async function GET(request: Request) {
   const membershipId = url.searchParams.get("membershipId"); const attempt = url.searchParams.get("attempt");
   if (membershipId) complete.searchParams.set("membershipId", membershipId);
   if (attempt) complete.searchParams.set("attempt", attempt);
-  if (!allowsRecoveryFragmentNotice(url.searchParams)) complete.searchParams.set(recoveryLinkFeedbackParam, recoveryLinkGenericValue);
+  if (!allowsRecoveryFragmentNotice(url.searchParams) && allowsRecoveryFragmentNotice(complete.searchParams)) {
+   complete.searchParams.set(recoveryLinkFeedbackParam, recoveryLinkGenericValue);
+  }
   return NextResponse.redirect(complete);
  }
  const supabase = await createSupabaseServerClient(); const { error } = code ? await supabase.auth.exchangeCodeForSession(code) : await supabase.auth.verifyOtp({ token_hash: tokenHash!, type: type as "invite" | "magiclink" | "recovery" | "signup" | "email_change" });
