@@ -1,0 +1,79 @@
+name: Era recovery 24h isolated PostgreSQL proof
+run-name: era-recovery-sql:${{ github.sha }}
+on:
+  push:
+    branches: [codex/diagnostic-era-recovery-24h-postgres-20261207]
+permissions:
+  contents: read
+concurrency:
+  group: era-native-recipient-https-20261204
+  cancel-in-progress: false
+jobs:
+  postgres:
+    if: ${{ github.repository == 'rthunborg/Kopplas' && github.repository_id == '1269069679' && github.actor == 'rthunborg' && github.actor_id == '53317458' && github.triggering_actor == 'rthunborg' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-recovery-24h-postgres-20261207' && github.event.created && !github.event.deleted && !github.event.forced && github.event.before == '0000000000000000000000000000000000000000' && github.event.after == github.sha && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 42
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          path: tooling
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0735b1da7fc2dfbfc194f1c2c855a720fb918f8a
+          path: app
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: app/package.json
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: app/.nvmrc
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.115.0
+      - name: Pin the private project and complete strict source
+        id: prepare
+        run: node "$GITHUB_WORKSPACE/tooling/scripts/ci/era-recovery-24h-postgres.mjs" prepare
+      - name: Install only to run the existing local reset verifier
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          if ! pnpm install --frozen-lockfile >/dev/null 2>&1; then
+            echo 'ERA_RECOVERY_SQL_DEPENDENCIES_REFUSED'
+            exit 1
+          fi
+      - name: Start exact isolated CLI substrate without Mailpit
+        timeout-minutes: 11
+        run: node "$GITHUB_WORKSPACE/tooling/scripts/ci/era-recovery-24h-postgres.mjs" start
+      - name: Apply exact strict migrations and seed, then verify readiness
+        timeout-minutes: 13
+        run: node "$GITHUB_WORKSPACE/tooling/scripts/ci/era-recovery-24h-postgres.mjs" reset
+      - name: Execute only the exact rollback-contained PostgreSQL proof
+        id: observe
+        timeout-minutes: 3
+        run: node "$GITHUB_WORKSPACE/tooling/scripts/ci/era-recovery-24h-postgres.mjs" observe
+      - name: Stop the owned project regardless of prior step verdict
+        if: ${{ always() && steps.prepare.outcome == 'success' }}
+        id: stop
+        timeout-minutes: 3
+        run: node "$GITHUB_WORKSPACE/tooling/scripts/ci/era-recovery-24h-postgres.mjs" stop
+      - name: Write only the closed PostgreSQL verdict
+        if: ${{ always() && steps.prepare.outcome == 'success' }}
+        id: closed
+        run: node "$GITHUB_WORKSPACE/tooling/scripts/ci/era-recovery-24h-postgres.mjs" stage
+      - name: Retain the single closed PostgreSQL result
+        if: ${{ always() && steps.closed.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: era-recovery-24h-postgres-closed
+          path: ${{ runner.temp }}/era-recovery-sql-${{ github.run_id }}/closed.json
+          if-no-files-found: error
+          retention-days: 7

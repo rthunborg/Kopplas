@@ -1,0 +1,691 @@
+\set ON_ERROR_STOP on
+\set VERBOSITY terse
+\set SHOW_CONTEXT never
+\if :{?recovery_owned_isolated}
+\else
+  \set recovery_owned_isolated off
+\endif
+SELECT :'recovery_owned_isolated' = 'on'
+  AND session_user = 'postgres' AND current_user = 'postgres'
+  AND (pg_catalog.inet_client_addr() IS NULL OR pg_catalog.inet_client_addr() IN ('127.0.0.1'::inet, '::1'::inet))
+  AND (pg_catalog.inet_server_addr() IS NULL OR pg_catalog.inet_server_addr() IN ('127.0.0.1'::inet, '::1'::inet)) AS recovery_proof_local
+\gset
+\if :recovery_proof_local
+\else
+  DO $guard$ BEGIN RAISE EXCEPTION 'RECOVERY_PROOF_REQUIRES_OWNED_LOCAL_POSTGRES'; END; $guard$;
+\endif
+
+SET statement_timeout = '15s';
+SET lock_timeout = '3s';
+SET TIME ZONE 'UTC';
+SET search_path = pg_catalog, pg_temp;
+
+CREATE TEMP TABLE proof_expected(signature text PRIMARY KEY, source text NOT NULL);
+INSERT INTO proof_expected VALUES
+  ('public.admin_prepare_password_recovery(uuid,uuid,uuid,uuid,text)', $expected$
+declare
+  v_target uuid;
+  v_email text;
+  v_now timestamptz;
+begin
+  if p_token_digest is null or p_token_digest !~ '^[0-9a-f]{64}$' then return null; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_tenant_id::text, 0));
+  select member.user_id, u.email into v_target, v_email
+    from public.membership_admin_operations op
+    join public.tenant_memberships member
+      on member.id = op.membership_id and member.tenant_id = op.tenant_id and member.status = 'active'
+    join auth.users u on u.id = member.user_id
+    where op.id = p_operation_id and op.actor_user_id = p_actor_id and op.tenant_id = p_tenant_id
+      and op.membership_id = p_membership_id and op.action = 'reset' and op.outcome = 'pending'
+      and op.superseded_at is null and op.created_at >= clock_timestamp() - interval '1 hour'
+      and exists (
+        select 1 from public.tenant_memberships issuer
+        where issuer.tenant_id = op.tenant_id and issuer.user_id = op.actor_user_id
+          and issuer.status = 'active' and issuer.role = 'tenant_admin'
+      )
+    for update of op;
+  if not found or nullif(trim(v_email), '') is null then return null; end if;
+
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(v_target::text, 1));
+  v_now := clock_timestamp();
+  delete from admin_recovery_private.intents i
+    where i.user_id = v_target and i.prepared_at < v_now - interval '24 hours';
+  -- The existing operation reconciliation permits a new ID after uncertainty.
+  -- Abandon an orphaned pending attempt after the dispatch recovery deadline.
+  update admin_recovery_private.intents i set superseded_at = v_now
+    where i.user_id = v_target and i.accepted_at is null and i.superseded_at is null
+      and (
+        i.prepared_at <= v_now - interval '5 minutes'
+        or exists (select 1 from public.membership_admin_operations op
+          where op.id = i.operation_id and op.outcome in ('failed','uncertain'))
+      );
+  if exists (select 1 from admin_recovery_private.intents i
+    where i.user_id = v_target and i.accepted_at is null and i.superseded_at is null)
+    then return null; end if;
+  insert into admin_recovery_private.intents
+    (operation_id, tenant_id, membership_id, user_id, token_digest, prepared_at)
+  values
+    (p_operation_id, p_tenant_id, p_membership_id, v_target, p_token_digest, v_now)
+  on conflict (operation_id) do nothing;
+  if not found then return null; end if;
+  return v_email;
+end;
+$expected$),
+  ('public.admin_password_recovery_confirmation(text,text,text)', $expected$
+declare
+  v_intent admin_recovery_private.intents;
+  v_outcome text;
+  v_reserved_at timestamptz;
+begin
+  if p_action is null or p_action not in ('reserve', 'release')
+    or p_token_digest is null or p_token_digest !~ '^[0-9a-f]{64}$'
+    or p_confirmation_digest is null or p_confirmation_digest !~ '^[0-9a-f]{64}$' then return 'invalid'; end if;
+  select i.* into v_intent from admin_recovery_private.intents i
+    where i.token_digest = p_token_digest and i.superseded_at is null and i.session_id is null
+    for update;
+  if not found then return 'invalid'; end if;
+  if v_intent.accepted_at is null then
+    select op.outcome into v_outcome from public.membership_admin_operations op where op.id = v_intent.operation_id;
+    if p_action = 'reserve' and v_outcome = 'pending'
+      and v_intent.prepared_at > clock_timestamp() - interval '5 minutes' then return 'pending'; end if;
+    return 'invalid';
+  end if;
+  if v_intent.expires_at <= clock_timestamp() then return 'invalid'; end if;
+  if p_action = 'release' and v_intent.confirmation_digest = p_confirmation_digest then
+    update admin_recovery_private.intents set confirmation_digest = null, confirmation_reserved_at = null
+      where operation_id = v_intent.operation_id;
+    return 'released';
+  end if;
+  if p_action = 'reserve' and v_intent.confirmation_digest is null then
+    if not exists (select 1 from public.tenant_memberships m
+      where m.id = v_intent.membership_id and m.tenant_id = v_intent.tenant_id
+        and m.user_id = v_intent.user_id and m.status = 'active') then return 'invalid'; end if;
+    v_reserved_at := clock_timestamp();
+    if v_reserved_at >= v_intent.expires_at then return 'invalid'; end if;
+    update admin_recovery_private.intents set confirmation_digest = p_confirmation_digest, confirmation_reserved_at = v_reserved_at
+      where operation_id = v_intent.operation_id;
+    return 'reserved';
+  end if;
+  return 'invalid';
+end;
+$expected$),
+  ('public.admin_acknowledge_password_recovery(uuid,text)', $expected$
+declare
+  v_target uuid;
+  v_current timestamptz;
+  v_now timestamptz;
+begin
+  select i.user_id into v_target from admin_recovery_private.intents i where i.operation_id = p_operation_id;
+  if not found then return false; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(v_target::text, 1));
+  select i.accepted_at into v_current from admin_recovery_private.intents i
+    join public.membership_admin_operations op on op.id = i.operation_id
+    where i.operation_id = p_operation_id and i.token_digest = p_token_digest
+      and i.superseded_at is null and op.action = 'reset' and op.outcome in ('pending','succeeded','uncertain')
+    for update of i;
+  if not found then return false; end if;
+  if v_current is not null then return true; end if;
+  v_now := clock_timestamp();
+  update admin_recovery_private.intents i set superseded_at = v_now
+    where i.user_id = v_target and i.operation_id <> p_operation_id
+      and i.accepted_at is not null and i.superseded_at is null;
+  update admin_recovery_private.intents set accepted_at = v_now, expires_at = v_now + interval '1 hour'
+    where operation_id = p_operation_id;
+  return true;
+end;
+$expected$),
+  ('public.admin_password_recovery_transition(text,text,text,text,text)', $expected$
+declare
+  v_auth record;
+  v_intent admin_recovery_private.intents;
+  v_digest text;
+  v_save_digest text;
+  v_now timestamptz;
+begin
+  if p_action is null or p_action not in ('claim', 'read', 'begin', 'retry')
+    or p_secret is null or p_secret !~ '^[0-9a-f]{64}$' then return null; end if;
+  if p_action = 'claim' and (p_form_digest is null or p_form_digest !~ '^[0-9a-f]{64}$'
+     or p_confirmation_digest is null or p_confirmation_digest !~ '^[0-9a-f]{64}$') then return null; end if;
+  if p_action in ('begin','retry') then
+    if p_save_secret is null or p_save_secret !~ '^[0-9a-f]{64}$' then return null; end if;
+    v_save_digest := pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p_save_secret, 'UTF8')), 'hex');
+  end if;
+  select * into v_auth from admin_recovery_private.otp_session();
+  if not found then return null; end if;
+  v_digest := pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p_secret, 'UTF8')), 'hex');
+  if p_action = 'claim' then
+    select * into v_intent from admin_recovery_private.intents
+      where token_digest = v_digest and user_id = v_auth.user_id and session_id is null
+        and confirmation_digest = p_confirmation_digest and superseded_at is null
+      for update;
+  else
+    select * into v_intent from admin_recovery_private.intents
+      where form_digest = v_digest and user_id = v_auth.user_id and session_id = v_auth.session_id
+        and superseded_at is null
+      for update;
+  end if;
+  if not found then return null; end if;
+
+  v_now := clock_timestamp();
+  if v_intent.accepted_at is null then return null; end if;
+  if p_action = 'claim' then
+    -- Reserve before the app deadline, but let native verification decide the
+    -- email deadline. A successful response may reach this transaction later.
+    if v_intent.confirmation_reserved_at >= v_intent.expires_at
+      or v_intent.confirmation_reserved_at <= v_now - interval '1 minute' then return null; end if;
+  elsif v_intent.form_expires_at <= v_now then return null; end if;
+  perform 1 from public.tenant_memberships m
+    where m.id = v_intent.membership_id and m.tenant_id = v_intent.tenant_id
+      and m.user_id = v_auth.user_id and m.status = 'active'
+    for share;
+  if not found then return null; end if;
+  v_now := clock_timestamp();
+
+  if p_action = 'claim' then
+    if v_intent.confirmation_reserved_at <= v_now - interval '1 minute' then return null; end if;
+    update admin_recovery_private.intents
+      set session_id = v_auth.session_id, form_digest = p_form_digest, form_expires_at = v_now + interval '1 hour',
+        token_digest = null, confirmation_digest = null, confirmation_reserved_at = null
+      where operation_id = v_intent.operation_id returning form_expires_at into v_intent.form_expires_at;
+  elsif p_action = 'retry' then
+    if v_intent.form_expires_at <= v_now or v_intent.save_digest is distinct from v_save_digest then return null; end if;
+    update admin_recovery_private.intents set save_digest = null where operation_id = v_intent.operation_id;
+  else
+    if v_intent.form_expires_at <= v_now or v_intent.save_digest is not null then return null; end if;
+    if p_action = 'begin' then
+      update admin_recovery_private.intents set save_digest = v_save_digest where operation_id = v_intent.operation_id;
+    end if;
+  end if;
+  return v_intent.form_expires_at;
+end;
+$expected$),
+  ('admin_recovery_private.otp_session()', $expected$
+  select s.user_id, s.id
+  from auth.sessions s
+  join auth.users u on u.id = s.user_id and u.email_confirmed_at is not null
+  where s.user_id = auth.uid() and s.id::text = auth.jwt() ->> 'session_id'
+    and coalesce(auth.jwt() ->> 'is_anonymous', 'false') = 'false'
+    and coalesce((auth.jwt() -> 'amr') @> '[{"method":"otp"}]'::jsonb, false);
+$expected$);
+CREATE TEMP VIEW proof_live_prior AS
+SELECT e.signature, pg_catalog.to_jsonb(p) AS catalogue
+FROM proof_expected e
+JOIN pg_catalog.pg_proc p ON p.oid = pg_catalog.to_regprocedure(e.signature);
+CREATE TEMP VIEW proof_live_ledger AS
+SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(m) ORDER BY m.version) AS entries
+FROM supabase_migrations.schema_migrations m;
+CREATE TEMP TABLE proof_prior AS TABLE proof_live_prior;
+CREATE TEMP TABLE proof_ledger AS TABLE proof_live_ledger;
+
+CREATE FUNCTION pg_temp.proof_require(ok boolean, case_name text)
+RETURNS void LANGUAGE plpgsql SET search_path = '' AS $check$
+BEGIN
+  IF ok IS DISTINCT FROM true THEN RAISE EXCEPTION 'RECOVERY_PROOF_FAILED %', case_name; END IF;
+END;
+$check$;
+DO $baseline$
+BEGIN
+  PERFORM pg_temp.proof_require(
+    pg_catalog.to_regprocedure('public.admin_password_recovery_link_status(text)') IS NULL
+      AND NOT EXISTS (SELECT FROM pg_catalog.pg_proc WHERE pronamespace = 'public'::regnamespace
+        AND proname = 'admin_password_recovery_link_status')
+      AND (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '20261207110046') = 1
+      AND (SELECT count(*) FROM proof_prior) = 5
+      AND NOT EXISTS (
+        SELECT FROM proof_prior p JOIN proof_expected e USING (signature)
+        WHERE pg_catalog.replace(p.catalogue ->> 'prosrc', E'\r\n', E'\n') IS DISTINCT FROM e.source
+      ),
+    'BASELINE_IMMUTABLE_HISTORY');
+END;
+$baseline$;
+
+CREATE TEMP TABLE proof_ids(name text PRIMARY KEY, id uuid NOT NULL);
+INSERT INTO proof_ids SELECT name, pg_catalog.gen_random_uuid()
+FROM unnest(ARRAY['tenant_a','tenant_b','issuer','target','other','member_issuer','member_target','member_other']) AS names(name);
+CREATE TEMP TABLE proof_cases(
+  name text PRIMARY KEY, accepted_age interval, prepared_age interval NOT NULL,
+  expected text NOT NULL, real_clock boolean NOT NULL DEFAULT true, operation_id uuid, digest text
+);
+INSERT INTO proof_cases (name,accepted_age,prepared_age,expected,real_clock) VALUES
+  ('SHORT_LIVE', '59 min', '60 min', 'SHORT', true),
+  ('EQUALITY_SHORT_MINUS_US', interval '1 hour' - interval '1 microsecond', '61 min', 'SHORT', false),
+  ('EQUALITY_SHORT', '1 h', '61 min', 'SHORT_EXPIRED_PUBLIC_RECOVERY', false),
+  ('SHORT_EXPIRED_LIVE', '61 min', '62 min', 'SHORT_EXPIRED_PUBLIC_RECOVERY', true),
+  ('GUIDANCE_LIVE', '23 h 59 min', '24 h', 'SHORT_EXPIRED_PUBLIC_RECOVERY', true),
+  ('EQUALITY_GUIDANCE_MINUS_US', interval '24 hours' - interval '1 microsecond', '25 h', 'SHORT_EXPIRED_PUBLIC_RECOVERY', false),
+  ('EQUALITY_GUIDANCE', '24 h', '25 h', 'ORIGINAL_GUIDANCE_EXPIRED', false),
+  ('GUIDANCE_EXPIRED_LIVE', '24 h 1 min', '25 h', 'ORIGINAL_GUIDANCE_EXPIRED', true),
+  ('PENDING_LIVE', NULL, '4 min', 'PENDING', true),
+  ('PENDING_LATE', NULL, '6 min', 'UNAVAILABLE', true),
+  ('RESERVED', '2 min', '3 min', 'UNAVAILABLE', true),
+  ('CONSUMED', '2 min', '3 min', 'UNAVAILABLE', true),
+  ('SUPERSEDED_INTENT', '2 min', '3 min', 'UNAVAILABLE', true),
+  ('SUPERSEDED_AUDIT', '2 min', '3 min', 'UNAVAILABLE', true),
+  ('WRONG_SUBJECT', '2 min', '3 min', 'UNAVAILABLE', true),
+  ('WRONG_TENANT', '2 min', '3 min', 'UNAVAILABLE', true),
+  ('WRONG_MEMBERSHIP', '2 min', '3 min', 'UNAVAILABLE', true),
+  ('WRONG_ACTION', '2 min', '3 min', 'UNAVAILABLE', true),
+  ('FAILED_AUDIT', '2 min', '3 min', 'UNAVAILABLE', true),
+  ('LATE_ACK_KEEP', '23 h', '25 h', 'SHORT_EXPIRED_PUBLIC_RECOVERY', true),
+  ('DROP_OLD_ACCEPTED', '25 h', '26 h', 'ORIGINAL_GUIDANCE_EXPIRED', true),
+  ('DROP_UNACKED', NULL, '25 h', 'UNAVAILABLE', true),
+  ('KEEP_OTHER_USER', '25 h', '26 h', 'ORIGINAL_GUIDANCE_EXPIRED', true);
+UPDATE proof_cases SET operation_id = pg_catalog.gen_random_uuid();
+UPDATE proof_cases SET digest = pg_catalog.encode(pg_catalog.sha256(pg_catalog.uuid_send(operation_id)), 'hex');
+INSERT INTO proof_ids VALUES ('prepare_op', pg_catalog.gen_random_uuid());
+
+BEGIN;
+CREATE TEMP TABLE proof_clock ON COMMIT DROP AS SELECT pg_catalog.transaction_timestamp() AS checked_at;
+-- Prospective only. Allocate a supported forward version before materialization.
+-- Status is informational only and never reserves, confirms, or sends a link.
+create function public.admin_password_recovery_link_status(p_intent_digest text)
+returns text
+language sql stable security definer set search_path = '' as $$
+  with status_clock as materialized (select pg_catalog.clock_timestamp() as checked_at)
+  select coalesce((
+    select case
+      when i.accepted_at is null then
+        case when op.outcome = 'pending' and i.prepared_at > c.checked_at - interval '5 minutes'
+          then 'PENDING' else 'UNAVAILABLE' end
+      when c.checked_at < i.expires_at then 'SHORT'
+      when c.checked_at < i.accepted_at + interval '24 hours' then 'SHORT_EXPIRED_PUBLIC_RECOVERY'
+      else 'ORIGINAL_GUIDANCE_EXPIRED'
+      end
+    from admin_recovery_private.intents i
+    join public.membership_admin_operations op on op.id = i.operation_id
+      and op.tenant_id = i.tenant_id and op.membership_id = i.membership_id
+    join public.tenant_memberships m on m.id = i.membership_id
+      and m.tenant_id = i.tenant_id and m.user_id = i.user_id and m.status = 'active'
+    cross join status_clock c
+    where pg_catalog.length(p_intent_digest) = 64 and p_intent_digest ~ '^[0-9a-f]{64}$' and i.token_digest = p_intent_digest
+      and i.superseded_at is null and i.session_id is null and i.confirmation_digest is null
+      and op.action = 'reset' and op.superseded_at is null and op.outcome in ('pending','succeeded','uncertain')
+  ), 'UNAVAILABLE');
+$$;
+revoke all on function public.admin_password_recovery_link_status(text) from public, anon, authenticated, service_role;
+grant execute on function public.admin_password_recovery_link_status(text) to service_role;
+
+-- Keep the existing five-argument issuer ABI and grants. Only retention changes.
+create or replace function public.admin_prepare_password_recovery(
+  p_operation_id uuid, p_actor_id uuid, p_tenant_id uuid, p_membership_id uuid, p_token_digest text
+) returns text
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_target uuid;
+  v_email text;
+  v_now timestamptz;
+begin
+  if p_token_digest is null or p_token_digest !~ '^[0-9a-f]{64}$' then return null; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_tenant_id::text, 0));
+  select member.user_id, u.email into v_target, v_email
+    from public.membership_admin_operations op
+    join public.tenant_memberships member
+      on member.id = op.membership_id and member.tenant_id = op.tenant_id and member.status = 'active'
+    join auth.users u on u.id = member.user_id
+    where op.id = p_operation_id and op.actor_user_id = p_actor_id and op.tenant_id = p_tenant_id
+      and op.membership_id = p_membership_id and op.action = 'reset' and op.outcome = 'pending'
+      and op.superseded_at is null and op.created_at >= clock_timestamp() - interval '1 hour'
+      and exists (
+        select 1 from public.tenant_memberships issuer
+        where issuer.tenant_id = op.tenant_id and issuer.user_id = op.actor_user_id
+          and issuer.status = 'active' and issuer.role = 'tenant_admin'
+      )
+    for update of op;
+  if not found or nullif(trim(v_email), '') is null then return null; end if;
+
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(v_target::text, 1));
+  v_now := clock_timestamp();
+  delete from admin_recovery_private.intents i
+    where i.user_id = v_target and coalesce(i.accepted_at, i.prepared_at) < v_now - interval '24 hours';
+  -- The existing operation reconciliation permits a new ID after uncertainty.
+  -- Abandon an orphaned pending attempt after the dispatch recovery deadline.
+  update admin_recovery_private.intents i set superseded_at = v_now
+    where i.user_id = v_target and i.accepted_at is null and i.superseded_at is null
+      and (
+        i.prepared_at <= v_now - interval '5 minutes'
+        or exists (select 1 from public.membership_admin_operations op
+          where op.id = i.operation_id and op.outcome in ('failed','uncertain'))
+      );
+  if exists (select 1 from admin_recovery_private.intents i
+    where i.user_id = v_target and i.accepted_at is null and i.superseded_at is null)
+    then return null; end if;
+  insert into admin_recovery_private.intents
+    (operation_id, tenant_id, membership_id, user_id, token_digest, prepared_at)
+  values
+    (p_operation_id, p_tenant_id, p_membership_id, v_target, p_token_digest, v_now)
+  on conflict (operation_id) do nothing;
+  if not found then return null; end if;
+  return v_email;
+end;
+$$;
+
+
+DO $catalogue$
+DECLARE
+  r record;
+  role_name text;
+  status_oid oid := pg_catalog.to_regprocedure('public.admin_password_recovery_link_status(text)');
+  status_owner oid;
+  service_oid oid;
+  privilege_name text;
+BEGIN
+  PERFORM pg_temp.proof_require(status_oid IS NOT NULL
+    AND (SELECT count(*) FROM pg_catalog.pg_proc WHERE pronamespace = 'public'::regnamespace
+      AND proname = 'admin_password_recovery_link_status') = 1, 'STATUS_PRESENT');
+  SELECT oid INTO service_oid FROM pg_catalog.pg_roles WHERE rolname = 'service_role';
+  SELECT p.proowner INTO status_owner FROM pg_catalog.pg_proc p WHERE p.oid = status_oid;
+  PERFORM pg_temp.proof_require(EXISTS (
+    SELECT FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_language l ON l.oid = p.prolang
+    WHERE p.oid = status_oid AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres'
+      AND p.prosecdef AND p.provolatile = 's' AND l.lanname = 'sql'
+      AND p.prokind = 'f' AND NOT p.proretset AND p.prorettype = 'text'::regtype
+      AND p.proargnames = ARRAY['p_intent_digest']
+      AND p.proconfig = ARRAY['search_path=""']
+      AND p.prosrc = $expected$
+  with status_clock as materialized (select pg_catalog.clock_timestamp() as checked_at)
+  select coalesce((
+    select case
+      when i.accepted_at is null then
+        case when op.outcome = 'pending' and i.prepared_at > c.checked_at - interval '5 minutes'
+          then 'PENDING' else 'UNAVAILABLE' end
+      when c.checked_at < i.expires_at then 'SHORT'
+      when c.checked_at < i.accepted_at + interval '24 hours' then 'SHORT_EXPIRED_PUBLIC_RECOVERY'
+      else 'ORIGINAL_GUIDANCE_EXPIRED'
+      end
+    from admin_recovery_private.intents i
+    join public.membership_admin_operations op on op.id = i.operation_id
+      and op.tenant_id = i.tenant_id and op.membership_id = i.membership_id
+    join public.tenant_memberships m on m.id = i.membership_id
+      and m.tenant_id = i.tenant_id and m.user_id = i.user_id and m.status = 'active'
+    cross join status_clock c
+    where pg_catalog.length(p_intent_digest) = 64 and p_intent_digest ~ '^[0-9a-f]{64}$' and i.token_digest = p_intent_digest
+      and i.superseded_at is null and i.session_id is null and i.confirmation_digest is null
+      and op.action = 'reset' and op.superseded_at is null and op.outcome in ('pending','succeeded','uncertain')
+  ), 'UNAVAILABLE');
+$expected$
+  ), 'STATUS_CATALOGUE');
+  PERFORM pg_temp.proof_require(pg_catalog.has_function_privilege('service_role', status_oid, 'EXECUTE')
+    AND NOT EXISTS (
+      SELECT FROM pg_catalog.pg_proc p,
+        LATERAL pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a
+      WHERE p.oid = status_oid AND a.privilege_type = 'EXECUTE'
+        AND (a.grantee NOT IN (status_owner, service_oid) OR (a.grantee = service_oid AND a.is_grantable))
+    ), 'STATUS_EXACT_ACL');
+  PERFORM pg_temp.proof_require(EXISTS (
+    SELECT FROM pg_catalog.pg_class WHERE oid = 'admin_recovery_private.intents'::regclass
+      AND relrowsecurity AND pg_catalog.pg_get_userbyid(relowner) = 'postgres'
+  ), 'PRIVATE_TABLE_OWNER_RLS');
+  FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+    PERFORM pg_temp.proof_require(
+      NOT pg_catalog.has_schema_privilege(role_name, 'admin_recovery_private', 'USAGE'),
+      'PRIVATE_SCHEMA_ACL');
+    FOREACH privilege_name IN ARRAY ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'] LOOP
+      PERFORM pg_temp.proof_require(
+        NOT pg_catalog.has_table_privilege(role_name, 'admin_recovery_private.intents', privilege_name),
+        'PRIVATE_TABLE_ACL');
+    END LOOP;
+    IF role_name = 'service_role' THEN CONTINUE; END IF;
+    PERFORM pg_temp.proof_require(NOT pg_catalog.has_function_privilege(role_name, status_oid, 'EXECUTE'), 'STATUS_EFFECTIVE_DENIAL');
+    BEGIN
+      EXECUTE format('SET LOCAL ROLE %I', role_name);
+      PERFORM public.admin_password_recovery_link_status(repeat('0',64));
+      RAISE EXCEPTION 'RECOVERY_PROOF_FAILED STATUS_DIRECT_DENIAL';
+    EXCEPTION WHEN insufficient_privilege THEN
+      EXECUTE 'RESET ROLE';
+    END;
+  END LOOP;
+  FOR r IN SELECT b.signature, b.catalogue AS original, a.catalogue AS current
+    FROM proof_prior b LEFT JOIN proof_live_prior a USING (signature)
+  LOOP
+    IF r.signature = 'public.admin_prepare_password_recovery(uuid,uuid,uuid,uuid,text)' THEN
+      PERFORM pg_temp.proof_require(
+        r.original - 'prosrc' = r.current - 'prosrc'
+          AND r.current ->> 'prosrc' = $expected$
+declare
+  v_target uuid;
+  v_email text;
+  v_now timestamptz;
+begin
+  if p_token_digest is null or p_token_digest !~ '^[0-9a-f]{64}$' then return null; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_tenant_id::text, 0));
+  select member.user_id, u.email into v_target, v_email
+    from public.membership_admin_operations op
+    join public.tenant_memberships member
+      on member.id = op.membership_id and member.tenant_id = op.tenant_id and member.status = 'active'
+    join auth.users u on u.id = member.user_id
+    where op.id = p_operation_id and op.actor_user_id = p_actor_id and op.tenant_id = p_tenant_id
+      and op.membership_id = p_membership_id and op.action = 'reset' and op.outcome = 'pending'
+      and op.superseded_at is null and op.created_at >= clock_timestamp() - interval '1 hour'
+      and exists (
+        select 1 from public.tenant_memberships issuer
+        where issuer.tenant_id = op.tenant_id and issuer.user_id = op.actor_user_id
+          and issuer.status = 'active' and issuer.role = 'tenant_admin'
+      )
+    for update of op;
+  if not found or nullif(trim(v_email), '') is null then return null; end if;
+
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(v_target::text, 1));
+  v_now := clock_timestamp();
+  delete from admin_recovery_private.intents i
+    where i.user_id = v_target and coalesce(i.accepted_at, i.prepared_at) < v_now - interval '24 hours';
+  -- The existing operation reconciliation permits a new ID after uncertainty.
+  -- Abandon an orphaned pending attempt after the dispatch recovery deadline.
+  update admin_recovery_private.intents i set superseded_at = v_now
+    where i.user_id = v_target and i.accepted_at is null and i.superseded_at is null
+      and (
+        i.prepared_at <= v_now - interval '5 minutes'
+        or exists (select 1 from public.membership_admin_operations op
+          where op.id = i.operation_id and op.outcome in ('failed','uncertain'))
+      );
+  if exists (select 1 from admin_recovery_private.intents i
+    where i.user_id = v_target and i.accepted_at is null and i.superseded_at is null)
+    then return null; end if;
+  insert into admin_recovery_private.intents
+    (operation_id, tenant_id, membership_id, user_id, token_digest, prepared_at)
+  values
+    (p_operation_id, p_tenant_id, p_membership_id, v_target, p_token_digest, v_now)
+  on conflict (operation_id) do nothing;
+  if not found then return null; end if;
+  return v_email;
+end;
+$expected$, 'PREPARE_ABI_OWNER_ACL');
+    ELSE
+      PERFORM pg_temp.proof_require(r.original = r.current, 'PRIOR_FUNCTIONS_CONSERVED');
+    END IF;
+  END LOOP;
+END;
+$catalogue$;
+
+INSERT INTO auth.users (id, aud, role, email, email_confirmed_at)
+SELECT id, 'authenticated', 'authenticated', id::text || '@recovery-proof.example.invalid', clock_timestamp()
+FROM proof_ids WHERE name IN ('issuer','target','other');
+INSERT INTO public.tenants (id,name)
+SELECT id, 'Recovery SQL proof ' || id::text FROM proof_ids WHERE name IN ('tenant_a','tenant_b');
+INSERT INTO public.tenant_memberships (id,tenant_id,user_id,role,status)
+SELECT m.id, t.id, u.id, CASE WHEN m.name = 'member_issuer' THEN 'tenant_admin' ELSE 'montor' END, 'active'
+FROM proof_ids m JOIN proof_ids u ON u.name = replace(m.name, 'member_', '')
+CROSS JOIN proof_ids t WHERE m.name IN ('member_issuer','member_target','member_other') AND t.name = 'tenant_a';
+INSERT INTO public.membership_admin_operations (id,tenant_id,actor_user_id,membership_id,action,outcome,superseded_at)
+SELECT c.operation_id, t.id, issuer.id, m.id, CASE WHEN c.name='WRONG_ACTION' THEN 'disable' ELSE 'reset' END,
+  CASE WHEN c.accepted_age IS NULL THEN 'pending' WHEN c.name='FAILED_AUDIT' THEN 'failed' ELSE 'succeeded' END,
+  CASE WHEN c.name='SUPERSEDED_AUDIT' THEN clock.checked_at END
+FROM proof_cases c CROSS JOIN proof_clock clock
+JOIN proof_ids issuer ON issuer.name = 'issuer'
+JOIN proof_ids t ON t.name = CASE WHEN c.name='WRONG_TENANT' THEN 'tenant_b' ELSE 'tenant_a' END
+JOIN proof_ids m ON m.name = CASE WHEN c.name IN ('WRONG_MEMBERSHIP','KEEP_OTHER_USER') THEN 'member_other' ELSE 'member_target' END;
+INSERT INTO admin_recovery_private.intents (
+  operation_id,tenant_id,membership_id,user_id,token_digest,prepared_at,accepted_at,expires_at,
+  superseded_at,confirmation_digest,confirmation_reserved_at,session_id,form_digest,form_expires_at
+)
+SELECT c.operation_id,t.id,m.id,u.id,CASE WHEN c.name <> 'CONSUMED' THEN c.digest END,
+  clock.checked_at - c.prepared_age,clock.checked_at - c.accepted_age,clock.checked_at - c.accepted_age + interval '1 hour',
+  CASE WHEN c.name='SUPERSEDED_INTENT' THEN clock.checked_at END,
+  CASE WHEN c.name='RESERVED' THEN repeat('1',64) END, CASE WHEN c.name='RESERVED' THEN clock.checked_at END,
+  CASE WHEN c.name='CONSUMED' THEN pg_catalog.gen_random_uuid() END, CASE WHEN c.name='CONSUMED' THEN repeat('2',64) END,
+  CASE WHEN c.name='CONSUMED' THEN clock.checked_at + interval '1 hour' END
+FROM proof_cases c CROSS JOIN proof_clock clock
+JOIN proof_ids t ON t.name = 'tenant_a'
+JOIN proof_ids m ON m.name = CASE WHEN c.name='KEEP_OTHER_USER' THEN 'member_other' ELSE 'member_target' END
+JOIN proof_ids u ON u.name = CASE WHEN c.name IN ('WRONG_SUBJECT','KEEP_OTHER_USER') THEN 'other' ELSE 'target' END;
+
+-- Exact native PostgreSQL statement, with only the clock sample bound by the caller.
+-- This helper compares equality; public function invocations below still use the real database clock.
+CREATE FUNCTION pg_temp.proof_fixed_status(p_intent_digest text, p_checked_at timestamptz)
+RETURNS text LANGUAGE sql STABLE SET search_path = '' AS $fixed$
+
+  with status_clock as materialized (select p_checked_at as checked_at)
+  select coalesce((
+    select case
+      when i.accepted_at is null then
+        case when op.outcome = 'pending' and i.prepared_at > c.checked_at - interval '5 minutes'
+          then 'PENDING' else 'UNAVAILABLE' end
+      when c.checked_at < i.expires_at then 'SHORT'
+      when c.checked_at < i.accepted_at + interval '24 hours' then 'SHORT_EXPIRED_PUBLIC_RECOVERY'
+      else 'ORIGINAL_GUIDANCE_EXPIRED'
+      end
+    from admin_recovery_private.intents i
+    join public.membership_admin_operations op on op.id = i.operation_id
+      and op.tenant_id = i.tenant_id and op.membership_id = i.membership_id
+    join public.tenant_memberships m on m.id = i.membership_id
+      and m.tenant_id = i.tenant_id and m.user_id = i.user_id and m.status = 'active'
+    cross join status_clock c
+    where pg_catalog.length(p_intent_digest) = 64 and p_intent_digest ~ '^[0-9a-f]{64}$' and i.token_digest = p_intent_digest
+      and i.superseded_at is null and i.session_id is null and i.confirmation_digest is null
+      and op.action = 'reset' and op.superseded_at is null and op.outcome in ('pending','succeeded','uncertain')
+  ), 'UNAVAILABLE');
+
+$fixed$;
+CREATE TEMP VIEW proof_fixture_snapshot AS
+SELECT jsonb_build_array(
+  (SELECT jsonb_agg(to_jsonb(x) ORDER BY operation_id) FROM admin_recovery_private.intents x WHERE operation_id IN (SELECT operation_id FROM proof_cases)),
+  (SELECT jsonb_agg(to_jsonb(x) ORDER BY id) FROM public.membership_admin_operations x WHERE id IN (SELECT operation_id FROM proof_cases)),
+  (SELECT jsonb_agg(to_jsonb(x) ORDER BY id) FROM public.tenant_memberships x WHERE id IN (SELECT id FROM proof_ids)),
+  (SELECT jsonb_agg(to_jsonb(x) ORDER BY id) FROM auth.users x WHERE id IN (SELECT id FROM proof_ids))
+) AS payload;
+CREATE TEMP TABLE proof_before_status ON COMMIT DROP AS TABLE proof_fixture_snapshot;
+
+DO $statuses$
+DECLARE
+  r proof_cases;
+  actual text;
+  anchor timestamptz := (SELECT checked_at FROM proof_clock);
+  before_call timestamptz;
+  after_call timestamptz;
+  unavailable_count integer;
+BEGIN
+  FOR r IN SELECT * FROM proof_cases ORDER BY name LOOP
+    PERFORM pg_temp.proof_require(pg_temp.proof_fixed_status(r.digest, anchor) = r.expected, r.name || '_FIXED');
+    IF NOT r.real_clock THEN CONTINUE; END IF;
+    before_call := pg_catalog.clock_timestamp();
+    EXECUTE 'SET LOCAL ROLE service_role';
+    SELECT public.admin_password_recovery_link_status(r.digest) INTO actual;
+    EXECUTE 'RESET ROLE';
+    after_call := pg_catalog.clock_timestamp();
+    PERFORM pg_temp.proof_require(
+      before_call >= anchor AND after_call >= before_call AND after_call < anchor + interval '45 seconds'
+      AND pg_temp.proof_fixed_status(r.digest, before_call) = r.expected
+      AND pg_temp.proof_fixed_status(r.digest, after_call) = r.expected,
+      r.name || '_CLOCK_BRACKET');
+    PERFORM pg_temp.proof_require(actual = r.expected, r.name || '_LIVE_SERVICE_ROLE');
+  END LOOP;
+  EXECUTE 'SET LOCAL ROLE service_role';
+  SELECT count(*) INTO unavailable_count
+  FROM (VALUES (NULL::text), (''), (repeat('A',64)), (repeat('0',64)), (repeat('a',64) || E'\n')) AS supplied(digest)
+  WHERE public.admin_password_recovery_link_status(digest) = 'UNAVAILABLE';
+  EXECUTE 'RESET ROLE';
+  PERFORM pg_temp.proof_require(unavailable_count = 5, 'BAD_DIGESTS');
+  PERFORM pg_temp.proof_require(
+    (SELECT payload FROM proof_before_status) = (SELECT payload FROM proof_fixture_snapshot),
+    'STATUS_OBSERVATION_NO_WRITE');
+END;
+$statuses$;
+
+DO $reserve$
+DECLARE
+  short_digest text := (SELECT digest FROM proof_cases WHERE name = 'SHORT_LIVE');
+  pending_digest text := (SELECT digest FROM proof_cases WHERE name = 'PENDING_LIVE');
+  expired_digest text := (SELECT digest FROM proof_cases WHERE name = 'SHORT_EXPIRED_LIVE');
+  late_digest text := (SELECT digest FROM proof_cases WHERE name = 'GUIDANCE_EXPIRED_LIVE');
+  used_digest text := (SELECT digest FROM proof_cases WHERE name = 'CONSUMED');
+  superseded_digest text := (SELECT digest FROM proof_cases WHERE name = 'SUPERSEDED_INTENT');
+  unrelated_digest text := (SELECT digest FROM proof_cases WHERE name = 'WRONG_SUBJECT');
+  d text := repeat('3',64);
+  observed text[];
+  disabled text[];
+BEGIN
+  EXECUTE 'SET LOCAL ROLE service_role';
+  -- Separate assignments retain the original one-time operation order.
+  observed := ARRAY[public.admin_password_recovery_confirmation('reserve',short_digest,d)];
+  observed := observed || ARRAY[public.admin_password_recovery_link_status(short_digest)];
+  observed := observed || ARRAY[public.admin_password_recovery_confirmation('reserve',short_digest,d)];
+  observed := observed || ARRAY[public.admin_password_recovery_confirmation('release',short_digest,repeat('4',64))];
+  observed := observed || ARRAY[public.admin_password_recovery_confirmation('release',short_digest,d)];
+  observed := observed || ARRAY[public.admin_password_recovery_link_status(short_digest)];
+  observed := observed || ARRAY[public.admin_password_recovery_confirmation('reserve',pending_digest,d)];
+  observed := observed || ARRAY[public.admin_password_recovery_confirmation('reserve',expired_digest,d)];
+  observed := observed || ARRAY[public.admin_password_recovery_confirmation('reserve',late_digest,d)];
+  observed := observed || ARRAY[public.admin_password_recovery_confirmation('reserve',used_digest,d)];
+  observed := observed || ARRAY[public.admin_password_recovery_confirmation('reserve',superseded_digest,d)];
+  observed := observed || ARRAY[public.admin_password_recovery_confirmation('reserve',unrelated_digest,d)];
+  EXECUTE 'RESET ROLE';
+  PERFORM pg_temp.proof_require(observed = ARRAY['reserved','UNAVAILABLE','invalid','invalid','released','SHORT',
+    'pending','invalid','invalid','invalid','invalid','invalid'], 'ORIGINAL_SHORT_RESERVE_AND_RELEASE');
+  UPDATE public.tenant_memberships SET status = 'disabled'
+  WHERE id = (SELECT id FROM proof_ids WHERE name = 'member_target');
+  EXECUTE 'SET LOCAL ROLE service_role';
+  disabled := ARRAY[public.admin_password_recovery_link_status(short_digest),
+    public.admin_password_recovery_confirmation('reserve',short_digest,d)];
+  EXECUTE 'RESET ROLE';
+  PERFORM pg_temp.proof_require(disabled = ARRAY['UNAVAILABLE','invalid'], 'INACTIVE_MEMBERSHIP');
+  UPDATE public.tenant_memberships SET status = 'active'
+  WHERE id = (SELECT id FROM proof_ids WHERE name = 'member_target');
+END;
+$reserve$;
+
+DO $retention$
+DECLARE
+  op uuid := (SELECT id FROM proof_ids WHERE name='prepare_op');
+  issuer uuid := (SELECT id FROM proof_ids WHERE name='issuer');
+  tenant uuid := (SELECT id FROM proof_ids WHERE name='tenant_a');
+  member uuid := (SELECT id FROM proof_ids WHERE name='member_target');
+  email_expected text := (SELECT id::text || '@recovery-proof.example.invalid' FROM proof_ids WHERE name='target');
+  kept_digest text := (SELECT digest FROM proof_cases WHERE name='LATE_ACK_KEEP');
+  actual text;
+  kept_status text;
+BEGIN
+  -- The existing issuer retains one live pending row. Mark the already-observed
+  -- synthetic pending dispatch failed so the original prepare can retire it.
+  UPDATE public.membership_admin_operations SET outcome = 'failed'
+  WHERE id = (SELECT operation_id FROM proof_cases WHERE name = 'PENDING_LIVE');
+  INSERT INTO public.membership_admin_operations(id, tenant_id, actor_user_id, membership_id, action, outcome)
+  VALUES (op,tenant,issuer,member,'reset','pending');
+  EXECUTE 'SET LOCAL ROLE service_role';
+  SELECT public.admin_prepare_password_recovery(op,issuer,tenant,member,repeat('5',64)) INTO actual;
+  SELECT public.admin_password_recovery_link_status(kept_digest) INTO kept_status;
+  EXECUTE 'RESET ROLE';
+  PERFORM pg_temp.proof_require(actual = email_expected AND kept_status = 'SHORT_EXPIRED_PUBLIC_RECOVERY'
+    AND (SELECT count(*) FROM admin_recovery_private.intents WHERE operation_id IN
+      (SELECT operation_id FROM proof_cases WHERE name IN ('LATE_ACK_KEEP','KEEP_OTHER_USER'))) = 2
+    AND NOT EXISTS (SELECT FROM admin_recovery_private.intents WHERE operation_id IN
+      (SELECT operation_id FROM proof_cases WHERE name IN ('DROP_OLD_ACCEPTED','DROP_UNACKED')))
+    AND EXISTS (SELECT FROM admin_recovery_private.intents WHERE operation_id = op AND accepted_at IS NULL AND expires_at IS NULL),
+    'ACCEPTED_ANCHOR_RETENTION_AND_USER_LOCAL_PRUNE');
+END;
+$retention$;
+
+ROLLBACK;
+DO $restored$
+BEGIN
+  PERFORM pg_temp.proof_require(
+    pg_catalog.to_regprocedure('public.admin_password_recovery_link_status(text)') IS NULL
+    AND NOT EXISTS ((TABLE proof_prior EXCEPT TABLE proof_live_prior) UNION ALL (TABLE proof_live_prior EXCEPT TABLE proof_prior))
+    AND (SELECT entries FROM proof_ledger) = (SELECT entries FROM proof_live_ledger)
+    AND NOT EXISTS (SELECT FROM admin_recovery_private.intents WHERE operation_id IN (SELECT operation_id FROM proof_cases UNION SELECT id FROM proof_ids))
+    AND NOT EXISTS (SELECT FROM public.membership_admin_operations WHERE id IN (SELECT operation_id FROM proof_cases UNION SELECT id FROM proof_ids))
+    AND NOT EXISTS (SELECT FROM public.tenant_memberships WHERE id IN (SELECT id FROM proof_ids))
+    AND NOT EXISTS (SELECT FROM public.tenants WHERE id IN (SELECT id FROM proof_ids))
+    AND NOT EXISTS (SELECT FROM auth.users WHERE id IN (SELECT id FROM proof_ids)),
+    'OBSERVATIONAL_ROLLBACK');
+END;
+$restored$;
+SELECT '{"kind":"RECOVERY_24H_NATIVE_POSTGRES_PROOF","catalogueAcl":true,"fixedClockCases":23,"realClockCases":19,"originalReserve":true,"retention":true,"observationalRollback":true,"providerRuntimeCredit":false}' AS closed_result;
