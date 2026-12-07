@@ -1,7 +1,7 @@
 name: Story 35.8 exact P6 authorization readiness diagnostic
 on:
   push:
-    branches: [codex/diagnostic-35-8-p6-final-guard-20261207]
+    branches: [codex/diagnostic-35-8-p6-cancel-order-20261207]
     paths:
       - .github/workflows/story-35-8-p6-diagnostic.yml
 permissions:
@@ -26,11 +26,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_EVENT_NAME" = push
-          test "$GITHUB_REF" = refs/heads/codex/diagnostic-35-8-p6-final-guard-20261207
+          test "$GITHUB_REF" = refs/heads/codex/diagnostic-35-8-p6-cancel-order-20261207
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 65a69b3370db46ba0bee0f947ee288063518e3f8"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA f8f474de16cea1f1eeef1825d6b4764e5a1d2c2f"
           git diff-tree --no-commit-id --name-only -r HEAD | diff -u <(printf '%s\n' \
             .github/workflows/story-35-8-p6-diagnostic.yml \
             scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs \

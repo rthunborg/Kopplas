@@ -816,7 +816,7 @@ test("P6-UNRESOLVED-SCOPE-DIAG-001", async ({ page }, info) => {
     targetId = target.pathname.split("/").at(-1)!;
     targetHref = target.href;
     execution.complete("SETUP_TARGET"); execution.start("ARM");
-    proof = await method.armP6AtOwnedPage(page, targetHref);
+    proof = await method.armP6AtOwnedPage(page, targetHref, info);
     execution.complete("ARM");
     try { media = method.createP6MediaObserver(proof); } catch { /* Optional metadata stays unavailable. */ }
     proof.observeExecution(execution);
@@ -867,8 +867,9 @@ test("P6-UNRESOLVED-SCOPE-DIAG-001", async ({ page }, info) => {
     await expect.poll(() => both("RECOVERY", row => row.response)).toBe(true);
     await finish("RECOVERY");
     execution.bodyPassed();
-  } catch (error) { execution.bodyFailed(proof?.terminalSnapshot()); primary = error; }
+  } catch (error) { proof?.noteCancellationEvent("catchOrder"); execution.bodyFailed(proof?.terminalSnapshot()); primary = error; }
   finally {
+    proof?.noteCancellationEvent("finallyOrder");
     fault = false; closing = true;
     let removed = !routeAttempted;
     if (routeAttempted) {
@@ -877,6 +878,7 @@ test("P6-UNRESOLVED-SCOPE-DIAG-001", async ({ page }, info) => {
     execution.route(!routeAttempted ? "NOT_INSTALLED" : removed ? "REMOVED" : "UNVERIFIED");
     const drained = await settle();
     execution.drained(drained, proof?.terminalSnapshot());
+    execution.cancellationOrder(proof?.cancellationSnapshot());
     if (requestListening) page.off("request", onRequest);
     if (responseListening) page.off("response", onResponse);
     if (failureListening) page.off("requestfailed", onFailed);

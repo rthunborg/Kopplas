@@ -30,6 +30,153 @@ export function p6FailureEventObservation(canceled,navigation) {
   return {canceled:flag,navigation};
 }
 
+
+// Diagnostic event-delivery ordering only. No cancellation command or actor claim.
+const P6_ORDER_KEYS = ['capture','scope','first','catchOrder','finallyOrder','pageCloseOrder','contextCloseOrder','browserDisconnectOrder'];
+const P6_ORDER_FIRST_KEYS = ['role','order','testStatus','catchEntered','finallyEntered','pageClosed','contextCloseObserved','browserConnected'];
+const P6_ORDER_STATUSES = ['passed','failed','timedOut','skipped','interrupted','UNAVAILABLE'];
+const p6OrderExact = (value, names) => !!value && Object.getPrototypeOf(value) === Object.prototype
+  && Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value,name));
+const p6OrderUnavailable = () => ({capture:'UNAVAILABLE',scope:'SELECTED_BASELINE_ARM_TO_SNAPSHOT',first:null,
+  catchOrder:null,finallyOrder:null,pageCloseOrder:null,contextCloseOrder:null,browserDisconnectOrder:null});
+export function projectP6CancellationOrder(value) {
+  if (!p6OrderExact(value,P6_ORDER_KEYS) || value.scope !== 'SELECTED_BASELINE_ARM_TO_SNAPSHOT') invalid();
+  if (value.capture === 'UNAVAILABLE') {
+    if (P6_ORDER_KEYS.slice(2).some(key => value[key] !== null)) invalid();
+    return p6OrderUnavailable();
+  }
+  if (value.capture !== 'CAPTURED') invalid();
+  const keys = P6_ORDER_KEYS.slice(3), orders = [];
+  for (const key of keys) {
+    const order = value[key];
+    if (order !== null && (!Number.isInteger(order) || order < 1 || order > 32)) invalid();
+    if (order !== null) orders.push(order);
+  }
+  if (value.finallyOrder !== null && value.catchOrder !== null && value.finallyOrder <= value.catchOrder) invalid();
+  let first = null;
+  if (value.first !== null) {
+    const item = value.first;
+    if (!p6OrderExact(item,P6_ORDER_FIRST_KEYS) || !['TITLE','TAX'].includes(item.role)
+        || !Number.isInteger(item.order) || item.order < 1 || item.order > 32
+        || !P6_ORDER_STATUSES.includes(item.testStatus)
+        || !['catchEntered','finallyEntered','pageClosed','contextCloseObserved','browserConnected'].every(key => typeof item[key] === 'boolean')) invalid();
+    for (const [field,key] of [['catchEntered','catchOrder'],['finallyEntered','finallyOrder'],['contextCloseObserved','contextCloseOrder']]) {
+      if (item[field] !== (value[key] !== null && value[key] < item.order)) invalid();
+    }
+    if ((value.pageCloseOrder !== null && value.pageCloseOrder < item.order && !item.pageClosed)
+        || (value.browserDisconnectOrder !== null && value.browserDisconnectOrder < item.order && item.browserConnected)) invalid();
+    first = Object.fromEntries(P6_ORDER_FIRST_KEYS.map(key => [key,item[key]]));
+    orders.push(item.order);
+  }
+  if (new Set(orders).size !== orders.length) invalid();
+  return {capture:'CAPTURED',scope:value.scope,first,...Object.fromEntries(keys.map(key => [key,value[key]]))};
+}
+export function createP6CancellationOrder() {
+  let valid = true, sequence = 0;
+  const state = {catchOrder:null,finallyOrder:null,pageCloseOrder:null,contextCloseOrder:null,browserDisconnectOrder:null};
+  const owned = new WeakSet();
+  const next = () => { if (++sequence > 32) { valid = false; return null; } return sequence; };
+  return Object.freeze({
+    unavailable() { valid = false; },
+    mark(name) {
+      try {
+        if (!Object.hasOwn(state,name) || state[name] !== null) { valid = false; return; }
+        state[name] = next();
+      } catch { valid = false; }
+    },
+    cancel(testStatus,pageClosed,browserConnected) {
+      try {
+        if (!P6_ORDER_STATUSES.includes(testStatus) || typeof pageClosed !== 'boolean' || typeof browserConnected !== 'boolean') { valid = false; return null; }
+        const order = next();
+        if (!valid) return null;
+        const observation = Object.freeze({order,testStatus,catchEntered:state.catchOrder !== null,finallyEntered:state.finallyOrder !== null,
+          pageClosed,contextCloseObserved:state.contextCloseOrder !== null,browserConnected});
+        owned.add(observation);
+        return observation;
+      } catch { valid = false; return null; }
+    },
+    snapshot(candidates) {
+      try {
+        if (!valid || !Array.isArray(candidates) || candidates.length > 2) return p6OrderUnavailable();
+        const roles = new Set(), observations = new Set();
+        for (const item of candidates) {
+          if (!p6OrderExact(item,['role','observation']) || !['TITLE','TAX'].includes(item.role) || roles.has(item.role)
+              || !owned.has(item.observation) || observations.has(item.observation)) return p6OrderUnavailable();
+          roles.add(item.role); observations.add(item.observation);
+        }
+        const selected = [...candidates].sort((a,b) => a.observation.order - b.observation.order)[0];
+        return projectP6CancellationOrder({capture:'CAPTURED',scope:'SELECTED_BASELINE_ARM_TO_SNAPSHOT',
+          first:selected ? {role:selected.role,...selected.observation} : null,...state});
+      } catch { return p6OrderUnavailable(); }
+    },
+  });
+}
+
+
+// Optional fixed lifecycle observers never participate in the required owner list.
+export function createP6OptionalCancellationRegistry(order) {
+  const attempts = [];
+  let started = false, active = false, closed = false;
+  const unavailable = () => { active = false; order.unavailable(); };
+  const detach = () => {
+    for (const {source,event,callback} of attempts) {
+      try { source.off(event,callback); } catch { /* Verify actual detachment independently. */ }
+    }
+    let detached = true;
+    for (const {source,event,callback} of attempts) {
+      try {
+        const listeners = source.listeners(event);
+        if (!Array.isArray(listeners) || listeners.includes(callback)) detached = false;
+      } catch { detached = false; }
+    }
+    return detached;
+  };
+  const present = () => attempts.length === 3 && attempts.every(({source,event,callback}) => {
+    const listeners = source.listeners(event);
+    return Array.isArray(listeners) && listeners.filter(item => item === callback).length === 1;
+  });
+  return Object.freeze({
+    unavailable,
+    enroll(page,context,browser) {
+      if (started || closed) { unavailable(); return false; }
+      started = true;
+      try {
+        for (const [source,event,name] of [[page,'close','pageCloseOrder'],[context,'close','contextCloseOrder'],
+          [browser,'disconnected','browserDisconnectOrder']]) {
+          const callback = () => {
+            if (closed) return;
+            try { order.mark(name); } catch { unavailable(); }
+          };
+          // A source may register and then throw. Own the attempt first.
+          attempts.push({source,event,callback});
+          source.on(event,callback);
+        }
+        if (!present()) throw Error('P6_OPTIONAL_LISTENER_UNAVAILABLE');
+        active = true;
+        return true;
+      } catch {
+        unavailable();
+        detach();
+        return false;
+      }
+    },
+    available() {
+      if (!active || closed) return false;
+      try { if (present()) return true; } catch { /* Optional metadata loss only. */ }
+      unavailable();
+      detach();
+      return false;
+    },
+    close() {
+      closed = true;
+      active = false;
+      const detached = detach();
+      if (!detached) order.unavailable();
+      return detached;
+    },
+  });
+}
+
 const bridgeModule = (() => {
 'use strict';
 
@@ -60,7 +207,9 @@ function exactMapper(api) {
   };
 }
 
-function createBridge({ api, page, server, target }) {
+function createBridge({ api, page, server, target, testInfo, admittedBrowser }) {
+  const cancellationOrder = createP6CancellationOrder();
+  const optionalCancellation = createP6OptionalCancellationRegistry(cancellationOrder);
   const map = exactMapper(api);
   const implementation = map.get(page, 'Page', server.Page);
   const context = map.get(page.context(), 'BrowserContext');
@@ -79,7 +228,7 @@ function createBridge({ api, page, server, target }) {
   const rows = new Map(), byRequest = new WeakMap(), handled = new WeakSet();
   const phaseResults = [];
   const listeners = [];
-  let active, refusal, closed = false, disposed = false;
+  let active, refusal, closed = false, disposed = false, optionalDisposed = true;
   let previousLoader = frame._currentDocument.documentId;
   let stage = 0, pendingNav, rawFrames = 0;
 
@@ -173,6 +322,13 @@ function createBridge({ api, page, server, target }) {
     if (terminal === 'failed') {
       if (active?.phase === 'BASELINE' && active.commit && row.phase === active && !row.isDocument && row.loader === active.commit.loader)
         row.abortObservation = p6FailureEventObservation(event.canceled,active.navigationPrecursor);
+      if (active?.phase === 'BASELINE' && active.commit && row.phase === active && !row.isDocument
+          && row.loader === active.commit.loader && event.canceled === true) {
+        try {
+          if (optionalCancellation.available()) row.cancellationOrder = cancellationOrder.cancel(testInfo?.status ?? 'UNAVAILABLE',page.isClosed(),admittedBrowser.isConnected());
+          else cancellationOrder.unavailable();
+        } catch { cancellationOrder.unavailable(); }
+      }
       row.failureWake?.();
     }
   }
@@ -260,6 +416,11 @@ function createBridge({ api, page, server, target }) {
     close();
     fail();
   }
+  // Enrollment is optional, follows original owner admission and cannot reject ARM.
+  try {
+    if (ownerStatus() === 'VALID') optionalCancellation.enroll(page,page.context(),admittedBrowser);
+    else optionalCancellation.unavailable();
+  } catch { optionalCancellation.unavailable(); }
 
   function bridgeRow(request) {
     if (closed || refusal || !active || !requireOwner()) return undefined;
@@ -326,6 +487,10 @@ function createBridge({ api, page, server, target }) {
           } catch { return 'UNAVAILABLE'; }
       };
       return Object.freeze({ document: row === active.commit, terminal: () => row.terminal, observeTerminal,
+        noteCancellationRole(role) {
+          if (!['TITLE','TAX'].includes(role) || (row.cancellationRole !== undefined && row.cancellationRole !== role)) cancellationOrder.unavailable();
+          else row.cancellationRole = role;
+        },
         observeFailure() {
           try {
             return observeTerminal() === 'FAILED'
@@ -368,17 +533,19 @@ function createBridge({ api, page, server, target }) {
   }
 
   function close() {
-    if (closed) return disposed;
+    if (closed) return disposed && optionalDisposed;
     closed = true;
     try {
       for (const [source, event, callback] of listeners) source.off(event, callback);
       disposed = listeners.every(([source, event, callback]) => !source.listeners(event).includes(callback));
       if (!disposed) reject('CLEANUP');
     } catch { reject('CLEANUP'); }
+    optionalDisposed = optionalCancellation.close();
+    if (!optionalDisposed) reject('CLEANUP');
     rows.clear();
     active = undefined;
     pendingNav = undefined;
-    return disposed;
+    return disposed && optionalDisposed;
   }
 
   return Object.freeze({
@@ -389,7 +556,14 @@ function createBridge({ api, page, server, target }) {
       return true;
     },
     admit, admitResponse, phaseComplete, close,
-    outcome: () => Object.freeze({ refusal: refusal ?? 'NONE', phases: [...phaseResults], rawFrames, disposed }),
+    noteCancellationEvent(name) { cancellationOrder.mark(name); },
+    cancellationSnapshot() {
+      if (!optionalCancellation.available()) return p6OrderUnavailable();
+      const selected = [...rows.values()].filter(row => row.phase.phase === 'BASELINE' && row.cancellationOrder);
+      if (selected.some(row => !row.cancellationRole)) return p6OrderUnavailable();
+      return cancellationOrder.snapshot(selected.map(row => ({role:row.cancellationRole,observation:row.cancellationOrder})));
+    },
+    outcome: () => Object.freeze({ refusal: refusal ?? 'NONE', phases: [...phaseResults], rawFrames, disposed:disposed && optionalDisposed }),
   });
 }
 
@@ -415,7 +589,7 @@ const FINAL_GUARDS = Object.freeze([
   "BRIDGE_PENDING_NAV","BRIDGE_PUBLIC_QUEUE","BRIDGE_PUBLIC_COUNT","BRIDGE_LOADER",
   "BRIDGE_ROW_UNLINKED","BRIDGE_ROW_NONTERMINAL","BRIDGE_OWNER","UNAVAILABLE",
 ]);
-const EXECUTION_KEYS = ['capture','bodyOutcome','firstBodyFailure','baselineComplete','route','drain','caseListeners','bridgeListeners','pendingAtFailure','pendingAfterDrain','terminalAtFailure','terminalAfterDrain'];
+const EXECUTION_KEYS = ['capture','bodyOutcome','firstBodyFailure','baselineComplete','route','drain','caseListeners','bridgeListeners','pendingAtFailure','pendingAfterDrain','terminalAtFailure','terminalAfterDrain','cancellationOrder'];
 export function p6OwnCaseListenersRemoved(page, request, response, failed) {
   if (typeof page?.listeners !== "function") throw Error("P6_CASE_LISTENERS_UNAVAILABLE");
   return [["request",request],["response",response],["requestfailed",failed]].every(([event,callback]) => {
@@ -523,7 +697,7 @@ export function projectExecution(value) {
   if (value.drain === 'UNAVAILABLE' && value.terminalAfterDrain !== null) invalid();
   return {capture:'CAPTURED',bodyOutcome:value.bodyOutcome,firstBodyFailure:first,baselineComplete:value.baselineComplete,
     route:value.route,drain:value.drain,caseListeners:value.caseListeners,bridgeListeners:value.bridgeListeners,
-    pendingAtFailure:atFailure,pendingAfterDrain:after,terminalAtFailure,terminalAfterDrain};
+    pendingAtFailure:atFailure,pendingAfterDrain:after,terminalAtFailure,terminalAfterDrain,cancellationOrder:projectP6CancellationOrder(value.cancellationOrder)};
 }
 function executionQualified(value) {
   return value?.capture === 'CAPTURED' && value.bodyOutcome === 'PASSED' && value.firstBodyFailure === null && value.baselineComplete
@@ -532,7 +706,7 @@ function executionQualified(value) {
 }
 export function createP6Execution() {
   let valid = true, active = 'UNKNOWN', body = 'UNAVAILABLE', first = null, baseline = false, mask = 0;
-  let finalGuard = null;
+  let finalGuard = null, cancellationOrder = p6OrderUnavailable();
   let route = 'UNAVAILABLE', drain = 'UNAVAILABLE', caseListeners = 'UNAVAILABLE', bridgeListeners = 'UNAVAILABLE';
   let atFailure = null, afterDrain = null, terminalAtFailure = null, terminalAfterDrain = null;
   const counts = [0,0,0,0,0], registered = new WeakMap();
@@ -571,9 +745,10 @@ export function createP6Execution() {
       if (!['case','bridge'].includes(which) || typeof result !== 'boolean') { valid = false; return; }
       if (which === 'case') caseListeners = result ? 'REMOVED' : 'UNVERIFIED'; else bridgeListeners = result ? 'REMOVED' : 'UNVERIFIED';
     }); },
+    cancellationOrder(value) { try { cancellationOrder = projectP6CancellationOrder(value); } catch { cancellationOrder = p6OrderUnavailable(); } },
     unavailable() { valid = false; },
     outcome() { try { return valid ? projectExecution({capture:'CAPTURED',bodyOutcome:body,firstBodyFailure:first,baselineComplete:baseline,
-      route,drain,caseListeners,bridgeListeners,pendingAtFailure:atFailure,pendingAfterDrain:afterDrain,terminalAtFailure,terminalAfterDrain}) : emptyExecution(); }
+      route,drain,caseListeners,bridgeListeners,pendingAtFailure:atFailure,pendingAfterDrain:afterDrain,terminalAtFailure,terminalAfterDrain,cancellationOrder}) : emptyExecution(); }
       catch { return emptyExecution(); } },
   });
   EXECUTIONS.add(result);
@@ -611,6 +786,7 @@ function createCase(bridge) {
       else if (match.document === false && wire?.owned === true && ['title','tax'].includes(wire.kind)
           && typeof wire.action === 'string' && wire.action.length > 0 && wire.action.length <= 256) token.slot = wire.kind;
       else token.slot = 'extra';
+      if (token.slot === 'title' || token.slot === 'tax') match.noteCancellationRole?.(token.slot === 'title' ? 'TITLE' : 'TAX');
     } catch { terminalRecorderUnavailable = true; }
   }
   const terminalAwaited = (token, value) => { if (token) token.awaited = value; };
@@ -789,6 +965,8 @@ function createCase(bridge) {
   }
   return Object.freeze({
     begin, response, routeDecision, controls, finish, close, terminalSnapshot,
+    noteCancellationEvent(name) { try { bridge.noteCancellationEvent?.(name); } catch { /* Optional metadata cannot change the body. */ } },
+    cancellationSnapshot() { try { return bridge.cancellationSnapshot?.() ?? p6OrderUnavailable(); } catch { return p6OrderUnavailable(); } },
     observeExecution(value) { if (execution || !EXECUTIONS.has(value)) { value?.unavailable?.(); return false; } execution = value; return true; },
     executionDisposed: () => bridge.outcome().disposed === true,
     outcome() {
@@ -810,10 +988,10 @@ return Object.freeze({ createCase });
 
 const STAGE_PY = "# Run only under the fixed staged-image workflow. Standard input is its Docker cp tar.\nimport hashlib\nimport json\nimport os\nfrom pathlib import Path, PurePosixPath\nimport stat\nimport sys\nimport tarfile\n\nENTRY_LIMIT = 40000\nFILE_LIMIT = 768 * 1024 * 1024\nTOTAL_LIMIT = 4 * 1024 * 1024 * 1024\nCHUNK = 64 * 1024\n\n\ndef clean(value, root_dot=False):\n    if root_dot and value == \".\":\n        return None\n    if value.startswith(\"./\"):\n        value = value[2:]\n    if not value or len(value) > 1024 or any(ord(char) < 32 or ord(char) > 126 or char == \"\\\\\" for char in value):\n        raise ValueError(\"ARCHIVE_PATH\")\n    if any(part in (\"\", \".\", \"..\") or len(part) > 255 for part in value.split(\"/\")):\n        raise ValueError(\"ARCHIVE_PATH\")\n    return value\n\n\ndef safe_relative_target(name, target):\n    if not target or target.startswith(\"/\") or len(target) > 1024 or any(ord(c) < 32 or ord(c) > 126 or c == \"\\\\\" for c in target):\n        raise ValueError(\"ARCHIVE_LINK\")\n    parts = list(PurePosixPath(name).parent.parts)\n    for part in target.split(\"/\"):\n        if part in (\"\", \".\"):\n            continue\n        if part == \"..\":\n            if not parts:\n                raise ValueError(\"ARCHIVE_LINK\")\n            parts.pop()\n        else:\n            parts.append(part)\n    if not parts:\n        raise ValueError(\"ARCHIVE_LINK\")\n\n\ndef copy_file(source, dest, length, mode, creating=True):\n    digest = hashlib.sha256()\n    remaining = length\n    descriptor = None\n    try:\n        if creating:\n            descriptor = os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)\n        while remaining:\n            block = source.read(min(CHUNK, remaining))\n            if not block:\n                raise ValueError(\"ARCHIVE_SHORT\")\n            if descriptor is not None:\n                view = memoryview(block)\n                while view:\n                    view = view[os.write(descriptor, view):]\n            digest.update(block)\n            remaining -= len(block)\n        if source.read(1):\n            raise ValueError(\"ARCHIVE_LONG\")\n        if descriptor is not None:\n            os.fchmod(descriptor, mode)\n    finally:\n        if descriptor is not None:\n            os.close(descriptor)\n    return digest.hexdigest()\n\n\ndef extract(input_stream, stage, receipt_path):\n    if stage.is_symlink() or stage.resolve(strict=True) != stage or not stage.is_dir() or any(stage.iterdir()):\n        raise ValueError(\"ARCHIVE_STAGE\")\n    entries, pending_links = {}, []\n    explicit_root = False\n    total = 0\n    with tarfile.open(fileobj=input_stream, mode=\"r|*\") as archive:\n        for member in archive:\n            name = clean(member.name, root_dot=True)\n            if name is None:\n                if explicit_root or not member.isdir():\n                    raise ValueError(\"ARCHIVE_ROOT\")\n                explicit_root = True\n                continue\n            if len(entries) >= ENTRY_LIMIT or name in entries or member.mode & ~0o777 or member.issparse():\n                raise ValueError(\"ARCHIVE_SHAPE\")\n            if not (member.isdir() or member.isfile() or member.issym()):\n                raise ValueError(\"ARCHIVE_TYPE\")\n            out = stage / name\n            mode = member.mode & 0o777\n            # Directory parents can be implicit during extraction, but every\n            # directory must have an exact archive record at verification.\n            if not member.issym():\n                out.parent.mkdir(parents=True, exist_ok=True, mode=0o700)\n            if member.isdir():\n                out.mkdir(exist_ok=True, mode=0o700)\n                entries[name] = [\"DIR\", mode]\n            elif member.issym():\n                if member.size != 0:\n                    raise ValueError(\"ARCHIVE_LINK\")\n                safe_relative_target(name, member.linkname)\n                pending_links.append((name, member.linkname))\n                entries[name] = [\"LINK\", mode, member.linkname]\n            else:\n                total += member.size\n                if member.size < 0 or member.size > FILE_LIMIT or total > TOTAL_LIMIT:\n                    raise ValueError(\"ARCHIVE_SIZE\")\n                with archive.extractfile(member) as source:\n                    digest = copy_file(source, out, member.size, mode)\n                entries[name] = [\"FILE\", mode, member.size, digest]\n    if not entries:\n        raise ValueError(\"ARCHIVE_EMPTY\")\n    for name in sorted(entries):\n        parent = PurePosixPath(name).parent\n        if parent.parts and entries.get(str(parent), [None])[0] != \"DIR\":\n            raise ValueError(\"ARCHIVE_PARENT\")\n    for name, target in pending_links:\n        link = stage / name\n        if link.exists() or link.is_symlink():\n            raise ValueError(\"ARCHIVE_LINK\")\n        link.symlink_to(target)\n    for name, _ in pending_links:\n        resolved = (stage / name).resolve(strict=True)\n        if resolved == stage or not resolved.is_relative_to(stage) or str(resolved.relative_to(stage)) not in entries:\n            raise ValueError(\"ARCHIVE_LINK\")\n    for name, value in entries.items():\n        if value[0] == \"DIR\":\n            os.chmod(stage / name, value[1], follow_symlinks=False)\n\n    actual = {}\n    for location, directories, files in os.walk(stage, followlinks=False):\n        for name in directories + files:\n            full = Path(location) / name\n            key = str(full.relative_to(stage))\n            info = full.lstat()\n            mode = stat.S_IMODE(info.st_mode)\n            if stat.S_ISLNK(info.st_mode):\n                actual[key] = [\"LINK\", mode, os.readlink(full)]\n            elif stat.S_ISDIR(info.st_mode):\n                actual[key] = [\"DIR\", mode]\n            elif stat.S_ISREG(info.st_mode):\n                descriptor = os.open(full, os.O_RDONLY | os.O_NOFOLLOW)\n                with os.fdopen(descriptor, \"rb\") as source:\n                    actual[key] = [\"FILE\", mode, info.st_size, copy_file(source, full, info.st_size, mode, False)]\n            else:\n                raise ValueError(\"ARCHIVE_ON_DISK\")\n    if actual != entries:\n        raise ValueError(\"ARCHIVE_ON_DISK\")\n    with receipt_path.open(\"x\", encoding=\"utf-8\") as file:\n        json.dump({\"version\": 1, \"entries\": actual}, file, ensure_ascii=True, separators=(\",\", \":\"), sort_keys=True)\n\n\nif __name__ == \"__main__\":\n    try:\n        if len(sys.argv) != 3:\n            raise ValueError(\"ARCHIVE_ARGV\")\n        extract(sys.stdin.buffer, Path(sys.argv[1]), Path(sys.argv[2]))\n    except Exception:\n        sys.exit(1)\n";
 
-const SUPERVISOR_PY = "# Native-only hosted Linux session/subreaper supervisor. No PID/name/port/global inventory.\nimport ctypes\nimport errno\nimport json\nimport os\nimport selectors\nimport signal\nimport subprocess\nimport sys\nimport time\n\nINTERRUPTED = False\n\ndef interrupt(_signal, _frame):\n    global INTERRUPTED\n    INTERRUPTED = True\n\nCAP = 8 * 1024 * 1024\nNATIVE_TIMEOUT = 840\n\ndef hosted(env, platform):\n    return (platform == \"linux\" and env.get(\"CI\") == \"true\" and env.get(\"GITHUB_ACTIONS\") == \"true\"\n            and env.get(\"RUNNER_ENVIRONMENT\") == \"github-hosted\"\n            and env.get(\"GITHUB_JOB\") == \"p6-auth-readiness\" and env.get(\"GITHUB_RUN_ATTEMPT\") == \"1\"\n            and env.get(\"GITHUB_REF\") == \"refs/heads/codex/diagnostic-35-8-p6-final-guard-20261207\")\n\ndef parse_stat(raw):\n    tail = raw[raw.rfind(\")\") + 2:].split()\n    if len(tail) < 20:\n        raise ValueError(\"STAT_UNAVAILABLE\")\n    return {\"state\": tail[0], \"parent\": int(tail[1]), \"group\": int(tail[2]), \"session\": int(tail[3]), \"birth\": int(tail[19])}\n\nclass Kernel:\n    def __init__(self):\n        self.pid = os.getpid()\n    def prepare(self):\n        if not hosted(os.environ, sys.platform) or not hasattr(os, \"pidfd_open\") or not hasattr(signal, \"pidfd_send_signal\"):\n            raise RuntimeError(\"CAPABILITY_UNAVAILABLE\")\n        libc = ctypes.CDLL(None, use_errno=True)\n        value = ctypes.c_int()\n        if libc.prctl(36, 1, 0, 0, 0) != 0 or libc.prctl(37, ctypes.byref(value), 0, 0, 0) != 0 or value.value != 1:\n            raise RuntimeError(\"SUBREAPER_UNAVAILABLE\")\n        if self.children(self.pid):\n            raise RuntimeError(\"INITIAL_CHILDREN_UNAVAILABLE\")\n    def children(self, pid):\n        with open(f\"/proc/{pid}/task/{pid}/children\", \"r\", encoding=\"ascii\") as stream:\n            raw = stream.read(8193)\n        if len(raw) > 8192:\n            raise RuntimeError(\"CHILD_LIST_BOUND\")\n        return [int(x) for x in raw.split()]\n    def info(self, pid):\n        with open(f\"/proc/{pid}/stat\", \"r\", encoding=\"utf-8\", errors=\"replace\") as stream:\n            raw = stream.read(8193)\n        if len(raw) > 8192:\n            raise RuntimeError(\"STAT_BOUND\")\n        return parse_stat(raw)\n    def open(self, pid):\n        return os.pidfd_open(pid, 0)\n    def send(self, fd, sig):\n        signal.pidfd_send_signal(fd, sig, None, 0)\n    def close(self, fd):\n        os.close(fd)\n    def reap(self, pid):\n        os.waitpid(pid, os.WNOHANG)\n\nclass OwnedScope:\n    def __init__(self, kernel, root):\n        self.kernel, self.root = kernel, root\n        self.records, self.groups = {}, set()\n        self.coverage = True\n    def scan(self):\n        queue, seen = [self.kernel.pid], set()\n        while queue:\n            parent = queue.pop()\n            if parent in seen:\n                continue\n            seen.add(parent)\n            if len(seen) > 129:\n                self.coverage = False\n                return\n            try:\n                children = self.kernel.children(parent)\n            except (FileNotFoundError, ProcessLookupError):\n                continue\n            except Exception:\n                self.coverage = False\n                continue\n            for pid in children:\n                try:\n                    info = self.kernel.info(pid)\n                    if info[\"parent\"] != parent:\n                        continue  # Reparent race is rescanned from the subreaper root.\n                    identity = (pid, info[\"birth\"])\n                    if identity not in self.records:\n                        if len(self.records) >= 128:\n                            self.coverage = False\n                            return\n                        fd = self.kernel.open(pid)\n                        try:\n                            again = self.kernel.info(pid)\n                        except Exception:\n                            self.kernel.close(fd)\n                            raise\n                        if again[\"birth\"] != info[\"birth\"] or again[\"parent\"] != parent:\n                            self.kernel.close(fd)\n                            continue\n                        self.records[identity] = fd\n                    self.groups.add((info[\"session\"], info[\"group\"]))\n                    queue.append(pid)\n                except (FileNotFoundError, ProcessLookupError):\n                    continue\n                except Exception:\n                    self.coverage = False\n    def signal_owned(self, sig):\n        sent = False\n        for (pid, birth), fd in list(self.records.items()):\n            try:\n                info = self.kernel.info(pid)\n                if info[\"birth\"] == birth and info[\"state\"] != \"Z\":\n                    self.kernel.send(fd, sig)  # pidfd, not a racy PID or unowned process-group number.\n                    sent = True\n            except (FileNotFoundError, ProcessLookupError):\n                pass\n            except OSError as error:\n                if error.errno != errno.ESRCH:\n                    self.coverage = False\n            except Exception:\n                self.coverage = False\n        return sent\n    def reap_adopted(self):\n        try:\n            for pid in self.kernel.children(self.kernel.pid):\n                if pid != self.root:\n                    try:\n                        self.kernel.reap(pid)\n                    except (ChildProcessError, ProcessLookupError):\n                        pass\n        except Exception:\n            self.coverage = False\n    def empty(self):\n        try:\n            return self.coverage and not self.kernel.children(self.kernel.pid)\n        except Exception:\n            self.coverage = False\n            return False\n    def close(self):\n        closed = True\n        for fd in self.records.values():\n            try:\n                self.kernel.close(fd)\n            except Exception:\n                self.coverage = False\n                closed = False\n        return closed\n\nSTAGE_WORDS = (\n    \"before-marked-setup\", \"login-open\", \"login-ready\", \"login-submit\", \"login-destination\", \"create-page\",\n    \"create-open\", \"create-input\", \"create-context-ready\", \"create-submit\", \"editor-destination\", \"editor-visible\", \"outside-setup\",\n)\nSAFE_LINES = tuple((\"E35_8_STAGE \" + name + \" FAIL\").encode(\"ascii\") for name in STAGE_WORDS)\nSAFE_LINES += tuple(json.dumps({\"event\": \"calendar_feed.response\", \"status\": status}, separators=(\",\", \":\")).encode(\"ascii\") for status in (200, 404, 429, 503))\n\nclass Pipes:\n    def __init__(self, child):\n        self.selector = selectors.DefaultSelector()\n        self.streams = [child.stdout, child.stderr]\n        self.counts, self.overflow, self.eof = [0, 0], [False, False], [False, False]\n        self.markers, self.partial = [b\"\", b\"\"], [False, False]\n        self.emitted = 0\n        for index, stream in enumerate(self.streams):\n            os.set_blocking(stream.fileno(), False)\n            self.selector.register(stream, selectors.EVENT_READ, index)\n    def pump(self, wait):\n        if not self.selector.get_map():\n            time.sleep(wait)\n            return\n        for key, _ in self.selector.select(wait):\n            index = key.data\n            amount = 65536 if self.overflow[index] else max(1, min(65536, CAP - self.counts[index] + 1))\n            try:\n                chunk = os.read(key.fileobj.fileno(), amount)\n            except BlockingIOError:\n                continue\n            if not chunk:\n                self.selector.unregister(key.fileobj)\n                key.fileobj.close()\n                self.eof[index] = True\n            else:\n                if self.counts[index] + len(chunk) > CAP:\n                    self.overflow[index] = True\n                self.counts[index] = min(CAP, self.counts[index] + len(chunk))\n                for offset, line in enumerate(chunk.split(b\"\\n\")):\n                    if offset:\n                        if not self.partial[index] and self.markers[index].rstrip(b\"\\r\") in SAFE_LINES and self.emitted < 32:\n                            stream = sys.stdout if index == 0 else sys.stderr\n                            stream.write(self.markers[index].rstrip(b\"\\r\").decode(\"ascii\") + \"\\n\")\n                            stream.flush()\n                            self.emitted += 1\n                        self.markers[index], self.partial[index] = b\"\", False\n                    if not self.partial[index]:\n                        if len(line) + len(self.markers[index]) <= 128:\n                            self.markers[index] += line\n                        else:\n                            self.markers[index], self.partial[index] = b\"\", True\n    def drained(self):\n        return all(self.eof)\n    def close(self):\n        closed = True\n        for stream in self.streams:\n            try:\n                stream.close()\n            except Exception:\n                closed = False\n        try:\n            self.selector.close()\n        except Exception:\n            closed = False\n        return closed\n\ndef supervise(kernel, launch, pipes_factory=Pipes, clock=time.monotonic):\n    receipt = {\"schemaVersion\": 1, \"mechanism\": \"LINUX_SESSION_SUBREAPER_PIDFD_V1\", \"subreaperEnabled\": False,\n               \"nativeLaunched\": False, \"ownSessionVerified\": False, \"rootReaped\": False,\n               \"nativeExitCode\": None, \"nativeSignal\": None, \"nativeTimedOut\": False,\n               \"stdoutOverflow\": False, \"stderrOverflow\": False, \"stdoutBytes\": 0, \"stderrBytes\": 0,\n               \"terminationRequested\": False, \"killEscalated\": False, \"residualAtNativeExit\": False,\n               \"ownedGroupsObserved\": 0, \"birthIdentitiesObserved\": 0, \"coverageComplete\": False,\n               \"ownedDescendantsSettled\": False, \"pipesDrained\": False, \"handlesClosed\": False,\n               \"failure\": \"NONE\"}\n    child = pipes = scope = None\n    try:\n        kernel.prepare()\n        receipt[\"subreaperEnabled\"] = True\n        start = clock()\n        child = launch()\n        receipt[\"nativeLaunched\"] = True\n        scope = OwnedScope(kernel, child.pid)\n        pipes = pipes_factory(child)\n        first = kernel.info(child.pid)\n        receipt[\"ownSessionVerified\"] = first[\"session\"] == child.pid and first[\"group\"] == child.pid\n        if not receipt[\"ownSessionVerified\"]:\n            raise RuntimeError(\"CONTAINMENT_UNAVAILABLE\")\n        while True:\n            scope.scan()\n            scope.reap_adopted()\n            status = child.poll()\n            if clock() - start >= NATIVE_TIMEOUT:\n                receipt[\"nativeTimedOut\"] = True\n                receipt[\"failure\"] = \"TIMEOUT\"\n                break\n            if status is not None:\n                receipt[\"residualAtNativeExit\"] = not scope.empty()\n                break\n            if INTERRUPTED:\n                receipt[\"failure\"] = \"SUPERVISOR_INTERRUPTED\"\n                break\n            if not scope.coverage:\n                receipt[\"failure\"] = \"CONTAINMENT_UNAVAILABLE\"\n                break\n            if any(pipes.overflow):\n                receipt[\"failure\"] = \"STDIO_LIMIT\"\n                break\n            if clock() - start >= NATIVE_TIMEOUT:\n                receipt[\"nativeTimedOut\"] = True\n                receipt[\"failure\"] = \"TIMEOUT\"\n                break\n            pipes.pump(min(0.02, max(0, NATIVE_TIMEOUT - (clock() - start))))\n    except Exception:\n        receipt[\"failure\"] = \"CONTAINMENT_UNAVAILABLE\" if child else \"CAPABILITY_OR_SPAWN_UNAVAILABLE\"\n    finally:\n        if child is not None:\n            if scope is None:\n                scope = OwnedScope(kernel, child.pid)\n            end, quiet = clock() + 6, 0\n            term_end = end - 4\n            while clock() < end:\n                scope.scan()\n                scope.reap_adopted()\n                status = child.poll()\n                if clock() < term_end:\n                    receipt[\"terminationRequested\"] = scope.signal_owned(signal.SIGTERM) or receipt[\"terminationRequested\"]\n                else:\n                    receipt[\"killEscalated\"] = scope.signal_owned(signal.SIGKILL) or receipt[\"killEscalated\"]\n                if pipes is not None:\n                    try:\n                        pipes.pump(0.02)\n                    except Exception:\n                        receipt[\"failure\"] = \"DRAIN_UNAVAILABLE\"\n                else:\n                    time.sleep(0.02)\n                if status is not None and scope.empty() and pipes is not None and pipes.drained():\n                    quiet += 1\n                    if quiet >= 2:\n                        break\n                else:\n                    quiet = 0\n            status = child.poll()\n            receipt[\"rootReaped\"] = status is not None\n            receipt[\"nativeExitCode\"] = status if status is not None and status >= 0 else None\n            receipt[\"nativeSignal\"] = (\"SIGTERM\" if status == -15 else \"SIGKILL\" if status == -9 else \"OTHER\") if status is not None and status < 0 else None\n            receipt[\"ownedDescendantsSettled\"] = receipt[\"rootReaped\"] and scope.empty()\n            receipt[\"ownedGroupsObserved\"] = len(scope.groups)\n            receipt[\"birthIdentitiesObserved\"] = len(scope.records)\n            if pipes is not None:\n                receipt[\"stdoutBytes\"], receipt[\"stderrBytes\"] = pipes.counts\n                receipt[\"stdoutOverflow\"], receipt[\"stderrOverflow\"] = pipes.overflow\n                receipt[\"pipesDrained\"] = pipes.drained()\n                pipes_closed = pipes.close()\n            else:\n                pipes_closed = True\n                for stream in [child.stdout, child.stderr]:\n                    try:\n                        stream.close()\n                    except Exception:\n                        pipes_closed = False\n            scope_closed = scope.close()\n            receipt[\"coverageComplete\"] = scope.coverage\n            receipt[\"handlesClosed\"] = pipes_closed and scope_closed\n        if receipt[\"nativeTimedOut\"]:\n            receipt[\"failure\"] = \"TIMEOUT\"\n        elif receipt[\"stdoutOverflow\"] or receipt[\"stderrOverflow\"]:\n            receipt[\"failure\"] = \"STDIO_LIMIT\"\n        elif INTERRUPTED:\n            receipt[\"failure\"] = \"SUPERVISOR_INTERRUPTED\"\n        elif receipt[\"failure\"] == \"NONE\":\n            if not receipt[\"ownedDescendantsSettled\"]:\n                receipt[\"failure\"] = \"DESCENDANTS_UNSETTLED\"\n            elif not receipt[\"pipesDrained\"]:\n                receipt[\"failure\"] = \"DRAIN_UNAVAILABLE\"\n            elif not receipt[\"handlesClosed\"]:\n                receipt[\"failure\"] = \"HANDLE_CLOSURE_UNAVAILABLE\"\n            elif receipt[\"nativeExitCode\"] != 0:\n                receipt[\"failure\"] = \"ROOT_NONZERO\"\n    return receipt\n\ndef main():\n    env = os.environ\n    if len(sys.argv) != 1 or not hosted(env, sys.platform):\n        return 1\n    folder, temp = env.get(\"P6_COLL_OUTPUT_SCOPE\"), env.get(\"RUNNER_TEMP\")\n    if not folder or not temp or os.path.realpath(folder) != folder or os.path.dirname(folder) != temp or not os.path.basename(folder).startswith(\"p6-auth-private-\"):\n        return 1\n    run_owner = env.get(\"GITHUB_RUN_ID\", \"\") + \":1:p6-auth-readiness\"\n    if env.get(\"CALENDAR_FEED_CI_DISPOSABLE_STACK\") != run_owner or not env.get(\"GITHUB_RUN_ID\", \"\").isdigit():\n        return 1\n    command = [\"pnpm\", \"exec\", \"playwright\", \"test\", \"tests/e2e/calculations/calculation-mutation-safety.e2e.spec.ts\",\n               \"--project=chromium\", \"--grep\", \"P6-UNRESOLVED-SCOPE-DIAG-001\", \"--retries=0\", \"--workers=1\", \"--reporter=json\",\n               \"--config\", os.path.join(folder, \"p6.config.ts\")]\n    def launch():\n        kernel = Kernel()\n        with open(os.path.join(folder, \"supervisor-owner.json\"), \"x\", encoding=\"ascii\") as output:\n            json.dump({\"pid\": kernel.pid, \"birth\": kernel.info(kernel.pid)[\"birth\"], \"runOwner\": run_owner}, output, separators=(\",\", \":\"))\n        return subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,\n                                start_new_session=True, close_fds=True, bufsize=0)\n    signal.signal(signal.SIGTERM, interrupt)\n    signal.signal(signal.SIGINT, interrupt)\n    receipt = supervise(Kernel(), launch)\n    with open(os.path.join(folder, \"supervision.json\"), \"x\", encoding=\"ascii\") as output:\n        json.dump(receipt, output, separators=(\",\", \":\"))\n    return 0 if receipt[\"failure\"] == \"NONE\" else 1\n\nif __name__ == \"__main__\":\n    try:\n        sys.exit(main())\n    except Exception:\n        sys.exit(1)\n";
+const SUPERVISOR_PY = "# Native-only hosted Linux session/subreaper supervisor. No PID/name/port/global inventory.\nimport ctypes\nimport errno\nimport json\nimport os\nimport selectors\nimport signal\nimport subprocess\nimport sys\nimport time\n\nINTERRUPTED = False\n\ndef interrupt(_signal, _frame):\n    global INTERRUPTED\n    INTERRUPTED = True\n\nCAP = 8 * 1024 * 1024\nNATIVE_TIMEOUT = 840\n\ndef hosted(env, platform):\n    return (platform == \"linux\" and env.get(\"CI\") == \"true\" and env.get(\"GITHUB_ACTIONS\") == \"true\"\n            and env.get(\"RUNNER_ENVIRONMENT\") == \"github-hosted\"\n            and env.get(\"GITHUB_JOB\") == \"p6-auth-readiness\" and env.get(\"GITHUB_RUN_ATTEMPT\") == \"1\"\n            and env.get(\"GITHUB_REF\") == \"refs/heads/codex/diagnostic-35-8-p6-cancel-order-20261207\")\n\ndef parse_stat(raw):\n    tail = raw[raw.rfind(\")\") + 2:].split()\n    if len(tail) < 20:\n        raise ValueError(\"STAT_UNAVAILABLE\")\n    return {\"state\": tail[0], \"parent\": int(tail[1]), \"group\": int(tail[2]), \"session\": int(tail[3]), \"birth\": int(tail[19])}\n\nclass Kernel:\n    def __init__(self):\n        self.pid = os.getpid()\n    def prepare(self):\n        if not hosted(os.environ, sys.platform) or not hasattr(os, \"pidfd_open\") or not hasattr(signal, \"pidfd_send_signal\"):\n            raise RuntimeError(\"CAPABILITY_UNAVAILABLE\")\n        libc = ctypes.CDLL(None, use_errno=True)\n        value = ctypes.c_int()\n        if libc.prctl(36, 1, 0, 0, 0) != 0 or libc.prctl(37, ctypes.byref(value), 0, 0, 0) != 0 or value.value != 1:\n            raise RuntimeError(\"SUBREAPER_UNAVAILABLE\")\n        if self.children(self.pid):\n            raise RuntimeError(\"INITIAL_CHILDREN_UNAVAILABLE\")\n    def children(self, pid):\n        with open(f\"/proc/{pid}/task/{pid}/children\", \"r\", encoding=\"ascii\") as stream:\n            raw = stream.read(8193)\n        if len(raw) > 8192:\n            raise RuntimeError(\"CHILD_LIST_BOUND\")\n        return [int(x) for x in raw.split()]\n    def info(self, pid):\n        with open(f\"/proc/{pid}/stat\", \"r\", encoding=\"utf-8\", errors=\"replace\") as stream:\n            raw = stream.read(8193)\n        if len(raw) > 8192:\n            raise RuntimeError(\"STAT_BOUND\")\n        return parse_stat(raw)\n    def open(self, pid):\n        return os.pidfd_open(pid, 0)\n    def send(self, fd, sig):\n        signal.pidfd_send_signal(fd, sig, None, 0)\n    def close(self, fd):\n        os.close(fd)\n    def reap(self, pid):\n        os.waitpid(pid, os.WNOHANG)\n\nclass OwnedScope:\n    def __init__(self, kernel, root):\n        self.kernel, self.root = kernel, root\n        self.records, self.groups = {}, set()\n        self.coverage = True\n    def scan(self):\n        queue, seen = [self.kernel.pid], set()\n        while queue:\n            parent = queue.pop()\n            if parent in seen:\n                continue\n            seen.add(parent)\n            if len(seen) > 129:\n                self.coverage = False\n                return\n            try:\n                children = self.kernel.children(parent)\n            except (FileNotFoundError, ProcessLookupError):\n                continue\n            except Exception:\n                self.coverage = False\n                continue\n            for pid in children:\n                try:\n                    info = self.kernel.info(pid)\n                    if info[\"parent\"] != parent:\n                        continue  # Reparent race is rescanned from the subreaper root.\n                    identity = (pid, info[\"birth\"])\n                    if identity not in self.records:\n                        if len(self.records) >= 128:\n                            self.coverage = False\n                            return\n                        fd = self.kernel.open(pid)\n                        try:\n                            again = self.kernel.info(pid)\n                        except Exception:\n                            self.kernel.close(fd)\n                            raise\n                        if again[\"birth\"] != info[\"birth\"] or again[\"parent\"] != parent:\n                            self.kernel.close(fd)\n                            continue\n                        self.records[identity] = fd\n                    self.groups.add((info[\"session\"], info[\"group\"]))\n                    queue.append(pid)\n                except (FileNotFoundError, ProcessLookupError):\n                    continue\n                except Exception:\n                    self.coverage = False\n    def signal_owned(self, sig):\n        sent = False\n        for (pid, birth), fd in list(self.records.items()):\n            try:\n                info = self.kernel.info(pid)\n                if info[\"birth\"] == birth and info[\"state\"] != \"Z\":\n                    self.kernel.send(fd, sig)  # pidfd, not a racy PID or unowned process-group number.\n                    sent = True\n            except (FileNotFoundError, ProcessLookupError):\n                pass\n            except OSError as error:\n                if error.errno != errno.ESRCH:\n                    self.coverage = False\n            except Exception:\n                self.coverage = False\n        return sent\n    def reap_adopted(self):\n        try:\n            for pid in self.kernel.children(self.kernel.pid):\n                if pid != self.root:\n                    try:\n                        self.kernel.reap(pid)\n                    except (ChildProcessError, ProcessLookupError):\n                        pass\n        except Exception:\n            self.coverage = False\n    def empty(self):\n        try:\n            return self.coverage and not self.kernel.children(self.kernel.pid)\n        except Exception:\n            self.coverage = False\n            return False\n    def close(self):\n        closed = True\n        for fd in self.records.values():\n            try:\n                self.kernel.close(fd)\n            except Exception:\n                self.coverage = False\n                closed = False\n        return closed\n\nSTAGE_WORDS = (\n    \"before-marked-setup\", \"login-open\", \"login-ready\", \"login-submit\", \"login-destination\", \"create-page\",\n    \"create-open\", \"create-input\", \"create-context-ready\", \"create-submit\", \"editor-destination\", \"editor-visible\", \"outside-setup\",\n)\nSAFE_LINES = tuple((\"E35_8_STAGE \" + name + \" FAIL\").encode(\"ascii\") for name in STAGE_WORDS)\nSAFE_LINES += tuple(json.dumps({\"event\": \"calendar_feed.response\", \"status\": status}, separators=(\",\", \":\")).encode(\"ascii\") for status in (200, 404, 429, 503))\n\nclass Pipes:\n    def __init__(self, child):\n        self.selector = selectors.DefaultSelector()\n        self.streams = [child.stdout, child.stderr]\n        self.counts, self.overflow, self.eof = [0, 0], [False, False], [False, False]\n        self.markers, self.partial = [b\"\", b\"\"], [False, False]\n        self.emitted = 0\n        for index, stream in enumerate(self.streams):\n            os.set_blocking(stream.fileno(), False)\n            self.selector.register(stream, selectors.EVENT_READ, index)\n    def pump(self, wait):\n        if not self.selector.get_map():\n            time.sleep(wait)\n            return\n        for key, _ in self.selector.select(wait):\n            index = key.data\n            amount = 65536 if self.overflow[index] else max(1, min(65536, CAP - self.counts[index] + 1))\n            try:\n                chunk = os.read(key.fileobj.fileno(), amount)\n            except BlockingIOError:\n                continue\n            if not chunk:\n                self.selector.unregister(key.fileobj)\n                key.fileobj.close()\n                self.eof[index] = True\n            else:\n                if self.counts[index] + len(chunk) > CAP:\n                    self.overflow[index] = True\n                self.counts[index] = min(CAP, self.counts[index] + len(chunk))\n                for offset, line in enumerate(chunk.split(b\"\\n\")):\n                    if offset:\n                        if not self.partial[index] and self.markers[index].rstrip(b\"\\r\") in SAFE_LINES and self.emitted < 32:\n                            stream = sys.stdout if index == 0 else sys.stderr\n                            stream.write(self.markers[index].rstrip(b\"\\r\").decode(\"ascii\") + \"\\n\")\n                            stream.flush()\n                            self.emitted += 1\n                        self.markers[index], self.partial[index] = b\"\", False\n                    if not self.partial[index]:\n                        if len(line) + len(self.markers[index]) <= 128:\n                            self.markers[index] += line\n                        else:\n                            self.markers[index], self.partial[index] = b\"\", True\n    def drained(self):\n        return all(self.eof)\n    def close(self):\n        closed = True\n        for stream in self.streams:\n            try:\n                stream.close()\n            except Exception:\n                closed = False\n        try:\n            self.selector.close()\n        except Exception:\n            closed = False\n        return closed\n\ndef supervise(kernel, launch, pipes_factory=Pipes, clock=time.monotonic):\n    receipt = {\"schemaVersion\": 1, \"mechanism\": \"LINUX_SESSION_SUBREAPER_PIDFD_V1\", \"subreaperEnabled\": False,\n               \"nativeLaunched\": False, \"ownSessionVerified\": False, \"rootReaped\": False,\n               \"nativeExitCode\": None, \"nativeSignal\": None, \"nativeTimedOut\": False,\n               \"stdoutOverflow\": False, \"stderrOverflow\": False, \"stdoutBytes\": 0, \"stderrBytes\": 0,\n               \"terminationRequested\": False, \"killEscalated\": False, \"residualAtNativeExit\": False,\n               \"ownedGroupsObserved\": 0, \"birthIdentitiesObserved\": 0, \"coverageComplete\": False,\n               \"ownedDescendantsSettled\": False, \"pipesDrained\": False, \"handlesClosed\": False,\n               \"failure\": \"NONE\"}\n    child = pipes = scope = None\n    try:\n        kernel.prepare()\n        receipt[\"subreaperEnabled\"] = True\n        start = clock()\n        child = launch()\n        receipt[\"nativeLaunched\"] = True\n        scope = OwnedScope(kernel, child.pid)\n        pipes = pipes_factory(child)\n        first = kernel.info(child.pid)\n        receipt[\"ownSessionVerified\"] = first[\"session\"] == child.pid and first[\"group\"] == child.pid\n        if not receipt[\"ownSessionVerified\"]:\n            raise RuntimeError(\"CONTAINMENT_UNAVAILABLE\")\n        while True:\n            scope.scan()\n            scope.reap_adopted()\n            status = child.poll()\n            if clock() - start >= NATIVE_TIMEOUT:\n                receipt[\"nativeTimedOut\"] = True\n                receipt[\"failure\"] = \"TIMEOUT\"\n                break\n            if status is not None:\n                receipt[\"residualAtNativeExit\"] = not scope.empty()\n                break\n            if INTERRUPTED:\n                receipt[\"failure\"] = \"SUPERVISOR_INTERRUPTED\"\n                break\n            if not scope.coverage:\n                receipt[\"failure\"] = \"CONTAINMENT_UNAVAILABLE\"\n                break\n            if any(pipes.overflow):\n                receipt[\"failure\"] = \"STDIO_LIMIT\"\n                break\n            if clock() - start >= NATIVE_TIMEOUT:\n                receipt[\"nativeTimedOut\"] = True\n                receipt[\"failure\"] = \"TIMEOUT\"\n                break\n            pipes.pump(min(0.02, max(0, NATIVE_TIMEOUT - (clock() - start))))\n    except Exception:\n        receipt[\"failure\"] = \"CONTAINMENT_UNAVAILABLE\" if child else \"CAPABILITY_OR_SPAWN_UNAVAILABLE\"\n    finally:\n        if child is not None:\n            if scope is None:\n                scope = OwnedScope(kernel, child.pid)\n            end, quiet = clock() + 6, 0\n            term_end = end - 4\n            while clock() < end:\n                scope.scan()\n                scope.reap_adopted()\n                status = child.poll()\n                if clock() < term_end:\n                    receipt[\"terminationRequested\"] = scope.signal_owned(signal.SIGTERM) or receipt[\"terminationRequested\"]\n                else:\n                    receipt[\"killEscalated\"] = scope.signal_owned(signal.SIGKILL) or receipt[\"killEscalated\"]\n                if pipes is not None:\n                    try:\n                        pipes.pump(0.02)\n                    except Exception:\n                        receipt[\"failure\"] = \"DRAIN_UNAVAILABLE\"\n                else:\n                    time.sleep(0.02)\n                if status is not None and scope.empty() and pipes is not None and pipes.drained():\n                    quiet += 1\n                    if quiet >= 2:\n                        break\n                else:\n                    quiet = 0\n            status = child.poll()\n            receipt[\"rootReaped\"] = status is not None\n            receipt[\"nativeExitCode\"] = status if status is not None and status >= 0 else None\n            receipt[\"nativeSignal\"] = (\"SIGTERM\" if status == -15 else \"SIGKILL\" if status == -9 else \"OTHER\") if status is not None and status < 0 else None\n            receipt[\"ownedDescendantsSettled\"] = receipt[\"rootReaped\"] and scope.empty()\n            receipt[\"ownedGroupsObserved\"] = len(scope.groups)\n            receipt[\"birthIdentitiesObserved\"] = len(scope.records)\n            if pipes is not None:\n                receipt[\"stdoutBytes\"], receipt[\"stderrBytes\"] = pipes.counts\n                receipt[\"stdoutOverflow\"], receipt[\"stderrOverflow\"] = pipes.overflow\n                receipt[\"pipesDrained\"] = pipes.drained()\n                pipes_closed = pipes.close()\n            else:\n                pipes_closed = True\n                for stream in [child.stdout, child.stderr]:\n                    try:\n                        stream.close()\n                    except Exception:\n                        pipes_closed = False\n            scope_closed = scope.close()\n            receipt[\"coverageComplete\"] = scope.coverage\n            receipt[\"handlesClosed\"] = pipes_closed and scope_closed\n        if receipt[\"nativeTimedOut\"]:\n            receipt[\"failure\"] = \"TIMEOUT\"\n        elif receipt[\"stdoutOverflow\"] or receipt[\"stderrOverflow\"]:\n            receipt[\"failure\"] = \"STDIO_LIMIT\"\n        elif INTERRUPTED:\n            receipt[\"failure\"] = \"SUPERVISOR_INTERRUPTED\"\n        elif receipt[\"failure\"] == \"NONE\":\n            if not receipt[\"ownedDescendantsSettled\"]:\n                receipt[\"failure\"] = \"DESCENDANTS_UNSETTLED\"\n            elif not receipt[\"pipesDrained\"]:\n                receipt[\"failure\"] = \"DRAIN_UNAVAILABLE\"\n            elif not receipt[\"handlesClosed\"]:\n                receipt[\"failure\"] = \"HANDLE_CLOSURE_UNAVAILABLE\"\n            elif receipt[\"nativeExitCode\"] != 0:\n                receipt[\"failure\"] = \"ROOT_NONZERO\"\n    return receipt\n\ndef main():\n    env = os.environ\n    if len(sys.argv) != 1 or not hosted(env, sys.platform):\n        return 1\n    folder, temp = env.get(\"P6_COLL_OUTPUT_SCOPE\"), env.get(\"RUNNER_TEMP\")\n    if not folder or not temp or os.path.realpath(folder) != folder or os.path.dirname(folder) != temp or not os.path.basename(folder).startswith(\"p6-auth-private-\"):\n        return 1\n    run_owner = env.get(\"GITHUB_RUN_ID\", \"\") + \":1:p6-auth-readiness\"\n    if env.get(\"CALENDAR_FEED_CI_DISPOSABLE_STACK\") != run_owner or not env.get(\"GITHUB_RUN_ID\", \"\").isdigit():\n        return 1\n    command = [\"pnpm\", \"exec\", \"playwright\", \"test\", \"tests/e2e/calculations/calculation-mutation-safety.e2e.spec.ts\",\n               \"--project=chromium\", \"--grep\", \"P6-UNRESOLVED-SCOPE-DIAG-001\", \"--retries=0\", \"--workers=1\", \"--reporter=json\",\n               \"--config\", os.path.join(folder, \"p6.config.ts\")]\n    def launch():\n        kernel = Kernel()\n        with open(os.path.join(folder, \"supervisor-owner.json\"), \"x\", encoding=\"ascii\") as output:\n            json.dump({\"pid\": kernel.pid, \"birth\": kernel.info(kernel.pid)[\"birth\"], \"runOwner\": run_owner}, output, separators=(\",\", \":\"))\n        return subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,\n                                start_new_session=True, close_fds=True, bufsize=0)\n    signal.signal(signal.SIGTERM, interrupt)\n    signal.signal(signal.SIGINT, interrupt)\n    receipt = supervise(Kernel(), launch)\n    with open(os.path.join(folder, \"supervision.json\"), \"x\", encoding=\"ascii\") as output:\n        json.dump(receipt, output, separators=(\",\", \":\"))\n    return 0 if receipt[\"failure\"] == \"NONE\" else 1\n\nif __name__ == \"__main__\":\n    try:\n        sys.exit(main())\n    except Exception:\n        sys.exit(1)\n";
 
-const BASE = "65a69b3370db46ba0bee0f947ee288063518e3f8";
-export const REF = "refs/heads/codex/diagnostic-35-8-p6-final-guard-20261207";
+const BASE = "f8f474de16cea1f1eeef1825d6b4764e5a1d2c2f";
+export const REF = "refs/heads/codex/diagnostic-35-8-p6-cancel-order-20261207";
 const IMAGE_REPO = "mcr.microsoft.com/playwright";
 const IMAGE = IMAGE_REPO + ":v1.61.1-noble@sha256:5b8f294aff9041b7191c34a4bab3ac270157a28774d4b0660e9743297b697e48";
 const INDEX_DIGEST = IMAGE.split("@")[1];
@@ -1481,7 +1659,7 @@ async function armUnderScope(env, pid, scope) {
   if ((await proc(current)).birth !== witness.birth) negate();
   return first;
 }
-export async function armP6AtOwnedPage(page, target) {
+export async function armP6AtOwnedPage(page, target, testInfo) {
   const env = process.env;
   acceptHosted(env);
   const mediaRuntime = await runtimeWorker(env);
@@ -1521,7 +1699,7 @@ export async function armP6AtOwnedPage(page, target) {
   if (first.birth !== after.birth || first.parent !== after.parent || first.group !== after.group
       || first.session !== after.session || after.state === "Z" || !sameInode(await stat(pidExecutable), verifiedExe.stat)
       || owned.exitCode !== null || owned.signalCode !== null || !map.live()) negate();
-  const proof = behaviorModule.createCase(bridgeModule.createBridge({ api, page, server: core.server, target }));
+  const proof = behaviorModule.createCase(bridgeModule.createBridge({ api, page, server: core.server, target, testInfo, admittedBrowser:browser }));
   try { p6RegisterMediaArm(proof, mediaRuntime); } catch { /* Optional metadata stays unavailable. */ }
   return proof;
 }
@@ -1530,7 +1708,7 @@ export function createP6Case(bridge) { return behaviorModule.createCase(bridge);
 
 const MAX = 16_384;
 const WITNESS = "p6-auth-readiness-closed.json";
-const ARTIFACT_SCHEMA = 9;
+const ARTIFACT_SCHEMA = 10;
 const TITLE = "P6-UNRESOLVED-SCOPE-DIAG-001";
 const FILE = "tests/e2e/calculations/calculation-mutation-safety.e2e.spec.ts";
 const SELECTED_ARGS = ["exec","playwright","test",FILE,"--project=chromium","--grep",TITLE,"--retries=0","--workers=1","--reporter=json"];
