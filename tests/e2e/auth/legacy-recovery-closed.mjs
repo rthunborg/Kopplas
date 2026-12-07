@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const LEGACY_FILE = "legacy-passwordless-recovery-native.e2e.spec.ts";
-export const LEGACY_CASE = "LEGACY_ADMIN_RESET_PASSWORDLESS_OTP_RECIPIENT";
-export const LEGACY_ATTACHMENT = "legacy-passwordless-recovery-closed.json";
+export const LEGACY_FILE = "legacy-expiry-notice.e2e.spec.ts";
+export const LEGACY_CASE = "LEGACY_RECOVERY_EXPIRY_NOTICE_REDIRECTS";
+export const LEGACY_ATTACHMENT = "era-legacy-expiry-notice-closed";
 export const LEGACY_RESULT = "legacy-recovery-result.json";
 export const LEGACY_RUNTIME = "legacy-recovery-runtime.json";
 export const LEGACY_RECIPIENT = "era-legacy-passwordless-recovery-20261207@example.test";
@@ -19,13 +19,9 @@ const keys = (value, names) => value !== null && typeof value === "object" && !A
   && Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name));
 const int = (value, max) => Number.isSafeInteger(value) && value >= 0 && value <= max;
 const has = (values, value) => values.includes(value);
-const booleans = ["unconfirmedBeforeOtp", "confirmedWithoutPassword", "activeMembershipVerified", "adminResetRecorded", "standardMailLink",
-  "recipientStartedSignedOut", "passwordPageClean", "passwordSaved", "appSaveRejected", "freshPasswordUiLogin", "browserClosed", "issuerClosed",
-  "recipientAbsent", "captureClosed"];
-const timing = ["otpElapsedMs", "clickElapsedMs", "saveElapsedMs"];
-const timestamps = ["confirmedAtMs", "recoverySentAtMs"];
-const branches = ["IMPLICIT_RECOVERY", "CODE", "PROVIDER_ERROR", "OTHER"];
-const stops = [null, "PREFLIGHT", "OTP_ACTIVATION", "MEMBERSHIP", "ADMIN_RESET", "LEGACY_CALLBACK", "PASSWORD_SAVE", "FRESH_PASSWORD_LOGIN"];
+const noticeRoles = ["RECOVERY_UNAVAILABLE", "INVITE_STAYS_GENERIC"];
+const noticePhases = ["SIGNED_OUT", "NAVIGATION", "REDIRECT", "INHERITANCE", "COPY_AND_SCRUB", "AUTH_QUIET", "PAGE_CLOSE", "COMPLETE"];
+const noticeBooleans = ["redirect307", "inheritedBeforeHydration", "fixedCopyAndScrub", "browserAuthQuiet", "pageClosed"];
 export const testStatuses = ["passed", "failed", "timedOut", "skipped", "interrupted", "unavailable"];
 export const runStatuses = ["passed", "failed", "timedout", "interrupted"];
 
@@ -38,22 +34,13 @@ export function readClosed(raw, maximum = 4096) {
 
 export function readLegacyTrace(raw) {
   const trace = readClosed(raw, 2048);
-  if (!keys(trace, ["schemaVersion", "kind", "failedAt", "providerStatus", "callback", "completePage", ...booleans, ...timing, ...timestamps])
-      || trace.schemaVersion !== 1 || trace.kind !== "ERA_LEGACY_PASSWORDLESS_RECOVERY_CHARACTERIZATION" || !has(stops, trace.failedAt)
-      || !booleans.every(name => typeof trace[name] === "boolean")
-      || !timing.every(name => trace[name] === null || int(trace[name], 240_000))
-      || !timestamps.every(name => trace[name] === null || (int(trace[name], 8_640_000_000_000_000) && trace[name] > 0))
-      || !has([null, 302, 303, 307, 308], trace.providerStatus)) refuse();
-  if (trace.callback !== null) {
-    const callback = trace.callback, fields = ["access", "refresh", "code", "error", "typeRecovery"];
-    if (!keys(callback, ["branch", "fields"]) || !has(branches, callback.branch) || !keys(callback.fields, fields)
-        || !fields.every(name => typeof callback.fields[name] === "boolean")) refuse();
-    const f = callback.fields;
-    const branch = f.error ? "PROVIDER_ERROR" : f.code ? "CODE" : f.access && f.refresh && f.typeRecovery ? "IMPLICIT_RECOVERY" : "OTHER";
-    if (callback.branch !== branch) refuse();
+  if (!keys(trace, ["schemaVersion", "observations"]) || trace.schemaVersion !== 1
+      || !Array.isArray(trace.observations) || trace.observations.length !== noticeRoles.length) refuse();
+  for (const [index, observation] of trace.observations.entries()) {
+    if (!keys(observation, ["role", "phase", ...noticeBooleans]) || observation.role !== noticeRoles[index]
+        || !has(noticePhases, observation.phase) || !noticeBooleans.every(name => typeof observation[name] === "boolean")
+        || (observation.phase === "COMPLETE") !== noticeBooleans.every(name => observation[name])) refuse();
   }
-  const page = ["access", "refresh", "recovery"];
-  if (trace.completePage !== null && (!keys(trace.completePage, page) || !page.every(name => typeof trace.completePage[name] === "boolean"))) refuse();
   return trace;
 }
 
@@ -113,14 +100,11 @@ function traceObservationMatches(observation, trace) {
 }
 
 export function positiveLegacyTrace(trace) {
-  return Boolean(trace && trace.failedAt === null && booleans.every(name => trace[name] === (name !== "appSaveRejected"))
-    && trace.providerStatus && trace.callback?.branch === "IMPLICIT_RECOVERY" && trace.completePage?.access
-    && trace.completePage.refresh && trace.completePage.recovery && timing.every(name => trace[name] !== null)
-    && trace.confirmedAtMs && trace.recoverySentAtMs > trace.confirmedAtMs);
+  return Boolean(trace && trace.observations.every(observation => observation.phase === "COMPLETE"));
 }
 
 export function requireLegacySources(tooling) {
-  for (const [file, bytes, sha] of [[LEGACY_FILE, 26_383, "0ec3f1e2589155de21ebcc884766b56c38afd6eb910f589084dfb836169b5777"],
+  for (const [file, bytes, sha] of [[LEGACY_FILE, 7290, "62814787c4bc16c2e9fb589c4671c97688ead65bbb249038123c1ea70774357b"],
     ["onboarding-owned-issuer.ts", 7_037, "34fc8c4ccfdee65f91c97b957d7677276b90e2876cc00f7cfb1e8f021a63e429"]]) {
     const value = readFileSync(join(tooling, "tests/e2e/auth", file));
     if (value.length !== bytes || createHash("sha256").update(value).digest("hex") !== sha) refuse();

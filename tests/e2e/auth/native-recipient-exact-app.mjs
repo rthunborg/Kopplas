@@ -3,20 +3,21 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { isAbsolute, join, resolve } from "node:path";
-export const APP_HEAD = "997dbcd0e3eb7c825682cbe48b329337c1e6333c";
-export const APP_TREE = "500cbb7af027b800c8d0e7dfcc7b97439f19ea66";
-export const APP_INDEX = "2f63f11e50c3d1d5785e9848de6750ecb82d2191b7a669d6adf828f025df4e2f";
-export const EXACT_REF = "refs/heads/codex/diagnostic-era-legacy-recovery-native-fixture-20261207";
+export const APP_HEAD = "e6dba27032b8bfa5893b89dc428c5fd15f95b838";
+export const APP_TREE = "8ea4a8e2f52bbd114da92460d8fa5d3f448d60ec";
+export const APP_INDEX = "850273bda588a0c60088840da829ffc3e4b154e8f566cd5424a98ce2cce17e5a";
+export const EXACT_REF = "refs/heads/codex/diagnostic-era-recovery-expiry-notice-20261207";
 const need = (condition, code) => { if (!condition) throw new Error(code); };
 const sha = value => createHash("sha256").update(value).digest("hex");
 const PINS = Object.freeze({
+  "src/features/admin-users/auth-email-link-feedback.ts": Object.freeze({"bytes":2407,"sha256":"26821da08278840c180d9a1488c27f427aa5af3e7fb593662e0863ebb085c9a4"}),
   "src/server/commands/admin-users/lifecycle.ts": Object.freeze({"bytes":4544,"sha256":"4277bc08f73888cb0415defb3037319aa1ca26575ab20fefa92c6e4b49b72bb2"}),
   "src/server/auth/admin-user-service.ts": Object.freeze({"bytes":6760,"sha256":"35c0cc27a650f085e817d0cd031734372b0df3a859247019935a815c3bfc10a6"}),
   "src/components/admin-users/UserDetailPanel.tsx": Object.freeze({"bytes":5671,"sha256":"c5450c853effa58243d7da7fb665bbb7a495048fcbca62a480803e25bb4f5f80"}),
-  "src/app/auth/invite/confirm/route.ts": Object.freeze({"bytes":2017,"sha256":"670b65bd64310eda97d07e3e9c6943d68ec54814db1aaf9c139ce9d0df525f4b"}),
-  "src/app/auth/invite/complete/page.tsx": Object.freeze({"bytes":2576,"sha256":"bbceec6b5fc518aa5f9e6662968fa4ee43e24e4fbd8bf3a1c72fcda8743d9557"}),
+  "src/app/auth/invite/confirm/route.ts": Object.freeze({"bytes":2608,"sha256":"b6ca4bd5ba27b2a63014108ca79444634fe4b66fb3cafd8e628da4aa548b1f98"}),
+  "src/app/auth/invite/complete/page.tsx": Object.freeze({"bytes":2816,"sha256":"10ec7068c2957b0b85e29dd3feb010cec225dbbdfc7076cd54db95b3cf5dfe77"}),
   "src/app/(auth)/password/update/page.tsx": Object.freeze({"bytes":1837,"sha256":"a20b91b99e1ba71006ff5282b297d2950c7c134e8dbef3fbea3f9c2085a382b8"}),
-  "src/app/(auth)/login/page.tsx": Object.freeze({"bytes":7505,"sha256":"efc0b8e8b839d6228cd7fec1609296796b627763c1c9b84c7e6ba67199073b25"}),
+  "src/app/(auth)/login/page.tsx": Object.freeze({"bytes":8035,"sha256":"d73d1d9b308269ef10d176d39c0d705bf370edded8ab8b7e5f4eb993d6b1f921"}),
   "src/server/db/supabase-browser-client.ts": Object.freeze({"bytes":1074,"sha256":"6355dc3b82e867add7b9e8447fbcba2669f3d692858716cfc3d9ed573284646b"}),
   "supabase/config.toml": Object.freeze({"bytes":17832,"sha256":"2e705621c89872cc0291e3ee54a08e55e072a14272b43e6248874650549bdfed"}),
   "supabase/templates/magic-link.html": Object.freeze({"bytes":1001,"sha256":"908ea4d031fb412ecb3afa81c05076d0b52ba7a2335b34b40c48ab234839a522"}),
@@ -27,7 +28,7 @@ const PINS = Object.freeze({
   "tests/factories/platform-operators.ts": Object.freeze({"bytes": 47110, "sha256": "024d4bc773f9422a4a9b82f4dd9e8f0d0bcb997059f8d703bf5ac9894162f96e"}),
   "tsconfig.json": Object.freeze({"bytes": 1680, "sha256": "cdee2afdf6577f9d608a8b6a2880c27c72d52b3fdb4175d6841c39c1593d5063"}),
   "package.json": Object.freeze({"bytes": 2981, "sha256": "a64e7bcf1e3c3514871905b1522cd06c8d03179238079c8bbb2dd71d7f73c264"}),
-  "pnpm-lock.yaml": Object.freeze({"bytes": 162204, "sha256": "d7be4183910c72aad4052f283862b6fce0e0eb75d22baecbc903db27e7aa6ab8"}),
+  "pnpm-lock.yaml": Object.freeze({"bytes": 162204, "sha256": "d067d7f5c8fd23449ddbf5b8be5e608711d9ba50c8cd56d5a5a357adf9b1cea3"}),
   "scripts/ci/browser-runtime.mjs": Object.freeze({"bytes": 7169, "sha256": "6e458a649d018c0dfff6ca7f536c94e58e6b936eba804e7df032e024b6156d28"}),
   "scripts/quality/frontend-gate.mjs": Object.freeze({"bytes": 16881, "sha256": "2b9bba5f67d564fbb7b9ef3dfdc640ac0e4c1f8300941f5b17905a936a166749"}),
 });
