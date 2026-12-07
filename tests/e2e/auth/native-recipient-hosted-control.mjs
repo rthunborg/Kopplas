@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { assertHosted, runtimeRoot, ORIGIN, REF } from "./native-recipient-runtime-metadata.mjs";
 import { appLocations, exactAppBinding, bindToolingDependencies, requireSingleDependencyGraph } from "./native-recipient-exact-app.mjs";
 export { assertHosted, runtimeRoot, ORIGIN, REF };
-export const BASE = "815b4f02f7af1dc274319dc5e6f1d10a574b6fa1";
+export const BASE = "b416723b580b0a3d9dc4270ebe86284c1daded6b";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
 export const RECIPIENT = "era-seven-day-capture-20261204@example.test";
@@ -52,7 +52,7 @@ function prepare() {
   if (event.created !== true || event.deleted !== false || event.forced !== false || event.after !== process.env.GITHUB_SHA) throw new Error("FIRST_CREATE_PUSH_ONLY");
   if (cmd("git", ["-C", tooling, "rev-parse", "HEAD"]).trim() !== process.env.GITHUB_SHA) throw new Error("CHECKOUT_HEAD_REQUIRED");
   if (cmd("git", ["-C", tooling, "rev-list", "--parents", "-n", "1", "HEAD"]).trim() !== process.env.GITHUB_SHA + " " + BASE) throw new Error("EXACT_SINGLE_CARRIER_PARENT_REQUIRED");
-  const expectedCarrierChanges = "M\t.github/workflows/era-native-recipient-https.yml\nA\ttests/e2e/auth/fixed-three-redirect-probes.mjs\nM\ttests/e2e/auth/native-recipient-exact-app.mjs\nA\ttests/e2e/auth/native-recipient-fixed-probe-entry.mjs\nM\ttests/e2e/auth/native-recipient-hosted-control.mjs\nM\ttests/e2e/auth/native-recipient-runtime-metadata.mjs";
+  const expectedCarrierChanges = "M\t.github/workflows/era-native-recipient-https.yml\nM\ttests/e2e/auth/fixed-three-redirect-probes.mjs\nM\ttests/e2e/auth/native-recipient-exact-app.mjs\nM\ttests/e2e/auth/native-recipient-hosted-control.mjs\nM\ttests/e2e/auth/native-recipient-runtime-metadata.mjs";
   if (cmd("git", ["-C", tooling, "diff-tree", "--no-commit-id", "--name-status", "--no-renames", "-r", "HEAD"]).trim() !== expectedCarrierChanges) throw new Error("EXACT_FIVE_PATH_CARRIER_CHANGES_REQUIRED");
   cmd("git", ["-C", tooling, "diff", "--exit-code", BASE, "HEAD", "--", "src", "supabase/migrations", "supabase/seed.sql", "supabase/templates", "supabase/config.toml", "supabase/cli-profile.yaml", "pnpm-lock.yaml", "package.json", ".github/workflows/ci.yml", "scripts/ci/browser-runtime.mjs"]);
   const cliProfile = readFileSync("supabase/cli-profile.yaml");
@@ -324,6 +324,20 @@ async function substrate(operation) {
 const fixedKeys = (value, names) => value !== null && Object.getPrototypeOf(value) === Object.prototype
   && Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name));
 const fixedInt = (value, max) => Number.isSafeInteger(value) && value >= 0 && value <= max;
+const fixedDiscriminator = value => {
+  if (!fixedKeys(value, ["schemaVersion", "firstPrimary", "firstTracked", "firstCleanup"]) || value.schemaVersion !== 1) return false;
+  const sites = ["LISTENER_CALLBACK", "LISTENER_SINK", "LISTENER_PROVIDER", "NEW_CONTEXT", "ROUTE_WEBSOCKET", "ROUTE_REGISTER", "NEW_PAGE", "PAGE_BLANK_CHECK", "NEW_CDP", "FRAME_TREE", "FRAME_ID_CHECK", "NETWORK_ENABLE", "FETCH_ENABLE", "ALLOW_CHECK", "DENY_CHECK", "POPUP_EVALUATE", "POPUP_WAIT", "POPUP_CHECK", "SUBFRAME_EVALUATE", "SUBFRAME_WAIT", "SUBFRAME_CHECK", "BODY_CHECK_REGISTER", "CONTEXT_CLOSE", "CONTEXT_CLOSED_CHECK", "SESSION_CLOSE_WAIT", "PENDING_DRAIN", "PENDING_EMPTY_CHECK", "GLOBAL_CONTEXT_CLOSE", "LISTENER_CLOSE", "FINAL_CHECKS", "FINAL_ARRIVALS", "ROUTE_FRAME", "ROUTE_ABORT_CAP", "ROUTE_CONTINUE", "ROUTE_ABORT_DENIED", "FETCH_PAUSE_GUARD", "FETCH_CONTINUE_INITIAL", "FETCH_REDIRECT_JOIN", "FETCH_CONTINUE_ALLOWED", "FETCH_FAIL_REDIRECT", "FETCH_FAIL_DENIED", "FETCH_FAIL_OTHER", "COMPLETE_CHECK"];
+  const phases = { firstPrimary: ["SETUP", "NAVIGATION", "POPUP", "SUBFRAME", "FINAL_CHECK"], firstTracked: ["ROUTE", "FETCH"], firstCleanup: ["CLEANUP"] };
+  for (const slot of ["firstPrimary", "firstTracked", "firstCleanup"]) {
+    const row = value[slot];
+    if (row === null) continue;
+    if (!fixedKeys(row, slot === "firstTracked" ? ["stage", "phase", "site", "duringCleanup"] : ["stage", "phase", "site"])
+      || !["LISTENERS", "ALLOW", "LOCAL_DENY", "SINK_DENY", "COMPLETE"].includes(row.stage)
+      || !phases[slot].includes(row.phase) || !sites.includes(row.site)
+      || slot === "firstTracked" && typeof row.duringCleanup !== "boolean") return false;
+  }
+  return true;
+};
 /** Pure closed projection of this one fixed native child; no error strings or raw fallback. */
 export function projectFixedProbeChild(child, source) {
   const native = { exit: fixedInt(child.status, 255) ? child.status : null,
@@ -346,16 +360,18 @@ export function projectFixedProbeChild(child, source) {
       || value.acceptance !== 0) throw Error();
     const item = value.probe;
     if (item !== null) {
-      if (!fixedKeys(item, ["kind", "status", "stage", "fault", "scenarios", "positiveProviderToCallback", "samePortPathDenied", "outsideOriginDenied", "popupAndSubframeInitialDenied", "localDeniedArrivals", "externalSinkArrivals", "contextsClosed", "listenersClosed", "originalProviderRedirects", "sourceRuntimeBinding", "applicationAcceptance"])
-        || item.kind !== "ERA_FIXED_THREE_REDIRECT_PROBES_V2" || !["OBSERVED", "UNAVAILABLE"].includes(item.status)
+      if (!fixedKeys(item, ["kind", "status", "stage", "fault", "scenarios", "positiveProviderToCallback", "samePortPathDenied", "outsideOriginDenied", "popupAndSubframeInitialDenied", "localDeniedArrivals", "externalSinkArrivals", "contextsClosed", "listenersClosed", "originalProviderRedirects", "sourceRuntimeBinding", "applicationAcceptance", "discriminator"])
+        || item.kind !== "ERA_FIXED_THREE_REDIRECT_PROBES_V3" || !["OBSERVED", "UNAVAILABLE"].includes(item.status)
         || !["LISTENERS", "ALLOW", "LOCAL_DENY", "SINK_DENY", "COMPLETE"].includes(item.stage)
         || !["NONE", "DEADLINE", "EVENT_CAP", "FRAME_IDENTITY_UNAVAILABLE", "REDIRECT_LINK_UNAVAILABLE", "GUARD_EVIDENCE_UNAVAILABLE", "GUARD_OPERATION_UNAVAILABLE", "SETTLEMENT_UNAVAILABLE"].includes(item.fault)
         || !fixedInt(item.scenarios, 3) || !fixedInt(item.localDeniedArrivals, 96) || !fixedInt(item.externalSinkArrivals, 96)
         || !["positiveProviderToCallback", "samePortPathDenied", "outsideOriginDenied", "popupAndSubframeInitialDenied", "contextsClosed", "listenersClosed", "originalProviderRedirects"].every(key => typeof item[key] === "boolean")
+        || !fixedDiscriminator(item.discriminator)
         || item.sourceRuntimeBinding !== "EXISTING_CONTROLLER_REQUIRED" || item.applicationAcceptance !== 0) throw Error();
       if (item.status === "OBSERVED" && (item.stage !== "COMPLETE" || item.fault !== "NONE" || item.scenarios !== 3
         || item.localDeniedArrivals !== 0 || item.externalSinkArrivals !== 0
-        || !["positiveProviderToCallback", "samePortPathDenied", "outsideOriginDenied", "popupAndSubframeInitialDenied", "contextsClosed", "listenersClosed", "originalProviderRedirects"].every(key => item[key] === true))) throw Error();
+        || !["positiveProviderToCallback", "samePortPathDenied", "outsideOriginDenied", "popupAndSubframeInitialDenied", "contextsClosed", "listenersClosed", "originalProviderRedirects"].every(key => item[key] === true)
+        || !["firstPrimary", "firstTracked", "firstCleanup"].every(key => item.discriminator[key] === null))) throw Error();
     }
     if (value.status === "OBSERVED" && (value.stage !== "COMPLETE" || value.sourceDigest !== sha(Buffer.from(JSON.stringify(source)))
       || value.clientDisconnected !== true || item?.status !== "OBSERVED")) throw Error();
