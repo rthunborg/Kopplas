@@ -1,0 +1,114 @@
+# auto-bmad per-story state — written by scripts/state_update.py (full stable schema;
+# see references/state-and-resume.md). Prose belongs in reports/{key}.md, not here.
+story_key: spec-job-terminal-status-prerequisite-1
+epic_num: null
+story_num: null
+story_suffix: ""
+story_source: stories
+spec_folder: "C:/DEV/Kopplas/tmp/private/dot-17-1-terminal-prerequisite-worker-20261203/_bmad-output/specs/spec-job-terminal-status-prerequisite"
+story_id: "1"
+branch: codex/dot-17-1-terminal-prerequisite-worker-20261203
+status: in-progress
+updated_at: "2026-12-05T13:17:19Z"
+started_at: "2026-12-05T12:57:53Z"
+completed_at: null
+active_seconds: 1072
+timing_anchor: null
+is_first_in_epic: false
+is_last_in_epic: false
+git_mode: local
+base_branch: main
+selected_phase: cross_model_layer
+selected_role: independent-reviewer
+selected_profile: diverse_review
+selected_model: gpt-6.1-sol
+selected_effort: high
+selected_host: codex
+selected_tier: subagents
+selected_route: "cli:codex"
+escalation_reason: Distinct context-free read-only High review of exact terminal-guard sensitive implementation checkpoint.
+routing_ledger:
+  - "{\"effort\":\"high\",\"escalation_reason\":\"Sensitive terminal-status transactional-integrity, authorization, permissions, RLS and tenant-isolation assignment.\",\"host\":\"codex\",\"model\":\"gpt-6.1-sol\",\"phase\":\"build\",\"profile\":\"standard\",\"role\":\"build-delegate\",\"route\":\"subagent\",\"tier\":\"subagents\"}"
+  - "{\"effort\":\"high\",\"escalation_reason\":\"Distinct context-free read-only High review of exact terminal-guard sensitive implementation checkpoint.\",\"host\":\"codex\",\"model\":\"gpt-6.1-sol\",\"phase\":\"cross_model_layer\",\"profile\":\"diverse_review\",\"role\":\"independent-reviewer\",\"route\":\"cli:codex\",\"tier\":\"subagents\"}"
+tea_risk: high
+tea_selected: []
+tea_rationale: "Only admitted checks and six exact paths; no extra TEA artifacts or re-planning."
+epic_story_count: null
+stories_after_in_epic: null
+completed_phases: [0, 3]
+spec_path: "C:/DEV/Kopplas/tmp/private/dot-17-1-terminal-prerequisite-worker-20261203/_bmad-output/specs/spec-job-terminal-status-prerequisite/stories/1-enforce-permanent-terminal-job-status-before-material-usage-admission.md"
+spec_approved: true
+build:
+  status: blocked
+  blocking_condition: "Required isolated runtime/dependencies unavailable; required post-wait job-role recheck cannot be implemented within exact reviewed guard/source allocation."
+  followup_review_recommended: false
+  review_loop_iteration: 0
+  deferred_count: 0
+  warnings: [oversized]
+followup_passes: 0
+hitl_halt: null
+review_unverified: true
+story_trace: null
+legacy_review_resume: false
+legacy_review_iteration: null
+legacy_review_loop_done: false
+legacy_external_review_iterations: null
+legacy_convergence_unverified: false
+legacy_artifact_path: null
+commits: [ef547716e690e65b4615562431be5b544778c6fc, 52636ffad6d40b4b26d172d3e86acbbf2f16ec7a]
+phase8_steps:
+  trace_gate: null
+  nfr: null
+  test_review: null
+  reconcile: null
+  archive: null
+  retro: null
+gate_decision: null
+gate_iterations: 0
+deferred_work_archived: 0
+retro:
+  doc: null
+  verdict: null
+  open_action_items: 0
+bmad_status_flipped_at: null
+pr_url: null
+ci_run_url: null
+ci_status: unknown
+pr_merged: false
+merge_method: null
+merge_commit: null
+branch_deleted: false
+open_questions:
+  - Coordinator must reconcile the required post-wait job-role check without silently widening exact reviewed guard/source allocation.
+deferred_work: []
+blockers:
+  - Required isolated local DB/browser configuration and dependencies unavailable
+  - Required post-wait job-role recheck needs Coordinator scope reconciliation
+  - "Independent High CLI review blocked: reviewer file-access execution runtime unavailable"
+overrides:
+  release_sha256: 6e8731a2fe92878b4e17c47716a69587dc0f8ac05d12a9d7c3bbada3d22e0071
+  recovery: "MXC_RECOVERY_READ_OK; three reads exit 0"
+  hosted_ci: forbidden by owner
+  scope: "CAP1-CAP3 prerequisite only; four mapped checks plus admitted applicable local static verification"
+  publication: forbidden by owner
+constraints:
+  - Six exact assigned paths only
+  - No Material implementation
+  - No provider or hosted database access
+  - No new claim or native init
+parallel_run_id: e17-1-terminal-prerequisite-20261204
+native_claim_state: blocked
+required_check_results:
+  - "terminal-job-guard-db-matrix: unexecuted; executed=0; no pass or skip credit"
+  - "terminal-job-guard-db-catalogue: unexecuted; executed=0; no pass or skip credit"
+  - "terminal-job-guard-db-rollback-contention: unexecuted; executed=0; no pass or skip credit"
+  - "my-day-e05-browser: unexecuted; executed=0; no pass or skip credit"
+independent_review:
+  model: gpt-6.1-sol
+  reason: "Reviewer could not read diff; execution runtime unavailable. Exit zero is not completed review."
+  effort: high
+  cli_exit: 0
+  reviewer_session_id: 01a24657-3d3d-73c0-b33d-0d8267cdd566
+  output_sha256: c249c21ebad666ab14607abdad2430349d36a61563c94a6b1f047c6792b53331
+  revision: 52636ffad6d40b4b26d172d3e86acbbf2f16ec7a
+  status: blocked

@@ -2097,7 +2097,7 @@ test("actual ACL source and existing RLS010 reject actor metadata dependency and
   await assert.rejects(run(facts=>{facts.helpers=facts.helpers.filter((x:{purpose:string})=>x.purpose!=="actor");}));
 });
 test("new atomic migration cross-validates exact original bodies and eight substitutions without widening historical SQL",()=>{
-  const original=readFileSync(new URL("../../../../supabase/migrations/20261020220000_personal_calendar_feed.sql",import.meta.url),"utf8").replaceAll("\r\n","\n"),migration=readFileSync(new URL("../../../../supabase/migrations/20261021102723_calendar_feed_preparsed_actor_identity.sql",import.meta.url),"utf8");
+  const original=readFileSync(new URL("../../../../supabase/migrations/20261020220000_personal_calendar_feed.sql",import.meta.url),"utf8").replaceAll("\r\n","\n"),migration=readFileSync(new URL("../../../../supabase/migrations/20261021102723_calendar_feed_preparsed_actor_identity.sql",import.meta.url),"utf8").replaceAll("\r\n","\n");
   const names=["read_calendar_feed_status","manage_calendar_feed","read_calendar_feed_abuse"],counts=[3,2,3];let total=0;
   for(let i=0;i<names.length;i++){
     const at=original.indexOf("create function public."+names[i]+"("),a=original.indexOf("as $$",at)+5,b=original.indexOf("$$;",a),body=original.slice(a,b),tag="$original_"+i+"$";
@@ -2345,7 +2345,7 @@ test("actual native regression construction uses reversible bootstrap exact pred
   const {calendarOwnerAclSource:prepare}=await actualOwnerAclSeams(),s=ownerAclSources(),p=prepare(s.source,s.adapter,s.owner,s.migrator,s.schema,s.fn);
   assert.ok(p.bootstrap.includes(`create role ${s.owner}`));assert.ok(p.create.includes(`${s.schema}.${s.fn}(p_tenant_id uuid,p_attempt_id uuid default null)`));
   assert.equal(p.revoke,`revoke all on function ${p.identity} from public,anon,authenticated,service_role;`);assert.equal(p.grant,`grant execute on function ${p.identity} to authenticated;`);
-  const fragment=s.adapter.split(" -- Begin exact owner ACL reconciliation fragment.\n")[1].split(" -- End exact owner ACL reconciliation fragment.")[0];assert.ok(p.reconcile.includes(fragment));
+  const fragment=s.adapter.replaceAll("\r\n","\n").split(" -- Begin exact owner ACL reconciliation fragment.\n")[1].split(" -- End exact owner ACL reconciliation fragment.")[0];assert.ok(p.reconcile.includes(fragment));
   for(const drift of [s.source.replace('do $$','do $other$'),s.source.replace('revoke all on function public.calendar_feed_attestation_payload(jsonb),','revoke all on function public.unrelated(jsonb),'),s.source.replace(s.source.split(/\r?\n/).find(line=>line.startsWith('revoke all on function ')&&line.includes('public.read_calendar_feed_status(uuid,uuid)'))!, 'revoke all on function public.read_calendar_feed_status(uuid,uuid) from public;'),s.source+'\n'+s.source.split(/\r?\n/).find(line=>line.startsWith('grant execute on function public.read_calendar_feed_status'))])assert.throws(()=>prepare(drift,s.adapter,s.owner,s.migrator,s.schema,s.fn));
   for(const drift of [s.adapter.replace(" -- Begin exact owner ACL reconciliation fragment."," -- other"),s.adapter.replace("1..cardinality(canonical_oids)","1..8")])assert.throws(()=>prepare(s.source,drift,s.owner,s.migrator,s.schema,s.fn));
   assert.throws(()=>prepare(s.source,s.adapter,'calendar_feed_owner',s.migrator,s.schema,s.fn));
