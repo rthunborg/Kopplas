@@ -12,9 +12,18 @@
  * This is a `"use client"` module: it uses ONLY the browser Supabase client (anon key) —
  * never the service-role key (the containment guard enforces this).
  */
-import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { hasRecoveryLinkFeedback, recoveryLinkUnavailableMessage } from "@/features/admin-users/auth-email-link-feedback";
 import { createSupabaseBrowserClient } from "@/server/db/supabase-browser-client";
+
+function RecoveryLinkFeedback() {
+  const searchParams = useSearchParams();
+  if (!hasRecoveryLinkFeedback(searchParams)) return null;
+  return <p role="alert" className="rounded-card bg-risk-surface px-ds-6 py-ds-5 text-body text-risk-text">
+    {recoveryLinkUnavailableMessage}
+  </p>;
+}
 
 export default function LoginPage() {
   const router = useRouter();
@@ -133,10 +142,12 @@ export default function LoginPage() {
             />
           </div>
 
-          {error && (
+          {error ? (
             <p id="login-error" ref={errorRef} tabIndex={-1} role="alert" className="rounded-card bg-risk-surface px-ds-6 py-ds-5 text-body text-risk-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
               {error}
             </p>
+          ) : (
+            <Suspense fallback={null}><RecoveryLinkFeedback /></Suspense>
           )}
 
           {unconfirmed && (
