@@ -773,10 +773,15 @@ test("P6-UNRESOLVED-SCOPE-DIAG-001", async ({ page }, info) => {
     if (stage === "BASELINE") execution.start("BASELINE_DRAIN");
     const drained = await settle();
     if (stage === "BASELINE") { execution.complete("BASELINE_DRAIN"); execution.start("BASELINE_FINAL_GUARDS"); }
+    if (stage === "BASELINE" && !drained) execution.finalGuard("OUTER_DRAIN");
     expect(drained).toBe(true);
+    if (stage === "BASELINE" && operations !== 0) execution.finalGuard("OUTER_OPERATIONS");
     expect(operations).toBe(0);
+    if (stage === "BASELINE" && inputGaps !== 0) execution.finalGuard("OUTER_INPUT_GAP");
     expect(inputGaps).toBe(0);
+    if (stage === "BASELINE" && saturated) execution.finalGuard("OUTER_ROW_CAP");
     expect(saturated).toBe(false);
+    if (stage === "BASELINE" && !proof) execution.finalGuard("ADAPTER_MISSING");
     expect(proof?.finish({
       quiet: true, drained, operations, inputGaps, saturated,
       originalNoReplay: operations === 0 && fault === (stage === "FAULT"),
