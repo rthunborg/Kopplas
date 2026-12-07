@@ -8,15 +8,17 @@ import { appLocations, exactAppBinding, bindToolingDependencies, requireSingleDe
 import { LEGACY_RECIPIENT, LEGACY_RESULT, LEGACY_RUNTIME, admitLegacyPair, readClosed, requireLegacyAdmission,
   requireLegacyListing, requireLegacySources } from "./legacy-recovery-closed.mjs";
 export { assertHosted, runtimeRoot, ORIGIN, REF };
-export const BASE = "815b4f02f7af1dc274319dc5e6f1d10a574b6fa1";
+export const BASE = "c30bac299486c3babe298084294e2a4d5f1d642b";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
 const recipientPattern = `^${LEGACY_RECIPIENT.replaceAll(".", "[.]")}$`;
 const exactChanges = ["M\t.github/workflows/era-native-recipient-https.yml", ...[
-  ["A", "legacy-passwordless-recovery-native.e2e.spec.ts"], ["A", "legacy-recovery-closed-reporter.ts"],
-  ["A", "legacy-recovery-closed.mjs"], ["M", "native-recipient-exact-app.mjs"], ["M", "native-recipient-hosted-control.mjs"],
-  ["M", "native-recipient-runtime-metadata.mjs"], ["A", "onboarding-owned-issuer.ts"],
-  ["M", "playwright.native-recipient-https.config.ts"],
+  ["M", "legacy-passwordless-recovery-native.e2e.spec.ts"],
+  ["M", "legacy-recovery-closed-reporter.ts"],
+  ["M", "legacy-recovery-closed.mjs"],
+  ["M", "native-recipient-exact-app.mjs"],
+  ["M", "native-recipient-hosted-control.mjs"],
+  ["M", "native-recipient-runtime-metadata.mjs"],
 ].map(([status, name]) => `${status}\ttests/e2e/auth/${name}`)].join("\n");
 export const sha = b => createHash("sha256").update(b).digest("hex");
 const save = (f, value) => {

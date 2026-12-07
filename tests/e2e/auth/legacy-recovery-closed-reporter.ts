@@ -1,10 +1,10 @@
-import type { FullResult, Reporter, Suite, TestCase, TestResult } from "@playwright/test/reporter";
+import type { FullResult, Reporter, Suite, TestCase, TestResult, TestStep } from "@playwright/test/reporter";
 import { createHash } from "node:crypto";
 import { closeSync, constants, fsyncSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appLocations, requireSingleDependencyGraph } from "./native-recipient-exact-app.mjs";
 import { assertHosted, requireNativeBrowserEndpoint, runtimeRoot } from "./native-recipient-runtime-metadata.mjs";
-import { LEGACY_ATTACHMENT, LEGACY_CASE, LEGACY_FILE, LEGACY_RESULT, positiveLegacyTrace, readClosed,
+import { LEGACY_CASE, LEGACY_FILE, LEGACY_RESULT, createLegacyTraceObservation, observeLegacyAttachment, positiveLegacyTrace, readClosed,
   readLegacyTrace, requireLegacyAdmission, requireLegacySources, runStatuses, same, testStatuses } from "./legacy-recovery-closed.mjs";
 
 type Source = ReturnType<typeof requireSingleDependencyGraph>;
@@ -27,6 +27,8 @@ export default class LegacyRecoveryClosedReporter implements Reporter {
   private binding: { source: Source; buildIdSHA256: string } | null = null;
   private selected: TestCase | null = null;
   private trace: Trace | null = null;
+  private readonly traceObservation = createLegacyTraceObservation();
+  private attachmentState = "RESULT_UNAVAILABLE";
   private nativeTestStatus = "unavailable";
   private durationMs: number | null = null;
   private retry0 = false;
@@ -48,6 +50,10 @@ export default class LegacyRecoveryClosedReporter implements Reporter {
     this.selected = item;
   }
 
+  onStepEnd(item: TestCase, _result: TestResult, step: TestStep) {
+    if (this.selected?.id === item.id) this.traceObservation.step(step.category, step.title, Boolean(step.error));
+  }
+
   onTestEnd(item: TestCase, result: TestResult) {
     try {
       if (this.ended || !this.selected || this.selected.id !== item.id) throw new Error("LEGACY_RESULT_IDENTITY_REFUSED");
@@ -56,11 +62,10 @@ export default class LegacyRecoveryClosedReporter implements Reporter {
       if (testStatuses.includes(result.status)) this.nativeTestStatus = result.status;
       if (Number.isInteger(result.duration) && result.duration >= 0 && result.duration <= 735_000) this.durationMs = result.duration;
       if (result.errors.length) this.invalid = true;
-      if (result.attachments.length !== 1) throw new Error("LEGACY_CLOSED_ATTACHMENT_COUNT");
-      const attachment = result.attachments[0];
-      if (attachment.name !== LEGACY_ATTACHMENT || attachment.contentType !== "application/json" || attachment.path !== undefined
-          || !Buffer.isBuffer(attachment.body)) throw new Error("LEGACY_CLOSED_ATTACHMENT_IDENTITY");
-      this.trace = readLegacyTrace(attachment.body);
+      const observed = observeLegacyAttachment(result.attachments);
+      this.attachmentState = observed.state;
+      this.trace = observed.trace;
+      if (observed.state !== "ACCEPTED") this.invalid = true;
     } catch { this.invalid = true; }
   }
 
@@ -70,9 +75,10 @@ export default class LegacyRecoveryClosedReporter implements Reporter {
     const nativeRunStatus = runStatuses.includes(result.status) ? result.status : "failed";
     const passed = verified && this.ended && !this.invalid && this.retry0 && this.durationMs !== null && !this.globalErrors
       && !this.unexpectedOutput && nativeRunStatus === "passed" && this.nativeTestStatus === "passed" && positiveLegacyTrace(this.trace);
-    const raw = JSON.stringify({ schemaVersion: 1, kind: "ERA_LEGACY_RECOVERY_CLOSED", source: this.binding?.source ?? null,
+    const raw = JSON.stringify({ schemaVersion: 2, kind: "ERA_LEGACY_RECOVERY_CLOSED", source: this.binding?.source ?? null,
       buildIdSHA256: this.binding?.buildIdSHA256 ?? null, status: passed ? "passed" : "failed", nativeRunStatus,
       nativeTestStatus: this.nativeTestStatus, retry0: this.retry0, durationMs: this.durationMs, trace: this.trace,
+      traceObservation: this.traceObservation.snapshot(this.attachmentState),
       sourceBindingVerified: verified, globalErrors: this.globalErrors, unexpectedOutput: this.unexpectedOutput, physicalOrReleaseCredit: false });
     if (Buffer.byteLength(raw) > 4096) throw new Error("LEGACY_CLOSED_RECORD_CAP");
     const fd = openSync(join(runtimeRoot(), LEGACY_RESULT), constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);

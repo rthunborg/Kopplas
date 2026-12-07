@@ -57,6 +57,56 @@ export function readLegacyTrace(raw) {
   return trace;
 }
 
+const legacyStepPrefix = "ERA_LEGACY_TRACE:";
+const fixtureStepPrefix = "ERA_RECIPIENT_CLOSED:";
+const fixtureTraceStages = ["NONE_OBSERVED", "FIXTURE_CERTIFICATE_ENTERED", "FIXTURE_TLS_HEALTH_ENTERED", "FIXTURE_TLS_HEALTH_PASSED",
+  "FIXTURE_POLICY_ENTERED", "FIXTURE_POLICY_PASSED", "FIXTURE_CONTEXT_USE_ENTERED"];
+const bodyTraceStages = ["NONE_OBSERVED", "BODY_ENTERED", "HARNESS_PASSED", "ENTRY_GUARDS_PASSED",
+  "PROTECTED_BODY_ENTERED", "CLEANUP_ENTERED", "TRACE_ATTACH_ENTERED", "TRACE_ATTACH_RETURNED"];
+const traceTransports = ["RESULT_UNAVAILABLE", "ATTACHMENT_ABSENT", "ATTACHMENT_MULTIPLE", "IDENTITY_REFUSED", "SCHEMA_REFUSED", "ACCEPTED"];
+
+/** @param {{step: (title: string, callback: () => Promise<void>) => Promise<unknown>}} runner @param {string} stage */
+export async function witnessLegacyTrace(runner, stage) {
+  try { if (bodyTraceStages.indexOf(stage) > 0) await runner.step(legacyStepPrefix + stage, async () => {}); }
+  catch { /* Optional evidence never replaces a native result or cleanup. */ }
+}
+
+export function createLegacyTraceObservation() {
+  let fixture = 0, body = 0;
+  const advance = (previous, list, title, prefix) => {
+    if (!title.startsWith(prefix)) return previous;
+    const next = list.indexOf(title.slice(prefix.length));
+    return next < 1 ? previous : next === previous + 1 ? next : -1;
+  };
+  return {
+    step(category, title, failed) {
+      if (category !== "test.step" || typeof title !== "string" || failed !== false) return;
+      if (fixture >= 0) fixture = advance(fixture, fixtureTraceStages, title, fixtureStepPrefix);
+      if (body >= 0) body = advance(body, bodyTraceStages, title, legacyStepPrefix);
+    },
+    snapshot(attachment) {
+      return { fixture: fixture < 0 ? "UNAVAILABLE" : fixtureTraceStages[fixture],
+        body: body < 0 ? "UNAVAILABLE" : bodyTraceStages[body], attachment };
+    },
+  };
+}
+
+export function observeLegacyAttachment(attachments) {
+  if (attachments.length !== 1) return { state: attachments.length ? "ATTACHMENT_MULTIPLE" : "ATTACHMENT_ABSENT", trace: null };
+  const [item] = attachments;
+  if (item.name !== LEGACY_ATTACHMENT || item.contentType !== "application/json" || item.path !== undefined || !Buffer.isBuffer(item.body))
+    return { state: "IDENTITY_REFUSED", trace: null };
+  try { return { state: "ACCEPTED", trace: readLegacyTrace(item.body) }; }
+  catch { return { state: "SCHEMA_REFUSED", trace: null }; }
+}
+
+function traceObservationMatches(observation, trace) {
+  return keys(observation, ["fixture", "body", "attachment"])
+    && (observation.fixture === "UNAVAILABLE" || has(fixtureTraceStages, observation.fixture))
+    && (observation.body === "UNAVAILABLE" || has(bodyTraceStages, observation.body)) && has(traceTransports, observation.attachment)
+    && (observation.attachment === "ACCEPTED") === (trace !== null);
+}
+
 export function positiveLegacyTrace(trace) {
   return Boolean(trace && trace.failedAt === null && booleans.every(name => trace[name] === (name !== "appSaveRejected"))
     && trace.providerStatus && trace.callback?.branch === "IMPLICIT_RECOVERY" && trace.completePage?.access
@@ -65,7 +115,7 @@ export function positiveLegacyTrace(trace) {
 }
 
 export function requireLegacySources(tooling) {
-  for (const [file, bytes, sha] of [[LEGACY_FILE, 25_574, "344f353dfd85c5105d45a026c7cf71ae1cd0b861a1f5c8ca53cbb2599d46bb30"],
+  for (const [file, bytes, sha] of [[LEGACY_FILE, 26_038, "010e8f0cdb9e2986d606516c9993debf7ef507b3ea9c0d8cccaf74dd0daabb75"],
     ["onboarding-owned-issuer.ts", 7_037, "34fc8c4ccfdee65f91c97b957d7677276b90e2876cc00f7cfb1e8f021a63e429"]]) {
     const value = readFileSync(join(tooling, "tests/e2e/auth", file));
     if (value.length !== bytes || createHash("sha256").update(value).digest("hex") !== sha) refuse();
@@ -96,12 +146,13 @@ export function admitLegacyPair(reportRaw, runtimeRaw, intentRaw, source, owner,
       || runtime.groupSettlement !== "UNKNOWN_NOT_INFERRED_FROM_CHILD_CLOSE" || runtime.workflowStops !== "EXTERNAL_PROVIDER_READBACK_REQUIRED"
       || runtime.rawOutputRetained !== false || runtime.acceptance !== false) refuse();
   if (!keys(report, ["schemaVersion", "kind", "source", "buildIdSHA256", "status", "nativeRunStatus", "nativeTestStatus", "retry0", "durationMs",
-    "trace", "sourceBindingVerified", "globalErrors", "unexpectedOutput", "physicalOrReleaseCredit"])
-      || report.schemaVersion !== 1 || report.kind !== "ERA_LEGACY_RECOVERY_CLOSED" || !same(report.source, source)
+    "trace", "traceObservation", "sourceBindingVerified", "globalErrors", "unexpectedOutput", "physicalOrReleaseCredit"])
+      || report.schemaVersion !== 2 || report.kind !== "ERA_LEGACY_RECOVERY_CLOSED" || !same(report.source, source)
       || report.buildIdSHA256 !== build || report.sourceBindingVerified !== true || !has(["passed", "failed"], report.status)
       || !has(runStatuses, report.nativeRunStatus) || !has(testStatuses, report.nativeTestStatus)
       || typeof report.retry0 !== "boolean" || !(report.durationMs === null || int(report.durationMs, 735_000))
-      || !int(report.globalErrors, 20) || typeof report.unexpectedOutput !== "boolean" || report.physicalOrReleaseCredit !== false) refuse();
+      || !int(report.globalErrors, 20) || typeof report.unexpectedOutput !== "boolean" || report.physicalOrReleaseCredit !== false
+      || !traceObservationMatches(report.traceObservation, report.trace)) refuse();
   if (report.trace !== null) readLegacyTrace(Buffer.from(JSON.stringify(report.trace)));
   if (report.status === "passed" && (runtime.nativeExit !== 0 || runtime.deadline || runtime.forced || report.nativeRunStatus !== "passed"
       || report.nativeTestStatus !== "passed" || !report.retry0 || report.durationMs === null || report.globalErrors || report.unexpectedOutput

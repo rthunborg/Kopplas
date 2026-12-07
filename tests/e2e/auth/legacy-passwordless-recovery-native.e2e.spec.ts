@@ -5,6 +5,7 @@ import { adminQuery } from "../../../../app/tests/factories/admin-sql";
 import { assertLocalStack, LOCAL_SUPABASE_ANON_KEY, LOCAL_SUPABASE_SERVICE_ROLE_KEY, LOCAL_SUPABASE_URL } from "../../../../app/tests/support/test-env";
 import { expect, test, type Page, type TestInfo } from "./native-recipient-network-fixture";
 import { enrollOnboardingIssuer } from "./onboarding-owned-issuer";
+import { witnessLegacyTrace } from "./legacy-recovery-closed.mjs";
 
 const APP = "https://127.0.0.1:58343", AUTH = "http://127.0.0.1:54321", MAIL = "http://127.0.0.1:54324";
 const CALLBACK = `${APP}/auth/invite/confirm`, COMPLETE = "/auth/invite/complete";
@@ -285,8 +286,11 @@ async function observeCompletion(own: OwnedContext, trace: Trace) {
 
 test("LEGACY_ADMIN_RESET_PASSWORDLESS_OTP_RECIPIENT", async ({ browser, context }, info) => {
   test.setTimeout(240_000);
+  await witnessLegacyTrace(test, "BODY_ENTERED");
   assertHarness(info);
+  await witnessLegacyTrace(test, "HARNESS_PASSED");
   expect(context.pages().length).toBe(0);
+  await witnessLegacyTrace(test, "ENTRY_GUARDS_PASSED");
   const trace = newTrace(), marker = randomUUID(), membershipId = randomUUID();
   const password = `New-${randomUUID()}-Aa1!`;
   const provider = createClient(AUTH, LOCAL_SUPABASE_ANON_KEY, { auth: { flowType: "implicit", autoRefreshToken: false, persistSession: false, detectSessionInUrl: false } });
@@ -305,6 +309,7 @@ test("LEGACY_ADMIN_RESET_PASSWORDLESS_OTP_RECIPIENT", async ({ browser, context 
   let recipientId: string | undefined, setupAttempted = false, setupAcknowledged = false, opened = false, contextFault = false;
   let stage = "PREFLIGHT";
   try {
+    await witnessLegacyTrace(test, "PROTECTED_BODY_ENTERED");
     if ((await recipientRows(marker)).length) throw new Error("LEGACY_PREEXISTING_RECIPIENT");
     mail = await ownedMailbox();
     issuer = enrollOnboardingIssuer();
@@ -401,6 +406,7 @@ test("LEGACY_ADMIN_RESET_PASSWORDLESS_OTP_RECIPIENT", async ({ browser, context 
     await close(fresh);
   } catch { trace.failedAt = stage; }
   finally {
+    await witnessLegacyTrace(test, "CLEANUP_ENTERED");
     for (const own of contexts) { try { await close(own); } catch { contextFault = true; } }
     trace.browserClosed = opened && !contextFault && contexts.size === 0;
     if (issuer) {
@@ -426,9 +432,11 @@ test("LEGACY_ADMIN_RESET_PASSWORDLESS_OTP_RECIPIENT", async ({ browser, context 
       } catch { /* No cleanup proof. */ }
     }
     if (mail) { try { await mail.close(); trace.captureClosed = true; } catch { /* No capture proof. */ } }
+    await witnessLegacyTrace(test, "TRACE_ATTACH_ENTERED");
     const raw = JSON.stringify(trace);
     if (Buffer.byteLength(raw) > 2048) throw new Error("LEGACY_CLOSED_TRACE_CAP");
     await info.attach("legacy-passwordless-recovery-closed.json", { body: Buffer.from(raw), contentType: "application/json" });
+    await witnessLegacyTrace(test, "TRACE_ATTACH_RETURNED");
   }
   if (trace.failedAt || !trace.browserClosed || !trace.issuerClosed || !trace.recipientAbsent || !trace.captureClosed) {
     throw new Error(`LEGACY_NATIVE_PROOF_INCOMPLETE:${trace.failedAt ?? "CLEANUP"}`);
