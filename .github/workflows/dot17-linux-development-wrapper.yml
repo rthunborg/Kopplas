@@ -1,0 +1,285 @@
+name: Dot 17.1 exact protected-main Linux development wrapper
+run-name: dot17-development-wrapper:${{ github.sha }}
+on:
+  push:
+    branches: [codex/diagnostic-dot17-linux-development-wrapper-20261207]
+permissions:
+  contents: read
+concurrency:
+  group: dot17-linux-development-wrapper-20261207
+  cancel-in-progress: false
+
+jobs:
+  wrapper:
+    if: ${{ github.repository == 'rthunborg/Kopplas' && github.actor == 'rthunborg' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-dot17-linux-development-wrapper-20261207' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 36
+    steps:
+      - name: Checkout exact protected app
+        uses: actions/checkout@v4
+        with:
+          ref: 6a37b202dd6bee32eac30d2da3e6b2ceb3f1aef4
+          path: app
+          persist-credentials: false
+      - name: Install pinned pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: app/package.json
+          run_install: false
+      - name: Setup pinned Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.2"
+      - name: Setup pinned Python for focused contracts
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.3"
+      - name: Run exact development wrapper once
+        id: proof
+        shell: bash
+        working-directory: app
+        run: |
+          set -euo pipefail
+          umask 077
+          python -I -S -B - <<'DOT17_PROOF'
+          import json
+          import os
+          import re
+          import selectors
+          import signal
+          import stat
+          import subprocess
+          import sys
+          import time
+          from pathlib import Path
+
+
+          APP = "6a37b202dd6bee32eac30d2da3e6b2ceb3f1aef4"
+          TREE = "a6bc79f5526cd922603ecbf0256917f4646a922a"
+          REF = "refs/heads/codex/diagnostic-dot17-linux-development-wrapper-20261207"
+          STEPS = ("verify:lockfiles", "verify:service-role-containment", "typecheck", "lint", "test:unit",
+                   "test:bmad-focused", "test:auto-bmad-focused", "build", "verify:bundle-containment")
+          INSTALL = ("pnpm", "install", "--frozen-lockfile")
+          WRAPPER = ("pnpm", "run", "verify:development")
+          CAP = 16 * 1024 * 1024
+          NODE = "22.23.2"
+          PNPM = "10.24.0"
+          PYTHON = "3.12.3"
+          UNIT_COUNTS = (4050, 4050, 0, 0, 0, 0)
+          FOCUSED_COUNTS = (2, 41, 10, 5)
+          UNIT_SUMMARY = re.compile(rb"(?m)^# tests ([0-9]{1,6})\n# suites [0-9]{1,6}\n# pass ([0-9]{1,6})\n"
+                                    rb"# fail ([0-9]{1,6})\n# cancelled ([0-9]{1,6})\n# skipped ([0-9]{1,6})\n# todo ([0-9]{1,6})$")
+          UNSETTLED_NODE_SUMMARY = re.compile(rb"(?m)^# tests(?: |$)")
+          PYTHON_SUMMARY = re.compile(rb"(?m)^Ran ([0-9]{1,6}) tests? in [0-9.]+s\n\n(OK|FAILED)(?: \([^\n]*\))?$")
+          PYTHON_POSITIVE = re.compile(rb"(?m)^Ran ([0-9]{1,6}) tests? in [0-9.]+s\n\nOK$")
+          STAGE = re.compile(rb"(?m)^Development verification: ([^\r\n]*)$")
+
+
+          def public_environment(original):
+              # GitHub metadata, tokens, npm credentials and project service settings stay outside the child.
+              inherited = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "PNPM_HOME")
+              env = {key: original[key] for key in inherited if key in original}
+              env.update(CI="true", NO_COLOR="1", FORCE_COLOR="0", NEXT_TELEMETRY_DISABLED="1",
+                         PYTHONDONTWRITEBYTECODE="1", GIT_OPTIONAL_LOCKS="0", NODE_OPTIONS="",
+                         NPM_CONFIG_USERCONFIG="/dev/null", NPM_CONFIG_GLOBALCONFIG="/dev/null")
+              return env
+
+
+          def small(argv, cwd, env):
+              result = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                                      check=True, timeout=30)
+              if len(result.stdout) > 1024 or result.stderr:
+                  raise ValueError("SOURCE_COMMAND_REFUSED")
+              return result.stdout.strip()
+
+
+          def exact_source(cwd, env):
+              return (small(("git", "rev-parse", "HEAD", "HEAD^{tree}"), cwd, env).splitlines()
+                      == [APP.encode(), TREE.encode()]
+                      and small(("git", "status", "--porcelain=v1", "--untracked-files=all"), cwd, env) == b"")
+
+
+          def launch(argv, cwd, env, seconds):
+              """Drain the unlogged pipe within fixed byte and time limits. Never spool raw output."""
+              raw = bytearray()
+              disposition = "EOF"
+              rc = None
+              process = None
+              try:
+                  process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                             stderr=subprocess.STDOUT, start_new_session=True, bufsize=0)
+                  deadline = time.monotonic() + seconds
+                  with selectors.DefaultSelector() as selector:
+                      selector.register(process.stdout, selectors.EVENT_READ)
+                      while True:
+                          left = deadline - time.monotonic()
+                          if left <= 0 or not selector.select(left):
+                              disposition = "DEADLINE"
+                              break
+                          part = os.read(process.stdout.fileno(), min(65536, CAP + 1 - len(raw)))
+                          if not part:
+                              rc = process.wait(timeout=max(0.001, deadline - time.monotonic()))
+                              break
+                          raw.extend(part)
+                          if len(raw) > CAP:
+                              disposition = "OUTPUT_CAP"
+                              break
+              except subprocess.TimeoutExpired:
+                  disposition = "DEADLINE"
+              except OSError:
+                  disposition = "SPAWN_REFUSED" if process is None else "PIPE_REFUSED"
+              finally:
+                  if process is not None:
+                      if disposition != "EOF":
+                          try:
+                              os.killpg(process.pid, signal.SIGKILL)
+                          except ProcessLookupError:
+                              pass
+                          except OSError:
+                              disposition = "STOP_REFUSED"
+                          try:
+                              rc = process.wait(timeout=3)
+                          except subprocess.TimeoutExpired:
+                              disposition = "STOP_UNOBSERVED"
+                      process.stdout.close()
+              return {"observation": disposition, "exit": rc if rc is not None and rc >= 0 else None,
+                      "signal": -rc if rc is not None and rc < 0 else None}, raw
+
+
+          def wrapper_projection(raw):
+              markers = tuple(STAGE.finditer(raw))
+              names = tuple(match.group(1).decode("ascii", errors="replace") for match in markers)
+              if names != STEPS[:len(names)]:
+                  return {"stageOrder": "REFUSED", "entered": [], "unit": None, "python": None}
+              sections = {name: raw[match.end():markers[i + 1].start() if i + 1 < len(markers) else len(raw)]
+                          for i, (name, match) in enumerate(zip(names, markers, strict=True))}
+              units = sections.get("test:unit", b"")
+              matching = UNIT_SUMMARY.findall(units)
+              unit = None
+              if len(matching) == 1 and len(UNSETTLED_NODE_SUMMARY.findall(units)) == 1:
+                  unit = dict(zip(("tests", "pass", "fail", "cancelled", "skipped", "todo"), map(int, matching[0]), strict=True))
+              python = None
+              focused = (sections.get("test:bmad-focused", b""), sections.get("test:auto-bmad-focused", b""))
+              selected = []
+              for data, expected in zip(focused, (1, 3), strict=True):
+                  counts = PYTHON_POSITIVE.findall(data)
+                  if len(counts) != expected or len(PYTHON_SUMMARY.findall(data)) != expected:
+                      break
+                  selected.extend(map(int, counts))
+              if len(selected) == 4:
+                  python = dict(zip(("memlog", "routing", "windowsPidContracts", "deliveryGate"), selected, strict=True))
+              return {"stageOrder": "EXACT_PREFIX", "entered": list(names), "unit": unit, "python": python}
+
+
+          def completed(projection):
+              return (projection["stageOrder"] == "EXACT_PREFIX" and tuple(projection["entered"]) == STEPS
+                      and projection["unit"] is not None and tuple(projection["unit"].values()) == UNIT_COUNTS
+                      and projection["python"] is not None and tuple(projection["python"].values()) == FOCUSED_COUNTS)
+
+
+          def discard(raw):
+              raw[:] = b"\x00" * len(raw)
+              raw.clear()
+
+
+          def publish(receipt, original):
+              root = Path(original["RUNNER_TEMP"]).resolve(strict=True)
+              directory = root / "dot17-wrapper-proof"
+              directory.mkdir(mode=0o700)
+              file = directory / "closed.json"
+              raw = (json.dumps(receipt, separators=(",", ":"), ensure_ascii=True) + "\n").encode("ascii")
+              if not 0 < len(raw) <= 4096:
+                  raise ValueError("CLOSED_PROOF_CAP")
+              with os.fdopen(os.open(file, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600), "wb") as handle:
+                  handle.write(raw)
+                  handle.flush()
+                  os.fsync(handle.fileno())
+              output = Path(original["GITHUB_OUTPUT"])
+              fd = os.open(output, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW)
+              with os.fdopen(fd, "w", encoding="ascii") as handle:
+                  if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                      raise ValueError("OUTPUT_NOT_REGULAR")
+                  handle.write("receipt_written=true\n")
+
+
+          def main(original):
+              cwd = Path.cwd().resolve()
+              source = Path(original["GITHUB_WORKSPACE"]).resolve() / "app"
+              carrier = original.get("GITHUB_SHA", "")
+              run = original.get("GITHUB_RUN_ID", "")
+              if (sys.platform != "linux" or cwd != source or source.is_symlink() or carrier == APP
+                      or not re.fullmatch("[0-9a-f]{40}", carrier) or not re.fullmatch("[1-9][0-9]{0,19}", run)
+                      or original.get("GITHUB_REPOSITORY") != "rthunborg/Kopplas" or original.get("GITHUB_REF") != REF
+                      or original.get("GITHUB_ACTOR") != "rthunborg" or original.get("GITHUB_EVENT_NAME") != "push"
+                      or original.get("GITHUB_RUN_ATTEMPT") != "1" or original.get("GITHUB_JOB") != "wrapper"):
+                  return 2
+              env = public_environment(original)
+              receipt = {"schemaVersion": 1, "kind": "DOT17_PROTECTED_MAIN_LINUX_DEVELOPMENT_WRAPPER",
+                         "binding": {"repository": "rthunborg/Kopplas", "carrierHead": carrier, "carrierRef": REF,
+                                     "runId": run, "attempt": 1, "job": "wrapper", "appHead": APP, "appTree": TREE},
+                         "toolchain": None, "appBefore": False, "appAfter": False, "install": None, "wrapper": None,
+                         "projection": None, "outcome": "REFUSED", "stoppedAt": "SOURCE_BEFORE", "rawRetained": False}
+              try:
+                  receipt["appBefore"] = exact_source(cwd, env)
+                  if receipt["appBefore"]:
+                      receipt["stoppedAt"] = "TOOLCHAIN"
+                      tools = {"node": small(("node", "--version"), cwd, env).decode("ascii"),
+                               "pnpm": small(("pnpm", "--version"), cwd, env).decode("ascii"),
+                               "python": ".".join(map(str, sys.version_info[:3]))}
+                      if tools == {"node": "v" + NODE, "pnpm": PNPM, "python": PYTHON}:
+                          receipt["toolchain"] = tools
+                          receipt["stoppedAt"] = "INSTALL"
+                          receipt["install"], raw = launch(INSTALL, cwd, env, 420)
+                          discard(raw)
+                          if receipt["install"] == {"observation": "EOF", "exit": 0, "signal": None}:
+                              receipt["stoppedAt"] = "SOURCE_AFTER_INSTALL"
+                              if exact_source(cwd, env):
+                                  receipt["stoppedAt"] = "WRAPPER"
+                                  receipt["wrapper"], raw = launch(WRAPPER, cwd, env, 1320)
+                                  try:
+                                      if receipt["wrapper"]["observation"] == "EOF":
+                                          receipt["projection"] = wrapper_projection(raw)
+                                  finally:
+                                      discard(raw)
+                                  if receipt["wrapper"] == {"observation": "EOF", "exit": 0, "signal": None}:
+                                      receipt["stoppedAt"] = "CLOSED_PROJECTION"
+                                      if completed(receipt["projection"]):
+                                          receipt["stoppedAt"] = "SOURCE_AFTER"
+                                          receipt["outcome"] = "PASSED"
+                                  else:
+                                      receipt["outcome"] = "FAILED"
+              except (OSError, ValueError, subprocess.SubprocessError):
+                  receipt["outcome"] = "REFUSED"
+              finally:
+                  try:
+                      receipt["appAfter"] = exact_source(cwd, env)
+                  except (OSError, ValueError, subprocess.SubprocessError):
+                      pass
+              if receipt["outcome"] == "PASSED":
+                  if receipt["appAfter"]:
+                      receipt["stoppedAt"] = None
+                  else:
+                      receipt["outcome"] = "REFUSED"
+              publish(receipt, original)
+              if receipt["outcome"] == "PASSED":
+                  return 0
+              native_exit = (receipt["wrapper"] or receipt["install"] or {}).get("exit")
+              return native_exit if type(native_exit) is int and 0 < native_exit <= 255 else 2
+
+
+          if __name__ == "__main__":
+              try:
+                  sys.exit(main(os.environ))
+              except Exception:
+                  # A refused proof must never emit a traceback or child output into generated logs.
+                  print("DOT17_DEVELOPMENT_WRAPPER_PROOF_REFUSED", file=sys.stderr)
+                  sys.exit(2)
+          DOT17_PROOF
+      - name: Upload closed wrapper result only
+        if: ${{ !cancelled() && steps.proof.outputs.receipt_written == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: dot17-protected-main-linux-development-wrapper-closed
+          path: ${{ runner.temp }}/dot17-wrapper-proof/closed.json
+          if-no-files-found: error
+          retention-days: 7
