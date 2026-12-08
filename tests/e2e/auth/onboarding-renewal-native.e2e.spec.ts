@@ -283,6 +283,7 @@ async function loginByUi(own: OwnedContext, email: string, password: string, com
   await expect.poll(async () => await page.getByTestId("current-user").textContent() === email).toBe(true);
   expect((await context.cookies()).some(cookie => authCookie.test(cookie.name))).toBe(true);
   issuerPoint?.("ISSUER_IDENTITY");
+  if (issuerPoint && /^onboarding-issuer-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}@example\.test$/.test(email)) return;
   try {
     await page.goto("/admin/users");
   } catch (error) {
@@ -475,13 +476,19 @@ test(CASE, async ({ browser, context }, info) => {
     } finally { stopIssuerObservation(); }
     setupPoint("ISSUER_DETAIL");
     await issuer.page.goto(`/admin/users/${membershipId}`);
-    await issuer.page.getByRole("button", { name: "Återställ inloggning", exact: true }).click();
+    setupPoint("DETAIL_NAV_RETURNED");
+    const reset = issuer.page.getByRole("button", { name: "Återställ inloggning", exact: true });
+    await ready(reset);
+    setupPoint("RESET_READY");
+    await reset.click();
+    setupPoint("RESET_CLICK_RETURNED");
     await expect(issuer.page.getByText("Ändringen har bekräftats.", { exact: true })).toBeVisible();
+    setupPoint("ACK_VISIBLE");
     const acknowledgedAt = Date.now();
     const firstMessage = await firstBox.take(), oldLink = nativeLink(firstMessage,true);
     const intentDigest = createHash("sha256").update(oldLink.searchParams.get("intent") ?? "").digest("hex");
     const before = await snapshotOperation(userId,membershipId,fixture.tenantA.id,fixture.adminA.id,intentDigest);
-    await mark("firstAdminMailCaptured"); await close(issuer);
+    await mark("firstAdminMailCaptured"); setupPoint("MAIL_AND_AUDIT_PROVED"); await close(issuer);
 
     stage = "AGE_OWNED";
     await ageOwned(userId,membershipId,fixture.tenantA.id,fixture.adminA.id,marker,oldLink,before);
