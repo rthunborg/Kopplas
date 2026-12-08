@@ -11,21 +11,21 @@ import { onboardingCases, requireOnboardingCaseListing, requireOnboardingCaseSou
 import { requireOnboardingGuardAdmission } from "./onboarding-native-admission.mjs";
 import { writeOnboardingBuildPolicy, loadOnboardingBuildPolicy } from "./onboarding-build-policy.mjs";
 export { assertHosted, runtimeRoot, ORIGIN, REF };
-export const BASE = "815b4f02f7af1dc274319dc5e6f1d10a574b6fa1";
+export const BASE = "27b3355bf0d45ee1b7e67ba5f3e4d974d6afadb4";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
 const recoverySHA = "ee329908c6c2e2f211cc51ecb5a5237d23a96495318f83c8f3da820621f147f3";
 const isolatedProfileSHA = "7f78a6b609ae957623ec39b1bde34b14acd26de0a7b38a3288081ed5fddf3cb3";
 const recoveryName = "onboarding-local-recovery.html";
-const exactChanges = ["M\t.github/workflows/era-native-recipient-https.yml", ...[
-  ["A", "native-recipient-auth-page-guard.mjs"], ["M", "native-recipient-exact-app.mjs"],
-  ["M", "native-recipient-hosted-control.mjs"], ["M", "native-recipient-runtime-metadata.mjs"],
-  ["A", "onboarding-local-profile.mjs"], ["A", recoveryName], ["A", "onboarding-native-admission.mjs"],
-  ["A", "onboarding-build-policy.mjs"], ["A", "onboarding-root-denial.mjs"],
-  ["A", "onboarding-native-cases.mjs"], ["A", "onboarding-native-closed-reporter.ts"], ["A", "onboarding-owned-issuer.ts"],
-  ["A", "onboarding-password-native.e2e.spec.ts"], ["A", "onboarding-recovery-native.e2e.spec.ts"],
-  ["M", "playwright.native-recipient-https.config.ts"],
-].map(([status, name]) => `${status}\ttests/e2e/auth/${name}`)].sort().join("\n");
+const exactChanges = [
+  "M\t.github/workflows/era-native-recipient-https.yml",
+  "M\ttests/e2e/auth/native-recipient-exact-app.mjs",
+  "M\ttests/e2e/auth/native-recipient-hosted-control.mjs",
+  "M\ttests/e2e/auth/native-recipient-runtime-metadata.mjs",
+].sort((left, right) => {
+  const a = left.slice(2), b = right.slice(2);
+  return a < b ? -1 : a > b ? 1 : 0;
+}).join("\n");
 export const sha = b => createHash("sha256").update(b).digest("hex");
 const save = (f, value) => {
   const fd = openSync(f, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
