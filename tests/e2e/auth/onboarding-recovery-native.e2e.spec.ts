@@ -1,3 +1,4 @@
+import { createOnboardingProgramPoint } from "./onboarding-native-cases.mjs";
 import { loadOnboardingBuildPolicy, onboardingAppRequestAllowed } from "./onboarding-build-policy.mjs";
 import { qualifyOnboardingDefaultDenial } from "./onboarding-root-denial.mjs";
 import { createHash, randomUUID, X509Certificate } from "node:crypto";
@@ -495,8 +496,12 @@ async function requireNoRecipient(email: Recipient, id?: string, membershipId?: 
 }
 
 async function proveCase(browser: Browser, info: TestInfo, admin: boolean) {
+  const point = createOnboardingProgramPoint(info);
+  point("ENTRY_HARNESS");
   assertHarness(info);
+  point("ENTRY_DENIAL");
   await qualifyOnboardingDefaultDenial(browser);
+  point("ENTRY_GUARD");
   const arm = await loadCarrierGuard();
   const email = admin ? ADMIN_RECIPIENT : SELF_RECIPIENT;
   const initial = `Initial-${randomUUID()}-Aa1!`;
@@ -527,15 +532,21 @@ async function proveCase(browser: Browser, info: TestInfo, admin: boolean) {
   let userId: string | undefined;
   let failedStage: string | undefined;
   let stage = "SETUP";
+  point(stage);
   try {
+    point("RECIPIENT_ABSENCE");
     await requireNoRecipient(email, undefined, membershipId);
+    point("MAILBOX_OPEN");
     mail = await ownedMailbox(email);
+    point("ISSUER_ENROLL");
     issuerEnrollment = enrollOnboardingIssuer();
     fixture = await issuerEnrollment.provision();
+    point("RECIPIENT_CREATE");
     const created = await service.auth.admin.createUser({ email, password: initial, email_confirm: true });
     const user = created.data.user;
     if (user?.email?.toLowerCase() === email) userId = user.id;
     if (created.error || !userId || !user?.email_confirmed_at) throw new Error("ONBOARDING_RECOVERY_RECIPIENT_CREATION");
+    point("MEMBERSHIP_SETUP");
     await adminQuery(`insert into public.tenant_memberships (id, tenant_id, user_id, role, status, invited_email)
       values ($1,$2,$3,'montor','active',$4)`, [membershipId, fixture.tenantA.id, userId, email]);
     await adminQuery(`insert into public.membership_roles (tenant_id, membership_id, role)
@@ -543,15 +554,18 @@ async function proveCase(browser: Browser, info: TestInfo, admin: boolean) {
     const scope = { fixture, email, userId, membershipId, initial, updated, mail, open, close } satisfies CaseScope;
     await requireExactActiveRecipient(scope);
     stage = admin ? "ADMIN_RESET" : "SELF_RESET";
+    point(stage);
     if (admin) await proveAdmin(scope);
     else await proveSelf(scope);
 
     stage = "FRESH_UI_LOGIN";
+    point(stage);
     const fresh = await open("login", email);
     await loginByUi(fresh, email, updated, fixture.tenantA.name, false);
     await requireExactActiveRecipient(scope);
     await proved("FRESH_UI_LOGIN_COMPANY_ROLE");
     await close(fresh);
+    point("BODY_COMPLETE");
   } catch { failedStage = stage; }
   finally {
     for (const context of contexts) {

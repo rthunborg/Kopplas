@@ -1,3 +1,4 @@
+import { createOnboardingProgramPoint } from "./onboarding-native-cases.mjs";
 import { loadOnboardingBuildPolicy, onboardingAppRequestAllowed } from "./onboarding-build-policy.mjs";
 import { qualifyOnboardingDefaultDenial } from "./onboarding-root-denial.mjs";
 import { createHash, randomUUID } from "node:crypto";
@@ -283,7 +284,7 @@ async function loginByUi(own: OwnedContext, email: string, password: string, com
 }
 
 async function establishPassword(own: OwnedContext, link: CapturedInvitation, email: string, password: string,
-    mailbox: Awaited<ReturnType<typeof ownedMailbox>>) {
+    mailbox: Awaited<ReturnType<typeof ownedMailbox>>, point: ReturnType<typeof createOnboardingProgramPoint>) {
   const { page, context } = own;
   expect((await context.cookies()).length).toBe(0);
   // Keep the configured one-minute provider mail spacing before each explicit send.
@@ -303,27 +304,38 @@ async function establishPassword(own: OwnedContext, link: CapturedInvitation, em
   expect(await deadline.getAttribute("datetime") === link.deadline).toBe(true);
   await expect(page.getByRole("button", { name: "Aktivera åtkomst", exact: true })).toHaveCount(0);
   await proved("VERIFIED_PROVIDER_OTP");
+  point("OTP_WAIT");
   await new Promise(resolve => setTimeout(resolve, 65_000));
+  point("RESET_PAGE_NAVIGATION");
   await page.getByRole("link", { name: "Välj eller återställ lösenord", exact: true }).click();
+  point("RESET_FORM_READY");
   const recover = page.getByRole("button", { name: "Begär återställningslänk", exact: true });
   await ready(recover);
   await enter(page.getByLabel("E-post", { exact: true }), email);
+  point("RESET_REQUEST");
   await recover.click();
   await expect(page.getByRole("status")).toContainText("Om e-postadressen hör till ett konto");
+  point("RESET_REQUEST_ACK");
+  point("RECOVERY_MAIL");
   const [reset] = await mailbox.take(1);
   const href = recoveryHref(reset);
+  point("FRESH_VERIFY");
   await own.allowOwnedRecovery(href);
   await page.goto(href);
   await expect.poll(() => {
     const url = new URL(page.url());
     return url.origin === APP && url.pathname === "/password/update" && !url.search;
   }).toBe(true);
+  point("FRESH_VERIFIED");
+  point("PASSWORD_FORM");
   const save = page.getByRole("button", { name: "Spara lösenord", exact: true });
   await ready(save);
   await enter(page.getByLabel("Nytt lösenord", { exact: true }), password);
   await enter(page.getByLabel("Bekräfta lösenord", { exact: true }), password);
+  point("PASSWORD_SAVE");
   await save.click();
   await expect(page.getByRole("status")).toContainText("Lösenordet är uppdaterat.");
+  point("PASSWORD_SAVED");
 }
 
 type CapturedInvitation = ReturnType<typeof onlyInvitation>;
@@ -381,8 +393,11 @@ async function requireNoRecipient(email: string, id?: string) {
 }
 
 async function proveCase(browser: Browser, info: TestInfo, first: boolean) {
+  const point = createOnboardingProgramPoint(info);
+  point("ENTRY_HARNESS");
   requireOnboardingGuardAdmission();
   assertHarness(info);
+  point("ENTRY_DENIAL");
   await qualifyOnboardingDefaultDenial(browser);
   const email = first ? FIRST_ADMIN : PROJECT_LEAD;
   const role = first ? "tenant_admin" : "projektledare";
@@ -397,6 +412,7 @@ async function proveCase(browser: Browser, info: TestInfo, first: boolean) {
   let opened = 0;
   let recipientId: string | undefined;
   let stage = "SETUP";
+  point(stage);
   let failedStage: string | undefined;
   const cleanupFailures: string[] = [];
   const open = async (policy: Parameters<typeof guardedContext>[1], sessionEmail: string = email) => {
@@ -410,10 +426,13 @@ async function proveCase(browser: Browser, info: TestInfo, first: boolean) {
     contexts.delete(context);
   };
   try {
+    point("RECIPIENT_ABSENCE");
     await requireNoRecipient(email);
+    point("MAILBOX_OPEN");
     mail = await ownedMailbox(email, first ? 4 : 3);
     recipientAdmitted = true;
     let link: CapturedInvitation;
+    point("INVITATION_ISSUE");
     if (first) {
       try {
         firstOwned = await createNativeRecipientFirstAdminFixture(APP, "renewed-current");
@@ -433,10 +452,13 @@ async function proveCase(browser: Browser, info: TestInfo, first: boolean) {
       expect(firstOwned.renewedSameUnconfirmedIdentity && firstOwned.email === email).toBe(true);
       link = onlyInvitation(await mail.take(2), firstOwned.landingUrl);
     } else {
+      point("ISSUER_ENROLL");
       issuerEnrollment = enrollOnboardingIssuer();
       ordinary = await issuerEnrollment.provision();
+      point("ISSUER_LOGIN");
       const issuer = await open("login", ordinary.adminA.email);
       await loginByUi(issuer, ordinary.adminA.email, ordinary.adminA.password, ordinary.tenantA.name, true);
+      point("INVITATION_ISSUE");
       await issuer.page.getByRole("button", { name: "Bjud in användare", exact: true }).click();
       const dialog = issuer.page.getByRole("dialog", { name: "Bjud in användare", exact: true });
       await enter(dialog.getByLabel("E-post", { exact: true }), email);
@@ -454,13 +476,16 @@ async function proveCase(browser: Browser, info: TestInfo, first: boolean) {
     await proved("ISSUED_REAL_INVITE");
 
     stage = "PASSWORD";
+    point(stage);
     const onboarding = await open("recovery");
-    await establishPassword(onboarding, link, email, password, mail);
+    await establishPassword(onboarding, link, email, password, mail, point);
+    point("PENDING_MEMBERSHIP_READ");
     stillPending(await readMembership(link, email, role), issued, first);
     await proved("SAVED_PASSWORD_WHILE_PENDING");
     await close(onboarding);
 
     stage = "ACCEPTANCE";
+    point(stage);
     const acceptance = await open("app");
     await activate(acceptance, link, email, password, async () => {
       stillPending(await readMembership(link, email, role), issued, first);
@@ -476,12 +501,14 @@ async function proveCase(browser: Browser, info: TestInfo, first: boolean) {
     await close(acceptance);
 
     stage = "FRESH_UI_LOGIN";
+    point(stage);
     const returning = await open("login");
     await loginByUi(returning, email, password, issued.company, first);
     const final = await readMembership(link, email, role);
     expect(final.active && final.intendedIdentity && final.activations === 1 && final.uid === issued.uid).toBe(true);
     await proved("FRESH_UI_LOGIN_COMPANY_ROLE");
     await close(returning);
+    point("BODY_COMPLETE");
   } catch { failedStage = stage; }
   finally {
     for (const context of contexts) {

@@ -1,5 +1,5 @@
 import { isAbsolute, join } from "node:path";
-export const REF = "refs/heads/codex/diagnostic-era-onboarding-recovery-template-20261208";
+export const REF = "refs/heads/codex/diagnostic-era-onboarding-program-points-20261208";
 export const ORIGIN = "https://127.0.0.1:58343";
 export function assertHosted(env = process.env, platform = process.platform) {
   if (["DEBUG", "PWDEBUG", "PW_TEST_CONNECT_HEADERS", "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS", "NODE_USE_ENV_PROXY"].some(k => Boolean(env[k])) || env.PW_TEST_REPORTER !== undefined || env.PW_TEST_CONNECT_EXPOSE_NETWORK !== undefined || env.NODE_TLS_REJECT_UNAUTHORIZED === "0" || (env.PW_TEST_CONNECT_WS_ENDPOINT && env.PW_TEST_CONNECT_WS_ENDPOINT !== "ws://127.0.0.1:33171/")) throw new Error("CARRIER_LOG_TRUST_OR_ENDPOINT_OVERRIDE_REFUSED");
