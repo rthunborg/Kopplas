@@ -1,0 +1,150 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const recoveryFile = "onboarding-renewal-native.e2e.spec.ts";
+const nativeStates = ["passed", "failed", "timedOut", "skipped", "interrupted"];
+export const onboardingCases = Object.freeze([Object.freeze({
+  id:"ADMIN_EXPIRED_LINK_PUBLIC_RENEWAL_FRESH_LOGIN",file:recoveryFile,prefix:"ERA_RENEWAL_PROVED:",
+  steps:Object.freeze(["AUTH_SOURCE_BOUND", "EXPIRY_STATE_BOUND", "ownedActorAndRecipient", "firstAdminMailCaptured", "twoDistinctOwnedMailPhases", "originalLinkHasNoSessionExchange", "expiredGuidanceVisible", "shortFormAbsent", "publicLinkNoReferrer", "publicLandingNoOldContext", "passiveLandingNoAuthOrMail", "oneDeliberateRecoveryRequest", "sameBrowserPKCERetained", "freshMailBoundToCurrentRecipient", "oneFreshVerificationAndHttpsCallback", "passwordSaved", "separateSignedOutPasswordLogin", "unchangedCompanyAndAdminRole", "oldPasswordRejected", "identityAndAuditHistoryPreserved", "allOwnedContextsClosed", "bothOwnedMailsCleaned", "ownedFixtureCleaned"])
+})]);
+export const onboardingTestMatch = Object.freeze([recoveryFile]);
+export const onboardingProject = "chromium";
+const sourcePins = Object.freeze({
+  "tests/e2e/auth/native-recipient-auth-page-guard.mjs": [
+    9359,
+    "5165a50e183b1b8433f00d101c7326ead113bc6aa8c97dd73a55d65fb049cd4f"
+  ],
+  "tests/e2e/auth/native-recipient-exact-app.mjs": [
+    7141,
+    "ad9047efbab06d5c823a071019e1294ffbae097c57fe614ceebdd40af5db0c64"
+  ],
+  "tests/e2e/auth/native-recipient-runtime-metadata.mjs": [
+    1661,
+    "0d487cbd95f9136561a7d36a900efab3602af583167a33a58c3a23d9750ec86a"
+  ],
+  "tests/e2e/auth/onboarding-build-policy.mjs": [
+    6216,
+    "715d05ecc482e838cbf3043df30154fd5b5f9fbf919af199360e83acb7c11812"
+  ],
+  "tests/e2e/auth/onboarding-local-profile.mjs": [
+    2169,
+    "0eaf5d9c16517683de3fdf4165c6c109472d86c850ff8b53d9743ac84bf9e25d"
+  ],
+  "tests/e2e/auth/onboarding-local-recovery.html": [
+    619,
+    "ee329908c6c2e2f211cc51ecb5a5237d23a96495318f83c8f3da820621f147f3"
+  ],
+  "tests/e2e/auth/onboarding-native-admission.mjs": [
+    144,
+    "dc61e89277523470916615ca5de3ef239c74c72faa74c1e0855c8cfd181ddff8"
+  ],
+  "tests/e2e/auth/onboarding-native-closed-reporter.ts": [
+    5609,
+    "cc087b55eeb724dd4c8b8163c04bd5949af4121a1b4edf1c0f0007a5d6732433"
+  ],
+  "tests/e2e/auth/onboarding-owned-issuer.ts": [
+    7037,
+    "34fc8c4ccfdee65f91c97b957d7677276b90e2876cc00f7cfb1e8f021a63e429"
+  ],
+  "tests/e2e/auth/onboarding-renewal-native.e2e.spec.ts": [
+    30728,
+    "e48abab5a31aadf20b45dfccb8f99e7476a26408e25c7ebe86a8a010b2779029"
+  ],
+  "tests/e2e/auth/onboarding-root-denial.mjs": [
+    4235,
+    "078c20f509ea6549ab658584bc3d09bfa791767182b3267ea69311234fa7975c"
+  ],
+  "tests/e2e/auth/playwright.native-recipient-https.config.ts": [
+    2956,
+    "5cf84721a18ab5567c57f45d50031cb8e73c7ae0471055ca101d58e21f1cf855"
+  ],
+  "tests/e2e/auth/renewal-age-owned-fixture.sql": [
+    8952,
+    "55c773c4bc5c20ee3259f383032f59fe3556e3e91d5b6eb0ad23429339bea57a"
+  ],
+  "tests/e2e/auth/renewal-auth-source-chain.json": [
+    1347,
+    "bb5e4791d974fa8ab171310ae25e8557c601e046c4cb3be63cbd6961b11a5f6a"
+  ],
+  "tests/e2e/auth/renewal-closed-proof.mjs": [
+    4486,
+    "907ba9bd480f84a8271dc14eef2c794278ec3f924da7e1d0a29f9dd03dc36736"
+  ],
+  "tests/e2e/auth/renewal-isolated-status.sql": [
+    4584,
+    "46ee1ce2eac8a62266c4a447f091941e739d29bc2c2451c09fd4f2713fd26fbe"
+  ],
+  "tests/e2e/auth/renewal-runtime-source.mjs": [
+    6941,
+    "97d095c092ec12f3c66d1754a806e1462fdfa0ebee24f3abcd4bd713d851e3aa"
+  ],
+  "tests/factories/platform-operators.ts": [
+    62220,
+    "cdf0bfb48d5b0ad7806f7bf7c8fa116ea189325ef7b5deec849c86dbb331c5e7"
+  ]
+});
+
+const need = (condition, code) => { if (!condition) throw new Error(code); };
+
+export function requireOnboardingCaseSources(tooling) {
+  for (const [file, [bytes, digest]] of Object.entries(sourcePins)) {
+    const raw = Buffer.from(readFileSync(join(tooling, file), "utf8").replaceAll("\r\n", "\n"));
+    need(raw.length === bytes && createHash("sha256").update(raw).digest("hex") === digest, "ONBOARDING_CASE_SOURCE_REFUSED");
+  }
+}
+
+export function requireOnboardingCaseListing(report) {
+  need(Array.isArray(report?.errors) && report.errors.length === 0 && Array.isArray(report.suites), "ONBOARDING_LIST_REFUSED");
+  const found = new Set();
+  function visit(suites) {
+    for (const suite of suites) {
+      for (const spec of suite.specs ?? []) {
+        const row = onboardingCases.find(item => item.id === spec.title && item.file === spec.file);
+        need(row && !found.has(row.id) && spec.tests?.length === 1, "ONBOARDING_EXACT_CASE_LIST_REFUSED");
+        const test = spec.tests[0];
+        need(test.projectName === onboardingProject && test.expectedStatus === "passed" && Array.isArray(test.results)
+          && test.results.length === 0, "ONBOARDING_LIST_PROJECT_OR_EXECUTION_REFUSED");
+        found.add(row.id);
+      }
+      if (suite.suites) visit(suite.suites);
+    }
+  }
+  visit(report.suites);
+  need(found.size === onboardingCases.length, "ONBOARDING_MISSING_CASE_REFUSED");
+  return onboardingCases.map(item => item.id);
+}
+
+export function selectOnboardingNativeCase(test, tooling) {
+  const item = onboardingCases.find(row => row.id === test.title && join(tooling, "tests/e2e/auth", row.file) === test.location.file);
+  if (!item || test.parent.project()?.name !== onboardingProject || test.expectedStatus !== "passed") {
+    throw new Error("ONBOARDING_NATIVE_CASE_REFUSED");
+  }
+  return item;
+}
+
+export function observeOnboardingCase(item) {
+  need(onboardingCases.includes(item), "ONBOARDING_OBSERVER_CASE_REFUSED");
+  const seen = new Set();
+  let invalid = false;
+  let finished = false;
+  return {
+    observe(category, title, failed) {
+      if (category !== "test.step" || typeof title !== "string" || !title.startsWith(item.prefix)) return;
+      const marker = title.slice(item.prefix.length);
+      if (finished || failed || !item.steps.includes(marker) || seen.has(marker)) { invalid = true; return; }
+      seen.add(marker);
+    },
+    finish({ status, retry, duration, errorCount, attachmentCount }) {
+      need(!finished, "ONBOARDING_DUPLICATE_NATIVE_RESULT");
+      finished = true;
+      const nativeStatus = nativeStates.includes(status) ? status : "unavailable";
+      const shape = retry === 0 && Number.isInteger(duration) && duration >= 0 && duration <= 735_000
+        && errorCount === 0 && attachmentCount === 0 && nativeStatus !== "unavailable";
+      const assertions = Object.fromEntries(item.steps.map(marker => [marker, seen.has(marker)]));
+      return Object.freeze({ fixedId: item.id, nativeStatus, retry0: retry === 0,
+        durationMs: shape ? duration : null, assertions: Object.freeze(assertions),
+        passed: shape && !invalid && nativeStatus === "passed" && item.steps.every(marker => seen.has(marker)) });
+    },
+  };
+}

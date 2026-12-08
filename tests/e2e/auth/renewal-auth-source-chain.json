@@ -1,0 +1,22 @@
+{
+  "kind": "OFFICIAL_REGISTRY_AUTH_SOURCE_CANDIDATE",
+  "status": "READY_FOR_INDEPENDENT_SOURCE_CHAIN_REVIEW_NOT_OWNED_RUNTIME",
+  "registry": "https://registry-1.docker.io/v2/supabase/gotrue",
+  "tag": "v2.195.0",
+  "indexDigest": "sha256:362659ca70eaa75ba05bbaf963caa84c1c5afe5e8fbf0777e17b830dd5f0f60a",
+  "platformManifestDigest": "sha256:0dda7536205217ca6f207e7bd6ba36e281b0da46074cef5d55ae1de6ee0733f2",
+  "platform": "linux/amd64",
+  "configImageDigest": "sha256:7a35ead3d6be1049c2bb37f28420a05d20550e128c2144c3a27b81ea40842873",
+  "provenanceDigest": "sha256:049ff6750d35920bd9b24486fe12589833da97dbf29ed61e489b5a959c46aecb",
+  "provenanceType": "https://slsa.dev/provenance/v1",
+  "subjectSHA256": "0dda7536205217ca6f207e7bd6ba36e281b0da46074cef5d55ae1de6ee0733f2",
+  "sourceRepository": "https://github.com/supabase/auth",
+  "sourceRevision": "0522e7bcf7135a476d258b1603134b97846179fc",
+  "sourceTree": "23994db0db19e701c8235dae5533e2db7f178e3e",
+  "tagCommitMatches": true,
+  "verifyGoBlob": "212d7388eb65362feb311c9b1e3fa9440fd2c9f6",
+  "configLabels": [],
+  "trustBoundary": "Official TLS registry and digest-checked index/manifest/config/in-toto layers, then exact GitHub source object checks. Not an independent Sigstore signature or observed running binary.",
+  "actualOwnedContainer": null,
+  "actualEffectiveOtpSeconds": null
+}
