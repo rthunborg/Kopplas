@@ -71,6 +71,8 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
   return (async () => {
     let cdp, frameId, armed = false, closing = false, contextClosed = false, cdpClosed = false, invalid = false;
     let events = 0, authPost = 0, authPreflight = 0, verifyHref = null, verifyUsed = false, initialVerify = null, callbackReached = false;
+    /** @type {"NOT_OBSERVED" | "ADMITTED" | "REFUSED" | "UNAVAILABLE"} */
+    let issuerAdminNavigation = "NOT_OBSERVED";
     const pending = new Set(), fetchIds = new Set(), network = new Map();
     const count = () => { if (++events > 8192) { invalid = true; return false; } return true; };
     const waitFor = async predicate => {
@@ -140,6 +142,13 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           } else if (allow) {
             allow = url.origin === APP && onboardingAppRequestAllowed(event.request, policy, memberPath);
           }
+          // Diagnostic only: this is local permission, never a response or navigation result.
+          if (mode === "login" && /^onboarding-issuer-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}@example\.test$/.test(expectedEmail)
+              && event.frameId === frameId && event.resourceType === "Document" && event.request.method === "GET"
+              && event.request.url === APP + "/admin/users" && event.responseStatusCode === undefined && event.responseErrorReason === undefined) {
+            issuerAdminNavigation = issuerAdminNavigation === "NOT_OBSERVED"
+              ? (allow && !invalid && !closing ? "ADMITTED" : "REFUSED") : "UNAVAILABLE";
+          }
           if (allow && !invalid && !closing) await within(cdp.send("Fetch.continueRequest", { requestId: id }));
           else {
             invalid = true;
@@ -156,6 +165,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           need(armed && !closing && !invalid && mode === "recovery" && verifyHref === null && isProviderVerify(parsed(href)));
           verifyHref = href;
         },
+        issuerAdminNavigation() { return issuerAdminNavigation; },
         beginClose() { closing = true; armed = false; },
         async requireClosed() {
           const settled = closing && await waitFor(() => contextClosed && cdpClosed && pending.size === 0);

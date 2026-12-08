@@ -12,16 +12,16 @@ export const onboardingTestMatch = Object.freeze([recoveryFile]);
 export const onboardingProject = "chromium";
 const sourcePins = Object.freeze({
   "tests/e2e/auth/native-recipient-auth-page-guard.mjs": [
-    10285,
-    "47a551a08e1dc8e2826e5f176c0d31e1a38fdfe88ce141ce46024f5f3a344803"
+    11169,
+    "8b2ec7fe33f3347bafa3dae1879104d14d871b17ed1d872311871679c76b5eaf"
   ],
   "tests/e2e/auth/native-recipient-exact-app.mjs": [
     7149,
-    "1000bf0a855ed10a2a69d1634c011a520e643b2c4a98cd9282b65dd925b5917f"
+    "d3fc2baef546bd56bd818177ca0ead03c1217eccc15c4314af37bebfce31bfd8"
   ],
   "tests/e2e/auth/native-recipient-runtime-metadata.mjs": [
     1669,
-    "609f9451e8e49b0c3bcf3e231be6b0ec75f2630c2a75a17c0676e3dca5f28ec5"
+    "5a6dc398ab8f822e381c6768153485256db57922d6bcf6b406ce27bc3b306d29"
   ],
   "tests/e2e/auth/onboarding-build-policy.mjs": [
     6337,
@@ -48,8 +48,8 @@ const sourcePins = Object.freeze({
     "34fc8c4ccfdee65f91c97b957d7677276b90e2876cc00f7cfb1e8f021a63e429"
   ],
   "tests/e2e/auth/onboarding-renewal-native.e2e.spec.ts": [
-    31553,
-    "4a5960cf91bd0bc746a82d0f114a2d8b792a20fb418f9ed98262177f177ed27c"
+    32140,
+    "ce89e168c8bf9510726b871920cd45ff9574ac366909c4768b121d981aa7acdf"
   ],
   "tests/e2e/auth/onboarding-root-denial.mjs": [
     4235,
@@ -150,7 +150,7 @@ export function observeOnboardingCase(item) {
 }
 
 // Optional closed diagnostic only: a program point is not a failure cause or assertion result.
-export const renewalSetupPoints = Object.freeze(["UNAVAILABLE", "AFTER_AUTH_SOURCE", "GUARD_LOAD", "RECIPIENT_ABSENCE", "MAILBOX_OPEN", "ISSUER_ENROLL", "RECIPIENT_CREATE", "MEMBERSHIP_INSERT", "ROLE_INSERT", "ACTIVE_RECIPIENT", "ACTOR_ASSERT", "SETUP_COMPLETE", "ISSUER_OPEN", "ISSUER_LOGIN", "ISSUER_SIGNED_OUT", "ISSUER_SUBMIT_READY", "ISSUER_INPUTS_READY", "ISSUER_CLICK_RETURNED", "ISSUER_LANDING", "ISSUER_TENANT", "ISSUER_IDENTITY", "ISSUER_ADMIN_NAVIGATION", "ISSUER_ADMIN_HEADING", "ISSUER_DETAIL"]);
+export const renewalSetupPoints = Object.freeze(["UNAVAILABLE", "AFTER_AUTH_SOURCE", "GUARD_LOAD", "RECIPIENT_ABSENCE", "MAILBOX_OPEN", "ISSUER_ENROLL", "RECIPIENT_CREATE", "MEMBERSHIP_INSERT", "ROLE_INSERT", "ACTIVE_RECIPIENT", "ACTOR_ASSERT", "SETUP_COMPLETE", "ISSUER_OPEN", "ISSUER_LOGIN", "ISSUER_SIGNED_OUT", "ISSUER_SUBMIT_READY", "ISSUER_INPUTS_READY", "ISSUER_CLICK_RETURNED", "ISSUER_LANDING", "ISSUER_TENANT", "ISSUER_IDENTITY", "ISSUER_ADMIN_NAVIGATION", "ISSUER_ADMIN_HEADING", "ISSUER_DETAIL", "ISSUER_ADMIN_TIMEOUT_NOT_OBSERVED", "ISSUER_ADMIN_TIMEOUT_ADMITTED", "ISSUER_ADMIN_TIMEOUT_REFUSED", "ISSUER_ADMIN_TIMEOUT_UNAVAILABLE", "ISSUER_ADMIN_OTHER_REJECTION_NOT_OBSERVED", "ISSUER_ADMIN_OTHER_REJECTION_ADMITTED", "ISSUER_ADMIN_OTHER_REJECTION_REFUSED", "ISSUER_ADMIN_OTHER_REJECTION_UNAVAILABLE"]);
 const pointType = "ERA_RENEWAL_SETUP_POINT";
 export function createRenewalSetupPoint(info) {
   const row = { type: pointType, description: "AFTER_AUTH_SOURCE" };

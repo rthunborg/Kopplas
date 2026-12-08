@@ -4,7 +4,7 @@ import { qualifyOnboardingDefaultDenial } from "./onboarding-root-denial.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Browser, BrowserContext, Locator } from "@playwright/test";
+import { errors, type Browser, type BrowserContext, type Locator } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 import { adminQuery, adminSession } from "../../../../app/tests/factories/admin-sql";
 import {
@@ -146,6 +146,7 @@ function nativeLink(mail: MailBody, admin: boolean): URL {
 
 type ArmedPage = {
   allowOwnedRecovery(href: string): Promise<void>;
+  issuerAdminNavigation(): "NOT_OBSERVED" | "ADMITTED" | "REFUSED" | "UNAVAILABLE";
   beginClose(): void;
   requireClosed(): Promise<void>;
 };
@@ -212,6 +213,7 @@ async function guardedContext(browser: Browser, mode: Mode, expectedEmail: strin
     return {
       context, page,
       authCounts: () => ({ post: authPostCount, verifyIssued, verifyPending: verify !== null }),
+      issuerAdminNavigation: () => armed.issuerAdminNavigation(),
       async allowOwnedRecovery(href: string) {
         if (mode !== "recovery" || verifyIssued) throw new Error("ONBOARDING_RECOVERY_LINK_REUSE");
         await armed.allowOwnedRecovery(href);
@@ -279,7 +281,17 @@ async function loginByUi(own: OwnedContext, email: string, password: string, com
   await expect.poll(async () => await page.getByTestId("current-user").textContent() === email).toBe(true);
   expect((await context.cookies()).some(cookie => authCookie.test(cookie.name))).toBe(true);
   issuerPoint?.("ISSUER_IDENTITY");
-  await page.goto("/admin/users");
+  try {
+    await page.goto("/admin/users");
+  } catch (error) {
+    // Closed diagnostic only; recording failure must not replace the original throw.
+    try {
+      const outcome = error instanceof errors.TimeoutError ? "TIMEOUT" : "OTHER_REJECTION";
+      const decision = own.issuerAdminNavigation();
+      issuerPoint?.(`ISSUER_ADMIN_${outcome}_${decision}`);
+    } catch { /* Preserve native failure and existing cleanup. */ }
+    throw error;
+  }
   issuerPoint?.("ISSUER_ADMIN_NAVIGATION");
   await expect(page.getByRole("heading", { name: admin ? "Användare & roller" : "Ingen åtkomst", exact: true })).toBeVisible();
   issuerPoint?.("ISSUER_ADMIN_HEADING");
