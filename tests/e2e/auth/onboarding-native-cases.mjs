@@ -29,7 +29,7 @@ const sourcePins = Object.freeze({
   [`tests/e2e/auth/${inviteFile}`]: [30247, "5ae5aeecc39fef941d7cbd62d4b0008e965ce753dd4fb98690598d87672eec09"],
   [`tests/e2e/auth/${recoveryFile}`]: [30841, "af495f93d9c87a85ea694cb4f98c58cdae74bb923f6ef4c061441eb3ea57f9b7"],
   "tests/e2e/auth/onboarding-owned-issuer.ts": [7_037, "34fc8c4ccfdee65f91c97b957d7677276b90e2876cc00f7cfb1e8f021a63e429"],
-  "tests/e2e/auth/native-recipient-auth-page-guard.mjs": [15462, "d92e1f7a4c9c19bf8787b6eee88e527fa4bd5dce2c01dd16af22e569d9d861a7"],
+  "tests/e2e/auth/native-recipient-auth-page-guard.mjs": [16150, "eeb0e846fb6b15d93c47550e481f8556c9f8d2079712156e1d5499a44b75486e"],
   "tests/factories/platform-operators.ts": [62_220, "cdf0bfb48d5b0ad7806f7bf7c8fa116ea189325ef7b5deec849c86dbb331c5e7"],
 });
 

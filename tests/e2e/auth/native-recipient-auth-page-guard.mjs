@@ -50,6 +50,17 @@ export function isFirstAdminRecoveryPreflightRecord(event, expectedEmail) {
   } catch { return false; }
 }
 
+// Same Chromium149 retention proof for this exact synthetic first-admin password login only.
+export function isFirstAdminLoginPreflightRecord(event, expectedEmail) {
+  try {
+    return expectedEmail === "era-seven-day-capture-20261204@example.test"
+      && event?.frameId === undefined && event.loaderId === ""
+      && event.initiator?.type === "preflight" && event.initiator.url === event.request?.url
+      && event.redirectResponse === undefined && event.request?.method === "OPTIONS"
+      && onboardingAuthRequestAllowed(event.request, "login", expectedEmail);
+  } catch { return false; }
+}
+
 function isProviderVerify(url) {
   return url?.origin === AUTH && url.pathname === "/auth/v1/verify" && !url.hash && url.searchParams.size === 3
     && url.searchParams.get("type") === "recovery" && url.searchParams.get("redirect_to") === CALLBACK
@@ -129,7 +140,8 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
         const url = parsed(event.request?.url);
         const fromOwnedVerify = verifyHref !== null && event.redirectResponse?.url === verifyHref
           && [302, 303].includes(event.redirectResponse.status);
-        const fixedPreflight = mode === "recovery" && isFirstAdminRecoveryPreflightRecord(event, expectedEmail);
+        const fixedPreflight = mode === "recovery" && isFirstAdminRecoveryPreflightRecord(event, expectedEmail)
+          || mode === "login" && isFirstAdminLoginPreflightRecord(event, expectedEmail);
         if ((event.frameId !== frameId && !fixedPreflight) || (url?.origin !== AUTH && !isRecoveryCallback(url) && !fromOwnedVerify)) return;
         if (typeof event.requestId !== "string") { invalid = true; return; }
         network.set(event.requestId, { requestId: event.requestId, loaderId: event.loaderId,
