@@ -1,5 +1,5 @@
 import { recordFirstAdminPredicate } from "./onboarding-first-admin-profile.mjs";
-import { createOnboardingProgramPoint, observeFirstAdminRecoveryTransport, recordFirstAdminRecoveryGuardDecision } from "./onboarding-native-cases.mjs";
+import { createOnboardingProgramPoint, observeFirstAdminRecoveryTransport, recordFirstAdminRecoveryGuardDecision, observeFirstAdminFreshLoginTransport } from "./onboarding-native-cases.mjs";
 import { loadOnboardingBuildPolicy, onboardingAppRequestAllowed } from "./onboarding-build-policy.mjs";
 import { qualifyOnboardingDefaultDenial } from "./onboarding-root-denial.mjs";
 import { createHash, randomUUID } from "node:crypto";
@@ -277,19 +277,27 @@ async function initialSignedOut(context: BrowserContext, page: Page) {
   expect((await context.cookies()).some(cookie => authCookie.test(cookie.name))).toBe(false);
 }
 
-async function loginByUi(own: OwnedContext, email: string, password: string, company: string, isAdmin: boolean) {
+async function loginByUi(own: OwnedContext, email: string, password: string, company: string, isAdmin: boolean, point?: ReturnType<typeof createOnboardingProgramPoint>) {
   const { page, context } = own;
   await initialSignedOut(context, page);
+  point?.("FRESH_SIGNED_OUT");
   const submit = page.getByRole("button", { name: "Logga in", exact: true });
   await ready(submit);
+  point?.("FRESH_FORM_READY");
   await enter(page.getByLabel("E-post", { exact: true }), email);
   await enter(page.getByLabel("Lösenord", { exact: true }), password);
+  point?.("FRESH_INPUTS_READY");
   await submit.click();
+  point?.("FRESH_SUBMIT_RETURNED");
   await expect.poll(async () => await page.getByTestId("tenant-context").textContent() === company).toBe(true);
+  point?.("FRESH_TENANT_CONFIRMED");
   await expect.poll(async () => await page.getByTestId("current-user").textContent() === email).toBe(true);
   expect((await context.cookies()).some(cookie => authCookie.test(cookie.name))).toBe(true);
+  point?.("FRESH_ACTOR_COOKIE_CONFIRMED");
   await page.goto("/admin/users");
+  point?.("FRESH_ADMIN_NAVIGATION");
   await expect(page.getByRole("heading", { name: isAdmin ? "Användare & roller" : "Ingen åtkomst", exact: true })).toBeVisible();
+  point?.("FRESH_ROLE_CONFIRMED");
 }
 
 async function establishPassword(own: OwnedContext, link: CapturedInvitation, email: string, password: string,
@@ -524,7 +532,10 @@ async function proveCase(browser: Browser, info: TestInfo, first: boolean) {
     stage = "FRESH_UI_LOGIN";
     point(stage);
     const returning = await open("login");
-    await loginByUi(returning, email, password, issued.company, first);
+    if (first) point("FRESH_CONTEXT_READY");
+    const stopFreshLoginObservation = first ? observeFirstAdminFreshLoginTransport(returning.page, info, FIRST_ADMIN) : () => {};
+    try { await loginByUi(returning, email, password, issued.company, first, first ? point : undefined); }
+    finally { stopFreshLoginObservation(); }
     const final = await readMembership(link, email, role);
     expect(final.active && final.intendedIdentity && final.activations === 1 && final.uid === issued.uid).toBe(true);
     await proved("FRESH_UI_LOGIN_COMPANY_ROLE");

@@ -26,7 +26,7 @@ const sourcePins = Object.freeze({
   "tests/e2e/auth/onboarding-native-admission.mjs": [144, "dc61e89277523470916615ca5de3ef239c74c72faa74c1e0855c8cfd181ddff8"],
   "tests/e2e/auth/onboarding-build-policy.mjs": [6337, "367d3e9b89326353c4b7b1c49e4c3a07df0d0b8327ca1b64d01d35ae8f5755e9"],
   "tests/e2e/auth/onboarding-root-denial.mjs": [4235, "078c20f509ea6549ab658584bc3d09bfa791767182b3267ea69311234fa7975c"],
-  [`tests/e2e/auth/${inviteFile}`]: [30859, "47cd28b3a180debd51f32053b4bb3d214a56d8be5b29bafe080a6a12a8c0470b"],
+  [`tests/e2e/auth/${inviteFile}`]: [31492, "185b096bbba1d0e46681f3294d05a5c8d5f8b7a897e5053e5eae9a9a5abbe97f"],
   [`tests/e2e/auth/${recoveryFile}`]: [30841, "af495f93d9c87a85ea694cb4f98c58cdae74bb923f6ef4c061441eb3ea57f9b7"],
   "tests/e2e/auth/onboarding-owned-issuer.ts": [7_037, "34fc8c4ccfdee65f91c97b957d7677276b90e2876cc00f7cfb1e8f021a63e429"],
   "tests/e2e/auth/native-recipient-auth-page-guard.mjs": [16857, "88b45e6d20b65954f06f21f058c36a04ceea7170f5034647f2a6397077e3858f"],
@@ -98,7 +98,7 @@ export function observeOnboardingCase(item) {
 }
 
 // Optional closed diagnostic only: a program point is not a failure cause or assertion result.
-export const onboardingProgramPoints = Object.freeze(["UNAVAILABLE", "ENTRY", "ENTRY_HARNESS", "ENTRY_DENIAL", "ENTRY_GUARD", "SETUP", "RECIPIENT_ABSENCE", "MAILBOX_OPEN", "ISSUER_ENROLL", "ISSUER_LOGIN", "RECIPIENT_CREATE", "MEMBERSHIP_SETUP", "INVITATION_ISSUE", "PASSWORD", "OTP_WAIT", "RESET_PAGE_NAVIGATION", "RESET_FORM_READY", "RESET_REQUEST", "RESET_REQUEST_ACK", "RECOVERY_MAIL", "RECOVERY_MAIL_RECEIVED", "FRESH_VERIFY", "FRESH_VERIFIED", "PASSWORD_FORM", "PASSWORD_SAVE", "PASSWORD_SAVED", "PENDING_MEMBERSHIP_READ", "ACCEPTANCE", "ACCEPTANCE_SIGNED_OUT", "ACCEPTANCE_LANDING", "ACCEPTANCE_FORM_READY", "ACCEPTANCE_EMAIL_ENTERED", "ACCEPTANCE_REAUTH", "ACCEPTANCE_ACTIVATE", "ACCEPTANCE_READBACK", "ACCEPTANCE_CLOSE_CONTEXT", "ACCEPTANCE_CLOSE_GUARD", "ACCEPTANCE_CLOSE_GUARD_UNAVAILABLE", "ACCEPTANCE_CLOSE_GUARD_SETTLEMENT_PENDING", "ACCEPTANCE_CLOSE_GUARD_BUILD_POLICY_PENDING", "ACCEPTANCE_CLOSE_GUARD_SETTLEMENT_REFUSED", "ACCEPTANCE_CLOSE_GUARD_INVALID_REFUSED", "ACCEPTANCE_CLOSE_GUARD_OTHER_REFUSED", "ACCEPTANCE_CLOSE_OUTER", "FRESH_UI_LOGIN", "ADMIN_RESET", "SELF_RESET", "BODY_COMPLETE"]);
+export const onboardingProgramPoints = Object.freeze(["UNAVAILABLE", "ENTRY", "ENTRY_HARNESS", "ENTRY_DENIAL", "ENTRY_GUARD", "SETUP", "RECIPIENT_ABSENCE", "MAILBOX_OPEN", "ISSUER_ENROLL", "ISSUER_LOGIN", "RECIPIENT_CREATE", "MEMBERSHIP_SETUP", "INVITATION_ISSUE", "PASSWORD", "OTP_WAIT", "RESET_PAGE_NAVIGATION", "RESET_FORM_READY", "RESET_REQUEST", "RESET_REQUEST_ACK", "RECOVERY_MAIL", "RECOVERY_MAIL_RECEIVED", "FRESH_VERIFY", "FRESH_VERIFIED", "PASSWORD_FORM", "PASSWORD_SAVE", "PASSWORD_SAVED", "PENDING_MEMBERSHIP_READ", "ACCEPTANCE", "ACCEPTANCE_SIGNED_OUT", "ACCEPTANCE_LANDING", "ACCEPTANCE_FORM_READY", "ACCEPTANCE_EMAIL_ENTERED", "ACCEPTANCE_REAUTH", "ACCEPTANCE_ACTIVATE", "ACCEPTANCE_READBACK", "ACCEPTANCE_CLOSE_CONTEXT", "ACCEPTANCE_CLOSE_GUARD", "ACCEPTANCE_CLOSE_GUARD_UNAVAILABLE", "ACCEPTANCE_CLOSE_GUARD_SETTLEMENT_PENDING", "ACCEPTANCE_CLOSE_GUARD_BUILD_POLICY_PENDING", "ACCEPTANCE_CLOSE_GUARD_SETTLEMENT_REFUSED", "ACCEPTANCE_CLOSE_GUARD_INVALID_REFUSED", "ACCEPTANCE_CLOSE_GUARD_OTHER_REFUSED", "ACCEPTANCE_CLOSE_OUTER", "FRESH_UI_LOGIN", "FRESH_CONTEXT_READY", "FRESH_SIGNED_OUT", "FRESH_FORM_READY", "FRESH_INPUTS_READY", "FRESH_SUBMIT_RETURNED", "FRESH_TENANT_CONFIRMED", "FRESH_ACTOR_COOKIE_CONFIRMED", "FRESH_ADMIN_NAVIGATION", "FRESH_ROLE_CONFIRMED", "ADMIN_RESET", "SELF_RESET", "BODY_COMPLETE"]);
 const pointType = "ERA_ONBOARDING_PROGRAM_POINT";
 export function createOnboardingProgramPoint(info) {
   const row = { type: pointType, description: "ENTRY" };
@@ -191,5 +191,77 @@ export function readFirstAdminRecoveryGuardDecision(annotations) {
     const rows = annotations.filter(row => own(row, "type") === firstAdminRecoveryGuardType);
     const value = rows.length === 1 ? own(rows[0], "description") : undefined;
     return firstAdminRecoveryGuardDecisions.includes(value) ? value : "UNAVAILABLE";
+  } catch { return "UNAVAILABLE"; }
+}
+
+// Diagnostic only. One exact issuer password request; no route, request, await or body read is created.
+export const firstAdminFreshLoginTransportStates = Object.freeze(["UNAVAILABLE", "NOT_OBSERVED", "REQUEST_OBSERVED", "BLOCKED_BY_CLIENT", "TRANSPORT_FAILED", "HEADERS_2XX", "HEADERS_4XX", "HEADERS_5XX", "HEADERS_OTHER", "FINISHED_2XX", "FINISHED_4XX", "FINISHED_5XX", "FINISHED_OTHER"]);
+const firstAdminFreshLoginType = "ERA_FIRST_ADMIN_FRESH_LOGIN_TRANSPORT";
+export function observeFirstAdminFreshLoginTransport(page, info, expectedEmail) {
+  const row = { type: firstAdminFreshLoginType, description: "NOT_OBSERVED" };
+  let selected = null, count = 0, stopped = false, ambiguous = false, failed = false, finished = false, headersClass = null;
+  const set = value => { row.description = firstAdminFreshLoginTransportStates.includes(value) ? value : "UNAVAILABLE"; };
+  const unavailable = () => { ambiguous = true; set("UNAVAILABLE"); };
+  const match = request => {
+    try {
+      if (request.frame() !== page.mainFrame() || request.serviceWorker() || request.method() !== "POST") return false;
+      const url = new URL(request.url());
+      return url.origin === "http://127.0.0.1:54321" && url.pathname === "/auth/v1/token"
+        && !url.username && !url.password && !url.hash && url.searchParams.size === 1
+        && url.searchParams.get("grant_type") === "password"
+        && request.headers().origin === "https://127.0.0.1:58343"
+        && typeof expectedEmail === "string" && request.postDataJSON()?.email === expectedEmail;
+    } catch { return false; }
+  };
+  const onRequest = request => {
+    try {
+      if (stopped || ambiguous || !match(request)) return;
+      if (++count !== 1) { unavailable(); return; }
+      selected = request; set("REQUEST_OBSERVED");
+    } catch { unavailable(); }
+  };
+  const onResponse = response => {
+    try {
+      if (stopped || ambiguous || selected === null || response.request() !== selected) return;
+      if (failed || finished || count !== 1 || headersClass !== null) { unavailable(); return; }
+      const status = response.status();
+      headersClass = Number.isInteger(status) && status >= 200 && status <= 299 ? "2XX"
+        : Number.isInteger(status) && status >= 400 && status <= 499 ? "4XX"
+          : Number.isInteger(status) && status >= 500 && status <= 599 ? "5XX" : "OTHER";
+      set(`HEADERS_${headersClass}`);
+    } catch { unavailable(); }
+  };
+  const onFinished = request => {
+    try {
+      if (stopped || ambiguous || selected === null || request !== selected) return;
+      if (failed || finished || count !== 1 || headersClass === null) { unavailable(); return; }
+      finished = true; set(`FINISHED_${headersClass}`);
+    } catch { unavailable(); }
+  };
+  const onFailed = request => {
+    try {
+      if (stopped || ambiguous || selected === null || request !== selected) return;
+      if (failed || finished || count !== 1) { unavailable(); return; }
+      failed = true;
+      set(request.failure()?.errorText === "net::ERR_BLOCKED_BY_CLIENT" ? "BLOCKED_BY_CLIENT" : "TRANSPORT_FAILED");
+    } catch { unavailable(); }
+  };
+  const handlers = [["request", onRequest], ["response", onResponse], ["requestfinished", onFinished], ["requestfailed", onFailed]];
+  try { info.annotations.push(row); for (const [event, fn] of handlers) page.on(event, fn); }
+  catch { unavailable(); }
+  return () => {
+    if (stopped) return;
+    stopped = true;
+    for (const [event, fn] of handlers) { try { page.off(event, fn); } catch { set("UNAVAILABLE"); } }
+    selected = null;
+  };
+}
+export function readFirstAdminFreshLoginTransport(annotations) {
+  if (!Array.isArray(annotations) || annotations.length > 256) return "UNAVAILABLE";
+  const own = (row, key) => row && typeof row === "object" ? Object.getOwnPropertyDescriptor(row, key)?.value : undefined;
+  try {
+    const rows = annotations.filter(row => own(row, "type") === firstAdminFreshLoginType);
+    const value = rows.length === 1 ? own(rows[0], "description") : undefined;
+    return firstAdminFreshLoginTransportStates.includes(value) ? value : "UNAVAILABLE";
   } catch { return "UNAVAILABLE"; }
 }

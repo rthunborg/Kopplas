@@ -5,7 +5,7 @@ import { onboardingCases, onboardingProject, requireOnboardingCaseSources } from
 export const firstAdminCases = Object.freeze([onboardingCases[0]]);
 export const firstAdminNotRun = Object.freeze(onboardingCases.slice(1).map(item => Object.freeze({fixedId:item.id,status:"NOT_RUN",reason:"NOT_SELECTED_BY_FIXED_PROFILE"})));
 const need = (condition, code) => { if (!condition) throw new Error(code); };
-const profilePins=Object.freeze({"tests/e2e/auth/playwright.first-admin-native.config.ts":{"bytes":307,"sha256":"0337d166f6f4f57bbaffe1ba83c87b9e040f11f46080faa0d49e2cf85c5367d0"},"tests/e2e/auth/onboarding-first-admin-closed-reporter.ts":{"bytes":6688,"sha256":"c8577e66f9f904cb860ac9821f7c8cb402f523019ed2de80e568acc16c8c291a"}});
+const profilePins=Object.freeze({"tests/e2e/auth/playwright.first-admin-native.config.ts":{"bytes":307,"sha256":"0337d166f6f4f57bbaffe1ba83c87b9e040f11f46080faa0d49e2cf85c5367d0"},"tests/e2e/auth/onboarding-first-admin-closed-reporter.ts":{"bytes":6870,"sha256":"c1730b683361afa92b0f3a077d5493a6b56bd9e05a55db239d1ad3e9e4d04bf5"}});
 export function requireFirstAdminCaseSources(tooling) {
   requireOnboardingCaseSources(tooling);
   for (const [file, pin] of Object.entries(profilePins)) { const raw=Buffer.from(readFileSync(join(tooling,file),"utf8").replaceAll("\r\n","\n")); need(raw.length===pin.bytes&&createHash("sha256").update(raw).digest("hex")===pin.sha256,"FIRST_ADMIN_PROFILE_SOURCE_REFUSED"); }
