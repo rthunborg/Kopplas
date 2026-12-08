@@ -8,8 +8,8 @@ const ACTIVE = true;
 const APP = "0735b1da7fc2dfbfc194f1c2c855a720fb918f8a";
 const TREE = "245c59549cab9ee12f1a55207728becdd638e8d7";
 const INDEX = "a4a24d3d6610c49d7b8e867f1ad86aa3abe54774f4e97613ad5192a27d3f8b62";
-const PARENT = "a4e558c15a18379c6237e6f11e5f8fbb65f18d3e";
-const REF = "refs/heads/codex/diagnostic-era-recovery-24h-postgres-readiness-20261207";
+const PARENT = "832a251a835d6e15b38a3056fa01a2bf6d38e7da";
+const REF = "refs/heads/codex/diagnostic-era-recovery-24h-postgres-owner-20261208";
 const WORKFLOW = ".github/workflows/era-recovery-24h-postgres.yml";
 const RUNNER = "scripts/ci/era-recovery-24h-postgres.mjs";
 const LEAF = "scripts/ci/era-recovery-24h-native-proof.psql";
@@ -312,9 +312,108 @@ function validateStartIntent() {
 const CONTAINER_FORMAT = '{"id":{{json .Id}},"name":{{json .Name}},"created":{{json .Created}},"running":{{json .State.Running}},"project":{{json (index .Config.Labels "com.supabase.cli.project")}},"image":{{json .Image}},"networks":{{json .NetworkSettings.Networks}},"ports":{{json .NetworkSettings.Ports}}}';
 const LOCAL_PORTS = ["127.0.0.1", "0.0.0.0", "::", "::1"];
 
+const OWNER_STATES = ["READY", "REFUSED", "EXHAUSTED"];
+const OWNER_REASONS = ["ALL_OWNER_PREDICATES", "INSPECT_UNAVAILABLE", "STATIC_IDENTITY_CHANGED",
+  "NETWORK_CHANGED", "PORT_CHANGED", "NOT_RUNNING", "NETWORK_PENDING", "PORT_PENDING", "PREIMAGE_UNAVAILABLE", "BUDGET_EXPIRED"];
+const ownerFaults = new WeakMap();
+const OWNER_BUDGET_MS = 1500;
+const OWNER_ATTEMPTS = 8;
+function ownerFailure(facts) {
+  const error = new Error("OWNED_POST_RESET_REFUSED");
+  ownerFaults.set(error, facts);
+  return error;
+}
+function validOwnerFacts(value) {
+  return value && Object.keys(value).join(",") === "state,reason,attempts,waited"
+    && OWNER_STATES.includes(value.state) && OWNER_REASONS.includes(value.reason)
+    && Number.isInteger(value.attempts) && value.attempts >= 0 && value.attempts <= OWNER_ATTEMPTS
+    && typeof value.waited === "boolean"
+    && (value.state !== "READY" || value.reason === "ALL_OWNER_PREDICATES")
+    && (value.state !== "REFUSED" || ["INSPECT_UNAVAILABLE", "STATIC_IDENTITY_CHANGED", "NETWORK_CHANGED", "PORT_CHANGED", "PREIMAGE_UNAVAILABLE"].includes(value.reason))
+    && (value.state !== "EXHAUSTED" || ["NOT_RUNNING", "NETWORK_PENDING", "PORT_PENDING", "BUDGET_EXPIRED"].includes(value.reason));
+}
+export function classifyOwnedRecords(before, records) {
+  const pending = [];
+  for (const [role, internal, external] of [["db", "5432/tcp", "54322"], ["kong", "8000/tcp", "54321"]]) {
+    const pin = role === "db" ? before : before?.gateway, row = records?.[role];
+    if (!pin || !hex64.test(pin.id ?? "") || !/^sha256:[a-f0-9]{64}$/.test(pin.image ?? "")
+        || !hex64.test(pin.network ?? "") || !Number.isSafeInteger(pin.created))
+      return { state: "REFUSED", reason: "PREIMAGE_UNAVAILABLE" };
+    if (!row || typeof row !== "object" || Array.isArray(row) || !hex64.test(row.id ?? "")
+        || !/^sha256:[a-f0-9]{64}$/.test(row.image ?? "") || typeof row.name !== "string"
+        || typeof row.project !== "string" || !Number.isSafeInteger(Date.parse(row.created)))
+      return { state: "REFUSED", reason: "INSPECT_UNAVAILABLE" };
+    if (row.id !== pin.id || row.image !== pin.image || row.name !== pin.name
+        || row.project !== pin.project || Date.parse(row.created) !== pin.created)
+      return { state: "REFUSED", reason: "STATIC_IDENTITY_CHANGED" };
+    if (typeof row.running !== "boolean" || !row.networks || typeof row.networks !== "object"
+        || Array.isArray(row.networks) || !row.ports || typeof row.ports !== "object" || Array.isArray(row.ports))
+      return { state: "REFUSED", reason: "INSPECT_UNAVAILABLE" };
+    const network = row.networks["supabase_network_" + pin.project]?.NetworkID;
+    if (network !== undefined && network !== null && network !== "" && network !== pin.network)
+      return { state: "REFUSED", reason: "NETWORK_CHANGED" };
+    const bindings = row.ports[internal];
+    if (bindings !== undefined && bindings !== null && !Array.isArray(bindings))
+      return { state: "REFUSED", reason: "INSPECT_UNAVAILABLE" };
+    if (Array.isArray(bindings) && bindings.some(binding => !binding || binding.HostPort !== external
+        || !LOCAL_PORTS.includes(binding.HostIp))) return { state: "REFUSED", reason: "PORT_CHANGED" };
+    const portReady = Array.isArray(bindings) && bindings.length > 0
+      && bindings.some(binding => ["127.0.0.1", "0.0.0.0"].includes(binding.HostIp));
+    if (Array.isArray(bindings) && bindings.length > 0 && !portReady)
+      return { state: "REFUSED", reason: "PORT_CHANGED" };
+    if (!row.running) pending.push("NOT_RUNNING");
+    else if (network !== pin.network) pending.push("NETWORK_PENDING");
+    else if (!portReady) pending.push("PORT_PENDING");
+  }
+  if (before.id === before.gateway.id || before.network !== before.gateway.network)
+    return { state: "REFUSED", reason: "PREIMAGE_UNAVAILABLE" };
+  return pending.length ? { state: "PENDING", reason: pending[0] }
+    : { state: "READY", reason: "ALL_OWNER_PREDICATES" };
+}
+export function settleSameOwner(before, inspect, now, pause) {
+  const deadline = now() + OWNER_BUDGET_MS;
+  let attempts = 0, waited = false, reason = "INSPECT_UNAVAILABLE";
+  while (attempts < OWNER_ATTEMPTS) {
+    const left = Math.floor(deadline - now());
+    if (left <= 0) break;
+    ++attempts;
+    let rows;
+    try { rows = inspect(left); }
+    catch { throw ownerFailure({ state: "REFUSED", reason: "INSPECT_UNAVAILABLE", attempts, waited }); }
+    const value = classifyOwnedRecords(before, rows);
+    if (value.state === "REFUSED") throw ownerFailure({ ...value, attempts, waited });
+    reason = value.reason;
+    if (value.state === "READY") {
+      if (now() >= deadline) { reason = "BUDGET_EXPIRED"; break; }
+      return { state: "READY", reason, attempts, waited };
+    }
+    if (attempts === OWNER_ATTEMPTS || deadline - now() <= 0) break;
+    waited = true;
+    pause(Math.min(100, Math.max(0, deadline - now())));
+  }
+  throw ownerFailure({ state: "EXHAUSTED", reason: ["NOT_RUNNING", "NETWORK_PENDING", "PORT_PENDING", "BUDGET_EXPIRED"].includes(reason)
+    ? reason : "BUDGET_EXPIRED", attempts, waited });
+}
+function inspectRecord(role, limit = 15_000) {
+  const name = "supabase_" + role + "_" + project();
+  return JSON.parse(exactOutput("docker", ["inspect", "--type", "container", "--format", CONTAINER_FORMAT, name],
+    { isolated: true, limit, cap: 32768 }));
+}
+function postResetOwner(before) {
+  return settleSameOwner(before, limit => {
+    const deadline = performance.now() + limit;
+    const db = inspectRecord("db", Math.max(1, Math.floor(deadline - performance.now())));
+    const left = Math.floor(deadline - performance.now());
+    need(left > 0, "OWNER_INSPECT_DEADLINE");
+    const kong = inspectRecord("kong", left);
+    return { db, kong };
+  }, () => performance.now(), ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms));
+}
+
+
 function containerIdentity(role, from, internal, external) {
   const name = "supabase_" + role + "_" + project();
-  const record = JSON.parse(exactOutput("docker", ["inspect", "--type", "container", "--format", CONTAINER_FORMAT, name], { isolated: true }));
+  const record = inspectRecord(role);
   const created = Date.parse(record.created);
   need(hex64.test(record.id) && /^sha256:[a-f0-9]{64}$/.test(record.image) && record.name === "/" + name && record.running === true
     && record.project === project() && created >= from && created <= Date.now(), "OWNED_CONTAINER_REQUIRED");
@@ -323,7 +422,7 @@ function containerIdentity(role, from, internal, external) {
   need(hex64.test(network ?? "") && Array.isArray(bindings) && bindings.length > 0
     && bindings.every(binding => binding.HostPort === external && LOCAL_PORTS.includes(binding.HostIp))
     && bindings.some(binding => binding.HostIp === "127.0.0.1" || binding.HostIp === "0.0.0.0"), "OWNED_NETWORK_AND_PORT");
-  return { id: record.id, network, image: record.image };
+  return { id: record.id, network, image: record.image, name: record.name, created, project: record.project };
 }
 
 function ownedDatabase() {
@@ -331,11 +430,13 @@ function ownedDatabase() {
   const db = containerIdentity("db", started, "5432/tcp", "54322");
   const api = containerIdentity("kong", started, "8000/tcp", "54321");
   need(db.id !== api.id && db.network === api.network, "OWNED_DATABASE_GATEWAY_AFFINITY");
-  return db;
+  return { ...db, gateway: api };
 }
 
 function sameDatabase(before, after) {
-  need(before.id === after.id && before.network === after.network && before.image === after.image, "OWNED_DATABASE_CHANGED");
+  need(before.id === after.id && before.network === after.network && before.image === after.image
+    && before.gateway?.id === after.gateway?.id && before.gateway?.network === after.gateway?.network
+    && before.gateway?.image === after.gateway?.image, "OWNED_DATABASE_CHANGED");
 }
 
 const RESET_DIAGNOSTIC_CAP = 512;
@@ -346,7 +447,7 @@ const RESET_AFTER_PROCESS = ["POST_RESET_OWNER", "READINESS", "FINAL_OWNER", "RE
 
 export function runResetSteps(steps, record) {
   let phase = "SOURCE_OR_START";
-  let nativeReset = "NOT_STARTED";
+  let nativeReset = "NOT_STARTED", owner = null;
   try {
     steps.checkSourceAndStart();
     phase = "PRE_RESET_OWNER";
@@ -362,16 +463,19 @@ export function runResetSteps(steps, record) {
     need(settled, "RESET_SETTLEMENT_UNCERTAIN");
     nativeReset = reset.status === 0 ? "ZERO" : "NONZERO";
     phase = "POST_RESET_OWNER";
-    steps.checkOwner(before);
+    owner = steps.checkOwner(before);
     phase = "READINESS";
     steps.verifyReadiness();
     phase = "FINAL_OWNER";
-    steps.checkOwner(before);
+    owner = steps.checkOwner(before);
     phase = "READY_RECORD";
     steps.ready(before);
     phase = "COMPLETE";
+  } catch (error) {
+    owner = ownerFaults.get(error) ?? owner;
+    throw error;
   } finally {
-    try { record({ phase, nativeReset }); } catch { /* Missing diagnostic cannot change the gate result. */ }
+    try { record({ phase, nativeReset, owner }); } catch { /* Missing diagnostic cannot change the gate result. */ }
   }
 }
 
@@ -382,14 +486,14 @@ function resetIdentity() {
 export function projectResetDiagnostic(raw, expected, ready) {
   if (!Buffer.isBuffer(raw) || raw.length > RESET_DIAGNOSTIC_CAP) return null;
   try {
-    const { phase, nativeReset } = JSON.parse(raw);
+    const { phase, nativeReset, owner } = JSON.parse(raw);
     if (!raw.equals(Buffer.from(JSON.stringify({ kind: RESET_DIAGNOSTIC_KIND, head: expected.head,
-      source: expected.source, run: expected.run, attempt: 1, phase, nativeReset }) + "\n"))) return null;
+      source: expected.source, run: expected.run, attempt: 1, phase, nativeReset, owner }) + "\n"))) return null;
     if ((phase === "COMPLETE") !== ready) return null;
     const valid = RESET_BEFORE_PROCESS.includes(phase) && nativeReset === "NOT_STARTED"
       || phase === "RESET_PROCESS" && nativeReset === "UNSETTLED"
       || RESET_AFTER_PROCESS.includes(phase) && ["ZERO", "NONZERO"].includes(nativeReset);
-    return valid ? { phase, nativeReset } : null;
+    return valid && (owner === null || validOwnerFacts(owner)) ? { phase, nativeReset, owner } : null;
   } catch {
     return null;
   }
@@ -423,7 +527,7 @@ function resetAndVerify() {
     stagedSchema,
     claim: before => write("reset-once.json", before),
     reset: () => command("supabase", ["--workdir", ".", "db", "reset"], { cwd: root(), limit: 600_000, cap: 262_144, isolated: true }),
-    checkOwner: before => sameDatabase(before, ownedDatabase()),
+    checkOwner: before => postResetOwner(before),
     verifyReadiness: () => exactOutput(process.execPath, ["scripts/verify/check-local-supabase-reset.mjs"], { cwd: app(), limit: 120_000, cap: 8192, isolated: true }),
     ready: before => write("ready.json", { ...before, ledgerSeedReady: true }),
   }, recordResetDiagnostic);
