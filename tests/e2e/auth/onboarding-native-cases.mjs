@@ -16,16 +16,16 @@ const sourcePins = Object.freeze({
     "5165a50e183b1b8433f00d101c7326ead113bc6aa8c97dd73a55d65fb049cd4f"
   ],
   "tests/e2e/auth/native-recipient-exact-app.mjs": [
-    7141,
-    "ad9047efbab06d5c823a071019e1294ffbae097c57fe614ceebdd40af5db0c64"
+    7145,
+    "7bbd4a1596e542955f8129c9da6462c99395da1f2320e289887ba86779ab2ba6"
   ],
   "tests/e2e/auth/native-recipient-runtime-metadata.mjs": [
-    1661,
-    "0d487cbd95f9136561a7d36a900efab3602af583167a33a58c3a23d9750ec86a"
+    1665,
+    "7a9de7c7d8dad676310528b7f73af4c5eec2fba4ee38a02101c827281eceee30"
   ],
   "tests/e2e/auth/onboarding-build-policy.mjs": [
-    6216,
-    "715d05ecc482e838cbf3043df30154fd5b5f9fbf919af199360e83acb7c11812"
+    6337,
+    "367d3e9b89326353c4b7b1c49e4c3a07df0d0b8327ca1b64d01d35ae8f5755e9"
   ],
   "tests/e2e/auth/onboarding-local-profile.mjs": [
     2169,
@@ -40,16 +40,16 @@ const sourcePins = Object.freeze({
     "dc61e89277523470916615ca5de3ef239c74c72faa74c1e0855c8cfd181ddff8"
   ],
   "tests/e2e/auth/onboarding-native-closed-reporter.ts": [
-    5609,
-    "cc087b55eeb724dd4c8b8163c04bd5949af4121a1b4edf1c0f0007a5d6732433"
+    5752,
+    "b2f9dad78a52b83c9cbd9a41dcb581e1cd0975152df19036869d075cda0cd52c"
   ],
   "tests/e2e/auth/onboarding-owned-issuer.ts": [
     7037,
     "34fc8c4ccfdee65f91c97b957d7677276b90e2876cc00f7cfb1e8f021a63e429"
   ],
   "tests/e2e/auth/onboarding-renewal-native.e2e.spec.ts": [
-    30728,
-    "e48abab5a31aadf20b45dfccb8f99e7476a26408e25c7ebe86a8a010b2779029"
+    30849,
+    "d7fdca3ae54a6ba171fb98bc29699a310b1c57a32ac428cb16fa0a6af82e9ef6"
   ],
   "tests/e2e/auth/onboarding-root-denial.mjs": [
     4235,
@@ -147,4 +147,22 @@ export function observeOnboardingCase(item) {
         passed: shape && !invalid && nativeStatus === "passed" && item.steps.every(marker => seen.has(marker)) });
     },
   };
+}
+
+// Optional closed diagnostic only: a program point is not a failure cause or assertion result.
+export const renewalSetupPoints = Object.freeze(["UNAVAILABLE", "AFTER_AUTH_SOURCE", "GUARD_LOAD", "RECIPIENT_ABSENCE", "MAILBOX_OPEN", "ISSUER_ENROLL", "RECIPIENT_CREATE", "MEMBERSHIP_INSERT", "ROLE_INSERT", "ACTIVE_RECIPIENT", "ACTOR_ASSERT", "SETUP_COMPLETE"]);
+const pointType = "ERA_RENEWAL_SETUP_POINT";
+export function createRenewalSetupPoint(info) {
+  const row = { type: pointType, description: "AFTER_AUTH_SOURCE" };
+  try { info.annotations.push(row); } catch { /* Missing metadata must not change native behavior. */ }
+  return value => { row.description = renewalSetupPoints.includes(value) ? value : "UNAVAILABLE"; };
+}
+export function readRenewalSetupPoint(annotations) {
+  if (!Array.isArray(annotations) || annotations.length > 256) return "UNAVAILABLE";
+  const own = (row, key) => row && typeof row === "object" ? Object.getOwnPropertyDescriptor(row, key)?.value : undefined;
+  try {
+    const selected = annotations.filter(row => own(row, "type") === pointType);
+    const value = selected.length === 1 ? own(selected[0], "description") : undefined;
+    return renewalSetupPoints.includes(value) ? value : "UNAVAILABLE";
+  } catch { return "UNAVAILABLE"; }
 }

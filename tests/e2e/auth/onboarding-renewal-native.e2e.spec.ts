@@ -1,9 +1,9 @@
+import { createRenewalSetupPoint } from "./onboarding-native-cases.mjs";
 import { loadOnboardingBuildPolicy, onboardingAppRequestAllowed } from "./onboarding-build-policy.mjs";
 import { qualifyOnboardingDefaultDenial } from "./onboarding-root-denial.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import type { Browser, BrowserContext, Locator } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 import { adminQuery, adminSession } from "../../../../app/tests/factories/admin-sql";
@@ -13,7 +13,7 @@ import {
 import { expect, test, type Page, type TestInfo } from "./native-recipient-network-fixture";
 import { appLocations } from "./native-recipient-exact-app.mjs";
 import { enrollOnboardingIssuer, type OnboardingIssuer } from "./onboarding-owned-issuer";
-import { ownsOnboardingRootRequest } from "./native-recipient-auth-page-guard.mjs";
+import { armOwnedOnboardingPage, ownsOnboardingRootRequest } from "./native-recipient-auth-page-guard.mjs";
 import { requireOnboardingGuardAdmission } from "./onboarding-native-admission.mjs";
 
 const APP = "https://127.0.0.1:58343";
@@ -153,13 +153,9 @@ type ArmPage = (input: { context: BrowserContext; page: Page; mode: Mode; expect
 
 async function loadCarrierGuard(): Promise<ArmPage> {
   requireOnboardingGuardAdmission();
-  // The carrier binds this exact module. A missing guard refuses before fixture or mail access.
-  try {
-    const guardPath = pathToFileURL(join(appLocations().tooling, "tests/e2e/auth/native-recipient-auth-page-guard.mjs")).href;
-    const carrier = await import(guardPath) as { armOwnedOnboardingPage?: ArmPage };
-    if (typeof carrier.armOwnedOnboardingPage === "function") return carrier.armOwnedOnboardingPage;
-  } catch { /* Missing or unbound carrier is refused below. */ }
-  throw new Error("ONBOARDING_RECOVERY_CARRIER_GUARD");
+  // Reuse the exact carrier module already bound by the static import above.
+  if (typeof armOwnedOnboardingPage !== "function") throw new Error("ONBOARDING_RECOVERY_CARRIER_GUARD");
+  return armOwnedOnboardingPage;
 }
 
 async function guardedContext(browser: Browser, mode: Mode, expectedEmail: string, arm: ArmPage, memberPath?: string) {
@@ -394,6 +390,8 @@ test(CASE, async ({ browser, context }, info) => {
   const sourceProof = await requireRenewalRuntimeSource();
   await installIsolatedStatus();
   await proved("AUTH_SOURCE_BOUND");
+  const setupPoint = createRenewalSetupPoint(info);
+  setupPoint("GUARD_LOAD");
   const arm = await loadCarrierGuard();
   const marker = randomUUID(), membershipId = randomUUID();
   const initial = `Initial-${randomUUID()}-Aa1!`, updated = `Updated-${randomUUID()}-Aa1!`;
@@ -419,21 +417,30 @@ test(CASE, async ({ browser, context }, info) => {
   let fixture: OnboardingIssuer | undefined, userId: string | undefined;
   let stage = "SETUP", failedStage: string | undefined, expiryStateBound = false;
   try {
+    setupPoint("RECIPIENT_ABSENCE");
     await requireNoRecipient(undefined, membershipId);
+    setupPoint("MAILBOX_OPEN");
     const firstBox = await ownedMailbox(ADMIN_RECIPIENT); mailboxes.add(firstBox); openedMailboxes += 1;
+    setupPoint("ISSUER_ENROLL");
     enrollment = enrollOnboardingIssuer(); fixture = await enrollment.provision();
+    setupPoint("RECIPIENT_CREATE");
     const created = await service.auth.admin.createUser({ email: ADMIN_RECIPIENT, password: initial,
       email_confirm: true, app_metadata: { kopplas_renewal_fixture: marker } });
     const user = created.data.user;
     if (user?.email?.toLowerCase() === ADMIN_RECIPIENT) userId = user.id;
     if (created.error || !userId || !user?.email_confirmed_at) throw new Error("RENEWAL_RECIPIENT_CREATION_REFUSED");
+    setupPoint("MEMBERSHIP_INSERT");
     await adminQuery(`insert into public.tenant_memberships (id,tenant_id,user_id,role,status,invited_email)
       values ($1,$2,$3,'tenant_admin','active',$4)`, [membershipId,fixture.tenantA.id,userId,ADMIN_RECIPIENT]);
+    setupPoint("ROLE_INSERT");
     await adminQuery(`insert into public.membership_roles(tenant_id,membership_id,role)
       values ($1,$2,'tenant_admin')`, [fixture.tenantA.id,membershipId]);
+    setupPoint("ACTIVE_RECIPIENT");
     await activeRecipient(userId,membershipId,fixture.tenantA.id);
+    setupPoint("ACTOR_ASSERT");
     expect(fixture.adminA.id !== userId && fixture.adminA.email !== ADMIN_RECIPIENT).toBe(true);
     await mark("ownedActorAndRecipient");
+    setupPoint("SETUP_COMPLETE");
 
     stage = "ISSUE_ORIGINAL";
     const issuer = await open("login",fixture.adminA.email);
