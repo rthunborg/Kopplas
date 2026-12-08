@@ -162,7 +162,9 @@ async function loadCarrierGuard(): Promise<ArmPage> {
 async function guardedContext(browser: Browser, mode: Mode, expectedEmail: string, arm: ArmPage, memberPath?: string) {
   const policy = loadOnboardingBuildPolicy();
   const context = await browser.newContext({ baseURL: APP, storageState: { cookies: [], origins: [] },
-    ignoreHTTPSErrors: false, serviceWorkers: "block", acceptDownloads: false });
+    ignoreHTTPSErrors: false, serviceWorkers: "block", acceptDownloads: false,
+    ...(mode === "login" && /^onboarding-issuer-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}@example\.test$/.test(expectedEmail)
+      ? { viewport: { width: 360, height: 640 } } : {}) });
   let forbidden = false;
   let verify: string | null = null;
   let verifyIssued = false;

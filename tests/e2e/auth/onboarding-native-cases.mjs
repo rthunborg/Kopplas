@@ -16,12 +16,12 @@ const sourcePins = Object.freeze({
     "dd1d5cdea787c98f4b87c6da65c3b55656b3d8ea1cc166c1b7558708020f47c7"
   ],
   "tests/e2e/auth/native-recipient-exact-app.mjs": [
-    7151,
-    "f682b6485107862766d3dcc7025808fa7dacc68992d714e23c32c48cee93637b"
+    7146,
+    "6bf581b284a7136317a9f7af3803129060e3fc2bd43ab2a1bc58342da44cc398"
   ],
   "tests/e2e/auth/native-recipient-runtime-metadata.mjs": [
-    1671,
-    "73e89a15c6926dab303728e520607ffc769930fa0bacff65a31451d4948e8902"
+    1666,
+    "96947901dfd09451b25b1dd8a3223b04b58f26e60ef0757c3d3ab3e832f5e9fb"
   ],
   "tests/e2e/auth/onboarding-build-policy.mjs": [
     6337,
@@ -48,8 +48,8 @@ const sourcePins = Object.freeze({
     "34fc8c4ccfdee65f91c97b957d7677276b90e2876cc00f7cfb1e8f021a63e429"
   ],
   "tests/e2e/auth/onboarding-renewal-native.e2e.spec.ts": [
-    35937,
-    "bd132c2041d89c3f54ff52db0d51253fa1d8f34e79dc942d8f5b81fed49f6b52"
+    36146,
+    "6e027a0ef9ab92ef55a65bf1aedf7a6fe50ff5193a47c74059a4570a94abf80f"
   ],
   "tests/e2e/auth/onboarding-root-denial.mjs": [
     4235,
