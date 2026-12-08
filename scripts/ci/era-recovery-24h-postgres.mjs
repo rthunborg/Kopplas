@@ -8,8 +8,8 @@ const ACTIVE = true;
 const APP = "0735b1da7fc2dfbfc194f1c2c855a720fb918f8a";
 const TREE = "245c59549cab9ee12f1a55207728becdd638e8d7";
 const INDEX = "a4a24d3d6610c49d7b8e867f1ad86aa3abe54774f4e97613ad5192a27d3f8b62";
-const PARENT = "dee49c0d971cbff32dca9ca945a60bb55de0c88e";
-const REF = "refs/heads/codex/diagnostic-era-recovery-24h-postgres-20261207";
+const PARENT = "a4e558c15a18379c6237e6f11e5f8fbb65f18d3e";
+const REF = "refs/heads/codex/diagnostic-era-recovery-24h-postgres-readiness-20261207";
 const WORKFLOW = ".github/workflows/era-recovery-24h-postgres.yml";
 const RUNNER = "scripts/ci/era-recovery-24h-postgres.mjs";
 const LEAF = "scripts/ci/era-recovery-24h-native-proof.psql";
@@ -90,7 +90,7 @@ function source() {
   need(line(git(tooling(), "rev-list", "--parents", "-n", "1", "HEAD")) === env.GITHUB_SHA + " " + PARENT
     && !line(git(tooling(), "status", "--porcelain", "--untracked-files=no")), "EXACT_CARRIER_SOURCE");
   need(line(git(tooling(), "diff-tree", "--no-commit-id", "--name-status", "--no-renames", "-r", "HEAD"))
-    === [WORKFLOW, RUNNER, LEAF].sort().map(path => "A\t" + path).join("\n"), "EXACT_CARRIER_PATHS");
+    === [WORKFLOW, RUNNER].sort().map(path => "M\t" + path).join("\n"), "EXACT_CARRIER_PATHS");
   need(digest(git(app(), "ls-tree", "-rz", "--full-tree", APP, "--", "supabase/migrations"))
     === "64d3f9dec06aae1cd68cbd0a7bb37be40a8660be4f9221e39bb2765731c69e65", "EXACT_MIGRATION_SET");
   for (const [path, pin] of PINS) need(digest(readFileSync(join(app(), path))) === pin, "EXACT_SOURCE_PIN");
@@ -338,19 +338,95 @@ function sameDatabase(before, after) {
   need(before.id === after.id && before.network === after.network && before.image === after.image, "OWNED_DATABASE_CHANGED");
 }
 
-function resetAndVerify() {
-  source();
+const RESET_DIAGNOSTIC_CAP = 512;
+const RESET_DIAGNOSTIC_FILE = "reset-phase.json";
+const RESET_DIAGNOSTIC_KIND = "ERA_RECOVERY_24H_POSTGRES_RESET_PHASE";
+const RESET_BEFORE_PROCESS = ["SOURCE_OR_START", "PRE_RESET_OWNER", "STAGED_INPUT", "RESET_ONCE"];
+const RESET_AFTER_PROCESS = ["POST_RESET_OWNER", "READINESS", "FINAL_OWNER", "READY_RECORD", "COMPLETE"];
+
+export function runResetSteps(steps, record) {
+  let phase = "SOURCE_OR_START";
+  let nativeReset = "NOT_STARTED";
+  try {
+    steps.checkSourceAndStart();
+    phase = "PRE_RESET_OWNER";
+    const before = steps.ownedDatabase();
+    phase = "STAGED_INPUT";
+    steps.stagedSchema();
+    phase = "RESET_ONCE";
+    steps.claim(before);
+    phase = "RESET_PROCESS";
+    nativeReset = "UNSETTLED";
+    const reset = steps.reset();
+    const settled = !reset.error && reset.signal === null && Number.isInteger(reset.status);
+    need(settled, "RESET_SETTLEMENT_UNCERTAIN");
+    nativeReset = reset.status === 0 ? "ZERO" : "NONZERO";
+    phase = "POST_RESET_OWNER";
+    steps.checkOwner(before);
+    phase = "READINESS";
+    steps.verifyReadiness();
+    phase = "FINAL_OWNER";
+    steps.checkOwner(before);
+    phase = "READY_RECORD";
+    steps.ready(before);
+    phase = "COMPLETE";
+  } finally {
+    try { record({ phase, nativeReset }); } catch { /* Missing diagnostic cannot change the gate result. */ }
+  }
+}
+
+function resetIdentity() {
+  return { kind: RESET_DIAGNOSTIC_KIND, head: env.GITHUB_SHA, source: APP, run: env.GITHUB_RUN_ID, attempt: 1 };
+}
+
+export function projectResetDiagnostic(raw, expected, ready) {
+  if (!Buffer.isBuffer(raw) || raw.length > RESET_DIAGNOSTIC_CAP) return null;
+  try {
+    const { phase, nativeReset } = JSON.parse(raw);
+    if (!raw.equals(Buffer.from(JSON.stringify({ kind: RESET_DIAGNOSTIC_KIND, head: expected.head,
+      source: expected.source, run: expected.run, attempt: 1, phase, nativeReset }) + "\n"))) return null;
+    if ((phase === "COMPLETE") !== ready) return null;
+    const valid = RESET_BEFORE_PROCESS.includes(phase) && nativeReset === "NOT_STARTED"
+      || phase === "RESET_PROCESS" && nativeReset === "UNSETTLED"
+      || RESET_AFTER_PROCESS.includes(phase) && ["ZERO", "NONZERO"].includes(nativeReset);
+    return valid ? { phase, nativeReset } : null;
+  } catch {
+    return null;
+  }
+}
+
+function recordResetDiagnostic(result) {
   need(realpathSync(root()) === resolve(root()), "STAGED_ROOT_NOT_PHYSICAL");
-  need(read("start.json").status === "PASS", "OWNED_START_NOT_SETTLED");
-  const before = ownedDatabase();
-  stagedSchema();
-  write("reset-once.json", before);
-  const reset = command("supabase", ["--workdir", ".", "db", "reset"], { cwd: root(), limit: 600_000, cap: 262_144, isolated: true });
-  need(!reset.error && reset.signal === null && Number.isInteger(reset.status), "RESET_SETTLEMENT_UNCERTAIN");
-  sameDatabase(before, ownedDatabase());
-  exactOutput(process.execPath, ["scripts/verify/check-local-supabase-reset.mjs"], { cwd: app(), limit: 120_000, cap: 8192, isolated: true });
-  sameDatabase(before, ownedDatabase());
-  write("ready.json", { ...before, ledgerSeedReady: true });
+  prepareReceipt();
+  const receipt = { ...resetIdentity(), ...result };
+  need(Buffer.byteLength(JSON.stringify(receipt) + "\n") <= RESET_DIAGNOSTIC_CAP, "RESET_DIAGNOSTIC_LIMIT");
+  write(RESET_DIAGNOSTIC_FILE, receipt);
+}
+
+function closedResetDiagnostic(ready) {
+  try {
+    const raw = readStagedFile(join(root(), RESET_DIAGNOSTIC_FILE), RESET_DIAGNOSTIC_CAP);
+    return projectResetDiagnostic(raw, resetIdentity(), ready);
+  } catch {
+    return null;
+  }
+}
+
+function resetAndVerify() {
+  runResetSteps({
+    checkSourceAndStart() {
+      source();
+      need(realpathSync(root()) === resolve(root()), "STAGED_ROOT_NOT_PHYSICAL");
+      need(read("start.json").status === "PASS", "OWNED_START_NOT_SETTLED");
+    },
+    ownedDatabase,
+    stagedSchema,
+    claim: before => write("reset-once.json", before),
+    reset: () => command("supabase", ["--workdir", ".", "db", "reset"], { cwd: root(), limit: 600_000, cap: 262_144, isolated: true }),
+    checkOwner: before => sameDatabase(before, ownedDatabase()),
+    verifyReadiness: () => exactOutput(process.execPath, ["scripts/verify/check-local-supabase-reset.mjs"], { cwd: app(), limit: 120_000, cap: 8192, isolated: true }),
+    ready: before => write("ready.json", { ...before, ledgerSeedReady: true }),
+  }, recordResetDiagnostic);
 }
 
 export function proofPassed(result, databaseConserved) {
@@ -396,7 +472,8 @@ function stage() {
   write("closed.json", { kind: "ERA_RECOVERY_24H_POSTGRES_CLOSED", status: passed ? "PASS" : "FAIL",
     head: env.GITHUB_SHA, source: APP, run: env.GITHUB_RUN_ID, attempt: 1, start, stop, proof, ledgerSeedReady: ready,
     exactProof: PROOF, fixedClockCases: proof === "PASS" ? 23 : null, realClockCases: proof === "PASS" ? 19 : null,
-    rollbackObserved: proof === "PASS", physicalShutdown: "UNKNOWN", browserMailOrReleaseCredit: false, rawRetention: false });
+    rollbackObserved: proof === "PASS", physicalShutdown: "UNKNOWN", browserMailOrReleaseCredit: false, rawRetention: false,
+    resetDiagnostic: closedResetDiagnostic(ready) });
 }
 
 async function main(mode) {
