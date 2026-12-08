@@ -991,7 +991,7 @@ function createCase(bridge) {
     let finished, watch;
     try {
       const slot = terminalToken?.slot;
-      if (entered.name === 'BASELINE' && (slot === 'title' || slot === 'tax') && !entered.watchedFailureSlots.has(slot)) {
+      if ((entered.name === 'BASELINE' || entered.name === 'RECOVERY') && (slot === 'title' || slot === 'tax') && !entered.watchedFailureSlots.has(slot)) {
         entered.watchedFailureSlots.add(slot);
         watch = match.watchFailure?.();
       }
