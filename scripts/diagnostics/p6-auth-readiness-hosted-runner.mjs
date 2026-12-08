@@ -1142,7 +1142,9 @@ const INDEX_DIGEST = IMAGE.split("@")[1];
 const CORE_PIN = "6be5c2ea035554e9b184b1dbc7aa5e7f1fb428dd1b5c202022858dcfae9bee27";
 const BROWSER_VERSION = "149.0.7827.55";
 const IMAGE_PLATFORM = "linux/amd64";
-const SELECTOR = "chromium-headless-shell";
+const SELECTOR = "chromium";
+const BROWSER_CATALOG_PIN = "ee39bc924bc3d1bd895626c2910f1292d109bbfeeb5abd113acb45e1951cc942";
+const FULL_CHROMIUM_ENTRY = "chromium-1228/chrome-linux64/chrome";
 const LAUNCH_ENV_FORBIDDEN = [
   "PW_TEST_CONNECT_WS_ENDPOINT", "PW_TEST_CONNECT_HEADERS", "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH",
   "PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS", "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE", "SELENIUM_REMOTE_URL",
@@ -1716,6 +1718,29 @@ async function hashPath(path) {
 }
 function sameInode(left, right) { return left.ino === right.ino && left.dev === right.dev; }
 
+// Stage-only native-file proof, before any browser or application case.
+export function fullChromiumEntryMatches(entry, actual, uid) {
+  return Array.isArray(entry) && entry.length === 4 && entry[0] === "FILE"
+    && Number.isInteger(entry[1]) && entry[1] >= 0 && entry[1] <= 0o777 && (entry[1] & 0o100) !== 0
+    && Number.isSafeInteger(entry[2]) && entry[2] > 0 && entry[2] <= 768 * 1024 * 1024 && digest(entry[3])
+    && Number.isInteger(uid) && uid > 0 && actual?.isFile() === true && actual.uid === uid
+    && actual.size === entry[2] && (actual.mode & 0o7777) === entry[1];
+}
+async function requireStagedFullChromium(tree, manifest) {
+  installed(); // Exact 1.61.1 core and catalogue; no browser is launched.
+  if (manifest?.version !== 1 || !manifest.entries) negate();
+  const entry = manifest.entries[FULL_CHROMIUM_ENTRY], target = join(tree, FULL_CHROMIUM_ENTRY), uid = process.getuid();
+  if (!acceptPath(tree, target) || await realpath(target) !== target) negate();
+  const first = await lstat(target);
+  if (!fullChromiumEntryMatches(entry, first, uid)) negate();
+  const verified = await hashPath(target);
+  if (!fullChromiumEntryMatches(entry, verified.stat, uid) || !sameInode(first, verified.stat)
+      || verified.digest !== entry[3]) negate();
+  const after = await lstat(target);
+  if (!fullChromiumEntryMatches(entry, after, uid) || !sameInode(verified.stat, after)
+      || after.mtimeMs !== verified.stat.mtimeMs) negate();
+}
+
 async function stage(env, runtime) {
   acceptHosted(env);
   if (Object.hasOwn(env, "PLAYWRIGHT_BROWSERS_PATH") || Object.hasOwn(env, "P6_COLL_OUTPUT_SCOPE")) negate();
@@ -1745,6 +1770,7 @@ async function stage(env, runtime) {
   if (!exactStageContainer(inspectSingle(["inspect", id]), expected)) negate();
   const inspected = await readBounded(manifest, 8_000_000);
   if (!inspected) negate();
+  await requireStagedFullChromium(tree, JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(inspected)));
   await writeFile(join(scope, "stage-ready.json"), JSON.stringify({
     indexDigest: INDEX_DIGEST, platformManifest, imageId, imageRef, tree, manifestHash: sha(inspected),
     runOwner: owner(env), id, stageNeverStarted: true,
@@ -1756,7 +1782,8 @@ function installed() {
   const packagePath = fromPlaywright.resolve("playwright-core/package.json");
   const metadata = JSON.parse(readFileSync(packagePath, "utf8"));
   const corePath = join(dirname(packagePath), "lib/coreBundle.js");
-  if (metadata.version !== "1.61.1" || sha(readFileSync(corePath)) !== CORE_PIN) negate();
+  if (metadata.version !== "1.61.1" || sha(readFileSync(corePath)) !== CORE_PIN
+      || sha(readFileSync(join(dirname(packagePath), "browsers.json"))) !== BROWSER_CATALOG_PIN) negate();
   return requireHere(corePath);
 }
 async function readStage(env) {
@@ -1820,7 +1847,7 @@ export async function armP6AtOwnedPage(page, target, testInfo) {
   const chromium = map.get(api.chromium, "BrowserType");
   const actualOptions = impl.options.originalLaunchOptions;
   if (browser.version() !== BROWSER_VERSION || impl.options.name !== "chromium" || impl.options.headful || impl.options.persistent
-      || actualOptions?.headless !== true || actualOptions.executablePath !== undefined || actualOptions.channel !== undefined
+      || actualOptions?.headless !== true || actualOptions.executablePath !== undefined || actualOptions.channel !== "chromium"
       || actualOptions.ignoreAllDefaultArgs || actualOptions.ignoreDefaultArgs?.length || actualOptions.args?.length
       || actualOptions.env || chromium.getExecutableName(actualOptions) !== SELECTOR) negate();
   const selected = core.registry.registry.findExecutable(SELECTOR)?.executablePath();
@@ -2082,7 +2109,8 @@ export function configSource(cwd, folder, node, optionalLoad) {
   return "import base from " + JSON.stringify(join(cwd, "playwright.config.ts")) + ";\n"
     + "const cwd = " + JSON.stringify(cwd) + ";\n"
     + "if(base.webServer.command!==" + JSON.stringify(originalCommand) + ") throw Error(\"P6_RUNTIME_COMMAND\");\n"
-    + "export default { ...base, reporter:\"json\", testDir:" + JSON.stringify(join(cwd, "tests/e2e"))
+    + "if(base.projects?.length!==1||base.projects[0].name!==\"chromium\"||base.projects[0].use?.channel!==undefined||base.use?.channel!==undefined) throw Error(\"P6_BROWSER_PROFILE\");\n"
+    + "export default { ...base, projects:base.projects.map(project=>({...project,use:{...project.use,channel:\"chromium\"}})), reporter:\"json\", testDir:" + JSON.stringify(join(cwd, "tests/e2e"))
     + ", preserveOutput:\"never\", outputDir:" + JSON.stringify(join(folder, "output"))
     + ", globalSetup:base.globalSetup.map(p=>cwd+\"/\"+p), globalTeardown:cwd+\"/\"+base.globalTeardown,"
     + " webServer:{...base.webServer,cwd,command:" + JSON.stringify(command) + optionalEnv + "}, use:{...base.use,headless:true,trace:\"off\",video:\"off\",screenshot:\"off\"} };\n";
