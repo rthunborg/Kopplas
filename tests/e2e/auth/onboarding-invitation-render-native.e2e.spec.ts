@@ -1,3 +1,4 @@
+import { observeRenderBootstrap } from "./onboarding-render-bootstrap-observer.mjs";
 import type { Browser, BrowserContext } from "@playwright/test";
 import { expect, test, type Page } from "./native-recipient-network-fixture";
 import { loadOnboardingBuildPolicy, onboardingAppRequestAllowed } from "./onboarding-build-policy.mjs";
@@ -95,14 +96,17 @@ async function initialSignedOut(context: BrowserContext, page: Page) {
   expect((await context.cookies()).some(cookie => authCookie.test(cookie.name))).toBe(false);
 }
 
-test("INVITATION_SIGNED_OUT_RENDER_ONLY", async ({ browser }) => {
+test("INVITATION_SIGNED_OUT_RENDER_ONLY", async ({ browser }, info) => {
   await qualifyOnboardingDefaultDenial(browser);
   let own: OwnedContext | undefined;
   let primaryFailure: unknown;
   let cleanupFailure: unknown;
+  let stopBootstrapObservation: (() => void) | undefined;
+  const closePoint = createOnboardingProgramPoint(info);
   try {
     // This is a fixed guard identity, not an account lookup or account creation.
     own = await guardedContext(browser, "app", "era-seven-day-capture-20261204@example.test");
+    stopBootstrapObservation = observeRenderBootstrap(own.page, info);
     await initialSignedOut(own.context, own.page);
     await proved("SIGNED_OUT");
     const synthetic = new URL("/invite/accept", APP);
@@ -145,8 +149,9 @@ test("INVITATION_SIGNED_OUT_RENDER_ONLY", async ({ browser }) => {
     await proved("FRESH_INPUT_EMPTY");
   } catch (error) { primaryFailure = error; }
   finally {
+    try { stopBootstrapObservation?.(); } catch { /* Optional evidence cannot replace native failure or prevent close. */ }
     if (own) {
-      try { await own.close(); await proved("OWNED_CONTEXT_CLOSED"); }
+      try { await own.close(closePoint); await proved("OWNED_CONTEXT_CLOSED"); }
       catch (error) { cleanupFailure = error; }
     }
   }
