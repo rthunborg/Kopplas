@@ -1,3 +1,4 @@
+import { recordFirstAdminPredicate } from "./onboarding-first-admin-profile.mjs";
 import { createOnboardingProgramPoint, observeFirstAdminRecoveryTransport, recordFirstAdminRecoveryGuardDecision } from "./onboarding-native-cases.mjs";
 import { loadOnboardingBuildPolicy, onboardingAppRequestAllowed } from "./onboarding-build-policy.mjs";
 import { qualifyOnboardingDefaultDenial } from "./onboarding-root-denial.mjs";
@@ -222,7 +223,7 @@ async function guardedContext(browser: Browser, allow: "login" | "recovery" | "a
     const installed = await armOwnedOnboardingPage({ context, page, mode: allow, expectedEmail });
     guard = installed;
     armed = true;
-    return { context, page, recoveryGuardDecision() { try { return installed.recoveryGuardDecision(); } catch { return "UNAVAILABLE"; } }, async allowOwnedRecovery(href: string) {
+    return { context, page, firstAdminRecoveryPredicate() { try { return installed.firstAdminRecoveryPredicate(); } catch { return {method:"UNAVAILABLE",reason:"UNAVAILABLE"}; } }, recoveryGuardDecision() { try { return installed.recoveryGuardDecision(); } catch { return "UNAVAILABLE"; } }, async allowOwnedRecovery(href: string) {
         await installed.allowOwnedRecovery(href);
         recoveryVerify = href;
       },
@@ -339,7 +340,7 @@ async function establishPassword(own: OwnedContext, link: CapturedInvitation, em
   await save.click();
   await expect(page.getByRole("status")).toContainText("Lösenordet är uppdaterat.");
   point("PASSWORD_SAVED");
-  } finally { if (email === FIRST_ADMIN) recordFirstAdminRecoveryGuardDecision(test.info(), own.recoveryGuardDecision()); stopRecoveryObservation(); }
+  } finally { if (email === FIRST_ADMIN) { recordFirstAdminRecoveryGuardDecision(test.info(), own.recoveryGuardDecision()); recordFirstAdminPredicate(test.info(), own.firstAdminRecoveryPredicate()); } stopRecoveryObservation(); }
 }
 
 type CapturedInvitation = ReturnType<typeof onlyInvitation>;

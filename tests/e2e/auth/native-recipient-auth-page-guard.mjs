@@ -66,6 +66,24 @@ export function classifyOwnedRecoveryGuardDecision(request, expectedEmail, facts
   } catch { return "UNAVAILABLE"; }
 }
 
+// Fixed first-admin reason only; facts are existing booleans/enums, never runtime identifiers.
+export const firstAdminPredicateReasons = Object.freeze(["UNAVAILABLE", "NO_RECOVER_CANDIDATE", "ADMITTED", "OTHER_REFUSAL", "INVALID_AT_ENTRY", "ENTRY_GATE_REFUSED", "NETWORK_ID_ABSENT", "NETWORK_MATCH_ABSENT", "REDIRECT_BINDING_REFUSED", "COUNTER_REFUSED", "GUARD_REFUSED"]);
+export function classifyFirstAdminRecoveryPredicate(facts) {
+  try {
+    if (!recoveryGuardDecisions.includes(facts?.decision) || typeof facts.invalidAtEntry !== "boolean"
+        || typeof facts.entryAllowed !== "boolean" || typeof facts.countAllowed !== "boolean"
+        || !["NOT_CHECKED", "NETWORK_ID_ABSENT", "NETWORK_MATCH_ABSENT", "REDIRECT_BINDING_REFUSED", "MATCHED"].includes(facts.match)) return "UNAVAILABLE";
+    if (facts.decision === "UNAVAILABLE") return "UNAVAILABLE";
+    if (["PREFLIGHT_ADMITTED", "POST_ADMITTED"].includes(facts.decision)) return "ADMITTED";
+    if (facts.decision !== "OWNER_OR_ORDER_REFUSED") return "OTHER_REFUSAL";
+    if (facts.invalidAtEntry) return "INVALID_AT_ENTRY";
+    if (!facts.entryAllowed) return "ENTRY_GATE_REFUSED";
+    if (["NETWORK_ID_ABSENT", "NETWORK_MATCH_ABSENT", "REDIRECT_BINDING_REFUSED"].includes(facts.match)) return facts.match;
+    if (facts.match !== "MATCHED") return "GUARD_REFUSED";
+    return facts.countAllowed ? "GUARD_REFUSED" : "COUNTER_REFUSED";
+  } catch { return "UNAVAILABLE"; }
+}
+
 export function bindOnboardingPageGate({ context, page, mode, expectedEmail, memberPath }) {
   requireOnboardingDefaultDenial();
   const policy = loadOnboardingBuildPolicy();
@@ -76,6 +94,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
     let events = 0, authPost = 0, authPreflight = 0, verifyHref = null, verifyUsed = false, initialVerify = null, callbackReached = false;
     const pending = new Set(), fetchIds = new Set(), network = new Map();
     let recoveryDecision = "NO_RECOVER_CANDIDATE", recoveryPauses = 0;
+    let recoveryPredicate = { method: "UNAVAILABLE", reason: "NO_RECOVER_CANDIDATE" };
     const count = () => { if (++events > 8192) { invalid = true; return false; } return true; };
     const waitFor = async predicate => {
       const by = performance.now() + 1200;
@@ -117,11 +136,18 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           if (typeof id !== "string" || fetchIds.has(id)) { invalid = true; return; }
           fetchIds.add(id);
           const url = parsed(event.request?.url);
+          const recoveryInvalidAtEntry = invalid;
           let allow = count() && !closing && !invalid && armed && event.frameId === frameId && url
             && event.responseStatusCode === undefined && event.responseErrorReason === undefined;
+          const recoveryEntryAllowed = Boolean(allow);
+          let recoveryMatch = "NOT_CHECKED";
           let recoveryDirect = false;
           if (allow && url.origin === AUTH) {
-            const direct = (await networkMatch(event))?.redirected === false && event.redirectedRequestId === undefined;
+            const recoveryNetwork = await networkMatch(event);
+            const direct = recoveryNetwork?.redirected === false && event.redirectedRequestId === undefined;
+            recoveryMatch = typeof event.networkId !== "string" ? "NETWORK_ID_ABSENT"
+              : recoveryNetwork === null ? "NETWORK_MATCH_ABSENT"
+                : direct ? "MATCHED" : "REDIRECT_BINDING_REFUSED";
             recoveryDirect = direct;
             if (direct && mode === "recovery" && !verifyUsed && verifyHref === event.request.url
                 && event.request.method === "GET" && event.resourceType === "Document" && isProviderVerify(url)) {
@@ -154,6 +180,13 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
                 direct: recoveryDirect, countAllowed: event.request.method === "OPTIONS" ? authPreflight === 1 : authPost === 1,
                 allowed: allow && !invalid && !closing,
               });
+              if (expectedEmail === "era-seven-day-capture-20261204@example.test") recoveryPredicate = {
+                method: ["OPTIONS", "POST"].includes(event.request.method) ? event.request.method : "UNAVAILABLE",
+                reason: recoveryPauses > 2 ? "UNAVAILABLE" : classifyFirstAdminRecoveryPredicate({
+                  decision: recoveryDecision, invalidAtEntry: recoveryInvalidAtEntry, entryAllowed: recoveryEntryAllowed,
+                  match: recoveryMatch, countAllowed: event.request.method === "OPTIONS" ? authPreflight === 1 : authPost === 1,
+                }),
+              };
             }
           } catch { recoveryDecision = "UNAVAILABLE"; }
           if (allow && !invalid && !closing) await within(cdp.send("Fetch.continueRequest", { requestId: id }));
@@ -168,6 +201,11 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
       await within(cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }], handleAuthRequests: false }));
       armed = true;
       return {
+        firstAdminRecoveryPredicate() {
+          return !closing && armed && expectedEmail === "era-seven-day-capture-20261204@example.test"
+            && ["OPTIONS", "POST", "UNAVAILABLE"].includes(recoveryPredicate.method) && firstAdminPredicateReasons.includes(recoveryPredicate.reason)
+            ? { method: recoveryPredicate.method, reason: recoveryPredicate.reason } : { method: "UNAVAILABLE", reason: "UNAVAILABLE" };
+        },
         recoveryGuardDecision() { return !closing && armed && recoveryGuardDecisions.includes(recoveryDecision) ? recoveryDecision : "UNAVAILABLE"; },
         async allowOwnedRecovery(href) {
           need(armed && !closing && !invalid && mode === "recovery" && verifyHref === null && isProviderVerify(parsed(href)));

@@ -1,8 +1,8 @@
-name: Era four onboarding cases isolated HTTPS
-run-name: era-onboarding-four-cases:${{ github.sha }}
+name: Era first administrator isolated detail
+run-name: era-first-admin-detail:${{ github.sha }}
 on:
   push:
-    branches: [codex/diagnostic-era-onboarding-guard-decision-20261208]
+    branches: [codex/diagnostic-era-onboarding-first-admin-detail-20261208]
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   recipient:
-    if: ${{ true && github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-onboarding-guard-decision-20261208' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
+    if: ${{ true && github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-onboarding-first-admin-detail-20261208' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -55,7 +55,7 @@ jobs:
           node "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" bind-dependencies
           node --test "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-carrier.pure.test.mjs"
           pnpm exec eslint tests/factories/platform-operators.ts
-          (cd -- "$GITHUB_WORKSPACE/tooling" && node "$GITHUB_WORKSPACE/app/node_modules/eslint/bin/eslint.js" tests/e2e/auth/native-recipient-auth-page-guard.mjs tests/e2e/auth/native-recipient-exact-app.mjs tests/e2e/auth/native-recipient-hosted-control.mjs tests/e2e/auth/native-recipient-runtime-metadata.mjs tests/e2e/auth/playwright.native-recipient-https.config.ts tests/e2e/auth/onboarding-*.mjs tests/e2e/auth/onboarding-*.ts tests/factories/platform-operators.ts)
+          (cd -- "$GITHUB_WORKSPACE/tooling" && node "$GITHUB_WORKSPACE/app/node_modules/eslint/bin/eslint.js" tests/e2e/auth/native-recipient-auth-page-guard.mjs tests/e2e/auth/native-recipient-exact-app.mjs tests/e2e/auth/native-recipient-hosted-control.mjs tests/e2e/auth/native-recipient-runtime-metadata.mjs tests/e2e/auth/playwright.native-recipient-https.config.ts tests/e2e/auth/playwright.first-admin-native.config.ts tests/e2e/auth/onboarding-*.mjs tests/e2e/auth/onboarding-*.ts tests/factories/platform-operators.ts)
           pnpm exec tsc --noEmit
           node <<'ERA_CARRIER_TYPES'
           const path = require('node:path');
@@ -65,7 +65,7 @@ jobs:
           const input = ts.readConfigFile(path.join(app, 'tsconfig.json'), ts.sys.readFile);
           if (input.error) throw new Error('EXACT_CARRIER_TSCONFIG_REFUSED');
           const cfg = ts.parseJsonConfigFileContent(input.config, ts.sys, app);
-          const roots = ['tests/e2e/auth/onboarding-password-native.e2e.spec.ts', 'tests/e2e/auth/onboarding-recovery-native.e2e.spec.ts', 'tests/e2e/auth/playwright.native-recipient-https.config.ts', 'tests/e2e/auth/onboarding-native-closed-reporter.ts', 'tests/factories/platform-operators.ts'].map(p => path.join(tooling, p));
+          const roots = ['tests/e2e/auth/onboarding-password-native.e2e.spec.ts', 'tests/e2e/auth/onboarding-recovery-native.e2e.spec.ts', 'tests/e2e/auth/playwright.native-recipient-https.config.ts', 'tests/e2e/auth/onboarding-native-closed-reporter.ts', 'tests/e2e/auth/onboarding-first-admin-closed-reporter.ts', 'tests/e2e/auth/playwright.first-admin-native.config.ts', 'tests/factories/platform-operators.ts'].map(p => path.join(tooling, p));
           const program = ts.createProgram(roots, { ...cfg.options, baseUrl: app, noEmit: true, incremental: false });
           if (cfg.errors.length || ts.getPreEmitDiagnostics(program).length) throw new Error('EXACT_CARRIER_TYPECHECK_REFUSED');
           ERA_CARRIER_TYPES
@@ -87,14 +87,14 @@ jobs:
         run: node "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" fresh-ready
       - name: Start pinned host-network Playwright protocol service
         run: node "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-fixed-tls-browser.mjs" start
-      - name: Exact four native onboarding cases once
+      - name: Exact first administrator native case once
         timeout-minutes: 20
         run: node --experimental-strip-types "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" run
       - name: Closed onboarding result and runtime metadata
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
-          name: era-onboarding-root-flow-four-case-closed
+          name: era-onboarding-first-admin-closed
           path: |
             ${{ runner.temp }}/era-native-recipient-20261204/onboarding-native-result.json
             ${{ runner.temp }}/era-native-recipient-20261204/native-recipient-runtime.json
