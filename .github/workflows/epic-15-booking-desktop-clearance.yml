@@ -1,7 +1,7 @@
 name: Epic 15 desktop BookingEditor clearance
 on:
   push:
-    branches: [codex/diagnostic-e15-desktop-stale-sites-20261208]
+    branches: [codex/diagnostic-e15-desktop-error-evidence-20261208]
     paths: [.github/workflows/epic-15-booking-desktop-clearance.yml]
 permissions:
   contents: read
@@ -9,7 +9,7 @@ jobs:
   booking-desktop-clearance:
     if: >-
       github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' &&
-      github.ref == 'refs/heads/codex/diagnostic-e15-desktop-stale-sites-20261208' &&
+      github.ref == 'refs/heads/codex/diagnostic-e15-desktop-error-evidence-20261208' &&
       github.event.created && !github.event.deleted && !github.event.forced &&
       github.event.before == '0000000000000000000000000000000000000000' &&
       github.event.after == github.sha && github.run_attempt == '1' &&
@@ -34,24 +34,23 @@ jobs:
           set -euo pipefail
           exec >/dev/null 2>&1
           test "$GITHUB_EVENT_NAME" = push
-          test "$GITHUB_REF" = refs/heads/codex/diagnostic-e15-desktop-stale-sites-20261208
+          test "$GITHUB_REF" = refs/heads/codex/diagnostic-e15-desktop-error-evidence-20261208
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA aa0ac8e3a9be2f69d9748f0a042b9143b6d47c56"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 97978f69dbcb39afd0028257fe555c1956a97daf"
           git diff-tree --no-commit-id --name-status -r HEAD | diff -u <(printf '%s\t%s\n' \
-            A .github/workflows/epic-15-booking-desktop-clearance.yml \
-            A scripts/diagnostics/dashboard-ac9-cgroup-owner.py \
-            A scripts/diagnostics/dashboard-box-closed-reporter.mjs \
-            A scripts/diagnostics/dashboard-box-hosted-supervisor.mjs \
-            M tests/e2e/booking-series.e2e.spec.ts) -
+            M .github/workflows/epic-15-booking-desktop-clearance.yml \
+            M scripts/diagnostics/dashboard-ac9-cgroup-owner.py \
+            M scripts/diagnostics/dashboard-box-closed-reporter.mjs \
+            M scripts/diagnostics/dashboard-box-hosted-supervisor.mjs) -
           for file in .github/workflows/epic-15-booking-desktop-clearance.yml scripts/diagnostics/dashboard-ac9-cgroup-owner.py scripts/diagnostics/dashboard-box-closed-reporter.mjs scripts/diagnostics/dashboard-box-hosted-supervisor.mjs tests/e2e/booking-series.e2e.spec.ts; do
             test "$(git ls-tree HEAD -- "$file" | cut -d ' ' -f1)" = 100644
           done
           sha256sum --status -c <<'PINS'
-          1bc9a4dfd5407c5582aeb274f707709b8673358a48b84b8087597b5f48350517  scripts/diagnostics/dashboard-ac9-cgroup-owner.py
-          7fbfb61f32ed6e8ef788a32b6d0bce74226d525c01a678aa5a6ca6c03e24bf3f  scripts/diagnostics/dashboard-box-closed-reporter.mjs
-          ffaa94bcccc8a920d14d6b5aaa64a9d9b85b91ba7bf208b826255c4fcde09e9b  scripts/diagnostics/dashboard-box-hosted-supervisor.mjs
+          48d674e6b37d666c14d90d1c769246c0f11d54b28e74c06297416a0231418a60  scripts/diagnostics/dashboard-ac9-cgroup-owner.py
+          cd3b1502ab89a4ea5e222d4af73eb5e9c68208b85878e945b179404f89a09a73  scripts/diagnostics/dashboard-box-closed-reporter.mjs
+          7966d7bc3e3010226422262f0936037b0afe1595b1d83b30ee48b166106dd614  scripts/diagnostics/dashboard-box-hosted-supervisor.mjs
           bd965410d35113dfc2377885c348cb212ef2621bf2a1ed23ac4550b1dc9c56c6  tests/e2e/booking-series.e2e.spec.ts
           PINS
       - name: Install pnpm

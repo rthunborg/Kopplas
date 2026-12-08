@@ -1,7 +1,7 @@
 """Private root owner for one original mobile AC9 list/case; no cgroup.kill write."""
 import base64, ctypes, hashlib, json, os, re, select, signal, stat, subprocess, sys, time
 ACTIVE = True
-REF = "refs/heads/codex/diagnostic-e15-desktop-stale-sites-20261208"
+REF = "refs/heads/codex/diagnostic-e15-desktop-error-evidence-20261208"
 REPOSITORY = "rthunborg/Kopplas"
 PROPERTIES = ("ActiveState", "ControlGroup", "Delegate", "InvocationID", "Slice", "Transient")
 CGROUP_ROOT = "/sys/fs/cgroup"

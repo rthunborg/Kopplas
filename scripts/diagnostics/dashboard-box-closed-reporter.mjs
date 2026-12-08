@@ -18,6 +18,58 @@ const SUITE_STATUSES = new Set(['passed', 'failed', 'timedout', 'interrupted']);
 const COUNTS = new Set(['0', '1', '2+']);
 const count = n => n > 1 ? '2+' : String(n);
 
+export const ERROR_COUNTS = Object.freeze(['UNAVAILABLE', '0', '1', '2+']);
+export const ERROR_LOCATIONS = Object.freeze(['NOT_SINGLE', 'MISSING', 'INVALID', 'FOREIGN', 'EXACT_MAPPED', 'EXACT_UNMAPPED']);
+export const STACK_STATES = Object.freeze(['NOT_SINGLE', 'MISSING', 'CAPPED_OR_INVALID', 'NO_EXACT_SPEC_FRAME', 'MULTIPLE_EXACT_SPEC_FRAMES', 'EXACT_UNMAPPED']);
+const STACK_VALUES = new Set([...STACK_STATES, ...FAILURE_SITE_LABELS]);
+const ownValue = (value, key) => value !== null && typeof value === 'object'
+  ? Object.getOwnPropertyDescriptor(value, key)?.value : undefined;
+const noSingleError = (count = 'UNAVAILABLE') => ({ count, location: 'NOT_SINGLE', specStack: 'NOT_SINGLE' });
+
+export function readErrorEvidence(value) {
+  if (!exact(value, ['count', 'location', 'specStack']) || !ERROR_COUNTS.includes(value.count)
+      || !ERROR_LOCATIONS.includes(value.location) || !STACK_VALUES.has(value.specStack)) return null;
+  if ((value.count !== '1') !== (value.location === 'NOT_SINGLE')
+      || (value.count !== '1') !== (value.specStack === 'NOT_SINGLE')) return null;
+  return { count: value.count, location: value.location, specStack: value.specStack };
+}
+
+/** Fixed transient observation only. It never changes the original failureSite or native verdict. */
+export function observeErrorEvidence(result) {
+  try {
+    const errors = ownValue(result, 'errors');
+    if (!Array.isArray(errors)) return noSingleError();
+    const bucket = count(errors.length);
+    if (errors.length !== 1) return noSingleError(bucket);
+    const error = ownValue(errors, '0'), location = ownValue(error, 'location'), spec = resolve(SPEC);
+    let locationState;
+    if (location === undefined || location === null) locationState = 'MISSING';
+    else if (!location || typeof location !== 'object' || Array.isArray(location)
+        || typeof ownValue(location, 'file') !== 'string' || !Number.isInteger(ownValue(location, 'line'))
+        || ownValue(location, 'line') < 1 || !Number.isInteger(ownValue(location, 'column'))
+        || ownValue(location, 'column') < 1) locationState = 'INVALID';
+    else if (ownValue(location, 'file') !== spec) locationState = 'FOREIGN';
+    else locationState = FAILURE_SITES.has(ownValue(location, 'line')) ? 'EXACT_MAPPED' : 'EXACT_UNMAPPED';
+    const stack = ownValue(error, 'stack');
+    let specStack;
+    if (stack === undefined || stack === null) specStack = 'MISSING';
+    else if (typeof stack !== 'string' || Buffer.byteLength(stack) > 16384) specStack = 'CAPPED_OR_INVALID';
+    else {
+      const lines = stack.split('\n');
+      if (lines.length > 64 || lines.some(line => Buffer.byteLength(line) > 2048)) specStack = 'CAPPED_OR_INVALID';
+      else {
+        const escaped = [...spec].map(char => [92,94,36,46,42,43,63,40,41,91,93,123,125,124].includes(char.charCodeAt(0)) ? String.fromCharCode(92) + char : char).join('');
+        const frame = new RegExp('^    at (?:[^\\r\\n()]+ \\(' + escaped + ':([1-9][0-9]{0,6}):([1-9][0-9]{0,6})\\)|' + escaped + ':([1-9][0-9]{0,6}):([1-9][0-9]{0,6}))$', 'u');
+        const matches = lines.slice(1).map(line => frame.exec(line)).filter(Boolean);
+        if (matches.length === 0) specStack = 'NO_EXACT_SPEC_FRAME';
+        else if (matches.length !== 1) specStack = 'MULTIPLE_EXACT_SPEC_FRAMES';
+        else specStack = FAILURE_SITES.get(Number(matches[0][1] ?? matches[0][3])) ?? 'EXACT_UNMAPPED';
+      }
+    }
+    return { count: '1', location: locationState, specStack };
+  } catch { return noSingleError(); }
+}
+
 function exact(value, keys) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
@@ -46,24 +98,27 @@ export function readClosed(text, mode) {
     return exact(value, ['version', 'phase', 'status']) && value.version === 2
       && value.phase === 'LIST' && ['EXACT_ONE', 'UNAVAILABLE'].includes(value.status) ? value : null;
   }
-  if (mode !== 'run' || !exact(value, ['version', 'phase', 'status', 'native', 'suite', 'failureSite', 'sample', 'globalError', 'started', 'ended'])
-      || value.version !== 2 || value.phase !== 'RUN' || typeof value.globalError !== 'boolean'
+  if (mode !== 'run' || !exact(value, ['version', 'phase', 'status', 'native', 'suite', 'failureSite', 'sample', 'errorEvidence', 'globalError', 'started', 'ended'])
+      || value.version !== 3 || value.phase !== 'RUN' || typeof value.globalError !== 'boolean'
       || !COUNTS.has(value.started) || !COUNTS.has(value.ended)
       || (value.suite !== null && !SUITE_STATUSES.has(value.suite))
       || (value.started === '0' && value.ended !== '0')
       || (value.started === '1' && value.ended === '2+')) return null;
   if (value.status === 'UNAVAILABLE') {
-    return [value.native, value.failureSite, value.sample].every(item => item === null) ? value : null;
+    return [value.native, value.failureSite, value.sample, value.errorEvidence].every(item => item === null) ? value : null;
   }
   if (value.status !== 'EXACT_ONE' || !STATUSES.has(value.native) || !SUITE_STATUSES.has(value.suite)
       || value.started !== '1' || value.ended !== '1'
       || !FAILURE_SITE_VALUES.has(value.failureSite)
       || ((value.native === 'passed') !== (value.failureSite === 'NONE'))
       || (FAILURE_SITE_LABELS.includes(value.failureSite) && value.native !== 'failed')) return null;
+  const errorEvidence = readErrorEvidence(value.errorEvidence);
+  if (!errorEvidence || (value.native === 'failed'
+      && (FAILURE_SITE_LABELS.includes(value.failureSite) !== (errorEvidence.count === '1' && errorEvidence.location === 'EXACT_MAPPED')))) return null;
   const sample = value.sample === null ? null : readAnnotation(value.sample);
   if(value.native==='passed' && (!sample || sample.lineCount<2 || sample.alertTop<sample.paneTop
       ||sample.alertBottom>sample.controlsTop||sample.controlsBottom>Math.min(sample.paneBottom,sample.viewportHeight)))return null;
-  return value.sample === null || sample !== null ? { ...value, sample } : null;
+  return value.sample === null || sample !== null ? { ...value, sample, errorEvidence } : null;
 }
 
 /** Reads only the reserved marker from a bounded local subprocess stdout buffer. */
@@ -103,7 +158,7 @@ function caseResult(result) {
   const annotations = result.annotations.filter(item => item.type === ANNOTATION);
   const sample = annotations.length === 1 ? readAnnotation(json(annotations[0].description)) : null;
   if(result.status==='passed' && !sample)return null;
-  return { native: result.status, failureSite, sample };
+  return { native: result.status, failureSite, sample, errorEvidence: observeErrorEvidence(result) };
 }
 
 /** Local staging reporter. It never writes a file or serializes a native Playwright object. */
@@ -151,8 +206,8 @@ export default class DashboardClosedReporter {
       const complete = this.#phaseValid && this.#starts === 1 && this.#ends === 1 && this.#result
         && suite !== null;
       const closed = complete
-        ? { version: 2, phase: 'RUN', status: 'EXACT_ONE', suite, ...this.#result, globalError: this.#globalError, ...progress }
-        : { version: 2, phase: 'RUN', status: 'UNAVAILABLE', native: null, suite, failureSite: null, sample: null, globalError: this.#globalError, ...progress };
+        ? { version: 3, phase: 'RUN', status: 'EXACT_ONE', suite, ...this.#result, globalError: this.#globalError, ...progress }
+        : { version: 3, phase: 'RUN', status: 'UNAVAILABLE', native: null, suite, failureSite: null, sample: null, errorEvidence: null, globalError: this.#globalError, ...progress };
       process.stdout.write(MARKER + JSON.stringify(closed) + '\n');
     }
   }
