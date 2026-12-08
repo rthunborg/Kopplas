@@ -1,0 +1,127 @@
+name: Epic 15 full General-only completion (bounded native verification)
+on:
+  push:
+    branches: [codex/diagnostic-e15-general-cli-20261208]
+    paths: [.github/workflows/epic-15-general-complete.yml]
+permissions:
+  contents: read
+jobs:
+  general-complete:
+    if: >-
+      github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/codex/diagnostic-e15-general-cli-20261208' && github.event.created && !github.event.deleted && !github.event.forced &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha && github.run_attempt == '1' &&
+      github.actor == 'rthunborg' && github.actor_id == '53317458' && github.triggering_actor == 'rthunborg'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      SUPABASE_TEST_REQUIRED: '1'
+      BOOKING_CONFLICT_ATTESTATION_KEY_ID: 'test_v1'
+      BOOKING_CONFLICT_ATTESTATION_HMAC_SECRET: 'local-test-only-booking-conflict-attestation-secret-v1'
+      CALENDAR_FEED_CI_DISPOSABLE_STACK: ${{ github.run_id }}:${{ github.run_attempt }}:${{ github.job }}
+    steps:
+      - name: Checkout exact branch creation head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify sole parent and exact added source
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec >/dev/null 2>&1
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/codex/diagnostic-e15-general-cli-20261208
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 4bc7ad84bf76f4e5dbec169785d6b6a69271ffaa"
+          git diff-tree --no-commit-id --name-status -r HEAD | diff -u <(printf '%s\t%s\n' A .github/workflows/epic-15-general-complete.yml M docs/quality/epic-15-selected-interval-and-consumer-repair-2026-11-18.md M scripts/ci/with-calendar-feed-runtime.mjs M tests/support/calendar-feed-ci-contract.ts M tests/unit/scripts/ci/with-calendar-feed-runtime.test.ts) -
+          for path in .github/workflows/epic-15-general-complete.yml docs/quality/epic-15-selected-interval-and-consumer-repair-2026-11-18.md scripts/ci/with-calendar-feed-runtime.mjs tests/support/calendar-feed-ci-contract.ts tests/unit/scripts/ci/with-calendar-feed-runtime.test.ts; do test "$(git ls-tree HEAD -- "$path" | cut -d ' ' -f1)" = 100644; done
+          sha256sum --status -c <<'PINS'
+          55868371f550f561af9dabecf226b54abe0fbbf1d6c8b90debcac5de60680aa5  scripts/ci/with-calendar-feed-runtime.mjs
+          615fc3546d2cca427b014bd5dc6bca6a67d4c3d40a0196f950f17ec298a74130  tests/support/calendar-feed-ci-contract.ts
+          cb0758a1f617d8ebe08439e2bd73b48f96cf0cd293f757cd42e6dd827537632f  tests/unit/scripts/ci/with-calendar-feed-runtime.test.ts
+          40c14e039e18d56e1a154cd9445b34d94e5ccb8bda01a1aab628c89c920a97d9  docs/quality/epic-15-selected-interval-and-consumer-repair-2026-11-18.md
+          PINS
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install exact repository dependencies
+        run: pnpm install --frozen-lockfile >/dev/null 2>&1
+      - name: Qualify exact wrapper admission argv deadlines and custody before resources
+        id: wrapper_contract
+        timeout-minutes: 2
+        env:
+          NODE_ENV: test
+        run: >-
+          node --experimental-strip-types --import ./tests/support/register.mjs --test
+          --test-name-pattern='^(general-complete |CI admission rejects arbitrary modes|browser mode runs only existing smoke|release browser launches only fixed exhaustive argv|release selector rejects unknown suites|release unsuccessful forced and unverified teardown|release verified-success waits|complete-route budget actual release and smoke children time out only at their selected finite ceilings)'
+          tests/unit/scripts/ci/with-calendar-feed-runtime.test.ts >/dev/null 2>&1
+      - name: Start pinned owned browser
+        id: browser
+        timeout-minutes: 6
+        run: node scripts/ci/browser-runtime.mjs start >/dev/null 2>&1
+      - name: Install exact Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.115.0
+      - name: Start owned local stack
+        id: stack
+        run: supabase start >/dev/null 2>&1
+      - name: Exact migrate seed and readiness
+        id: reset
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if supabase db reset >/dev/null 2>&1; then exit 0; fi
+            if node scripts/verify/check-local-supabase-reset.mjs >/dev/null 2>&1; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then sleep 15; fi
+          done
+          exit 1
+      - name: Strict exact ledger seed and Auth verification
+        run: node scripts/verify/check-local-supabase-reset.mjs >/dev/null 2>&1
+      - name: Full unpartitioned General inside existing calendar-feed custody
+        id: general
+        timeout-minutes: 47
+        env:
+          CALENDAR_FEED_CI_BROWSER_SUITE: general-complete
+          PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/general-browser.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec >/dev/null 2>&1
+          node scripts/ci/with-calendar-feed-runtime.mjs browser
+      - name: Stop owned browser
+        id: browser_stop
+        if: ${{ always() && (steps.browser.outcome == 'success' || steps.browser.outcome == 'failure' || steps.browser.outcome == 'cancelled') }}
+        timeout-minutes: 1
+        run: node scripts/ci/browser-runtime.mjs stop >/dev/null 2>&1
+      - name: Stop owned local stack
+        id: stack_stop
+        if: ${{ always() && (steps.stack.outcome == 'success' || steps.stack.outcome == 'failure' || steps.stack.outcome == 'cancelled') }}
+        timeout-minutes: 2
+        run: supabase stop >/dev/null 2>&1
+      - name: Upload original native General JSON only
+        if: ${{ always() && !cancelled() && steps.scope.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-general-browser
+          path: test-results/general-browser.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Upload closed General custody only
+        if: ${{ always() && !cancelled() && steps.scope.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: e15-general-complete-custody
+          path: test-results/general-complete/lifecycle.json
+          retention-days: 7
+          if-no-files-found: error
