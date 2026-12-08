@@ -318,6 +318,7 @@ async function establishPassword(own: OwnedContext, link: CapturedInvitation, em
   point("RESET_REQUEST_ACK");
   point("RECOVERY_MAIL");
   const [reset] = await mailbox.take(1);
+  point("RECOVERY_MAIL_RECEIVED");
   const href = recoveryHref(reset);
   point("FRESH_VERIFY");
   await own.allowOwnedRecovery(href);

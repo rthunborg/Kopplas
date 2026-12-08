@@ -5,7 +5,6 @@ import { createHash, randomUUID, X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { request as httpsRequest } from "node:https";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import type { Browser, BrowserContext, Locator, Response as PageResponse } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 import { adminQuery } from "../../../../app/tests/factories/admin-sql";
@@ -13,10 +12,9 @@ import {
   assertLocalStack, LOCAL_SUPABASE_ANON_KEY, LOCAL_SUPABASE_SERVICE_ROLE_KEY, LOCAL_SUPABASE_URL,
 } from "../../../../app/tests/support/test-env";
 import { expect, test, type Page, type TestInfo } from "./native-recipient-network-fixture";
-import { appLocations } from "./native-recipient-exact-app.mjs";
 import { runtimeRoot } from "./native-recipient-runtime-metadata.mjs";
 import { enrollOnboardingIssuer, type OnboardingIssuer } from "./onboarding-owned-issuer";
-import { ownsOnboardingRootRequest } from "./native-recipient-auth-page-guard.mjs";
+import { armOwnedOnboardingPage, ownsOnboardingRootRequest } from "./native-recipient-auth-page-guard.mjs";
 import { requireOnboardingGuardAdmission } from "./onboarding-native-admission.mjs";
 
 const APP = "https://127.0.0.1:58343";
@@ -161,13 +159,9 @@ type ArmPage = (input: { context: BrowserContext; page: Page; mode: Mode; expect
 
 async function loadCarrierGuard(): Promise<ArmPage> {
   requireOnboardingGuardAdmission();
-  // The carrier binds this exact module. A missing guard refuses before fixture or mail access.
-  try {
-    const guardPath = pathToFileURL(join(appLocations().tooling, "tests/e2e/auth/native-recipient-auth-page-guard.mjs")).href;
-    const carrier = await import(guardPath) as { armOwnedOnboardingPage?: ArmPage };
-    if (typeof carrier.armOwnedOnboardingPage === "function") return carrier.armOwnedOnboardingPage;
-  } catch { /* Missing or unbound carrier is refused below. */ }
-  throw new Error("ONBOARDING_RECOVERY_CARRIER_GUARD");
+  // Reuse the exact carrier module already bound by the static import above.
+  if (typeof armOwnedOnboardingPage !== "function") throw new Error("ONBOARDING_RECOVERY_CARRIER_GUARD");
+  return armOwnedOnboardingPage;
 }
 
 async function guardedContext(browser: Browser, mode: Mode, expectedEmail: string, arm: ArmPage, memberPath?: string) {

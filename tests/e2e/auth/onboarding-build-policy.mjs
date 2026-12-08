@@ -101,6 +101,7 @@ export function onboardingAppRequestAllowed(request, policy, memberPath) {
   let url;
   try { url = new URL(request.url); } catch { return false; }
   if (url.origin !== APP || url.username || url.password || url.hash || url.href.length > 4096 || url.searchParams.size > 12) return false;
+  if (url.pathname === "/api/notifications") return request.method === "GET" && url.href === APP + "/api/notifications";
   if (request.method === "GET" && policy.assetMap.has(url.pathname)) {
     if (url.search) return false;
     const row = policy.assetMap.get(url.pathname), { app } = appLocations();

@@ -24,10 +24,10 @@ export const onboardingTestMatch = Object.freeze([inviteFile, recoveryFile]);
 export const onboardingProject = "chromium";
 const sourcePins = Object.freeze({
   "tests/e2e/auth/onboarding-native-admission.mjs": [144, "dc61e89277523470916615ca5de3ef239c74c72faa74c1e0855c8cfd181ddff8"],
-  "tests/e2e/auth/onboarding-build-policy.mjs": [6216, "715d05ecc482e838cbf3043df30154fd5b5f9fbf919af199360e83acb7c11812"],
+  "tests/e2e/auth/onboarding-build-policy.mjs": [6337, "367d3e9b89326353c4b7b1c49e4c3a07df0d0b8327ca1b64d01d35ae8f5755e9"],
   "tests/e2e/auth/onboarding-root-denial.mjs": [4235, "078c20f509ea6549ab658584bc3d09bfa791767182b3267ea69311234fa7975c"],
-  [`tests/e2e/auth/${inviteFile}`]: [28956, "b8943d73027be40cdd1245eeed3cf24a314b547e6d796a1ff9cc1315698bc28c"],
-  [`tests/e2e/auth/${recoveryFile}`]: [31210, "b370452d249fc560346872fbc11017b7383354fc0fe15ab2c5cf8c4dab6ee38d"],
+  [`tests/e2e/auth/${inviteFile}`]: [28991, "b078a6c19d7e2a28bd902257271c2f42d471773da5ef95d8ecfbcaaed3774f3b"],
+  [`tests/e2e/auth/${recoveryFile}`]: [30805, "fe0ade41e85105f00f75c1709a2ecf4bb9ba583c66127deb7956a46260708f10"],
   "tests/e2e/auth/onboarding-owned-issuer.ts": [7_037, "34fc8c4ccfdee65f91c97b957d7677276b90e2876cc00f7cfb1e8f021a63e429"],
   "tests/e2e/auth/native-recipient-auth-page-guard.mjs": [9359, "5165a50e183b1b8433f00d101c7326ead113bc6aa8c97dd73a55d65fb049cd4f"],
   "tests/factories/platform-operators.ts": [62_220, "cdf0bfb48d5b0ad7806f7bf7c8fa116ea189325ef7b5deec849c86dbb331c5e7"],
@@ -98,7 +98,7 @@ export function observeOnboardingCase(item) {
 }
 
 // Optional closed diagnostic only: a program point is not a failure cause or assertion result.
-export const onboardingProgramPoints = Object.freeze(["UNAVAILABLE", "ENTRY", "ENTRY_HARNESS", "ENTRY_DENIAL", "ENTRY_GUARD", "SETUP", "RECIPIENT_ABSENCE", "MAILBOX_OPEN", "ISSUER_ENROLL", "ISSUER_LOGIN", "RECIPIENT_CREATE", "MEMBERSHIP_SETUP", "INVITATION_ISSUE", "PASSWORD", "OTP_WAIT", "RESET_PAGE_NAVIGATION", "RESET_FORM_READY", "RESET_REQUEST", "RESET_REQUEST_ACK", "RECOVERY_MAIL", "FRESH_VERIFY", "FRESH_VERIFIED", "PASSWORD_FORM", "PASSWORD_SAVE", "PASSWORD_SAVED", "PENDING_MEMBERSHIP_READ", "ACCEPTANCE", "FRESH_UI_LOGIN", "ADMIN_RESET", "SELF_RESET", "BODY_COMPLETE"]);
+export const onboardingProgramPoints = Object.freeze(["UNAVAILABLE", "ENTRY", "ENTRY_HARNESS", "ENTRY_DENIAL", "ENTRY_GUARD", "SETUP", "RECIPIENT_ABSENCE", "MAILBOX_OPEN", "ISSUER_ENROLL", "ISSUER_LOGIN", "RECIPIENT_CREATE", "MEMBERSHIP_SETUP", "INVITATION_ISSUE", "PASSWORD", "OTP_WAIT", "RESET_PAGE_NAVIGATION", "RESET_FORM_READY", "RESET_REQUEST", "RESET_REQUEST_ACK", "RECOVERY_MAIL", "RECOVERY_MAIL_RECEIVED", "FRESH_VERIFY", "FRESH_VERIFIED", "PASSWORD_FORM", "PASSWORD_SAVE", "PASSWORD_SAVED", "PENDING_MEMBERSHIP_READ", "ACCEPTANCE", "FRESH_UI_LOGIN", "ADMIN_RESET", "SELF_RESET", "BODY_COMPLETE"]);
 const pointType = "ERA_ONBOARDING_PROGRAM_POINT";
 export function createOnboardingProgramPoint(info) {
   const row = { type: pointType, description: "ENTRY" };
