@@ -8,8 +8,8 @@ const ACTIVE = true;
 const APP = "0735b1da7fc2dfbfc194f1c2c855a720fb918f8a";
 const TREE = "245c59549cab9ee12f1a55207728becdd638e8d7";
 const INDEX = "a4a24d3d6610c49d7b8e867f1ad86aa3abe54774f4e97613ad5192a27d3f8b62";
-const PARENT = "832a251a835d6e15b38a3056fa01a2bf6d38e7da";
-const REF = "refs/heads/codex/diagnostic-era-recovery-24h-postgres-owner-20261208";
+const PARENT = "5f50a3933eaf878d5c7590d3d92c8bde1e9d9188";
+const REF = "refs/heads/codex/diagnostic-era-recovery-24h-fresh-start-20261208";
 const WORKFLOW = ".github/workflows/era-recovery-24h-postgres.yml";
 const RUNNER = "scripts/ci/era-recovery-24h-postgres.mjs";
 const LEAF = "scripts/ci/era-recovery-24h-native-proof.psql";
@@ -319,7 +319,7 @@ const ownerFaults = new WeakMap();
 const OWNER_BUDGET_MS = 1500;
 const OWNER_ATTEMPTS = 8;
 function ownerFailure(facts) {
-  const error = new Error("OWNED_POST_RESET_REFUSED");
+  const error = new Error("OWNED_BOUND_OWNER_REFUSED");
   ownerFaults.set(error, facts);
   return error;
 }
@@ -399,7 +399,7 @@ function inspectRecord(role, limit = 15_000) {
   return JSON.parse(exactOutput("docker", ["inspect", "--type", "container", "--format", CONTAINER_FORMAT, name],
     { isolated: true, limit, cap: 32768 }));
 }
-function postResetOwner(before) {
+function postStartOwner(before) {
   return settleSameOwner(before, limit => {
     const deadline = performance.now() + limit;
     const db = inspectRecord("db", Math.max(1, Math.floor(deadline - performance.now())));
@@ -439,30 +439,23 @@ function sameDatabase(before, after) {
     && before.gateway?.image === after.gateway?.image, "OWNED_DATABASE_CHANGED");
 }
 
-const RESET_DIAGNOSTIC_CAP = 512;
-const RESET_DIAGNOSTIC_FILE = "reset-phase.json";
-const RESET_DIAGNOSTIC_KIND = "ERA_RECOVERY_24H_POSTGRES_RESET_PHASE";
-const RESET_BEFORE_PROCESS = ["SOURCE_OR_START", "PRE_RESET_OWNER", "STAGED_INPUT", "RESET_ONCE"];
-const RESET_AFTER_PROCESS = ["POST_RESET_OWNER", "READINESS", "FINAL_OWNER", "READY_RECORD", "COMPLETE"];
+const READINESS_DIAGNOSTIC_CAP = 512;
+const READINESS_DIAGNOSTIC_FILE = "readiness-phase.json";
+const READINESS_DIAGNOSTIC_KIND = "ERA_RECOVERY_24H_FRESH_START_READINESS";
+const READINESS_PHASES = ["SOURCE_OR_START", "STAGED_INPUT", "READINESS_ONCE", "FIRST_OWNER",
+  "INITIAL_OWNER", "READINESS", "FINAL_OWNER", "READY_RECORD", "COMPLETE"];
 
-export function runResetSteps(steps, record) {
-  let phase = "SOURCE_OR_START";
-  let nativeReset = "NOT_STARTED", owner = null;
+export function runFreshStartSteps(steps, record) {
+  let phase = "SOURCE_OR_START", owner = null;
   try {
     steps.checkSourceAndStart();
-    phase = "PRE_RESET_OWNER";
-    const before = steps.ownedDatabase();
     phase = "STAGED_INPUT";
     steps.stagedSchema();
-    phase = "RESET_ONCE";
-    steps.claim(before);
-    phase = "RESET_PROCESS";
-    nativeReset = "UNSETTLED";
-    const reset = steps.reset();
-    const settled = !reset.error && reset.signal === null && Number.isInteger(reset.status);
-    need(settled, "RESET_SETTLEMENT_UNCERTAIN");
-    nativeReset = reset.status === 0 ? "ZERO" : "NONZERO";
-    phase = "POST_RESET_OWNER";
+    phase = "READINESS_ONCE";
+    steps.claim();
+    phase = "FIRST_OWNER";
+    const before = steps.ownedDatabase();
+    phase = "INITIAL_OWNER";
     owner = steps.checkOwner(before);
     phase = "READINESS";
     steps.verifyReadiness();
@@ -475,49 +468,45 @@ export function runResetSteps(steps, record) {
     owner = ownerFaults.get(error) ?? owner;
     throw error;
   } finally {
-    try { record({ phase, nativeReset, owner }); } catch { /* Missing diagnostic cannot change the gate result. */ }
+    try { record({ phase, owner }); } catch { /* Original verdict remains authoritative. */ }
   }
 }
 
-function resetIdentity() {
-  return { kind: RESET_DIAGNOSTIC_KIND, head: env.GITHUB_SHA, source: APP, run: env.GITHUB_RUN_ID, attempt: 1 };
+function readinessIdentity() {
+  return { kind: READINESS_DIAGNOSTIC_KIND, head: env.GITHUB_SHA, source: APP, run: env.GITHUB_RUN_ID, attempt: 1 };
 }
 
-export function projectResetDiagnostic(raw, expected, ready) {
-  if (!Buffer.isBuffer(raw) || raw.length > RESET_DIAGNOSTIC_CAP) return null;
+export function projectReadinessDiagnostic(raw, expected, ready) {
+  if (!Buffer.isBuffer(raw) || raw.length > READINESS_DIAGNOSTIC_CAP) return null;
   try {
-    const { phase, nativeReset, owner } = JSON.parse(raw);
-    if (!raw.equals(Buffer.from(JSON.stringify({ kind: RESET_DIAGNOSTIC_KIND, head: expected.head,
-      source: expected.source, run: expected.run, attempt: 1, phase, nativeReset, owner }) + "\n"))) return null;
-    if ((phase === "COMPLETE") !== ready) return null;
-    const valid = RESET_BEFORE_PROCESS.includes(phase) && nativeReset === "NOT_STARTED"
-      || phase === "RESET_PROCESS" && nativeReset === "UNSETTLED"
-      || RESET_AFTER_PROCESS.includes(phase) && ["ZERO", "NONZERO"].includes(nativeReset);
-    return valid && (owner === null || validOwnerFacts(owner)) ? { phase, nativeReset, owner } : null;
-  } catch {
-    return null;
-  }
+    const { phase, owner } = JSON.parse(raw);
+    if (!raw.equals(Buffer.from(JSON.stringify({ kind: READINESS_DIAGNOSTIC_KIND, head: expected.head,
+      source: expected.source, run: expected.run, attempt: 1, phase, owner }) + "\n"))) return null;
+    if (!READINESS_PHASES.includes(phase) || (phase === "COMPLETE") !== ready) return null;
+    if (owner !== null && (!validOwnerFacts(owner)
+      || !["INITIAL_OWNER", "READINESS", "FINAL_OWNER", "READY_RECORD", "COMPLETE"].includes(phase))) return null;
+    if (phase === "COMPLETE" && owner?.state !== "READY") return null;
+    return { phase, owner };
+  } catch { return null; }
 }
 
-function recordResetDiagnostic(result) {
+function recordReadinessDiagnostic(result) {
   need(realpathSync(root()) === resolve(root()), "STAGED_ROOT_NOT_PHYSICAL");
   prepareReceipt();
-  const receipt = { ...resetIdentity(), ...result };
-  need(Buffer.byteLength(JSON.stringify(receipt) + "\n") <= RESET_DIAGNOSTIC_CAP, "RESET_DIAGNOSTIC_LIMIT");
-  write(RESET_DIAGNOSTIC_FILE, receipt);
+  const receipt = { ...readinessIdentity(), ...result };
+  need(Buffer.byteLength(JSON.stringify(receipt) + "\n") <= READINESS_DIAGNOSTIC_CAP, "READINESS_DIAGNOSTIC_LIMIT");
+  write(READINESS_DIAGNOSTIC_FILE, receipt);
 }
 
-function closedResetDiagnostic(ready) {
+function closedReadinessDiagnostic(ready) {
   try {
-    const raw = readStagedFile(join(root(), RESET_DIAGNOSTIC_FILE), RESET_DIAGNOSTIC_CAP);
-    return projectResetDiagnostic(raw, resetIdentity(), ready);
-  } catch {
-    return null;
-  }
+    const raw = readStagedFile(join(root(), READINESS_DIAGNOSTIC_FILE), READINESS_DIAGNOSTIC_CAP);
+    return projectReadinessDiagnostic(raw, readinessIdentity(), ready);
+  } catch { return null; }
 }
 
-function resetAndVerify() {
-  runResetSteps({
+function verifyFreshStart() {
+  runFreshStartSteps({
     checkSourceAndStart() {
       source();
       need(realpathSync(root()) === resolve(root()), "STAGED_ROOT_NOT_PHYSICAL");
@@ -525,12 +514,11 @@ function resetAndVerify() {
     },
     ownedDatabase,
     stagedSchema,
-    claim: before => write("reset-once.json", before),
-    reset: () => command("supabase", ["--workdir", ".", "db", "reset"], { cwd: root(), limit: 600_000, cap: 262_144, isolated: true }),
-    checkOwner: before => postResetOwner(before),
+    claim: () => write("readiness-once.json", { method: "FRESH_START_NO_RESET", resetInvoked: false }),
+    checkOwner: before => postStartOwner(before),
     verifyReadiness: () => exactOutput(process.execPath, ["scripts/verify/check-local-supabase-reset.mjs"], { cwd: app(), limit: 120_000, cap: 8192, isolated: true }),
     ready: before => write("ready.json", { ...before, ledgerSeedReady: true }),
-  }, recordResetDiagnostic);
+  }, recordReadinessDiagnostic);
 }
 
 export function proofPassed(result, databaseConserved) {
@@ -573,11 +561,11 @@ function stage() {
   const start = fixedStatus("start"), stop = fixedStatus("stop"), proof = fixedStatus("observe");
   const ready = existsSync(join(root(), "ready.json")) && read("ready.json").ledgerSeedReady === true;
   const passed = start === "PASS" && stop === "PASS" && proof === "PASS" && ready;
-  write("closed.json", { kind: "ERA_RECOVERY_24H_POSTGRES_CLOSED", status: passed ? "PASS" : "FAIL",
+  write("closed.json", { kind: "ERA_RECOVERY_24H_FRESH_START_CLOSED", method: "FRESH_START_NO_RESET", resetInvoked: false, status: passed ? "PASS" : "FAIL",
     head: env.GITHUB_SHA, source: APP, run: env.GITHUB_RUN_ID, attempt: 1, start, stop, proof, ledgerSeedReady: ready,
     exactProof: PROOF, fixedClockCases: proof === "PASS" ? 23 : null, realClockCases: proof === "PASS" ? 19 : null,
     rollbackObserved: proof === "PASS", physicalShutdown: "UNKNOWN", browserMailOrReleaseCredit: false, rawRetention: false,
-    resetDiagnostic: closedResetDiagnostic(ready) });
+    readinessDiagnostic: closedReadinessDiagnostic(ready) });
 }
 
 async function main(mode) {
@@ -585,7 +573,7 @@ async function main(mode) {
   switch (mode) {
     case "prepare": prepare(); break;
     case "start": await substrate("start"); break;
-    case "reset": resetAndVerify(); break;
+    case "ready": verifyFreshStart(); break;
     case "observe": observe(); break;
     case "stop": await substrate("stop"); break;
     case "stage": stage(); break;
