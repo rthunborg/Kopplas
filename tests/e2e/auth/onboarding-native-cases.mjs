@@ -16,12 +16,12 @@ const sourcePins = Object.freeze({
     "5165a50e183b1b8433f00d101c7326ead113bc6aa8c97dd73a55d65fb049cd4f"
   ],
   "tests/e2e/auth/native-recipient-exact-app.mjs": [
-    7146,
-    "e6af9e45d98a430c61116bc36905e32ab4f94e9bc3418ff852b35e3d3ea39a1d"
+    7152,
+    "114f56494e60796ac39cc79a55bf2ea472b8dbb66ea4e7ceb99add64836df8e9"
   ],
   "tests/e2e/auth/native-recipient-runtime-metadata.mjs": [
-    1666,
-    "c905a4af7053e6dc73a0199cf1bc083a1afbaaae2889c86bef404951f929c1a2"
+    1672,
+    "bf1d3fa8a478d1bfa039727b6d2e7d829c8c72646b5f4bc94223c9f4bd57b26b"
   ],
   "tests/e2e/auth/onboarding-build-policy.mjs": [
     6337,
@@ -40,16 +40,16 @@ const sourcePins = Object.freeze({
     "dc61e89277523470916615ca5de3ef239c74c72faa74c1e0855c8cfd181ddff8"
   ],
   "tests/e2e/auth/onboarding-native-closed-reporter.ts": [
-    5752,
-    "b2f9dad78a52b83c9cbd9a41dcb581e1cd0975152df19036869d075cda0cd52c"
+    5940,
+    "e73e1c2415b5f18547a9df85c424d5330af4e692aff1f6f2db6aa48f8cf871a9"
   ],
   "tests/e2e/auth/onboarding-owned-issuer.ts": [
     7037,
     "34fc8c4ccfdee65f91c97b957d7677276b90e2876cc00f7cfb1e8f021a63e429"
   ],
   "tests/e2e/auth/onboarding-renewal-native.e2e.spec.ts": [
-    30945,
-    "0f6b14a7c30979960b79753320476c2e9320ebc7ec83933d6a750402501f4b53"
+    31553,
+    "4a5960cf91bd0bc746a82d0f114a2d8b792a20fb418f9ed98262177f177ed27c"
   ],
   "tests/e2e/auth/onboarding-root-denial.mjs": [
     4235,
@@ -150,7 +150,7 @@ export function observeOnboardingCase(item) {
 }
 
 // Optional closed diagnostic only: a program point is not a failure cause or assertion result.
-export const renewalSetupPoints = Object.freeze(["UNAVAILABLE", "AFTER_AUTH_SOURCE", "GUARD_LOAD", "RECIPIENT_ABSENCE", "MAILBOX_OPEN", "ISSUER_ENROLL", "RECIPIENT_CREATE", "MEMBERSHIP_INSERT", "ROLE_INSERT", "ACTIVE_RECIPIENT", "ACTOR_ASSERT", "SETUP_COMPLETE", "ISSUER_OPEN", "ISSUER_LOGIN", "ISSUER_DETAIL"]);
+export const renewalSetupPoints = Object.freeze(["UNAVAILABLE", "AFTER_AUTH_SOURCE", "GUARD_LOAD", "RECIPIENT_ABSENCE", "MAILBOX_OPEN", "ISSUER_ENROLL", "RECIPIENT_CREATE", "MEMBERSHIP_INSERT", "ROLE_INSERT", "ACTIVE_RECIPIENT", "ACTOR_ASSERT", "SETUP_COMPLETE", "ISSUER_OPEN", "ISSUER_LOGIN", "ISSUER_SIGNED_OUT", "ISSUER_SUBMIT_READY", "ISSUER_INPUTS_READY", "ISSUER_CLICK_RETURNED", "ISSUER_LANDING", "ISSUER_TENANT", "ISSUER_IDENTITY", "ISSUER_ADMIN_NAVIGATION", "ISSUER_ADMIN_HEADING", "ISSUER_DETAIL"]);
 const pointType = "ERA_RENEWAL_SETUP_POINT";
 export function createRenewalSetupPoint(info) {
   const row = { type: pointType, description: "AFTER_AUTH_SOURCE" };
@@ -164,5 +164,77 @@ export function readRenewalSetupPoint(annotations) {
     const selected = annotations.filter(row => own(row, "type") === pointType);
     const value = selected.length === 1 ? own(selected[0], "description") : undefined;
     return renewalSetupPoints.includes(value) ? value : "UNAVAILABLE";
+  } catch { return "UNAVAILABLE"; }
+}
+
+// Diagnostic only. One exact issuer password request; no route, request, await or body read is created.
+export const issuerPasswordTransportStates = Object.freeze(["UNAVAILABLE", "NOT_OBSERVED", "REQUEST_OBSERVED", "BLOCKED_BY_CLIENT", "TRANSPORT_FAILED", "HEADERS_2XX", "HEADERS_4XX", "HEADERS_5XX", "HEADERS_OTHER", "FINISHED_2XX", "FINISHED_4XX", "FINISHED_5XX", "FINISHED_OTHER"]);
+const issuerPasswordType = "ERA_RENEWAL_ISSUER_PASSWORD_TRANSPORT";
+export function observeRenewalIssuerPasswordTransport(page, info, expectedEmail) {
+  const row = { type: issuerPasswordType, description: "NOT_OBSERVED" };
+  let selected = null, count = 0, stopped = false, ambiguous = false, failed = false, finished = false, headersClass = null;
+  const set = value => { row.description = issuerPasswordTransportStates.includes(value) ? value : "UNAVAILABLE"; };
+  const unavailable = () => { ambiguous = true; set("UNAVAILABLE"); };
+  const match = request => {
+    try {
+      if (request.frame() !== page.mainFrame() || request.serviceWorker() || request.method() !== "POST") return false;
+      const url = new URL(request.url());
+      return url.origin === "http://127.0.0.1:54321" && url.pathname === "/auth/v1/token"
+        && !url.username && !url.password && !url.hash && url.searchParams.size === 1
+        && url.searchParams.get("grant_type") === "password"
+        && request.headers().origin === "https://127.0.0.1:58343"
+        && typeof expectedEmail === "string" && request.postDataJSON()?.email === expectedEmail;
+    } catch { return false; }
+  };
+  const onRequest = request => {
+    try {
+      if (stopped || ambiguous || !match(request)) return;
+      if (++count !== 1) { unavailable(); return; }
+      selected = request; set("REQUEST_OBSERVED");
+    } catch { unavailable(); }
+  };
+  const onResponse = response => {
+    try {
+      if (stopped || ambiguous || selected === null || response.request() !== selected) return;
+      if (failed || finished || count !== 1 || headersClass !== null) { unavailable(); return; }
+      const status = response.status();
+      headersClass = Number.isInteger(status) && status >= 200 && status <= 299 ? "2XX"
+        : Number.isInteger(status) && status >= 400 && status <= 499 ? "4XX"
+          : Number.isInteger(status) && status >= 500 && status <= 599 ? "5XX" : "OTHER";
+      set(`HEADERS_${headersClass}`);
+    } catch { unavailable(); }
+  };
+  const onFinished = request => {
+    try {
+      if (stopped || ambiguous || selected === null || request !== selected) return;
+      if (failed || finished || count !== 1 || headersClass === null) { unavailable(); return; }
+      finished = true; set(`FINISHED_${headersClass}`);
+    } catch { unavailable(); }
+  };
+  const onFailed = request => {
+    try {
+      if (stopped || ambiguous || selected === null || request !== selected) return;
+      if (failed || finished || count !== 1) { unavailable(); return; }
+      failed = true;
+      set(request.failure()?.errorText === "net::ERR_BLOCKED_BY_CLIENT" ? "BLOCKED_BY_CLIENT" : "TRANSPORT_FAILED");
+    } catch { unavailable(); }
+  };
+  const handlers = [["request", onRequest], ["response", onResponse], ["requestfinished", onFinished], ["requestfailed", onFailed]];
+  try { info.annotations.push(row); for (const [event, fn] of handlers) page.on(event, fn); }
+  catch { unavailable(); }
+  return () => {
+    if (stopped) return;
+    stopped = true;
+    for (const [event, fn] of handlers) { try { page.off(event, fn); } catch { set("UNAVAILABLE"); } }
+    selected = null;
+  };
+}
+export function readRenewalIssuerPasswordTransport(annotations) {
+  if (!Array.isArray(annotations) || annotations.length > 256) return "UNAVAILABLE";
+  const own = (row, key) => row && typeof row === "object" ? Object.getOwnPropertyDescriptor(row, key)?.value : undefined;
+  try {
+    const rows = annotations.filter(row => own(row, "type") === issuerPasswordType);
+    const value = rows.length === 1 ? own(rows[0], "description") : undefined;
+    return issuerPasswordTransportStates.includes(value) ? value : "UNAVAILABLE";
   } catch { return "UNAVAILABLE"; }
 }

@@ -1,4 +1,4 @@
-import { createRenewalSetupPoint } from "./onboarding-native-cases.mjs";
+import { createRenewalSetupPoint, observeRenewalIssuerPasswordTransport } from "./onboarding-native-cases.mjs";
 import { loadOnboardingBuildPolicy, onboardingAppRequestAllowed } from "./onboarding-build-policy.mjs";
 import { qualifyOnboardingDefaultDenial } from "./onboarding-root-denial.mjs";
 import { createHash, randomUUID } from "node:crypto";
@@ -260,20 +260,29 @@ async function signedOut(context: BrowserContext, page: Page) {
   expect((await context.cookies()).some(cookie => authCookie.test(cookie.name))).toBe(false);
 }
 
-async function loginByUi(own: OwnedContext, email: string, password: string, company: string, admin: boolean) {
+async function loginByUi(own: OwnedContext, email: string, password: string, company: string, admin: boolean, issuerPoint?: (value: string) => void) {
   const { context, page } = own;
   await signedOut(context, page);
+  issuerPoint?.("ISSUER_SIGNED_OUT");
   const submit = page.getByRole("button", { name: "Logga in", exact: true });
   await ready(submit);
+  issuerPoint?.("ISSUER_SUBMIT_READY");
   await enter(page.getByLabel("E-post", { exact: true }), email);
   await enter(page.getByLabel("Lösenord", { exact: true }), password);
+  issuerPoint?.("ISSUER_INPUTS_READY");
   await submit.click();
+  issuerPoint?.("ISSUER_CLICK_RETURNED");
   await expect.poll(() => pathname(page.url())).toBe(admin ? "/dashboard" : "/my-day");
+  issuerPoint?.("ISSUER_LANDING");
   await expect.poll(async () => await page.getByTestId("tenant-context").textContent() === company).toBe(true);
+  issuerPoint?.("ISSUER_TENANT");
   await expect.poll(async () => await page.getByTestId("current-user").textContent() === email).toBe(true);
   expect((await context.cookies()).some(cookie => authCookie.test(cookie.name))).toBe(true);
+  issuerPoint?.("ISSUER_IDENTITY");
   await page.goto("/admin/users");
+  issuerPoint?.("ISSUER_ADMIN_NAVIGATION");
   await expect(page.getByRole("heading", { name: admin ? "Användare & roller" : "Ingen åtkomst", exact: true })).toBeVisible();
+  issuerPoint?.("ISSUER_ADMIN_HEADING");
 }
 
 const pathname = (url: string) => new URL(url).pathname;
@@ -446,7 +455,10 @@ test(CASE, async ({ browser, context }, info) => {
     setupPoint("ISSUER_OPEN");
     const issuer = await open("login",fixture.adminA.email);
     setupPoint("ISSUER_LOGIN");
-    await loginByUi(issuer,fixture.adminA.email,fixture.adminA.password,fixture.tenantA.name,true);
+    const stopIssuerObservation = observeRenewalIssuerPasswordTransport(issuer.page, info, fixture.adminA.email);
+    try {
+      await loginByUi(issuer,fixture.adminA.email,fixture.adminA.password,fixture.tenantA.name,true,setupPoint);
+    } finally { stopIssuerObservation(); }
     setupPoint("ISSUER_DETAIL");
     await issuer.page.goto(`/admin/users/${membershipId}`);
     await issuer.page.getByRole("button", { name: "Återställ inloggning", exact: true }).click();
