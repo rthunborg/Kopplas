@@ -128,7 +128,7 @@ export function stageFixed(env, requested, native) {
 }
 
 // Fixed single-purpose hosted carrier entry. Imports never enter these modes.
-export const CARRIER_REF = "refs/heads/codex/diagnostic-era-entry-notice-capture-20261207";
+export const CARRIER_REF = "refs/heads/codex/diagnostic-era-entry-notice-phase-20261208";
 export const INDEX = "d0b9c9b10c9e0fcfba4da708e19eef31a9d72f68d5cb249fe85249915d2d94e6";
 const SELF = "tests/feedback/recovery-link-feedback-capture.mjs";
 const WORKFLOW = ".github/workflows/era-entry-ui-notice-capture.yml";
@@ -148,9 +148,9 @@ function actualContext(env) {
     && text(app, ["status", "--porcelain=v1", "--untracked-files=all"]) === ""
     && sha(gitBytes(app, ["ls-files", "--stage"])) === INDEX
     && text(tooling, ["rev-parse", "HEAD"]) === env.GITHUB_SHA
-    && text(tooling, ["rev-list", "--parents", "-n", "1", "HEAD"]) === `${env.GITHUB_SHA} ${HEAD}`
+    && text(tooling, ["rev-list", "--parents", "-n", "1", "HEAD"]) === `${env.GITHUB_SHA} 3ae06277084aa9d99646c19b228ed00ab03b6120`
     && text(tooling, ["diff-tree", "--no-commit-id", "--name-status", "--no-renames", "-r", "HEAD"])
-      === CHANGES.map(p => `A\t${p}`).join("\n"));
+      === CHANGES.map(p => `M\t${p}`).join("\n"));
   return { ...c, app, tooling };
 }
 function browserBinding(env) {
@@ -165,8 +165,57 @@ function outputBinding(env, c) {
   const raw = fixed(c.ownerPath, 4096); env.ENTRY_NOTICE_OUTPUT_OWNER_SHA256 = sha(raw);
   ownedOutput(env, c.output, false); ownedScratch(env, c.scratch);
 }
+const FAILURE_PHASES = ["SETUP", "DOCUMENT", "REDIRECT", "COPY", "GEOMETRY", "NETWORK", "SCREENSHOT", "CLOSE", "WRITE"];
+const caseFailureName = id => `case-failure-${id}.json`;
+export function recordConfigReady(env) {
+  const c = coordinates(env);
+  ownedOutput(env, c.output, false);
+  if (!readdirSync(c.parent).includes("config-ready.json"))
+    writePrivate(c, "config-ready.json", { ...receiptSource(env), kind: "ENTRY_NOTICE_CONFIG_READY" });
+}
+export function recordCaseFailure(env, id, phase, viewport, document) {
+  need(IDS.includes(id) && FAILURE_PHASES.includes(phase));
+  const size = value => value === null || (keys(value, ["width", "height"])
+    && [value.width, value.height].every(n => Number.isInteger(n) && n > 0 && n <= 8192));
+  need(size(viewport) && size(document));
+  const c = coordinates(env);
+  ownedOutput(env, c.output, false);
+  writePrivate(c, caseFailureName(id), { ...receiptSource(env), kind: "ENTRY_NOTICE_CASE_FAILURE", id, phase, viewport, document });
+}
+export function stageFailure(env, c) {
+  const native = JSON.parse(fixed(join(c.parent, "native-closed.json"), 4096).toString("utf8"));
+  const stop = JSON.parse(fixed(join(c.parent, "stop-closed.json"), 4096).toString("utf8"));
+  checkSource(native, env); checkSource(stop, env);
+  need(native.kind === "ENTRY_NOTICE_NATIVE" && Number.isInteger(native.nativeExit) && native.nativeExit > 0
+    && native.nativeCloseObserved === true && stop.kind === "ENTRY_NOTICE_STOP" && stop.nativeExit === 0 && stop.nativeCloseObserved === true);
+  const names = readdirSync(c.parent);
+  const configReady = names.includes("config-ready.json");
+  if (configReady) {
+    const config = JSON.parse(fixed(join(c.parent, "config-ready.json"), 4096).toString("utf8"));
+    checkSource(config, env); need(config.kind === "ENTRY_NOTICE_CONFIG_READY");
+  }
+  const buildBound = names.includes("admitted-build.json");
+  if (buildBound) buildBinding(env, c);
+  const cases = [];
+  for (const id of IDS) {
+    const name = caseFailureName(id);
+    if (!names.includes(name)) continue;
+    const fact = JSON.parse(fixed(join(c.parent, name), 4096).toString("utf8"));
+    checkSource(fact, env);
+    need(fact.kind === "ENTRY_NOTICE_CASE_FAILURE" && fact.id === id && FAILURE_PHASES.includes(fact.phase));
+    const size = value => value === null || (keys(value, ["width", "height"])
+      && [value.width, value.height].every(n => Number.isInteger(n) && n > 0 && n <= 8192));
+    need(size(fact.viewport) && size(fact.document));
+    cases.push({ id, phase: fact.phase, viewport: fact.viewport, document: fact.document });
+  }
+  need(!buildBound || configReady);
+  need(cases.length === 0 || buildBound);
+  writePrivate(c, "failure-phase.json", { ...receiptSource(env), kind: "ENTRY_NOTICE_CLOSED_FAILURE_PHASE",
+    nativeExit: native.nativeExit, configReady, buildBound, cases, ownedStop: true, acceptance: false });
+}
+
 function writePrivate(c, name, value) {
-  need(["owner.json", "admitted-build.json", "native-closed.json", "stop-closed.json", "stage-closed.json"].includes(name)); physical(c.parent);
+  need(["owner.json", "admitted-build.json", "native-closed.json", "stop-closed.json", "stage-closed.json", "config-ready.json", "failure-phase.json", ...IDS.map(caseFailureName)].includes(name)); physical(c.parent);
   const raw = Buffer.from(JSON.stringify(value)); need(raw.length > 0 && raw.length <= 4096);
   const fd = openSync(join(c.parent, name), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
   try { writeFileSync(fd, raw); fsyncSync(fd); } finally { closeSync(fd); }
@@ -186,7 +235,7 @@ function buildBinding(env, c) {
 }
 export function bindAdmittedBuild(stage, build) { need(stage.buildIdSHA256 === build.buildIdSHA256); return stage; }
 function main(args) {
-  need(args.length >= 1 && ["prepare", "admit-build", "record-native", "record-stop", "stage"].includes(args[0]));
+  need(args.length >= 1 && ["prepare", "admit-build", "record-native", "record-stop", "stage", "stage-failure"].includes(args[0]));
   const [mode, code] = args; need(args.length === (["record-native", "record-stop"].includes(mode) ? 2 : 1));
   if (code !== undefined) need(/^(?:0|[1-9][0-9]{0,2})$/.test(code) && Number(code) <= 255);
   const env = process.env, c = actualContext(env);
@@ -205,6 +254,8 @@ function main(args) {
         nativeCloseObserved: true, signal: null, passed: Number(code) === 0 ? 6 : 0, failed: Number(code) === 0 ? 0 : 1, skipped: 0, retries: 0, browserStopExit: null });
     } else if (mode === "record-stop") {
       writePrivate(c, "stop-closed.json", { schemaVersion: 1, kind: "ENTRY_NOTICE_STOP", ...receiptSource(env), nativeExit: Number(code), nativeCloseObserved: true });
+    } else if (mode === "stage-failure") {
+      stageFailure(env, c);
     } else {
       const native = JSON.parse(fixed(join(c.parent, "native-closed.json"), 4096).toString("utf8"));
       const stop = JSON.parse(fixed(join(c.parent, "stop-closed.json"), 4096).toString("utf8"));

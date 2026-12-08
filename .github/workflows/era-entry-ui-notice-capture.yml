@@ -1,7 +1,7 @@
 name: PR176 isolated recovery notice captures
 on:
   push:
-    branches: [codex/diagnostic-era-entry-notice-capture-20261207]
+    branches: [codex/diagnostic-era-entry-notice-phase-20261208]
 permissions:
   contents: read
 concurrency:
@@ -34,11 +34,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_EVENT_NAME" = push
-          test "$GITHUB_REF" = refs/heads/codex/diagnostic-era-entry-notice-capture-20261207
+          test "$GITHUB_REF" = refs/heads/codex/diagnostic-era-entry-notice-phase-20261208
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA aa308c8c28ae11e2e2943f4c7287c89fcc4b657c"
-          expected=$(printf 'A\t.github/workflows/era-entry-ui-notice-capture.yml\nA\ttests/feedback/recovery-link-feedback-capture.mjs\nA\ttests/feedback/recovery-link-feedback.config.ts\nA\ttests/feedback/recovery-link-feedback.feedback.spec.ts')
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 3ae06277084aa9d99646c19b228ed00ab03b6120"
+          expected=$(printf 'M\t.github/workflows/era-entry-ui-notice-capture.yml\nM\ttests/feedback/recovery-link-feedback-capture.mjs\nM\ttests/feedback/recovery-link-feedback.config.ts\nM\ttests/feedback/recovery-link-feedback.feedback.spec.ts')
           test "$(git diff-tree --no-commit-id --name-status --no-renames -r HEAD)" = "$expected"
           test "$(git -C ../app rev-parse HEAD)" = aa308c8c28ae11e2e2943f4c7287c89fcc4b657c
           test "$(git -C ../app rev-parse 'HEAD^{tree}')" = 95a5d4ef30511eaedfed6c90ceab3b254af891d7
@@ -111,6 +111,20 @@ jobs:
         working-directory: app
         timeout-minutes: 1
         run: node ../tooling/tests/feedback/recovery-link-feedback-capture.mjs stage
+      - name: Stage bounded capture failure phases
+        id: stage-failure
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.observe.outcome == 'failure' && steps.stop.outcome == 'success' }}
+        working-directory: app
+        timeout-minutes: 1
+        run: node ../tooling/tests/feedback/recovery-link-feedback-capture.mjs stage-failure
+      - name: Upload closed capture failure only
+        if: ${{ !cancelled() && steps.stage-failure.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr176-entry-notice-failure-phase
+          if-no-files-found: error
+          retention-days: 7
+          path: ${{ runner.temp }}/entry-notice-${{ github.run_id }}-1-entry-ui-feedback/failure-phase.json
       - name: Upload six positive originals and closed provenance only
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         uses: actions/upload-artifact@v4

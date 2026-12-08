@@ -2,7 +2,7 @@ import { test, expect, type CDPSession } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { newLedger, need, ownedScratch, sha, writeFrame } from "./recovery-link-feedback-capture.mjs";
+import { newLedger, need, ownedScratch, recordCaseFailure, sha, writeFrame } from "./recovery-link-feedback-capture.mjs";
 
 const APP = "http://127.0.0.1:3301";
 const HEAD = "aa308c8c28ae11e2e2943f4c7287c89fcc4b657c";
@@ -31,6 +31,8 @@ for (const role of roles) test(`passive recovery feedback: ${role}`, async ({ pa
   let cdp: CDPSession | undefined, ledger: ReturnType<typeof newLedger> | undefined;
   let primary: unknown, hasPrimary = false, cleanupFailed = false, cdpClosed = false, redirect307 = false, inheritedFragment = false;
   const id = `${info.project.name}-${role}`;
+  let phase = "SETUP";
+  let measuredDocument: { width: number; height: number } | null = null;
   const onPageError = () => { ++pageErrors; };
   const onUnexpectedPage = () => { ledger?.unavailable(); };
   const onUnexpectedFrame = () => { ledger?.unavailable(); };
@@ -84,8 +86,10 @@ for (const role of roles) test(`passive recovery feedback: ${role}`, async ({ pa
     const fragment = new URLSearchParams({ error: "access_denied", error_code: "otp_expired", error_description: DESCRIPTION });
     const entry = role === "login-unavailable" ? "/login?recoveryLink=unavailable"
       : `/auth/invite/confirm${role === "complete-generic" ? "?type=invite" : ""}#${fragment}`;
+    phase = "DOCUMENT";
     const response = await page.goto(`${APP}${entry}`, { waitUntil: "load" });
     insist(response?.status() === 200);
+    phase = "REDIRECT";
     if (role !== "login-unavailable") {
       const finalRequest = response!.request(), first = finalRequest.redirectedFrom(), redirect = await first?.response();
       const query = role === "complete-generic" ? "?recoveryLink=generic" : "";
@@ -93,27 +97,33 @@ for (const role of roles) test(`passive recovery feedback: ${role}`, async ({ pa
         && finalRequest.redirectedTo() === null && await redirect.headerValue("location") === `${APP}/auth/invite/complete${query}`);
       insist(await page.evaluate(() => (window as Window & { __entryNoticeInherited?: unknown }).__entryNoticeInherited === true));
     }
+    phase = "COPY";
     const expected = role === "complete-generic" ? GENERIC : UNAVAILABLE;
     const notice = page.getByRole(role === "login-unavailable" ? "alert" : "status");
     await expect(notice).toHaveText(expected);
     await expect(notice).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
-    insist(await page.evaluate(({ origin, expectedRole, expectedPath, expectedQuery, description }) => {
+    phase = "GEOMETRY";
+    const state = await page.evaluate(({ origin, expectedRole, expectedPath, expectedQuery, description }) => {
       const url = new URL(location.href), text = document.body.innerText;
-      return url.origin === origin && url.pathname === expectedPath && url.search === expectedQuery && url.hash === ""
+      return { width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight, pass: url.origin === origin && url.pathname === expectedPath && url.search === expectedQuery && url.hash === ""
         && document.querySelectorAll(`[role=${expectedRole}]`).length === 1
         && !/(?:access_token|refresh_token|token_hash|error_code|error_description|otp_expired|access_denied)/i.test(text)
         && !text.includes(description) && [...document.querySelectorAll("input")].every(input => input.value === "")
         && localStorage.length === 0 && sessionStorage.length === 0
-        && document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight;
+        && document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight };
     }, { origin: APP, expectedRole: role === "login-unavailable" ? "alert" : "status",
       expectedPath: role === "login-unavailable" ? "/login" : "/auth/invite/complete",
       expectedQuery: role === "login-unavailable" ? "?recoveryLink=unavailable" : role === "complete-generic" ? "?recoveryLink=generic" : "",
-      description: DESCRIPTION }));
+      description: DESCRIPTION });
+    measuredDocument = { width: state.width, height: state.height };
+    insist(state.pass);
+    phase = "NETWORK";
     await expect.poll(() => ledger!.snapshot().pending).toBe(0);
     insist(ledger!.snapshot().complete);
     insist(denied === 0 && pageErrors === 0 && pendingRoutes === 0 && page.frames().length === 1
       && context.pages().length === 1 && (await context.cookies()).length === 0);
+    phase = "SCREENSHOT";
     captureUtc = new Date().toISOString();
     png = await page.screenshot({ fullPage: false, animations: "disabled", caret: "hide", scale: "css" });
     insist(png.length > 0 && png.length <= 8 * 1024 * 1024);
@@ -137,6 +147,7 @@ for (const role of roles) test(`passive recovery feedback: ${role}`, async ({ pa
   }
   try {
     if (hasPrimary) throw primary;
+    phase = "CLOSE";
     const measured = ledger!.snapshot();
     insist(!cleanupFailed && measured.complete && cdpClosed && page.isClosed() && context.pages().length === 0
       && pendingRoutes === 0 && denied === 0 && pageErrors === 0 && buildDigest() === buildIdSHA256 && png && captureUtc);
@@ -148,6 +159,11 @@ for (const role of roles) test(`passive recovery feedback: ${role}`, async ({ pa
       foreignRequests: measured.foreign, observedDocuments: measured.docs, observedRedirects: measured.redirects,
       contextClosed: true, cdpClosed, pendingRequests: measured.pending, redirect307, inheritedFragment,
       browserReceiptSHA256: process.env.ENTRY_NOTICE_BROWSER_RECEIPT_SHA256, outputOwnerSHA256: process.env.ENTRY_NOTICE_OUTPUT_OWNER_SHA256 };
+    phase = "WRITE";
     writeFrame(process.env, captureRoot, id, png!, metadata);
+  } catch (error) {
+    try { recordCaseFailure(process.env, id, phase, viewport.width > 0 ? viewport : null, measuredDocument); }
+    catch { /* The original native assertion remains authoritative. */ }
+    throw error;
   } finally { png?.fill(0); }
 });

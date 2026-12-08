@@ -39,7 +39,7 @@ const pins: Record<string, string> = {
   "scripts/quality/frontend-gate.mjs": "2b9bba5f67d564fbb7b9ef3dfdc640ac0e4c1f8300941f5b17905a936a166749",
   "scripts/quality/frontend-presentation.mjs": "ed852b00a63ae895fbbe4e7284cdf5506b597e011ed55c0cd9bb2e6357cf8319",
   "scripts/pr-feedback/policy.mjs": "335ee8e3c439a87d9a9a8686d4bf8d7104d5429695510db44e357dce68bd025f",
-  "tests/feedback/recovery-link-feedback-capture.mjs": "fcb326a84bebdbfb40c21de7076ac9d859dbf8676d47777058e6d315f5878437"
+  "tests/feedback/recovery-link-feedback-capture.mjs": "9beb90854cf73ce901f524ad8d64d7166fdcbf62aa2afcda4e7fd205348dfbbe"
 };
 // Bind actual tooling-relative modules BEFORE require evaluates the base config or helper.
 for (const [path, pin] of Object.entries(pins)) if (sha(Buffer.from(fixed(join(tooling, path), 131072).toString("utf8").replaceAll("\r\n", "\n"))) !== pin)
@@ -79,6 +79,7 @@ if (!inheritedServer || Array.isArray(inheritedServer) || inheritedServer.comman
   throw new Error("ENTRY_NOTICE_CAPTURE_SERVER_SOURCE_REFUSED");
 const admittedCommand = "node scripts/ci/timed-build.mjs && node ../tooling/tests/feedback/recovery-link-feedback-capture.mjs admit-build && node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3301";
 env.ENTRY_NOTICE_APP_HEAD = HEAD; env.ENTRY_NOTICE_APP_TREE = TREE;
+boundary.recordConfigReady(env);
 export default defineConfig({ ...entry, testMatch: "recovery-link-feedback.feedback.spec.ts", workers: 1, fullyParallel: false, retries: 0,
   outputDir: scratch, reporter: [], webServer: { ...inheritedServer, command: admittedCommand },
   use: { ...entry.use, baseURL: "http://127.0.0.1:3301", connectOptions: { wsEndpoint: ENDPOINT, timeout: 15000 }, trace: "off", video: "off", screenshot: "off" },
