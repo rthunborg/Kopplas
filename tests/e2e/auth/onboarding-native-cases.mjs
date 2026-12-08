@@ -12,16 +12,16 @@ export const onboardingTestMatch = Object.freeze([recoveryFile]);
 export const onboardingProject = "chromium";
 const sourcePins = Object.freeze({
   "tests/e2e/auth/native-recipient-auth-page-guard.mjs": [
-    9359,
-    "5165a50e183b1b8433f00d101c7326ead113bc6aa8c97dd73a55d65fb049cd4f"
+    10285,
+    "47a551a08e1dc8e2826e5f176c0d31e1a38fdfe88ce141ce46024f5f3a344803"
   ],
   "tests/e2e/auth/native-recipient-exact-app.mjs": [
-    7152,
-    "114f56494e60796ac39cc79a55bf2ea472b8dbb66ea4e7ceb99add64836df8e9"
+    7149,
+    "1000bf0a855ed10a2a69d1634c011a520e643b2c4a98cd9282b65dd925b5917f"
   ],
   "tests/e2e/auth/native-recipient-runtime-metadata.mjs": [
-    1672,
-    "bf1d3fa8a478d1bfa039727b6d2e7d829c8c72646b5f4bc94223c9f4bd57b26b"
+    1669,
+    "609f9451e8e49b0c3bcf3e231be6b0ec75f2630c2a75a17c0676e3dca5f28ec5"
   ],
   "tests/e2e/auth/onboarding-build-policy.mjs": [
     6337,

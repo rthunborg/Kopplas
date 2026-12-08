@@ -38,6 +38,19 @@ export function onboardingAuthRequestAllowed(request, mode, expectedEmail) {
   try { return JSON.parse(request.postData)?.email === expectedEmail; } catch { return false; }
 }
 
+// Only the enrolled synthetic issuer's password-login preflight may lack a Network frame.
+// Retention grants nothing: the original Fetch frame, networkId, POST email and counters still decide.
+export function isIssuerLoginPreflightRecord(event, expectedEmail) {
+  try {
+    return typeof expectedEmail === "string"
+      && /^onboarding-issuer-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}@example\.test$/.test(expectedEmail)
+      && event?.frameId === undefined && event.loaderId === ""
+      && event.initiator?.type === "preflight" && event.initiator.url === event.request?.url
+      && event.redirectResponse === undefined && event.request?.method === "OPTIONS"
+      && onboardingAuthRequestAllowed(event.request, "login", expectedEmail);
+  } catch { return false; }
+}
+
 function isProviderVerify(url) {
   return url?.origin === AUTH && url.pathname === "/auth/v1/verify" && !url.hash && url.searchParams.size === 3
     && url.searchParams.get("type") === "recovery" && url.searchParams.get("redirect_to") === CALLBACK
@@ -81,7 +94,8 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
         const url = parsed(event.request?.url);
         const fromOwnedVerify = verifyHref !== null && event.redirectResponse?.url === verifyHref
           && [302, 303].includes(event.redirectResponse.status);
-        if (event.frameId !== frameId || (url?.origin !== AUTH && !isRecoveryCallback(url) && !fromOwnedVerify)) return;
+        const issuerPreflight = mode === "login" && isIssuerLoginPreflightRecord(event, expectedEmail);
+        if ((event.frameId !== frameId && !issuerPreflight) || (url?.origin !== AUTH && !isRecoveryCallback(url) && !fromOwnedVerify)) return;
         if (typeof event.requestId !== "string") { invalid = true; return; }
         network.set(event.requestId, { requestId: event.requestId, loaderId: event.loaderId,
           method: event.request.method, url: event.request.url, redirected: event.redirectResponse !== undefined,
