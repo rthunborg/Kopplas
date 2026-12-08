@@ -11,7 +11,7 @@ import { onboardingCases, requireOnboardingCaseListing, requireOnboardingCaseSou
 import { requireOnboardingGuardAdmission } from "./onboarding-native-admission.mjs";
 import { writeOnboardingBuildPolicy, loadOnboardingBuildPolicy } from "./onboarding-build-policy.mjs";
 export { assertHosted, runtimeRoot, ORIGIN, REF };
-export const BASE = "347c5b17ad8a568b5760e91b1f448bb6445f2485";
+export const BASE = "fd247acd172b0430a9e121c4c43fb876b90cc0ef";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
 const recoverySHA = "ee329908c6c2e2f211cc51ecb5a5237d23a96495318f83c8f3da820621f147f3";
@@ -400,11 +400,28 @@ function requireFreshReady() {
   requireSameFreshOwners(first.owners, inspectFreshOwners(first.started));
   return record;
 }
+/** Fixed existing assertion names only; never export or invoke an error accessor. */
+export function authReadinessFailureSubtype(error) {
+  const allowed = [
+    "AUTH_CONTAINER_REQUIRED", "AUTH_EFFECTIVE_PROFILE_REFUSED", "NATIVE_SEND_SPACING_REQUIRED",
+    "NATIVE_TEMPLATE_ENDPOINT_REQUIRED", "ONBOARDING_EFFECTIVE_RECOVERY_PROFILE_REFUSED",
+    "ONBOARDING_CAPTURE_OWNER_REFUSED", "ONBOARDING_OWNED_TEMPLATE_OR_CAPTURE_REFUSED",
+    "ONBOARDING_OWNED_TEMPLATE_NETWORK_REFUSED", "ONBOARDING_OWNED_TEMPLATE_ADDRESS_REFUSED",
+    "ONBOARDING_EFFECTIVE_CAPTURE_PROFILE_REFUSED", "ONBOARDING_EFFECTIVE_RECOVERY_TEMPLATE_REFUSED",
+    "MAILPIT_READINESS_REFUSED", "EMPTY_PRIVATE_INBOX_REQUIRED",
+  ];
+  try {
+    if (error === null || typeof error !== "object") return "READINESS_OTHER";
+    const descriptor = Object.getOwnPropertyDescriptor(error, "message");
+    return descriptor && typeof descriptor.value === "string" && allowed.includes(descriptor.value)
+      ? descriptor.value : "READINESS_OTHER";
+  } catch { return "READINESS_OTHER"; }
+}
 async function freshReady() {
   requireOnboardingGuardAdmission();
   requireSingleDependencyGraph();
   let phase = "START_RECORD", first = null, schemaVerifier = false, authAndSyntheticSMTP = false, sameOwners = false;
-  let nativeExit = null;
+  let nativeExit = null, readinessSubtype = null;
   try {
     const intent = requireFreshStart();
     phase = "FIRST_OWNER"; first = inspectFreshOwners(intent.started);
@@ -419,14 +436,15 @@ async function freshReady() {
       base: BASE, ref: REF, schemaVerifier, authAndSyntheticSMTP, sameOwners, reset: "NOT_INVOKED_FOR_FRESH_START", ownersSHA256: sha(Buffer.from(JSON.stringify(first))) });
     phase = "COMPLETE";
   } catch (error) {
+    if (phase === "AUTH_SMTP_READINESS") readinessSubtype = authReadinessFailureSubtype(error);
     if (phase === "SCHEMA_READINESS") {
       const status = Object.getOwnPropertyDescriptor(error, "status")?.value;
       nativeExit = Number.isInteger(status) && status >= 0 && status <= 255 ? status : null;
     }
     throw error;
   } finally {
-    try { save(join(runtimeRoot(), "fresh-ready-diagnostic.json"), { schemaVersion: 1, kind: "ERA_FRESH_START_READY_CLOSED", owner: owner(),
-      head: process.env.GITHUB_SHA, base: BASE, ref: REF, phase, passed: phase === "COMPLETE", schemaVerifier, nativeExit,
+    try { save(join(runtimeRoot(), "fresh-ready-diagnostic.json"), { schemaVersion: 2, kind: "ERA_FRESH_START_READY_CLOSED", owner: owner(),
+      head: process.env.GITHUB_SHA, base: BASE, ref: REF, phase, passed: phase === "COMPLETE", schemaVerifier, nativeExit, readinessSubtype,
       authAndSyntheticSMTP, sameOwners, reset: "NOT_INVOKED_FOR_FRESH_START", originalCombinedFailureCause: "UNKNOWN", rawOutputRetained: false, acceptance: 0 }); }
     catch { /* Missing diagnostic never replaces the authoritative original failure. */ }
   }
