@@ -214,7 +214,13 @@ export function createCalendarFeedDatabaseClient(stack, purpose = "runtime") {
 /** Pure prerequisite validation: CI flags alone do not qualify a machine. */
 export function validateAdmission(mode, env, platform) {
   if (!["db", "browser", "cause-proof"].includes(mode)) fail("mode-refused");
-  if (env.CALENDAR_FEED_CI_BROWSER_SUITE !== undefined
+  const generalCompletion = env.CALENDAR_FEED_CI_BROWSER_SUITE === "general-complete";
+  if (generalCompletion) {
+    if (mode !== "browser" || env.GITHUB_EVENT_NAME !== "push" || env.GITHUB_RUN_ATTEMPT !== "1"
+      || env.GITHUB_JOB !== "general-complete" || env.GITHUB_REF !== "refs/heads/codex/diagnostic-e15-general-complete45-20261208"
+      || env.GITHUB_WORKFLOW_REF !== "rthunborg/Kopplas/.github/workflows/epic-15-general-complete.yml@refs/heads/codex/diagnostic-e15-general-complete45-20261208"
+      || !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? "")) fail("general-complete-admission-refused");
+  } else if (env.CALENDAR_FEED_CI_BROWSER_SUITE !== undefined
     && (!["release", "rel22"].includes(env.CALENDAR_FEED_CI_BROWSER_SUITE) || mode !== "browser"
       || env.GITHUB_EVENT_NAME !== "workflow_dispatch")) fail("browser-suite-refused");
   if (env.E15_REL22_CAPTURE !== undefined) fail("capture-flag-refused");
@@ -816,7 +822,7 @@ export async function runCalendarFeedRuntime({ mode, env = process.env, platform
       await deps.ready(childEnv.CALENDAR_FEED_TEST_BASE_URL, server, abort.signal); receipt.ready = true;
       await run("pnpm", INTEGRATION_ARGS, childEnv, (line, stream, completeLine) => observe(line, "integration", stream, completeLine), 1_800_000);
     } else {
-      await run("pnpm", env.CALENDAR_FEED_CI_BROWSER_SUITE === "rel22" ? REL22_BROWSER_ARGS : env.CALENDAR_FEED_CI_BROWSER_SUITE === "release" ? RELEASE_BROWSER_ARGS : BROWSER_ARGS, childEnv, observe, env.CALENDAR_FEED_CI_BROWSER_SUITE === "release" ? 2_400_000 : 1_800_000);
+      await run("pnpm", env.CALENDAR_FEED_CI_BROWSER_SUITE === "rel22" ? REL22_BROWSER_ARGS : ["release", "general-complete"].includes(env.CALENDAR_FEED_CI_BROWSER_SUITE) ? RELEASE_BROWSER_ARGS : BROWSER_ARGS, childEnv, observe, env.CALENDAR_FEED_CI_BROWSER_SUITE === "general-complete" ? 2_700_000 : env.CALENDAR_FEED_CI_BROWSER_SUITE === "release" ? 2_400_000 : 1_800_000);
     }
     checkSignal();
   } catch (error) {

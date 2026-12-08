@@ -4789,3 +4789,42 @@ test("DB startup closed carrier projection refuses one-byte artifact or failure-
     assert.throws(() => projectDbStartupCarrierUpdate(workflow.replace(before, after)), /DB startup facts/);
   }
 });
+
+// Fixed purpose-bound full General completion. No arbitrary timeout or argv.
+const completeGeneralEnv = { ...env, GITHUB_EVENT_NAME: "push", GITHUB_JOB: "general-complete", GITHUB_RUN_ATTEMPT: "1",
+  GITHUB_REF: "refs/heads/codex/diagnostic-e15-general-complete45-20261208", GITHUB_SHA: "f".repeat(40),
+  GITHUB_WORKFLOW_REF: "rthunborg/Kopplas/.github/workflows/epic-15-general-complete.yml@refs/heads/codex/diagnostic-e15-general-complete45-20261208",
+  CALENDAR_FEED_CI_DISPOSABLE_STACK: "123:1:general-complete", CALENDAR_FEED_CI_BROWSER_SUITE: "general-complete" };
+test("general-complete fixed admission refuses every foreign route before qualification", async () => {
+  validateAdmission("browser", completeGeneralEnv, "linux");
+  for (const [key, value] of [["GITHUB_EVENT_NAME", "workflow_dispatch"], ["GITHUB_JOB", "e2e"], ["GITHUB_RUN_ATTEMPT", "2"],
+    ["GITHUB_REF", "refs/heads/main"], ["GITHUB_SHA", "unknown"], ["GITHUB_WORKFLOW_REF", "foreign"],
+    ["CALENDAR_FEED_CI_DISPOSABLE_STACK", "123:1:e2e"], ["CALENDAR_FEED_CI_BROWSER_SUITE", "general-complete-46"]]) {
+    const h = harness(); const r = await runCalendarFeedRuntime({mode:"browser",env:{...completeGeneralEnv,[key]:value},platform:"linux"},h.deps);
+    assert.equal(r.exitCode,1); assert.equal(h.launches.length,0); assert.equal(h.queries.length,0); assert.ok(!h.events.includes("qualified"));
+  }
+  assert.throws(()=>validateAdmission("db",completeGeneralEnv,"linux"));
+});
+test("general-complete runs identical full argv and retains successful owned settlement before exact key deletion", async () => {
+  const h=harness();const r=await runCalendarFeedRuntime({mode:"browser",env:completeGeneralEnv,platform:"linux"},h.deps);
+  assert.equal(r.exitCode,0);assert.equal(h.launches.length,1);assert.deepEqual(h.launches[0].args,[...RELEASE_BROWSER_ARGS]);
+  assert.equal(r.receipt.keyDeleted,true);assert.equal(r.receipt.dbClosed,true);assert.equal(r.receipt.keyOutcome,"deleted-confirmed");
+  assert.ok(h.events.indexOf("settled:0")<h.events.indexOf("delete"));assert.ok(h.events.indexOf("delete")<h.events.indexOf("db-closed"));
+});
+test("general-complete actual child fails at fixed45m and preserves existing failure custody", async t => {
+  t.mock.timers.enable({apis:["setTimeout"]});const h=harness();let entered!:()=>void,finish!:(r:{code:number;signal:null})=>void;
+  const launched=new Promise<void>(yes=>{entered=yes;});const done=new Promise<{code:number;signal:null}>(yes=>{finish=yes;});let settled=false;
+  const pending=runCalendarFeedRuntime({mode:"browser",env:completeGeneralEnv,platform:"linux"},{...h.deps,launch(command:string,args:string[],childEnv:Record<string,string>){
+    const handle=h.deps.launch(command,args,childEnv);entered();return {...handle,done,stop:async()=>{finish({code:0,signal:null});return handle.stop();}};
+  }});void pending.then(()=>{settled=true;});await launched;t.mock.timers.tick(2_700_000-1);await Promise.resolve();assert.equal(settled,false);
+  t.mock.timers.tick(1);const r=await pending;assert.equal(r.exitCode,1);assert.ok(r.receipt.failures.includes("child-timeout"));
+  assert.equal(r.receipt.keyDeleted,false);assert.equal(r.receipt.dbClosed,true);assert.equal(r.receipt.keyOutcome,"unverified");
+  assert.deepEqual(h.launches[0].args,[...RELEASE_BROWSER_ARGS]);assert.equal(h.events.filter(x=>x==="settled:0").length,1);
+});
+test("general-complete does not green native failure or uncertain forced settlement", async () => {
+  for(const options of [{failChild:0},{failStops:true},{forcedStop:true},{closeFailure:true}]){
+    const h=harness(options);const r=await runCalendarFeedRuntime({mode:"browser",env:completeGeneralEnv,platform:"linux"},h.deps);
+    assert.equal(r.exitCode,1);assert.equal(h.launches.length,1);if(!options.closeFailure)assert.equal(r.receipt.keyDeleted,false);
+    assert.ok(r.receipt.failures.length>0);
+  }
+});

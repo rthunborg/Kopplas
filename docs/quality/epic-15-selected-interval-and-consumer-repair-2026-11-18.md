@@ -707,3 +707,14 @@ Actual55/type/lint pass. Other33 mappings,17 capture expressions, whole Dense/Ro
 
 - `tests/e2e/scheduling-views.atdd.e2e.spec.ts:378` — `test("[P1] 15.1-E2E-006 SCOPE-001`: whole Dense registration and historical99e40 digest stay exact.
 - `docs/quality/epic-15-selected-interval-and-consumer-repair-2026-11-18.md:17` — `### Current e50 native evidence and remaining gates`: separate configured-retry success and delivered IDs from remaining visible-state and acceptance gates.
+
+
+## Proposed fixed General-only 45-minute completion successor — 2026-12-08
+
+This separate test-only, first-create source candidate proposes one unpartitioned full General population at the unchanged final-base product source. It changes no product/test assertions, configured one worker/one retry, three intentional source skips or native return-status semantics. The prior 40-minute full General failure, fixed77 76 first-pass/one recovered retry and the later first-attempt INT001 nonreproduction remain separate history. No product fix, original-run success, acceptance waiver or release readiness is inferred.
+
+The exact previously missing/interrupted68 identity join to the retained fixed77 closed result totals110374ms, all first-pass. Original native2399810.281ms plus this entire measured tail is2510184.281ms (~41m50s). A fixed2700000ms (45-minute) purpose-bound child leaves189815.719ms (~3m10s) observed-work allowance. This sizing is not a guaranteed duration or performance threshold. The separate55-minute job retains10 minutes outside that child; the60-minute Root/cohort and resource2 limits are unchanged, leaving5 minutes outside the job. The existing owned identity/stop/settlement, exact-key deletion, SQL privacy and DB-close code are unchanged. Their actual outcomes remain required.
+
+The old release40-minute child/50-minute job and ordinary30-minute child/45-minute job remain unchanged. The new selector is closed to the exact General-only first-create workflow/ref/job/attempt and has no arbitrary timeout/argv input. Native full566 registration/source identity accounting, all563 non-source-skipped cases, permitted retry history, global errors, child exit, custody/key deletion/DB close and both provider Stops must be adjudicated from the new actual result. Three declared source skips remain skips, not passes. Existing Dashboard/DB/Storage/focused results are reused; this route does not rerun them.
+
+This is private proposed source awaiting independent exact-source qualification, custody/allocation, Root publication and separate actual hosted admission. It is not a protected-main edit, production decision, already executed run or expansion of host privileges. The old source case's exclusion of a second ceiling increase remains historical; only a newly reviewed and explicitly admitted successor may use this fixed bound. A new success does not erase the old failure or close unrelated Epic15 manual/visual/performance/release gates.
