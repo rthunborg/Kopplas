@@ -64,4 +64,39 @@ function outerStage(raw,binding){try{
  const {capture,sequence,...old}=r.order;const normalized={...r,order:old};const checked=outerStageV2(Buffer.from(JSON.stringify(normalized)),binding);
  if(!Object.hasOwn(checked,'rows'))return unavailable();return{...checked,capture,sequence};
 }catch{return unavailable();}}
-module.exports={project,unavailable,inspect,outer:outerStage};
+const P6_ENFORCEMENT_CATEGORIES=['UNKNOWN','CSP','MIXED_CONTENT','ORIGIN','INSPECTOR','INTEGRITY','SUBRESOURCE_FILTER','CONTENT_TYPE','CROSS_ORIGIN_POLICY'];
+const p6EnforcementKeys = (value,keys) => value !== null && typeof value === 'object' && !Array.isArray(value)
+  && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value,key));
+const p6EnforcementUnavailable = () => ({schema:1,kind:'P6_BROWSER_ENFORCEMENT',capture:'UNAVAILABLE',
+  scope:'ADMITTED_BASELINE_TITLE_TAX_RESPONSES',rows:[],acceptance:0});
+function projectP6BrowserEnforcement(value) {
+  if (!p6EnforcementKeys(value,['schema','kind','capture','scope','rows','acceptance']) || value.schema !== 1
+      || value.kind !== 'P6_BROWSER_ENFORCEMENT' || value.scope !== 'ADMITTED_BASELINE_TITLE_TAX_RESPONSES'
+      || value.acceptance !== 0 || !Array.isArray(value.rows)) throw Error('P6_ENFORCEMENT_SHAPE');
+  if (value.capture === 'UNAVAILABLE') {
+    if (value.rows.length) throw Error('P6_ENFORCEMENT_SHAPE');
+    return p6EnforcementUnavailable();
+  }
+  if (value.capture !== 'CAPTURED' || value.rows.length !== 2) throw Error('P6_ENFORCEMENT_SHAPE');
+  const rows = value.rows.map((row,index) => {
+    if (!p6EnforcementKeys(row,['role','terminal','blocked','cors']) || row.role !== ['TITLE','TAX'][index]
+        || !['FAILED','FINISHED','UNOBSERVED'].includes(row.terminal)
+        || !P6_ENFORCEMENT_CATEGORIES.includes(row.blocked) || !['UNKNOWN','RECOGNIZED_CORS'].includes(row.cors)
+        || (row.terminal !== 'FAILED' && (row.blocked !== 'UNKNOWN' || row.cors !== 'UNKNOWN'))) throw Error('P6_ENFORCEMENT_SHAPE');
+    return {role:row.role,terminal:row.terminal,blocked:row.blocked,cors:row.cors};
+  });
+  return {schema:1,kind:value.kind,capture:value.capture,scope:value.scope,rows,acceptance:0};
+}
+function outerWithBrowser(raw,binding){try{
+ if(!Buffer.isBuffer(raw)||raw.length<1||raw.length>8192)return unavailable();
+ const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
+ if(!Object.hasOwn(value,'browserEnforcement'))return outerStage(raw,binding);
+ if(!raw.equals(Buffer.from(JSON.stringify(value)))||!keys(value,['schema','kind','head','run','restored','innerReadStage','order','browserEnforcement','acceptance'])||value.schema!==2||value.kind!=='P6_REQUEST_LOCAL_ORDER_OUTER'||value.head!==binding.head||value.run!==binding.run||typeof value.restored!=='boolean'||value.acceptance!==0||!INNER_READ_STAGES.includes(value.innerReadStage))return unavailable();
+ const {browserEnforcement,...base}=value;
+ const result=outerStage(Buffer.from(JSON.stringify(base)),binding);
+ const compact=keys(base.order,['schema','kind','state','acceptance'])&&base.order.schema===1&&base.order.kind==='P6_REQUEST_LOCAL_SERVER_ORDER_PROJECTED'&&base.order.state==='UNAVAILABLE'&&base.order.acceptance===0&&!['INNER_OBSERVED','INNER_REFUSED'].includes(base.innerReadStage);
+ if(!Object.hasOwn(result,'rows')&&!compact)return unavailable();
+ let optional=p6EnforcementUnavailable();try{optional=projectP6BrowserEnforcement(browserEnforcement);}catch{}
+ return{...result,browserEnforcement:optional};
+}catch{return unavailable();}}
+module.exports={project,unavailable,inspect,outer:outerWithBrowser};

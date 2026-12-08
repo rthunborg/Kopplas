@@ -667,6 +667,7 @@ test("P6-UNRESOLVED-SCOPE-DIAG-001", async ({ page }, info) => {
   let media: ReturnType<typeof method.createP6MediaObserver> | undefined;
   // Optional media factory follows the original qualified ARM below.
   let proof: ReturnType<typeof method.createP6Case> | undefined;
+  let browserEnforcement: unknown;
   let phase: Stage = "BASELINE", closing = false, fault = false, primary: unknown;
   let requestListening = false, responseListening = false, failureListening = false, routeAttempted = false;
   let targetId = "", targetHref = "", operations = 0, inputGaps = 0, saturated = false;
@@ -884,12 +885,13 @@ test("P6-UNRESOLVED-SCOPE-DIAG-001", async ({ page }, info) => {
     if (failureListening) page.off("requestfailed", onFailed);
     let mediaListenersRemoved: boolean | undefined;
     try { execution.listeners("case", mediaListenersRemoved = method.p6OwnCaseListenersRemoved(page, onRequest, onResponse, onFailed)); } catch { execution.unavailable(); }
+    try { browserEnforcement = method.projectP6BrowserEnforcement(proof?.browserEnforcementSnapshot()); } catch { /* Optional evidence only. */ }
     const cleaned = proof?.close({ originalCleanup: removed && drained });
     if (proof) execution.listeners("bridge", proof.executionDisposed());
     if (proof && !cleaned) primary ??= Error("P6_CLEANUP_UNVERIFIED");
     try {
       await info.attach("p6-auth-readiness-closed.json", {
-        contentType: "application/json", body: method.encodeP6TestWitness(proof?.outcome(), execution.outcome()),
+        contentType: "application/json", body: method.encodeP6TestWitness(proof?.outcome(), execution.outcome(), browserEnforcement),
       });
     } catch { primary ??= Error("P6_WITNESS_UNAVAILABLE"); }
     try {

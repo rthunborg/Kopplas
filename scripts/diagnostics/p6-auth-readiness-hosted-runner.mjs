@@ -16,6 +16,84 @@ const { projectOptionalLoadIdentity, unavailable: optionalLoadUnavailable } = op
 const requireHere = createRequire(import.meta.url);
 
 
+// Optional fixed browser-enforcement facts from the already delivered owned event.
+const P6_ENFORCEMENT_BLOCKED = Object.freeze({
+  'csp':'CSP','mixed-content':'MIXED_CONTENT','origin':'ORIGIN','inspector':'INSPECTOR',
+  'integrity':'INTEGRITY','subresource-filter':'SUBRESOURCE_FILTER','content-type':'CONTENT_TYPE',
+  'coep-frame-resource-needs-coep-header':'CROSS_ORIGIN_POLICY',
+  'coop-sandboxed-iframe-cannot-navigate-to-coop-page':'CROSS_ORIGIN_POLICY',
+  'corp-not-same-origin':'CROSS_ORIGIN_POLICY',
+  'corp-not-same-origin-after-defaulted-to-same-origin-by-coep':'CROSS_ORIGIN_POLICY',
+  'corp-not-same-origin-after-defaulted-to-same-origin-by-dip':'CROSS_ORIGIN_POLICY',
+  'corp-not-same-origin-after-defaulted-to-same-origin-by-coep-and-dip':'CROSS_ORIGIN_POLICY',
+  'corp-not-same-site':'CROSS_ORIGIN_POLICY','sri-message-signature-mismatch':'INTEGRITY',
+});
+const P6_ENFORCEMENT_CORS = new Set([
+  'DisallowedByMode','InvalidResponse','WildcardOriginNotAllowed','MissingAllowOriginHeader',
+  'MultipleAllowOriginValues','InvalidAllowOriginValue','AllowOriginMismatch','InvalidAllowCredentials',
+  'CorsDisabledScheme','PreflightInvalidStatus','PreflightDisallowedRedirect','PreflightWildcardOriginNotAllowed',
+  'PreflightMissingAllowOriginHeader','PreflightMultipleAllowOriginValues','PreflightInvalidAllowOriginValue',
+  'PreflightAllowOriginMismatch','PreflightInvalidAllowCredentials','PreflightMissingAllowExternal',
+  'PreflightInvalidAllowExternal','InvalidAllowMethodsPreflightResponse','InvalidAllowHeadersPreflightResponse',
+  'MethodDisallowedByPreflightResponse','HeaderDisallowedByPreflightResponse','RedirectContainsCredentials',
+  'InsecureLocalNetwork','InvalidLocalNetworkAccess','NoCorsRedirectModeNotFollow','LocalNetworkAccessPermissionDenied',
+]);
+const P6_ENFORCEMENT_CATEGORIES = ['UNKNOWN',...new Set(Object.values(P6_ENFORCEMENT_BLOCKED))];
+const p6EnforcementUnknown = () => ({blocked:'UNKNOWN',cors:'UNKNOWN'});
+export function classifyP6BrowserEnforcement(event) {
+  const result = p6EnforcementUnknown();
+  // Never inspect errorText, failedParameter, request headers/body, or arbitrary values.
+  try {
+    const reason = event?.blockedReason;
+    if (typeof reason === 'string' && Object.hasOwn(P6_ENFORCEMENT_BLOCKED,reason)) result.blocked = P6_ENFORCEMENT_BLOCKED[reason];
+  } catch { /* Missing/unusable category remains unknown. */ }
+  try {
+    const reason = event?.corsErrorStatus?.corsError;
+    if (typeof reason === 'string' && P6_ENFORCEMENT_CORS.has(reason)) result.cors = 'RECOGNIZED_CORS';
+  } catch { /* Missing/unusable category remains unknown. */ }
+  return result;
+}
+const p6EnforcementKeys = (value,keys) => value !== null && typeof value === 'object' && !Array.isArray(value)
+  && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value,key));
+const p6EnforcementUnavailable = () => ({schema:1,kind:'P6_BROWSER_ENFORCEMENT',capture:'UNAVAILABLE',
+  scope:'ADMITTED_BASELINE_TITLE_TAX_RESPONSES',rows:[],acceptance:0});
+export function projectP6BrowserEnforcement(value) {
+  if (!p6EnforcementKeys(value,['schema','kind','capture','scope','rows','acceptance']) || value.schema !== 1
+      || value.kind !== 'P6_BROWSER_ENFORCEMENT' || value.scope !== 'ADMITTED_BASELINE_TITLE_TAX_RESPONSES'
+      || value.acceptance !== 0 || !Array.isArray(value.rows)) throw Error('P6_ENFORCEMENT_SHAPE');
+  if (value.capture === 'UNAVAILABLE') {
+    if (value.rows.length) throw Error('P6_ENFORCEMENT_SHAPE');
+    return p6EnforcementUnavailable();
+  }
+  if (value.capture !== 'CAPTURED' || value.rows.length !== 2) throw Error('P6_ENFORCEMENT_SHAPE');
+  const rows = value.rows.map((row,index) => {
+    if (!p6EnforcementKeys(row,['role','terminal','blocked','cors']) || row.role !== ['TITLE','TAX'][index]
+        || !['FAILED','FINISHED','UNOBSERVED'].includes(row.terminal)
+        || !P6_ENFORCEMENT_CATEGORIES.includes(row.blocked) || !['UNKNOWN','RECOGNIZED_CORS'].includes(row.cors)
+        || (row.terminal !== 'FAILED' && (row.blocked !== 'UNKNOWN' || row.cors !== 'UNKNOWN'))) throw Error('P6_ENFORCEMENT_SHAPE');
+    return {role:row.role,terminal:row.terminal,blocked:row.blocked,cors:row.cors};
+  });
+  return {schema:1,kind:value.kind,capture:value.capture,scope:value.scope,rows,acceptance:0};
+}
+export function selectP6BrowserEnforcement(records) {
+  try {
+    if (!Array.isArray(records) || records.length !== 2) return p6EnforcementUnavailable();
+    const rows = ['TITLE','TAX'].map(role => {
+      const selected = records.filter(record => record.role === role);
+      if (selected.length !== 1) throw Error('P6_ENFORCEMENT_SELECTION');
+      const row = selected[0];
+      if (row.admissions !== 1 || row.bound !== true) throw Error('P6_ENFORCEMENT_SELECTION');
+      const terminal = row.terminal === 'failed' ? 'FAILED' : row.terminal === 'finished' ? 'FINISHED'
+        : row.terminal === undefined ? 'UNOBSERVED' : null;
+      if (!terminal) throw Error('P6_ENFORCEMENT_SELECTION');
+      const category = terminal === 'FAILED' && row.enforcement ? row.enforcement : p6EnforcementUnknown();
+      return {role,terminal,blocked:category.blocked,cors:category.cors};
+    });
+    return projectP6BrowserEnforcement({schema:1,kind:'P6_BROWSER_ENFORCEMENT',capture:'CAPTURED',
+      scope:'ADMITTED_BASELINE_TITLE_TAX_RESPONSES',rows,acceptance:0});
+  } catch { return p6EnforcementUnavailable(); }
+}
+
 const P6_NAV_SAME_DOCUMENT = ['sameDocument','historySameDocument'];
 const P6_NAV_CROSS_DOCUMENT = ['reload','reloadBypassingCache','restore','restoreWithPost','historyDifferentDocument','differentDocument'];
 const P6_ABORT_CANCEL_CLASSES = ['TRUE','FALSE','ABSENT','UNAVAILABLE'];
@@ -361,6 +439,15 @@ function createBridge({ api, page, server, target, testInfo, admittedBrowser }) 
           else cancellationOrder.unavailable('REGISTRY');
         } catch { cancellationOrder.unavailable(); }
       }
+      // Optional classification only after the existing exact response-role admission.
+      try {
+        if (active?.phase === 'BASELINE' && active.commit && row.phase === active && !row.isDocument
+            && row.loader === active.commit.loader && row.cancellationAdmissions === 1
+            && ['TITLE','TAX'].includes(row.cancellationRole) && row.link?.request
+            && row.cancellationResponse?.request() === row.link.request
+            && row.link.request._existingResponse() === row.cancellationResponse)
+          row.browserEnforcement = classifyP6BrowserEnforcement(event);
+      } catch { /* Optional facts cannot alter original failure delivery. */ }
       row.failureWake?.();
     }
   }
@@ -604,6 +691,19 @@ function createBridge({ api, page, server, target, testInfo, admittedBrowser }) 
         });
         return selectP6AdmittedCancellationOrder(cancellationOrder,records);
       } catch { return p6OrderUnavailable('SELECTED_SET'); }
+    },
+    browserEnforcementSnapshot() {
+      try {
+        if (closed || refusal || ownerStatus() !== 'VALID') return p6EnforcementUnavailable();
+        const records = [...rows.values()].filter(row => row.phase.phase === 'BASELINE' && row.cancellationRole !== undefined).map(row => {
+          const request = row.link?.request, response = row.cancellationResponse;
+          return {role:row.cancellationRole,admissions:row.cancellationAdmissions,
+            bound:!!request && !!response && byRequest.get(request) === row && response.request() === request
+              && request._existingResponse() === response,
+            terminal:row.terminal,enforcement:row.browserEnforcement};
+        });
+        return selectP6BrowserEnforcement(records);
+      } catch { return p6EnforcementUnavailable(); }
     },
     outcome: () => Object.freeze({ refusal: refusal ?? 'NONE', phases: [...phaseResults], rawFrames, disposed:disposed && optionalDisposed }),
   });
@@ -1010,6 +1110,7 @@ function createCase(bridge) {
     begin, response, routeDecision, controls, finish, close, terminalSnapshot,
     noteCancellationEvent(name) { try { bridge.noteCancellationEvent?.(name); } catch { /* Optional metadata cannot change the body. */ } },
     cancellationSnapshot() { try { return bridge.cancellationSnapshot?.() ?? p6OrderUnavailable(); } catch { return p6OrderUnavailable(); } },
+    browserEnforcementSnapshot() { try { return bridge.browserEnforcementSnapshot?.() ?? p6EnforcementUnavailable(); } catch { return p6EnforcementUnavailable(); } },
     observeExecution(value) { if (execution || !EXECUTIONS.has(value)) { value?.unavailable?.(); return false; } execution = value; return true; },
     executionDisposed: () => bridge.outcome().disposed === true,
     outcome() {
@@ -1796,19 +1897,34 @@ function projectProof(outcome) {
 }
 
 /** @param {unknown} execution */
-export function encodeP6TestWitness(outcome, execution = emptyExecution()) {
+export function encodeP6TestWitness(outcome, execution = emptyExecution(), browserEnforcement) {
   const projection = outcome === undefined || outcome === null ? null : projectProof(outcome);
-  const bytes = Buffer.from(JSON.stringify({ schema: ARTIFACT_SCHEMA, case: TITLE, projection, execution: projectExecution(execution) }) + "\n");
+  const value = { schema: ARTIFACT_SCHEMA, case: TITLE, projection, execution: projectExecution(execution) };
+  const bytes = Buffer.from(JSON.stringify(value) + "\n");
   if (bytes.length > 4096) invalid();
-  return bytes;
+  return withP6BrowserEnforcement(value, browserEnforcement, 4096, "\n") ?? bytes;
+}
+function withP6BrowserEnforcement(value, observation, cap, suffix = "") {
+  if (observation === undefined) return null;
+  try {
+    const bytes = Buffer.from(JSON.stringify({ ...value, browserEnforcement: projectP6BrowserEnforcement(observation) }) + suffix);
+    return bytes.length <= cap ? bytes : null;
+  } catch { return null; }
 }
 function readP6TestWitness(bytes) {
   if (!Buffer.isBuffer(bytes) || bytes.length < 1 || bytes.length > 4096) invalid();
   const object = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-  if (!exact(object, ["schema", "case", "projection", "execution"]) || object.schema !== ARTIFACT_SCHEMA || object.case !== TITLE) invalid();
-  const value = canonical(bytes, object, value => encodeP6TestWitness(value.projection, value.execution));
-  return { projection: value.projection, execution: value.execution };
+  const hasBrowserEnforcement = Object.hasOwn(object, "browserEnforcement");
+  if (!exact(object, ["schema", "case", "projection", "execution", ...(hasBrowserEnforcement ? ["browserEnforcement"] : [])]) || object.schema !== ARTIFACT_SCHEMA || object.case !== TITLE) invalid();
+  canonical(bytes, object, value => Buffer.from(JSON.stringify(value) + "\n"));
+  const { browserEnforcement, ...base } = object;
+  const value = canonical(Buffer.from(JSON.stringify(base) + "\n"), base, value => encodeP6TestWitness(value.projection, value.execution));
+  let optional;
+  if (hasBrowserEnforcement) { try { optional = projectP6BrowserEnforcement(browserEnforcement); } catch { /* Optional evidence cannot invalidate the native witness. */ } }
+  return { projection: value.projection, execution: value.execution,
+    ...(optional ? { browserEnforcement: optional } : {}) };
 }
+
 function readWitness(attachments) {
   if (!Array.isArray(attachments) || attachments.length > 16) return null;
   const selected = attachments.filter(item => item?.name === WITNESS);
@@ -2051,6 +2167,7 @@ async function run(env, runtime) {
   let native = unavailable(), lifecycle = projectRuntime(undefined, undefined, 0, "UNKNOWN");
   let mediaPair, loadLaunch;
   let responseOrder = p6ResponseReader.unavailable(), overlayRestored = false;
+  let browserEnforcement;
   let innerReadStage = "NOT_SETTLED";
   let loadIdentity = optionalLoadUnavailable();
   let ephemeralRemoved = false, launches = 0, outcome = "UNKNOWN", settledOuter = false;
@@ -2079,6 +2196,7 @@ async function run(env, runtime) {
     if (settledOuter) {
       const report = await readFixedObject(nativePath, 16 * 1024 * 1024);
       native = projectNative(report);
+      try { browserEnforcement = projectP6BrowserEnforcementReport(report); } catch { /* Optional evidence only. */ }
       try { p6RegisterMediaReport(report, runtime); mediaPair = projectP6MediaPair(report); }
       catch { /* Original native result remains authoritative. */ }
     }
@@ -2106,7 +2224,7 @@ async function run(env, runtime) {
       catch { /* Exact private ephemeral-report folder only. */ }
     }
   }
-  try { await writeFile(join(env.RUNNER_TEMP,"p6-request-local-order-closed.json"),JSON.stringify({schema:2,kind:"P6_REQUEST_LOCAL_ORDER_OUTER",head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,restored:overlayRestored,innerReadStage,order:responseOrder,acceptance:0}),{flag:"wx",mode:0o600}); } catch { /* Optional observer only. */ }
+  try { await writeFile(join(env.RUNNER_TEMP,"p6-request-local-order-closed.json"),(withP6BrowserEnforcement({schema:2,kind:"P6_REQUEST_LOCAL_ORDER_OUTER",head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,restored:overlayRestored,innerReadStage,order:responseOrder,acceptance:0},browserEnforcement,8192) ?? JSON.stringify({schema:2,kind:"P6_REQUEST_LOCAL_ORDER_OUTER",head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,restored:overlayRestored,innerReadStage,order:responseOrder,acceptance:0})),{flag:"wx",mode:0o600}); } catch { /* Optional observer only. */ }
   const bytes = encodeClosed(native, lifecycle, ephemeralRemoved);
   await writeFile(join(env.RUNNER_TEMP, WITNESS), bytes, { flag: "wx", mode: 0o600 });
   if (!decodeClosed(bytes).diagnosticQualified) process.exitCode = 1;
@@ -2323,6 +2441,15 @@ function selectP6MediaExactTest(report) {
     return { native: { status: "available", case: run.status, witness: witness?.projection ?? null, execution: witness?.execution ?? null,
       attachmentCount: Array.isArray(run.attachments) && run.attachments.length <= 16 ? run.attachments.length : null }, selected };
   } catch { return { native: unavailable(), selected: null }; }
+}
+function projectP6BrowserEnforcementReport(report) {
+  try {
+    const pair = selectP6MediaExactTest(report);
+    if (!pair.selected || pair.native.status !== "available" || pair.native.attachmentCount !== 1
+        || JSON.stringify(pair.native) !== JSON.stringify(projectNative(report))) return p6EnforcementUnavailable();
+    const witness = readWitness(pair.selected.results[0].attachments);
+    return projectP6BrowserEnforcement(witness?.browserEnforcement ?? p6EnforcementUnavailable());
+  } catch { return p6EnforcementUnavailable(); }
 }
 export function projectP6MediaSynthetic(report) {
   const pair = selectP6MediaExactTest(report);
