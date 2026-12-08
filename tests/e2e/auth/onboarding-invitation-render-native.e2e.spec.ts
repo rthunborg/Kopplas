@@ -118,8 +118,31 @@ test("INVITATION_SIGNED_OUT_RENDER_ONLY", async ({ browser }) => {
     const signIn = own.page.getByRole("button", { name: "Logga in med lösenord", exact: true });
     await signIn.waitFor({ state: "visible" });
     await proved("BUTTON_VISIBLE");
-    await expect.poll(() => signIn.evaluate(element => Object.keys(element).some(key => key.startsWith("__react")))).toBe(true);
-    await proved("REACT_ATTACHED");
+    const restart = own.page.getByRole("button", { name: "Börja om med en annan e-postadress", exact: true });
+    await restart.waitFor({ state: "visible" });
+    expect(await restart.getAttribute("type")).toBe("button");
+    await proved("RESTART_BUTTON_VISIBLE");
+    const email = own.page.getByLabel("E-post", { exact: true });
+    await email.waitFor({ state: "visible" });
+    const previousInput = await email.elementHandle();
+    if (!previousInput) throw new Error("RENDER_INPUT_NOT_BOUND");
+    const previousDocument = await previousInput.evaluateHandle(element => element.ownerDocument);
+    const previousFrame = own.page.mainFrame();
+    await proved("INPUT_BOUND");
+    await restart.click();
+    await proved("RESTART_CLICK_RETURNED");
+    expect(await previousDocument.evaluate(doc => doc === document)).toBe(true);
+    expect(own.page.mainFrame() === previousFrame && new URL(own.page.url()).origin === APP
+      && new URL(own.page.url()).pathname === "/invite/accept").toBe(true);
+    await proved("FRAME_UNCHANGED");
+    await expect.poll(() => previousInput.evaluate(element => !element.isConnected)).toBe(true);
+    await proved("INPUT_REMOUNTED");
+    await email.waitFor({ state: "visible" });
+    expect(await email.inputValue()).toBe("");
+    expect(await previousDocument.evaluate(doc => doc === document)).toBe(true);
+    expect(own.page.mainFrame() === previousFrame && new URL(own.page.url()).origin === APP
+      && new URL(own.page.url()).pathname === "/invite/accept").toBe(true);
+    await proved("FRESH_INPUT_EMPTY");
   } catch (error) { primaryFailure = error; }
   finally {
     if (own) {

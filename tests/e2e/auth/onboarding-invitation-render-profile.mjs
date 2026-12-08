@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { onboardingCases, onboardingProject, requireOnboardingCaseSources } from "./onboarding-native-cases.mjs";
 const need = (condition, code) => { if (!condition) throw new Error(code); };
 const nativeStates = ["passed", "failed", "timedOut", "skipped", "interrupted"];
-export const renderCases = Object.freeze([Object.freeze({ id:"INVITATION_SIGNED_OUT_RENDER_ONLY", file:"onboarding-invitation-render-native.e2e.spec.ts", prefix:"ERA_INVITATION_RENDER_PROVED:", steps:Object.freeze(["SIGNED_OUT", "SYNTHETIC_LANDING", "BUTTON_VISIBLE", "REACT_ATTACHED", "OWNED_CONTEXT_CLOSED"]) })]);
+export const renderCases = Object.freeze([Object.freeze({ id:"INVITATION_SIGNED_OUT_RENDER_ONLY", file:"onboarding-invitation-render-native.e2e.spec.ts", prefix:"ERA_INVITATION_RENDER_PROVED:", steps:Object.freeze(["SIGNED_OUT", "SYNTHETIC_LANDING", "BUTTON_VISIBLE", "RESTART_BUTTON_VISIBLE", "INPUT_BOUND", "RESTART_CLICK_RETURNED", "FRAME_UNCHANGED", "INPUT_REMOUNTED", "FRESH_INPUT_EMPTY", "OWNED_CONTEXT_CLOSED"]) })]);
 export const renderNotRun = Object.freeze(onboardingCases.map(item => Object.freeze({fixedId:item.id,status:"NOT_RUN",reason:"NOT_SELECTED_BY_RENDER_ONLY_PROFILE"})));
-const sourcePins = {"tests/e2e/auth/onboarding-invitation-render-native.e2e.spec.ts":{"bytes":7078,"sha256":"c4fd5dbb1f2924df90a25a47ff6127c07a45051d3f31e0eaffe2d71a1b1871a5"},"tests/e2e/auth/onboarding-invitation-render-closed-reporter.ts":{"bytes":5970,"sha256":"d0196608d015c5305e113c78487081317dcc86677cca4b619d38633d5ace15ea"},"tests/e2e/auth/playwright.invitation-render-native.config.ts":{"bytes":329,"sha256":"630e49f54efcf6fedda3f5d48c7567b12ff32e1e0eb4fab0c1ee208acda5e778"}};
+const sourcePins = {"tests/e2e/auth/onboarding-invitation-render-native.e2e.spec.ts":{"bytes":8469,"sha256":"675effa090c86067ad973f7cf58eca8816dba026ecb14d5e095c7df8c7f71f11"},"tests/e2e/auth/onboarding-invitation-render-closed-reporter.ts":{"bytes":5970,"sha256":"d0196608d015c5305e113c78487081317dcc86677cca4b619d38633d5ace15ea"},"tests/e2e/auth/playwright.invitation-render-native.config.ts":{"bytes":329,"sha256":"630e49f54efcf6fedda3f5d48c7567b12ff32e1e0eb4fab0c1ee208acda5e778"}};
 export function requireRenderCaseSources(tooling) {
   requireOnboardingCaseSources(tooling);
   for (const [file, pin] of Object.entries(sourcePins)) {
