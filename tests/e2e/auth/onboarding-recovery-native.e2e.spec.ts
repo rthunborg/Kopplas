@@ -411,7 +411,7 @@ async function proveAdmin(scope: CaseScope) {
   await page.reload();
 
   await fillPassword(page, initial);
-  await expect(page.getByRole("alert")).toContainText("Välj ett annat lösenord");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Välj ett annat lösenord");
   expect((await context.cookies(page.url())).some(({ name }) => scopedAuth(name))).toBe(true);
   await sameAmbient();
   await fillPassword(page, updated);
@@ -450,7 +450,7 @@ async function proveSelf(scope: CaseScope) {
   const { context, page } = browser;
   await signedOut(context, page);
   await page.goto(UPDATE);
-  await expect(page.getByRole("alert")).toContainText("Du behöver en giltig återställningslänk.");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Du behöver en giltig återställningslänk.");
   await expect(page.getByLabel("Nytt lösenord")).toHaveCount(0);
   await page.goto("/login");
   await page.getByRole("link", { name: "Glömt lösenord?", exact: true }).click();

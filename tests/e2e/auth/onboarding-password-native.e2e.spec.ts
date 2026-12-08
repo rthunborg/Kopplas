@@ -1,4 +1,4 @@
-import { createOnboardingProgramPoint } from "./onboarding-native-cases.mjs";
+import { createOnboardingProgramPoint, observeFirstAdminRecoveryTransport } from "./onboarding-native-cases.mjs";
 import { loadOnboardingBuildPolicy, onboardingAppRequestAllowed } from "./onboarding-build-policy.mjs";
 import { qualifyOnboardingDefaultDenial } from "./onboarding-root-denial.mjs";
 import { createHash, randomUUID } from "node:crypto";
@@ -313,6 +313,8 @@ async function establishPassword(own: OwnedContext, link: CapturedInvitation, em
   await ready(recover);
   await enter(page.getByLabel("E-post", { exact: true }), email);
   point("RESET_REQUEST");
+  const stopRecoveryObservation = email === FIRST_ADMIN ? observeFirstAdminRecoveryTransport(page, test.info()) : () => {};
+  try {
   await recover.click();
   await expect(page.getByRole("status")).toContainText("Om e-postadressen hör till ett konto");
   point("RESET_REQUEST_ACK");
@@ -337,6 +339,7 @@ async function establishPassword(own: OwnedContext, link: CapturedInvitation, em
   await save.click();
   await expect(page.getByRole("status")).toContainText("Lösenordet är uppdaterat.");
   point("PASSWORD_SAVED");
+  } finally { stopRecoveryObservation(); }
 }
 
 type CapturedInvitation = ReturnType<typeof onlyInvitation>;

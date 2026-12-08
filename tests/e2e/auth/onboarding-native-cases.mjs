@@ -26,8 +26,8 @@ const sourcePins = Object.freeze({
   "tests/e2e/auth/onboarding-native-admission.mjs": [144, "dc61e89277523470916615ca5de3ef239c74c72faa74c1e0855c8cfd181ddff8"],
   "tests/e2e/auth/onboarding-build-policy.mjs": [6337, "367d3e9b89326353c4b7b1c49e4c3a07df0d0b8327ca1b64d01d35ae8f5755e9"],
   "tests/e2e/auth/onboarding-root-denial.mjs": [4235, "078c20f509ea6549ab658584bc3d09bfa791767182b3267ea69311234fa7975c"],
-  [`tests/e2e/auth/${inviteFile}`]: [28991, "b078a6c19d7e2a28bd902257271c2f42d471773da5ef95d8ecfbcaaed3774f3b"],
-  [`tests/e2e/auth/${recoveryFile}`]: [30805, "fe0ade41e85105f00f75c1709a2ecf4bb9ba583c66127deb7956a46260708f10"],
+  [`tests/e2e/auth/${inviteFile}`]: [29202, "e6887b97a243940113c7daee48f3c7503f1fd8869c15ca38667f8db9c5bbd635"],
+  [`tests/e2e/auth/${recoveryFile}`]: [30841, "af495f93d9c87a85ea694cb4f98c58cdae74bb923f6ef4c061441eb3ea57f9b7"],
   "tests/e2e/auth/onboarding-owned-issuer.ts": [7_037, "34fc8c4ccfdee65f91c97b957d7677276b90e2876cc00f7cfb1e8f021a63e429"],
   "tests/e2e/auth/native-recipient-auth-page-guard.mjs": [9359, "5165a50e183b1b8433f00d101c7326ead113bc6aa8c97dd73a55d65fb049cd4f"],
   "tests/factories/platform-operators.ts": [62_220, "cdf0bfb48d5b0ad7806f7bf7c8fa116ea189325ef7b5deec849c86dbb331c5e7"],
@@ -112,5 +112,67 @@ export function readOnboardingProgramPoint(annotations) {
     const selected = annotations.filter(row => own(row, "type") === pointType);
     const value = selected.length === 1 ? own(selected[0], "description") : undefined;
     return onboardingProgramPoints.includes(value) ? value : "UNAVAILABLE";
+  } catch { return "UNAVAILABLE"; }
+}
+
+// One passive, first-administrator recovery POST observation. No route or request is created.
+export const recoveryTransportStates = Object.freeze(["UNAVAILABLE", "NOT_OBSERVED", "REQUEST_OBSERVED", "BLOCKED_BY_CLIENT", "TRANSPORT_FAILED", "HTTP_2XX", "HTTP_4XX", "HTTP_5XX", "HTTP_OTHER"]);
+const recoveryTransportType = "ERA_FIRST_ADMIN_RECOVERY_TRANSPORT";
+export function observeFirstAdminRecoveryTransport(page, info) {
+  const row = { type: recoveryTransportType, description: "NOT_OBSERVED" };
+  let selected = null, count = 0, stopped = false, ambiguous = false, failed = false;
+  const set = value => { row.description = recoveryTransportStates.includes(value) ? value : "UNAVAILABLE"; };
+  const match = request => {
+    try {
+      if (request.frame() !== page.mainFrame() || request.serviceWorker() || request.method() !== "POST") return false;
+      const url = new URL(request.url());
+      return url.origin === "http://127.0.0.1:54321" && url.pathname === "/auth/v1/recover"
+        && !url.username && !url.password && !url.hash && url.searchParams.size === 1
+        && url.searchParams.get("redirect_to") === "https://127.0.0.1:58343/auth/invite/confirm"
+        && request.headers().origin === "https://127.0.0.1:58343"
+        && request.postDataJSON()?.email === "era-seven-day-capture-20261204@example.test";
+    } catch { return false; }
+  };
+  const onRequest = request => {
+    try {
+      if (stopped || ambiguous || !match(request)) return;
+      if (++count !== 1) { ambiguous = true; set("UNAVAILABLE"); return; }
+      selected = request; set("REQUEST_OBSERVED");
+    } catch { ambiguous = true; set("UNAVAILABLE"); }
+  };
+  const onResponse = response => {
+    try {
+      if (stopped || ambiguous || response.request() !== selected || selected === null) return;
+      if (failed || count !== 1) { ambiguous = true; set("UNAVAILABLE"); return; }
+      const status = response.status();
+      set(Number.isInteger(status) && status >= 200 && status <= 299 ? "HTTP_2XX"
+        : Number.isInteger(status) && status >= 400 && status <= 499 ? "HTTP_4XX"
+          : Number.isInteger(status) && status >= 500 && status <= 599 ? "HTTP_5XX" : "HTTP_OTHER");
+    } catch { ambiguous = true; set("UNAVAILABLE"); }
+  };
+  const onFailed = request => {
+    try {
+      if (stopped || ambiguous || request !== selected || selected === null) return;
+      failed = true;
+      set(request.failure()?.errorText === "net::ERR_BLOCKED_BY_CLIENT" ? "BLOCKED_BY_CLIENT" : "TRANSPORT_FAILED");
+    } catch { ambiguous = true; set("UNAVAILABLE"); }
+  };
+  const handlers = [["request", onRequest], ["response", onResponse], ["requestfailed", onFailed]];
+  try { info.annotations.push(row); for (const [event, fn] of handlers) page.on(event, fn); }
+  catch { ambiguous = true; set("UNAVAILABLE"); }
+  return () => {
+    if (stopped) return;
+    stopped = true;
+    for (const [event, fn] of handlers) { try { page.off(event, fn); } catch { set("UNAVAILABLE"); } }
+    selected = null;
+  };
+}
+export function readFirstAdminRecoveryTransport(annotations) {
+  if (!Array.isArray(annotations) || annotations.length > 256) return "UNAVAILABLE";
+  const own = (row, key) => row && typeof row === "object" ? Object.getOwnPropertyDescriptor(row, key)?.value : undefined;
+  try {
+    const rows = annotations.filter(row => own(row, "type") === recoveryTransportType);
+    const value = rows.length === 1 ? own(rows[0], "description") : undefined;
+    return recoveryTransportStates.includes(value) ? value : "UNAVAILABLE";
   } catch { return "UNAVAILABLE"; }
 }
