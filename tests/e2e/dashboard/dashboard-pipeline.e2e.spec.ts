@@ -472,7 +472,7 @@ test.describe("19.1 onboarding composition and accessible responsive layout", ()
     { name: "desktop", width: 1440, height: 900 },
   ]) {
     // Contract: live widget absent; only EXISTING role credentials needed.
-    test("[P1] 19.1-E2E-010 " + viewport.name + " live full-width row fits [AC9]", async ({ page }) => {
+    test("[P1] 19.1-E2E-010 " + viewport.name + " live full-width row fits [AC9]", async ({ page }, testInfo) => {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       await login(page, fixture().roleAware.saljare);
       await expect(card(page)).toBeVisible();
@@ -513,6 +513,8 @@ test.describe("19.1 onboarding composition and accessible responsive layout", ()
       const menuBounds = (await preferences.boundingBox())!;
       expect(menuBounds.x).toBeGreaterThanOrEqual(0);
       expect(menuBounds.x + menuBounds.width).toBeLessThanOrEqual(viewport.width);
+      const finishMobileBox = viewport.name === "mobile" ? startDashboardMobileBoxObserver(page, testInfo) : undefined;
+      try {
       await profile.click();
       await expect(profile).toHaveAttribute("aria-expanded", "false");
       await expect(preferences).toHaveCount(0);
@@ -527,6 +529,9 @@ test.describe("19.1 onboarding composition and accessible responsive layout", ()
       const widths = await card(page).evaluate(element => ({
         card: element.getBoundingClientRect().width, grid: element.parentElement!.getBoundingClientRect().width }));
       expect(Math.abs(widths.grid - widths.card)).toBeLessThanOrEqual(2);
+      } finally {
+        finishMobileBox?.();
+      }
     });
     for (const state of ["loading", "error", "empty", "withheld"] as const) {
       // Contract: contained state fixture required, including a held actual loading read.
@@ -1012,3 +1017,115 @@ lateResultTest("E35-14-T-AC6 E35-14-T-late-result completed refresh cannot repla
   }
   if (failures.length) throw new AggregateError(failures, "Late-result verification or awaited cleanup failed");
 });
+
+// Temporary private diagnostic. Neither setup nor reporting waits on the renderer.
+const DASHBOARD_MOBILE_BOX_BUDGET_MS = 500;
+const DASHBOARD_MOBILE_BOX_MAX_SAMPLES = 24;
+const DASHBOARD_MOBILE_BOX_BINDING = "__kopplasDashboardMobileBoxDiagnosticV2";
+
+function closedDashboardMobileBoxProjection(projection: unknown): string | undefined {
+  if (!projection || typeof projection !== "object") return;
+  const { version, truncated, samples } = projection as Record<string, unknown>;
+  if (version !== 2 || typeof truncated !== "boolean" || !Array.isArray(samples)
+    || samples.length < 2 || samples.length > DASHBOARD_MOBILE_BOX_MAX_SAMPLES) return;
+  const checked = samples.map((sample: unknown, index: number) => {
+    const phase = index === 0 ? "start" : "mutation";
+    if (!Array.isArray(sample) || sample[0] !== phase) return null;
+    const [, count, continuity, connected, hidden, busy, positiveLayout] = sample;
+    if (sample.length === 2 && (count === "0" || count === "2+")) return [phase, count];
+    if (sample.length === 7 && count === "1"
+      && ["first", "previous", "seen", "new"].includes(continuity)
+      && [connected, hidden, busy, positiveLayout].every(value => typeof value === "boolean")) return [
+      phase, count, continuity, connected, hidden, busy, positiveLayout,
+    ];
+    return null;
+  });
+  if (checked.includes(null)) return;
+  return JSON.stringify({ version, truncated, samples: checked });
+}
+
+function startDashboardMobileBoxObserver(page: Page, testInfo: TestInfo): () => void {
+  const deadline = Date.now() + DASHBOARD_MOBILE_BOX_BUDGET_MS;
+  const limit = performance.now() + DASHBOARD_MOBILE_BOX_BUDGET_MS;
+  let active = true;
+  let projection: string | undefined;
+  const withinBudget = () => active && Date.now() < deadline && performance.now() < limit;
+  const timer = setTimeout(() => { active = false; projection = undefined; }, DASHBOARD_MOBILE_BOX_BUDGET_MS);
+  try {
+    void page.exposeBinding(DASHBOARD_MOBILE_BOX_BINDING, (source, value: unknown) => {
+      if (!withinBudget() || source.page !== page || source.frame !== page.mainFrame()) return;
+      projection = closedDashboardMobileBoxProjection(value);
+    }).then(() => {
+      if (!withinBudget()) return;
+      return page.evaluate(({ binding, expires, budget, maxSamples }) => {
+        type Continuity = "first" | "previous" | "seen" | "new";
+        type Sample = ["start" | "mutation", "0" | "2+"] | [
+          "start" | "mutation", "1", Continuity, boolean, boolean, boolean, boolean,
+        ];
+        const remaining = Math.min(budget, expires - Date.now());
+        if (remaining <= 0) return;
+        const expiry = performance.now() + remaining;
+        const profile = document.querySelectorAll('button[aria-label="Profil"]');
+        if (profile.length !== 1 || profile[0].getAttribute("aria-expanded") !== "true") return;
+        const deliver = (window as unknown as Record<string, unknown>)[binding];
+        if (typeof deliver !== "function") return;
+        const samples: Sample[] = [];
+        let prior = new WeakSet<Element>();
+        const seen = new WeakSet<Element>();
+        let sawSingleton = false;
+        const sample = (phase: Sample[0]) => {
+          const matches = document.querySelectorAll('section[role="region"][aria-label="Offertpipeline"]');
+          if (matches.length !== 1) {
+            samples.push([phase, matches.length === 0 ? "0" : "2+"]);
+            prior = new WeakSet<Element>();
+            return;
+          }
+          const node = matches[0] as HTMLElement;
+          const style = window.getComputedStyle(node);
+          const continuity = !sawSingleton ? "first" : prior.has(node) ? "previous" : seen.has(node) ? "seen" : "new";
+          samples.push([
+            phase, "1", continuity, node.isConnected,
+            node.closest('[hidden],[aria-hidden="true"]') !== null || style.display === "none" || style.visibility !== "visible",
+            node.getAttribute("aria-busy") === "true",
+            node.getClientRects().length > 0 && node.offsetWidth > 0 && node.offsetHeight > 0,
+          ]);
+          sawSingleton = true;
+          seen.add(node);
+          prior = new WeakSet<Element>([node]);
+        };
+        const observer = new MutationObserver(() => {
+          try {
+            if (performance.now() >= expiry || Date.now() >= expires) { stop(); return; }
+            sample("mutation");
+            const truncated = samples.length >= maxSamples;
+            if (truncated) stop();
+            if (profile[0].isConnected && profile[0].getAttribute("aria-expanded") === "false") {
+              void Promise.resolve(deliver({ version: 2, truncated, samples: [...samples] })).catch(() => undefined);
+            }
+          } catch { stop(); }
+        });
+        function stop() {
+          observer.disconnect();
+          window.clearTimeout(expiryTimer);
+        }
+        const expiryTimer = window.setTimeout(stop, remaining);
+        try {
+          sample("start");
+          observer.observe(document.documentElement, {
+            subtree: true, childList: true, attributes: true,
+            attributeFilter: ["role", "aria-label", "aria-busy", "hidden", "aria-hidden", "class", "style", "aria-expanded"],
+          });
+        } catch { stop(); }
+      }, { binding: DASHBOARD_MOBILE_BOX_BINDING, expires: deadline, budget: DASHBOARD_MOBILE_BOX_BUDGET_MS, maxSamples: DASHBOARD_MOBILE_BOX_MAX_SAMPLES });
+    }).catch(() => { projection = undefined; });
+  } catch { projection = undefined; }
+  return () => {
+    const completed = withinBudget() ? projection : undefined;
+    active = false;
+    projection = undefined;
+    clearTimeout(timer);
+    try {
+      if (completed) testInfo.annotations.push({ type: "dashboard-mobile-box-closed-v2", description: completed });
+    } catch { /* Optional evidence cannot override the native result. */ }
+  };
+}

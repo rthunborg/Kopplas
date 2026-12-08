@@ -1,0 +1,132 @@
+name: Epic 15 Dashboard mobile AC9 diagnostic
+on:
+  push:
+    branches: [codex/diagnostic-e15-dashboard-mobile-ac9-owned-20261208]
+    paths: [.github/workflows/epic-15-dashboard-mobile-ac9.yml]
+permissions:
+  contents: read
+jobs:
+  dashboard-mobile-ac9:
+    if: >-
+      github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/codex/diagnostic-e15-dashboard-mobile-ac9-owned-20261208' &&
+      github.event.created && !github.event.deleted && !github.event.forced &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha && github.run_attempt == '1' &&
+      github.actor == 'rthunborg' && github.actor_id == '53317458' && github.triggering_actor == 'rthunborg'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SUPABASE_TEST_REQUIRED: '1'
+      E2E_PORT: '3201'
+      DASHBOARD_PROXY_PORT: '37921'
+    steps:
+      - name: Checkout exact branch creation head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the exact creation and source scope
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec >/dev/null 2>&1
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/codex/diagnostic-e15-dashboard-mobile-ac9-owned-20261208
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA aa0ac8e3a9be2f69d9748f0a042b9143b6d47c56"
+          git diff-tree --no-commit-id --name-status -r HEAD | diff -u <(printf '%s\t%s\n' \
+            A .github/workflows/epic-15-dashboard-mobile-ac9.yml \
+            A scripts/diagnostics/dashboard-ac9-cgroup-owner.py \
+            A scripts/diagnostics/dashboard-box-closed-reporter.mjs \
+            A scripts/diagnostics/dashboard-box-hosted-supervisor.mjs \
+            M tests/e2e/dashboard/dashboard-pipeline.e2e.spec.ts) -
+          for file in .github/workflows/epic-15-dashboard-mobile-ac9.yml scripts/diagnostics/dashboard-ac9-cgroup-owner.py scripts/diagnostics/dashboard-box-closed-reporter.mjs scripts/diagnostics/dashboard-box-hosted-supervisor.mjs tests/e2e/dashboard/dashboard-pipeline.e2e.spec.ts; do
+            test "$(git ls-tree HEAD -- "$file" | cut -d ' ' -f1)" = 100644
+          done
+          sha256sum --status -c <<'PINS'
+          e84a63494743c11b09210c42f3b8a96100f6aa9ad13d708cc20e9a85f1c2d7f9  scripts/diagnostics/dashboard-ac9-cgroup-owner.py
+          a5ee1a6202860bf8ca4079a104885a577e6452ea1494c6b1f81036223e08e66e  scripts/diagnostics/dashboard-box-closed-reporter.mjs
+          78928b32c6a3929e062744405a9d331827070104e36934ca3710a6b94f86458b  scripts/diagnostics/dashboard-box-hosted-supervisor.mjs
+          7540b3dd30efd9db1b8d7a9ca797b1bcf2049c10af51b006b276cd84625132f8  tests/e2e/dashboard/dashboard-pipeline.e2e.spec.ts
+          PINS
+      - name: Install pnpm
+        id: pnpm
+        uses: pnpm/action-setup@v4
+      - name: Setup Node
+        id: node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install pinned repository dependencies
+        id: install
+        run: pnpm install --frozen-lockfile >/dev/null 2>&1
+      - name: Start pinned Playwright browser service
+        id: browser
+        timeout-minutes: 6
+        run: node scripts/ci/browser-runtime.mjs start >/dev/null 2>&1
+      - name: Install Supabase CLI
+        id: cli
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.115.0
+      - name: Start local Supabase stack
+        id: stack
+        run: supabase start >/dev/null 2>&1
+      - name: Apply the exact migration and seed gate
+        id: reset
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if supabase db reset >/dev/null 2>&1; then exit 0; fi
+            if node scripts/verify/check-local-supabase-reset.mjs >/dev/null 2>&1; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then sleep 15; fi
+          done
+          exit 1
+      - name: Verify the exact isolated ledger seed and Auth readiness
+        id: reset_verify
+        run: node scripts/verify/check-local-supabase-reset.mjs >/dev/null 2>&1
+      - name: List and run only the original mobile AC9 case
+        id: probe
+        timeout-minutes: 14
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_path="$(command -v node)"
+          "$node_path" -e 'process.stdout.write(JSON.stringify(process.env))' | sudo -n /usr/bin/env -i PATH="/usr/bin:/bin" "$node_path" scripts/diagnostics/dashboard-box-hosted-supervisor.mjs --run
+      - name: Stop owned Playwright browser service
+        id: browser_stop
+        if: ${{ always() && (steps.browser.outcome == 'success' || steps.browser.outcome == 'failure' || steps.browser.outcome == 'cancelled') }}
+        timeout-minutes: 1
+        run: node scripts/ci/browser-runtime.mjs stop >/dev/null 2>&1
+      - name: Stop local Supabase stack
+        id: stack_stop
+        if: ${{ always() && (steps.stack.outcome == 'success' || steps.stack.outcome == 'failure' || steps.stack.outcome == 'cancelled') }}
+        timeout-minutes: 2
+        run: supabase stop >/dev/null 2>&1
+      - name: Publish one closed Dashboard diagnostic notice
+        id: notice
+        if: ${{ always() && !cancelled() && steps.scope.outcome == 'success' }}
+        timeout-minutes: 1
+        env:
+          STEP_PNPM: ${{ steps.pnpm.outcome }}
+          STEP_NODE: ${{ steps.node.outcome }}
+          STEP_INSTALL: ${{ steps.install.outcome }}
+          STEP_BROWSER: ${{ steps.browser.outcome }}
+          STEP_CLI: ${{ steps.cli.outcome }}
+          STEP_STACK: ${{ steps.stack.outcome }}
+          STEP_RESET: ${{ steps.reset.outcome }}
+          STEP_RESETVERIFY: ${{ steps.reset_verify.outcome }}
+          STEP_PROBE: ${{ steps.probe.outcome }}
+          STEP_BROWSERSTOP: ${{ steps.browser_stop.outcome }}
+          STEP_STACKSTOP: ${{ steps.stack_stop.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_path="$(command -v node)"
+          "$node_path" -e 'process.stdout.write(JSON.stringify(process.env))' | sudo -n /usr/bin/env -i PATH="/usr/bin:/bin" "$node_path" scripts/diagnostics/dashboard-box-hosted-supervisor.mjs --notice
