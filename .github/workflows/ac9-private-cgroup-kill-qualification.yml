@@ -1,0 +1,48 @@
+name: AC9 private cgroup cleanup qualification
+run-name: ac9-private-cgroup:${{ github.sha }}
+on:
+  push:
+    branches: [codex/diagnostic-ac9-private-cgroup-kill-20261208]
+permissions:
+  contents: read
+concurrency:
+  group: kopplas-scoped-diagnostic-qualification
+  cancel-in-progress: false
+jobs:
+  qualification:
+    if: ${{ github.repository == 'rthunborg/Kopplas' && github.actor == 'rthunborg' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-ac9-private-cgroup-kill-20261208' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.after }}
+          persist-credentials: false
+      - name: Require existing noninteractive authority and exact source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" != 0
+          test "$(id -g)" != 0
+          test "$(command -v python3)" = /usr/bin/python3
+          printf '%s  %s\n' f1ca423fd2ab2efc3a934d8324e23b847e563cf32eab3ee8fd8b49ec3b434d8b scripts/ci/ac9-private-cgroup-kill-qualification.py | sha256sum --strict --check
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          sudo -n /usr/bin/true
+      - name: Qualify one private cgroup kill with original three second bound
+        shell: bash
+        env:
+          AC9_SOURCE_SHA: f1ca423fd2ab2efc3a934d8324e23b847e563cf32eab3ee8fd8b49ec3b434d8b
+          AC9_CLOSED_RESULT: ${{ runner.temp }}/ac9-private-cgroup-closed.json
+        run: |
+          set -euo pipefail
+          umask 077
+          sudo -n --preserve-env=CI,GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS,RUNNER_ARCH,GITHUB_RUN_ATTEMPT,GITHUB_REPOSITORY,GITHUB_ACTOR,GITHUB_EVENT_NAME,GITHUB_REF,GITHUB_JOB,GITHUB_RUN_ID,GITHUB_SHA,GITHUB_EVENT_PATH,RUNNER_TEMP,AC9_SOURCE_SHA,AC9_CLOSED_RESULT /usr/bin/python3 -I -S -B scripts/ci/ac9-private-cgroup-kill-qualification.py
+      - name: Upload single closed qualification receipt
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ac9-private-cgroup-kill-qualification-closed
+          path: ${{ runner.temp }}/ac9-private-cgroup-closed.json
+          if-no-files-found: error
+          retention-days: 7
