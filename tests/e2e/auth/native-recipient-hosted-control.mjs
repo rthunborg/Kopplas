@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
-import { closeSync, constants, cpSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, cpSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { request as httpRequest } from "node:http";
@@ -11,7 +11,7 @@ import { onboardingCases, requireOnboardingCaseListing, requireOnboardingCaseSou
 import { requireOnboardingGuardAdmission } from "./onboarding-native-admission.mjs";
 import { writeOnboardingBuildPolicy, loadOnboardingBuildPolicy } from "./onboarding-build-policy.mjs";
 export { assertHosted, runtimeRoot, ORIGIN, REF };
-export const BASE = "fd247acd172b0430a9e121c4c43fb876b90cc0ef";
+export const BASE = "3298befb198a3822d5ad08bf38ae4b062debd137";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
 const recoverySHA = "ee329908c6c2e2f211cc51ecb5a5237d23a96495318f83c8f3da820621f147f3";
@@ -86,6 +86,10 @@ function prepare() {
   if (sha(profile) !== isolatedProfileSHA || recovery.length !== 619 || sha(recovery) !== recoverySHA) throw new Error("EXACT_ONBOARDING_PREPARED_PROFILE_REFUSED");
   save(join(root, "supabase/config.toml"), profile);
   save(join(root, "supabase/templates", recoveryName), recovery.toString("utf8"));
+  // The public fixed-byte template is bind-mounted for the non-owner Kong worker.
+  const recoveryPath = join(root, "supabase/templates", recoveryName);
+  chmodSync(recoveryPath, 0o644);
+  if ((statSync(recoveryPath).mode & 0o777) !== 0o644) throw new Error("PUBLIC_RECOVERY_TEMPLATE_MODE_REQUIRED");
   save(join(root, "profile-provenance.json"), { owner: owner(), head: process.env.GITHUB_SHA, originalSHA256: sha(Buffer.from(original)), profileSHA256: isolatedProfileSHA, recoveryTemplateSHA256: recoverySHA, origin: ORIGIN, OTP: 8, OTPSeconds: 3600, minimumSendSeconds: 60, emailCeiling: 12, templatesCopiedUnchanged: true, cliProfileLFSHA256, cliProfileCopiedUnchanged: true, productionOrHostedKeys: false });
 }
 function certificate() {
