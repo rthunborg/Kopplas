@@ -5,7 +5,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SPEC, readClosed, readStagedReport } from './dashboard-box-closed-reporter.mjs';
 
-const REF = 'refs/heads/codex/diagnostic-e15-desktop-error-evidence-20261208';
+const REF = 'refs/heads/codex/diagnostic-e15-desktop-worker-fixture-20261208';
 const JOB = 'booking-desktop-clearance';
 const REPO = 'rthunborg/Kopplas';
 const TITLE = 'BookingEditor desktop clearance V1';

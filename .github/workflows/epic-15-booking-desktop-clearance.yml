@@ -1,7 +1,7 @@
 name: Epic 15 desktop BookingEditor clearance
 on:
   push:
-    branches: [codex/diagnostic-e15-desktop-error-evidence-20261208]
+    branches: [codex/diagnostic-e15-desktop-worker-fixture-20261208]
     paths: [.github/workflows/epic-15-booking-desktop-clearance.yml]
 permissions:
   contents: read
@@ -9,7 +9,7 @@ jobs:
   booking-desktop-clearance:
     if: >-
       github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' &&
-      github.ref == 'refs/heads/codex/diagnostic-e15-desktop-error-evidence-20261208' &&
+      github.ref == 'refs/heads/codex/diagnostic-e15-desktop-worker-fixture-20261208' &&
       github.event.created && !github.event.deleted && !github.event.forced &&
       github.event.before == '0000000000000000000000000000000000000000' &&
       github.event.after == github.sha && github.run_attempt == '1' &&
@@ -20,6 +20,9 @@ jobs:
       SUPABASE_TEST_REQUIRED: '1'
       E2E_PORT: '3201'
       DASHBOARD_PROXY_PORT: '37921'
+      # Existing synthetic local/CI fixture pair; also required inside the Playwright worker.
+      BOOKING_CONFLICT_ATTESTATION_KEY_ID: 'test_v1'
+      BOOKING_CONFLICT_ATTESTATION_HMAC_SECRET: 'local-test-only-booking-conflict-attestation-secret-v1'
     steps:
       - name: Checkout exact branch creation head
         uses: actions/checkout@v4
@@ -34,23 +37,22 @@ jobs:
           set -euo pipefail
           exec >/dev/null 2>&1
           test "$GITHUB_EVENT_NAME" = push
-          test "$GITHUB_REF" = refs/heads/codex/diagnostic-e15-desktop-error-evidence-20261208
+          test "$GITHUB_REF" = refs/heads/codex/diagnostic-e15-desktop-worker-fixture-20261208
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 97978f69dbcb39afd0028257fe555c1956a97daf"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 751d5058ca1584d0a1352ef22d769b1b68df03ee"
           git diff-tree --no-commit-id --name-status -r HEAD | diff -u <(printf '%s\t%s\n' \
             M .github/workflows/epic-15-booking-desktop-clearance.yml \
             M scripts/diagnostics/dashboard-ac9-cgroup-owner.py \
-            M scripts/diagnostics/dashboard-box-closed-reporter.mjs \
             M scripts/diagnostics/dashboard-box-hosted-supervisor.mjs) -
           for file in .github/workflows/epic-15-booking-desktop-clearance.yml scripts/diagnostics/dashboard-ac9-cgroup-owner.py scripts/diagnostics/dashboard-box-closed-reporter.mjs scripts/diagnostics/dashboard-box-hosted-supervisor.mjs tests/e2e/booking-series.e2e.spec.ts; do
             test "$(git ls-tree HEAD -- "$file" | cut -d ' ' -f1)" = 100644
           done
           sha256sum --status -c <<'PINS'
-          48d674e6b37d666c14d90d1c769246c0f11d54b28e74c06297416a0231418a60  scripts/diagnostics/dashboard-ac9-cgroup-owner.py
+          43388b1a3b9ad1f30a20ca516b745babee7fd3b8f48dbecfcda2a5e33582de73  scripts/diagnostics/dashboard-ac9-cgroup-owner.py
           cd3b1502ab89a4ea5e222d4af73eb5e9c68208b85878e945b179404f89a09a73  scripts/diagnostics/dashboard-box-closed-reporter.mjs
-          7966d7bc3e3010226422262f0936037b0afe1595b1d83b30ee48b166106dd614  scripts/diagnostics/dashboard-box-hosted-supervisor.mjs
+          04e6af19e85e6719758552c4135752b3694ec8b902b6985dfa470e3ceca4a1f4  scripts/diagnostics/dashboard-box-hosted-supervisor.mjs
           bd965410d35113dfc2377885c348cb212ef2621bf2a1ed23ac4550b1dc9c56c6  tests/e2e/booking-series.e2e.spec.ts
           PINS
       - name: Install pnpm
