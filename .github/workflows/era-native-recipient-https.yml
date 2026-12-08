@@ -2,7 +2,7 @@ name: Era one recovery renewal case isolated HTTPS
 run-name: era-recovery-renewal-one-case:${{ github.sha }}
 on:
   push:
-    branches: [codex/diagnostic-era-renewal-issuer-20261208]
+    branches: [codex/diagnostic-era-renewal-issuer-replay-20261208]
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   recipient:
-    if: ${{ true && github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-renewal-issuer-20261208' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
+    if: ${{ true && github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-renewal-issuer-replay-20261208' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
