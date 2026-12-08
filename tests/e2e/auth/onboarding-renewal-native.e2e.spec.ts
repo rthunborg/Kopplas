@@ -497,11 +497,14 @@ test(CASE, async ({ browser, context }, info) => {
     stage = "EXPIRED_PUBLIC_CONTINUATION";
     const recipient = await open("recovery",ADMIN_RECIPIENT), page = recipient.page;
     await signedOut(recipient.context,page);
+    setupPoint("RECEIVER_SIGNED_OUT");
     const oldResponse = await page.goto(oldLink.href);
+    setupPoint("RECEIVER_OLD_NAV_RETURNED");
     expect(oldResponse?.status()).toBe(200);
     const oldLanding = new URL(page.url());
     expect(oldLanding.origin === APP && oldLanding.pathname === "/auth/admin-recovery/confirm").toBe(true);
-    await expect(page.getByRole("alert")).toContainText("Länken för att byta lösenord har gått ut.");
+    await expect(page.getByRole("main").getByRole("alert")).toContainText("Länken för att byta lösenord har gått ut.");
+    setupPoint("RECEIVER_GUIDANCE_VISIBLE");
     await mark("expiredGuidanceVisible");
     await expect(page.getByRole("button", { name: "Fortsätt", exact: true })).toHaveCount(0);
     await expect(page.getByLabel("Nytt lösenord", { exact: true })).toHaveCount(0);
