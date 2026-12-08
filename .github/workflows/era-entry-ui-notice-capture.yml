@@ -1,0 +1,133 @@
+name: PR176 isolated recovery notice captures
+on:
+  push:
+    branches: [codex/diagnostic-era-entry-notice-capture-20261207]
+permissions:
+  contents: read
+concurrency:
+  group: pr176-entry-notice-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  entry-ui-feedback:
+    # Private inactive proposal; a distinct exact arm/source review is required.
+    if: ${{ github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 && github.repository_id == '1269069679' && github.actor_id == '53317458' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout exact four-path tooling carrier
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: tooling
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Checkout exact unchanged application
+        uses: actions/checkout@v4
+        with:
+          ref: aa308c8c28ae11e2e2943f4c7287c89fcc4b657c
+          path: app
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify exact first-create source scope before install
+        working-directory: tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/codex/diagnostic-era-entry-notice-capture-20261207
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA aa308c8c28ae11e2e2943f4c7287c89fcc4b657c"
+          expected=$(printf 'A\t.github/workflows/era-entry-ui-notice-capture.yml\nA\ttests/feedback/recovery-link-feedback-capture.mjs\nA\ttests/feedback/recovery-link-feedback.config.ts\nA\ttests/feedback/recovery-link-feedback.feedback.spec.ts')
+          test "$(git diff-tree --no-commit-id --name-status --no-renames -r HEAD)" = "$expected"
+          test "$(git -C ../app rev-parse HEAD)" = aa308c8c28ae11e2e2943f4c7287c89fcc4b657c
+          test "$(git -C ../app rev-parse 'HEAD^{tree}')" = 95a5d4ef30511eaedfed6c90ceab3b254af891d7
+          test -z "$(git -C ../app status --porcelain=v1 --untracked-files=all)"
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: app/package.json
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: app/.nvmrc
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - name: Install one application dependency graph
+        working-directory: app
+        timeout-minutes: 3
+        run: pnpm install --frozen-lockfile
+      - name: Bind exact tooling graph
+        working-directory: app
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e ../tooling/node_modules
+          test ! -L ../tooling/node_modules
+          ln -s "$GITHUB_WORKSPACE/app/node_modules" "$GITHUB_WORKSPACE/tooling/node_modules"
+      - name: Start pinned owned browser service
+        id: browser
+        working-directory: app
+        timeout-minutes: 6
+        run: node scripts/ci/browser-runtime.mjs start
+      - name: Prepare exclusive physical capture and scratch roots
+        id: prepare
+        working-directory: app
+        timeout-minutes: 1
+        run: node ../tooling/tests/feedback/recovery-link-feedback-capture.mjs prepare
+      - name: Capture six passive states against exact production app
+        id: observe
+        working-directory: app
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          set +e
+          node node_modules/@playwright/test/cli.js test --config ../tooling/tests/feedback/recovery-link-feedback.config.ts >/dev/null 2>&1
+          native=$?
+          node ../tooling/tests/feedback/recovery-link-feedback-capture.mjs record-native "$native"
+          receipt=$?
+          if [ "$native" -ne 0 ]; then exit "$native"; fi
+          exit "$receipt"
+      - name: Stop exact owned browser service independently
+        id: stop
+        if: always()
+        working-directory: app
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          set +e
+          node scripts/ci/browser-runtime.mjs stop >/dev/null 2>&1
+          native=$?
+          receipt=0
+          if [ '${{ steps.prepare.outcome }}' = success ]; then
+            node ../tooling/tests/feedback/recovery-link-feedback-capture.mjs record-stop "$native"
+            receipt=$?
+          fi
+          if [ "$native" -ne 0 ]; then exit "$native"; fi
+          exit "$receipt"
+      - name: Verify exact twelve members and independent actual build
+        id: stage
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.observe.outcome == 'success' && steps.stop.outcome == 'success' }}
+        working-directory: app
+        timeout-minutes: 1
+        run: node ../tooling/tests/feedback/recovery-link-feedback-capture.mjs stage
+      - name: Upload six positive originals and closed provenance only
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr176-entry-notice-captures
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/entry-notice-${{ github.run_id }}-1-entry-ui-feedback/captures/desktop-login-unavailable.png
+            ${{ runner.temp }}/entry-notice-${{ github.run_id }}-1-entry-ui-feedback/captures/desktop-login-unavailable.json
+            ${{ runner.temp }}/entry-notice-${{ github.run_id }}-1-entry-ui-feedback/captures/desktop-complete-unavailable.png
+            ${{ runner.temp }}/entry-notice-${{ github.run_id }}-1-entry-ui-feedback/captures/desktop-complete-unavailable.json
+            ${{ runner.temp }}/entry-notice-${{ github.run_id }}-1-entry-ui-feedback/captures/desktop-complete-generic.png
+            ${{ runner.temp }}/entry-notice-${{ github.run_id }}-1-entry-ui-feedback/captures/desktop-complete-generic.json
+            ${{ runner.temp }}/entry-notice-${{ github.run_id }}-1-entry-ui-feedback/captures/mobile-login-unavailable.png
+            ${{ runner.temp }}/entry-notice-${{ github.run_id }}-1-entry-ui-feedback/captures/mobile-login-unavailable.json
+            ${{ runner.temp }}/entry-notice-${{ github.run_id }}-1-entry-ui-feedback/captures/mobile-complete-unavailable.png
+            ${{ runner.temp }}/entry-notice-${{ github.run_id }}-1-entry-ui-feedback/captures/mobile-complete-unavailable.json
+            ${{ runner.temp }}/entry-notice-${{ github.run_id }}-1-entry-ui-feedback/captures/mobile-complete-generic.png
+            ${{ runner.temp }}/entry-notice-${{ github.run_id }}-1-entry-ui-feedback/captures/mobile-complete-generic.json
