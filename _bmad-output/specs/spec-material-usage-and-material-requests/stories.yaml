@@ -1,0 +1,4 @@
+- id: "17-1"
+  title: "Material Usage and Material Requests"
+  description: "Deliver the approved Material Usage and Material Requests contract in the connected Jobb and Projekt workspace. Follow SPEC.md and its exact adopted companion for the twelve requirements and acceptance scenarios."
+  invoke_dev_with: "Use only the separately admitted story assignment, pinned scope and exact write release. Verify the finalized terminal-job prerequisite on the qualified base and preserve its scope and history."
