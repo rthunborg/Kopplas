@@ -26,7 +26,7 @@ const sourcePins = Object.freeze({
   "tests/e2e/auth/onboarding-native-admission.mjs": [144, "dc61e89277523470916615ca5de3ef239c74c72faa74c1e0855c8cfd181ddff8"],
   "tests/e2e/auth/onboarding-build-policy.mjs": [6337, "367d3e9b89326353c4b7b1c49e4c3a07df0d0b8327ca1b64d01d35ae8f5755e9"],
   "tests/e2e/auth/onboarding-root-denial.mjs": [4235, "078c20f509ea6549ab658584bc3d09bfa791767182b3267ea69311234fa7975c"],
-  [`tests/e2e/auth/${inviteFile}`]: [29999, "d6dda3444ac69f4890744b6a42d9d9b4dd63aaf060024a371ce3c8f94f8c6033"],
+  [`tests/e2e/auth/${inviteFile}`]: [30247, "5ae5aeecc39fef941d7cbd62d4b0008e965ce753dd4fb98690598d87672eec09"],
   [`tests/e2e/auth/${recoveryFile}`]: [30841, "af495f93d9c87a85ea694cb4f98c58cdae74bb923f6ef4c061441eb3ea57f9b7"],
   "tests/e2e/auth/onboarding-owned-issuer.ts": [7_037, "34fc8c4ccfdee65f91c97b957d7677276b90e2876cc00f7cfb1e8f021a63e429"],
   "tests/e2e/auth/native-recipient-auth-page-guard.mjs": [15462, "d92e1f7a4c9c19bf8787b6eee88e527fa4bd5dce2c01dd16af22e569d9d861a7"],
@@ -98,7 +98,7 @@ export function observeOnboardingCase(item) {
 }
 
 // Optional closed diagnostic only: a program point is not a failure cause or assertion result.
-export const onboardingProgramPoints = Object.freeze(["UNAVAILABLE", "ENTRY", "ENTRY_HARNESS", "ENTRY_DENIAL", "ENTRY_GUARD", "SETUP", "RECIPIENT_ABSENCE", "MAILBOX_OPEN", "ISSUER_ENROLL", "ISSUER_LOGIN", "RECIPIENT_CREATE", "MEMBERSHIP_SETUP", "INVITATION_ISSUE", "PASSWORD", "OTP_WAIT", "RESET_PAGE_NAVIGATION", "RESET_FORM_READY", "RESET_REQUEST", "RESET_REQUEST_ACK", "RECOVERY_MAIL", "RECOVERY_MAIL_RECEIVED", "FRESH_VERIFY", "FRESH_VERIFIED", "PASSWORD_FORM", "PASSWORD_SAVE", "PASSWORD_SAVED", "PENDING_MEMBERSHIP_READ", "ACCEPTANCE", "ACCEPTANCE_REAUTH", "ACCEPTANCE_ACTIVATE", "ACCEPTANCE_READBACK", "FRESH_UI_LOGIN", "ADMIN_RESET", "SELF_RESET", "BODY_COMPLETE"]);
+export const onboardingProgramPoints = Object.freeze(["UNAVAILABLE", "ENTRY", "ENTRY_HARNESS", "ENTRY_DENIAL", "ENTRY_GUARD", "SETUP", "RECIPIENT_ABSENCE", "MAILBOX_OPEN", "ISSUER_ENROLL", "ISSUER_LOGIN", "RECIPIENT_CREATE", "MEMBERSHIP_SETUP", "INVITATION_ISSUE", "PASSWORD", "OTP_WAIT", "RESET_PAGE_NAVIGATION", "RESET_FORM_READY", "RESET_REQUEST", "RESET_REQUEST_ACK", "RECOVERY_MAIL", "RECOVERY_MAIL_RECEIVED", "FRESH_VERIFY", "FRESH_VERIFIED", "PASSWORD_FORM", "PASSWORD_SAVE", "PASSWORD_SAVED", "PENDING_MEMBERSHIP_READ", "ACCEPTANCE", "ACCEPTANCE_SIGNED_OUT", "ACCEPTANCE_LANDING", "ACCEPTANCE_FORM_READY", "ACCEPTANCE_EMAIL_ENTERED", "ACCEPTANCE_REAUTH", "ACCEPTANCE_ACTIVATE", "ACCEPTANCE_READBACK", "FRESH_UI_LOGIN", "ADMIN_RESET", "SELF_RESET", "BODY_COMPLETE"]);
 const pointType = "ERA_ONBOARDING_PROGRAM_POINT";
 export function createOnboardingProgramPoint(info) {
   const row = { type: pointType, description: "ENTRY" };

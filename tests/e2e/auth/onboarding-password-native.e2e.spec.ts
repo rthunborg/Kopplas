@@ -374,12 +374,16 @@ function stillPending(readback: Membership, issued: Membership, first: boolean) 
 
 async function activate(own: OwnedContext, link: CapturedInvitation, email: string, password: string,
     verifyPending: () => Promise<void>, interrupted: boolean,
-    point?: (value: "ACCEPTANCE_REAUTH" | "ACCEPTANCE_ACTIVATE" | "ACCEPTANCE_READBACK") => void) {
+    point?: (value: "ACCEPTANCE_SIGNED_OUT" | "ACCEPTANCE_LANDING" | "ACCEPTANCE_FORM_READY" | "ACCEPTANCE_EMAIL_ENTERED" | "ACCEPTANCE_REAUTH" | "ACCEPTANCE_ACTIVATE" | "ACCEPTANCE_READBACK") => void) {
   await initialSignedOut(own.context, own.page);
+  point?.("ACCEPTANCE_SIGNED_OUT");
   await own.page.goto(link.href);
+  point?.("ACCEPTANCE_LANDING");
   const signIn = own.page.getByRole("button", { name: "Logga in med lösenord", exact: true });
   await ready(signIn);
+  point?.("ACCEPTANCE_FORM_READY");
   await enter(own.page.getByLabel("E-post", { exact: true }), email);
+  point?.("ACCEPTANCE_EMAIL_ENTERED");
   await enter(own.page.getByLabel("Lösenord", { exact: true }), password);
   point?.("ACCEPTANCE_REAUTH");
   await signIn.click();
