@@ -443,8 +443,11 @@ test(CASE, async ({ browser, context }, info) => {
     setupPoint("SETUP_COMPLETE");
 
     stage = "ISSUE_ORIGINAL";
+    setupPoint("ISSUER_OPEN");
     const issuer = await open("login",fixture.adminA.email);
+    setupPoint("ISSUER_LOGIN");
     await loginByUi(issuer,fixture.adminA.email,fixture.adminA.password,fixture.tenantA.name,true);
+    setupPoint("ISSUER_DETAIL");
     await issuer.page.goto(`/admin/users/${membershipId}`);
     await issuer.page.getByRole("button", { name: "Återställ inloggning", exact: true }).click();
     await expect(issuer.page.getByText("Ändringen har bekräftats.", { exact: true })).toBeVisible();

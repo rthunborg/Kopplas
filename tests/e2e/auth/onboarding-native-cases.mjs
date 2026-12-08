@@ -16,12 +16,12 @@ const sourcePins = Object.freeze({
     "5165a50e183b1b8433f00d101c7326ead113bc6aa8c97dd73a55d65fb049cd4f"
   ],
   "tests/e2e/auth/native-recipient-exact-app.mjs": [
-    7145,
-    "7bbd4a1596e542955f8129c9da6462c99395da1f2320e289887ba86779ab2ba6"
+    7139,
+    "32a7521b8008177d3689abaf43e03c78d9a1b8cda631a4e0f757b0b0053894df"
   ],
   "tests/e2e/auth/native-recipient-runtime-metadata.mjs": [
-    1665,
-    "7a9de7c7d8dad676310528b7f73af4c5eec2fba4ee38a02101c827281eceee30"
+    1659,
+    "0c56d9d4f7c7f76a5f1bc56c6fe697c8b02afe331637d5a193b4dc0368ecb1c1"
   ],
   "tests/e2e/auth/onboarding-build-policy.mjs": [
     6337,
@@ -48,8 +48,8 @@ const sourcePins = Object.freeze({
     "34fc8c4ccfdee65f91c97b957d7677276b90e2876cc00f7cfb1e8f021a63e429"
   ],
   "tests/e2e/auth/onboarding-renewal-native.e2e.spec.ts": [
-    30849,
-    "d7fdca3ae54a6ba171fb98bc29699a310b1c57a32ac428cb16fa0a6af82e9ef6"
+    30945,
+    "0f6b14a7c30979960b79753320476c2e9320ebc7ec83933d6a750402501f4b53"
   ],
   "tests/e2e/auth/onboarding-root-denial.mjs": [
     4235,
@@ -150,7 +150,7 @@ export function observeOnboardingCase(item) {
 }
 
 // Optional closed diagnostic only: a program point is not a failure cause or assertion result.
-export const renewalSetupPoints = Object.freeze(["UNAVAILABLE", "AFTER_AUTH_SOURCE", "GUARD_LOAD", "RECIPIENT_ABSENCE", "MAILBOX_OPEN", "ISSUER_ENROLL", "RECIPIENT_CREATE", "MEMBERSHIP_INSERT", "ROLE_INSERT", "ACTIVE_RECIPIENT", "ACTOR_ASSERT", "SETUP_COMPLETE"]);
+export const renewalSetupPoints = Object.freeze(["UNAVAILABLE", "AFTER_AUTH_SOURCE", "GUARD_LOAD", "RECIPIENT_ABSENCE", "MAILBOX_OPEN", "ISSUER_ENROLL", "RECIPIENT_CREATE", "MEMBERSHIP_INSERT", "ROLE_INSERT", "ACTIVE_RECIPIENT", "ACTOR_ASSERT", "SETUP_COMPLETE", "ISSUER_OPEN", "ISSUER_LOGIN", "ISSUER_DETAIL"]);
 const pointType = "ERA_RENEWAL_SETUP_POINT";
 export function createRenewalSetupPoint(info) {
   const row = { type: pointType, description: "AFTER_AUTH_SOURCE" };
