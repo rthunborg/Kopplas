@@ -11,7 +11,7 @@ import { onboardingCases, requireOnboardingCaseListing, requireOnboardingCaseSou
 import { requireOnboardingGuardAdmission } from "./onboarding-native-admission.mjs";
 import { writeOnboardingBuildPolicy, loadOnboardingBuildPolicy } from "./onboarding-build-policy.mjs";
 export { assertHosted, runtimeRoot, ORIGIN, REF };
-export const BASE = "27b3355bf0d45ee1b7e67ba5f3e4d974d6afadb4";
+export const BASE = "347c5b17ad8a568b5760e91b1f448bb6445f2485";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
 const recoverySHA = "ee329908c6c2e2f211cc51ecb5a5237d23a96495318f83c8f3da820621f147f3";
@@ -239,6 +239,7 @@ export function createRecipientRunStages(input) {
 async function run() {
   requireOnboardingGuardAdmission();
   requireNativeBrowserEndpoint();
+  requireFreshReady();
   const source = requireSingleDependencyGraph(), { app, tooling } = appLocations();
   requireOnboardingCaseSources(tooling);
   const prepared = JSON.parse(readFileSync(join(runtimeRoot(), "prepare-intent.json"), "utf8"));
@@ -329,6 +330,108 @@ function stop() {
   if (own.owner !== owner() || actual.Id !== own.id || actual.Config.Image !== MAIL_IMAGE || actual.Config.Labels["kopplas.era-native-owner"] !== owner()) throw new Error("MAILPIT_STOP_OWNER_REFUSED");
   cmd("docker", ["stop", "--time", "10", own.id]);
 }
+const FRESH_FORMAT = '{"id":{{json .Id}},"name":{{json .Name}},"created":{{json .Created}},"running":{{json .State.Running}},"project":{{json (index .Config.Labels "com.supabase.cli.project")}},"image":{{json .Image}},"networks":{{json .NetworkSettings.Networks}},"ports":{{json .NetworkSettings.Ports}}}';
+const FRESH_LOCAL_PORTS = ["127.0.0.1", "0.0.0.0", "::", "::1"];
+const freshNeed = (condition, code) => { if (!condition) throw new Error(code); };
+export function requireEmptyFreshNames(labelled, all) {
+  freshNeed(typeof labelled === "string" && typeof all === "string" && labelled.trim() === ""
+    && !all.trim().split("\n").some(name => name === PROJECT || name.endsWith("_" + PROJECT)), "FRESH_NAMESPACE_NOT_EMPTY");
+}
+function requireFreshNamespace() {
+  for (const [kind, ...args] of [["container", "ps", "-a"], ["network", "network", "ls"], ["volume", "volume", "ls"]]) {
+    const format = kind === "container" ? "{{.Names}}" : "{{.Name}}";
+    requireEmptyFreshNames(cmd("docker", [...args, "--filter", "label=com.supabase.cli.project=" + PROJECT, "--format", format]),
+      cmd("docker", [...args, "--format", format]));
+  }
+}
+export function bindFreshOwners(records, started, now) {
+  freshNeed(Number.isSafeInteger(started) && started > 0 && Number.isSafeInteger(now) && now >= started, "FRESH_START_WINDOW");
+  const bound = {};
+  for (const [role, internal, external] of [["db", "5432/tcp", "54322"], ["kong", "8000/tcp", "54321"]]) {
+    const row = records?.[role], name = "supabase_" + role + "_" + PROJECT;
+    const created = Date.parse(row?.created);
+    freshNeed(row && /^[a-f0-9]{64}$/.test(row.id ?? "") && /^sha256:[a-f0-9]{64}$/.test(row.image ?? "")
+      && row.name === "/" + name && row.running === true && row.project === PROJECT
+      && Number.isSafeInteger(created) && created >= started && created <= now, "FRESH_CONTAINER_IDENTITY");
+    const network = row.networks?.["supabase_network_" + PROJECT]?.NetworkID, bindings = row.ports?.[internal];
+    freshNeed(/^[a-f0-9]{64}$/.test(network ?? "") && Array.isArray(bindings) && bindings.length > 0
+      && bindings.every(binding => binding && binding.HostPort === external && FRESH_LOCAL_PORTS.includes(binding.HostIp))
+      && bindings.some(binding => binding.HostIp === "127.0.0.1" || binding.HostIp === "0.0.0.0"), "FRESH_NETWORK_AND_PORT");
+    bound[role] = { id: row.id, network, image: row.image, name: row.name, created, project: row.project };
+  }
+  freshNeed(bound.db.id !== bound.kong.id && bound.db.network === bound.kong.network, "FRESH_DB_GATEWAY_AFFINITY");
+  return bound;
+}
+export function requireSameFreshOwners(before, after) {
+  freshNeed(before && after && ["db", "kong"].every(role => before[role] && after[role]
+    && ["id", "network", "image", "name", "created", "project"].every(key => before[role][key] === after[role][key])), "FRESH_OWNER_CHANGED");
+}
+function inspectFreshOwners(started) {
+  const records = {};
+  for (const role of ["db", "kong"]) records[role] = JSON.parse(cmd("docker", ["inspect", "--type", "container", "--format", FRESH_FORMAT,
+    "supabase_" + role + "_" + PROJECT], 15_000));
+  return bindFreshOwners(records, started, Date.now());
+}
+function freshSourceMatches(source) {
+  return source?.head === process.env.GITHUB_SHA && source.base === BASE && source.ref === REF
+    && source.runId === process.env.GITHUB_RUN_ID && source.attempt === 1 && source.job === "recipient" && source.owner === owner();
+}
+function requireFreshStart() {
+  const root = runtimeRoot(), intent = JSON.parse(readFileSync(join(root, "substrate-start-intent.json"), "utf8"));
+  const native = JSON.parse(readFileSync(join(root, "substrate-start-diagnostic.json"), "utf8"));
+  freshNeed(freshSourceMatches(intent.source) && intent.operation === "start" && intent.oneNativeInvocation === true
+    && intent.namespaceEmpty === true && Number.isSafeInteger(intent.started) && intent.started > 0 && intent.started <= Date.now(), "FRESH_START_INTENT");
+  freshNeed(native.kind === "ERA_SUBSTRATE_NATIVE_CLOSED_DIAGNOSTIC" && freshSourceMatches(native.source)
+    && native.operation === "start" && native.decision === "NATIVE_ZERO_COMPLETE_NO_FAILURE_SIGNATURE"
+    && native.downstreamAllowed === true && native.spawned === true && native.settled === true && native.nativeExit === 0
+    && native.signal === null && native.spawnError === null && native.timedOut === false && native.outputLimit === false
+    && native.textComplete === true && Array.isArray(native.tags) && native.tags.length === 0, "FRESH_START_NATIVE");
+  return intent;
+}
+function requireFreshReady() {
+  const record = JSON.parse(readFileSync(join(runtimeRoot(), "fresh-ready-proof.json"), "utf8"));
+  freshNeed(record.kind === "ERA_FRESH_START_READY_PROOF" && record.owner === owner() && record.head === process.env.GITHUB_SHA
+    && record.base === BASE && record.ref === REF && record.schemaVerifier === true && record.sameOwners === true
+    && record.authAndSyntheticSMTP === true && record.reset === "NOT_INVOKED_FOR_FRESH_START"
+    && /^[a-f0-9]{64}$/.test(record.ownersSHA256 ?? ""), "FRESH_READY_PROOF");
+  const first = JSON.parse(readFileSync(join(runtimeRoot(), "fresh-first-owner.json"), "utf8"));
+  freshNeed(first.owner === owner() && first.head === process.env.GITHUB_SHA && Number.isSafeInteger(first.started)
+    && first.started === requireFreshStart().started && sha(Buffer.from(JSON.stringify(first.owners))) === record.ownersSHA256, "FRESH_READY_OWNER_PIN");
+  requireSameFreshOwners(first.owners, inspectFreshOwners(first.started));
+  return record;
+}
+async function freshReady() {
+  requireOnboardingGuardAdmission();
+  requireSingleDependencyGraph();
+  let phase = "START_RECORD", first = null, schemaVerifier = false, authAndSyntheticSMTP = false, sameOwners = false;
+  let nativeExit = null;
+  try {
+    const intent = requireFreshStart();
+    phase = "FIRST_OWNER"; first = inspectFreshOwners(intent.started);
+    save(join(runtimeRoot(), "fresh-first-owner.json"), { owner: owner(), head: process.env.GITHUB_SHA, started: intent.started, owners: first });
+    phase = "SCHEMA_READINESS";
+    cmd(process.execPath, ["scripts/verify/check-local-supabase-reset.mjs"], 90_000);
+    nativeExit = 0; schemaVerifier = true;
+    phase = "POST_SCHEMA_OWNER"; requireSameFreshOwners(first, inspectFreshOwners(intent.started));
+    phase = "AUTH_SMTP_READINESS"; await ready(); authAndSyntheticSMTP = true;
+    phase = "FINAL_OWNER"; requireSameFreshOwners(first, inspectFreshOwners(intent.started)); sameOwners = true;
+    save(join(runtimeRoot(), "fresh-ready-proof.json"), { kind: "ERA_FRESH_START_READY_PROOF", owner: owner(), head: process.env.GITHUB_SHA,
+      base: BASE, ref: REF, schemaVerifier, authAndSyntheticSMTP, sameOwners, reset: "NOT_INVOKED_FOR_FRESH_START", ownersSHA256: sha(Buffer.from(JSON.stringify(first))) });
+    phase = "COMPLETE";
+  } catch (error) {
+    if (phase === "SCHEMA_READINESS") {
+      const status = Object.getOwnPropertyDescriptor(error, "status")?.value;
+      nativeExit = Number.isInteger(status) && status >= 0 && status <= 255 ? status : null;
+    }
+    throw error;
+  } finally {
+    try { save(join(runtimeRoot(), "fresh-ready-diagnostic.json"), { schemaVersion: 1, kind: "ERA_FRESH_START_READY_CLOSED", owner: owner(),
+      head: process.env.GITHUB_SHA, base: BASE, ref: REF, phase, passed: phase === "COMPLETE", schemaVerifier, nativeExit,
+      authAndSyntheticSMTP, sameOwners, reset: "NOT_INVOKED_FOR_FRESH_START", originalCombinedFailureCause: "UNKNOWN", rawOutputRetained: false, acceptance: 0 }); }
+    catch { /* Missing diagnostic never replaces the authoritative original failure. */ }
+  }
+}
+
 export const SUBSTRATE_OUTPUT_CAP = 256 * 1024;
 const SIGNATURES = [
   ["LEGACY_PROFILE_LOAD_TEXT", /\bLegacyProfileLoadError\b/],
@@ -413,7 +516,9 @@ async function substrate(operation) {
   const provenance = JSON.parse(readFileSync(join(root, "profile-provenance.json"), "utf8"));
   if (provenance.owner !== owner() || provenance.head !== process.env.GITHUB_SHA || provenance.profileSHA256 !== sha(readFileSync(join(root, "supabase/config.toml"))) || sha(Buffer.from(readFileSync(join(root, "supabase/cli-profile.yaml"), "utf8").replaceAll("\r\n", "\n"))) !== "b43a69a656cf2661c5b6c5094b3ae68c09656d5bcbd9d27130fbd9d891cf0f36") throw new Error("SUBSTRATE_PREPARED_PROFILE_REQUIRED");
   const source = { head: process.env.GITHUB_SHA, base: BASE, ref: REF, runId: process.env.GITHUB_RUN_ID, attempt: 1, job: "recipient", owner: owner() };
-  save(join(root, `substrate-${operation}-intent.json`), { source, operation, oneNativeInvocation: true });
+  if (operation === "stop" && !existsSync(join(root, "substrate-start-intent.json"))) return;
+  if (operation === "start") requireFreshNamespace();
+  save(join(root, `substrate-${operation}-intent.json`), { source, operation, oneNativeInvocation: true, ...(operation === "start" ? { namespaceEmpty: true, started: Date.now() } : {}) });
   const observed = await captureSubstrate(operation);
   save(join(root, `substrate-${operation}-diagnostic.json`), { schemaVersion: 1, kind: "ERA_SUBSTRATE_NATIVE_CLOSED_DIAGNOSTIC", source, operation, expectedCLI: "2.115.0_ACTION_PIN_ACTUAL_VERSION_NOT_SELF_MEASURED", cwd: "EXACT_PREPARED_PROFILE_ROOT", observationOrigin: "FIXED_NODE_SUPERVISOR_AND_NATIVE_CHILD_STREAMS", ...observed, textualTagsAreCause: false, AuthOrBrowserOrReleaseCredit: false });
   if (observed.decision !== "NATIVE_ZERO_COMPLETE_NO_FAILURE_SIGNATURE") throw new Error("SUBSTRATE_NATIVE_REFUSED_OR_UNCERTAIN");
@@ -422,6 +527,6 @@ async function substrate(operation) {
 export async function main(mode) {
   assertHosted();
   if (mode === "bind-dependencies") { bindToolingDependencies(); return; }
-  if (mode === "substrate-start") await substrate("start"); else if (mode === "substrate-stop") await substrate("stop"); else if (mode === "prepare") prepare(); else if (mode === "certificate") certificate(); else if (mode === "mailpit") startMailpit(); else if (mode === "ready") await ready(); else if (mode === "run") await run(); else if (mode === "stop") stop(); else throw new Error("EXACT_MODE_REQUIRED");
+  if (mode === "substrate-start") await substrate("start"); else if (mode === "substrate-stop") await substrate("stop"); else if (mode === "prepare") prepare(); else if (mode === "certificate") certificate(); else if (mode === "mailpit") startMailpit(); else if (mode === "ready") await ready(); else if (mode === "fresh-ready") await freshReady(); else if (mode === "run") await run(); else if (mode === "stop") stop(); else throw new Error("EXACT_MODE_REQUIRED");
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv[2]).catch(() => { console.error("ERA_NATIVE_CARRIER_REFUSED_OR_INCOMPLETE"); process.exitCode = 1; });
