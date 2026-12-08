@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="sv">
+<head><meta charset="utf-8"><title>Återställ lösenord</title></head>
+<body>
+<h2>Återställ lösenordet för Kopplas</h2>
+<p>Följ länken för att välja ett nytt lösenord.</p>
+{{- $redirect := .RedirectTo -}}
+{{- $local := and (eq (len $redirect) 115) (eq (slice $redirect 0 51) "https://127.0.0.1:58343/auth/admin-recovery?intent=") -}}
+{{- if and $local (eq (len .TokenHash) 56) }}
+<p><a href="{{ $redirect }}&amp;token_hash={{ .TokenHash }}">Återställ lösenord</a></p>
+{{- else }}
+<p><a href="{{ .ConfirmationURL }}">Återställ lösenord</a></p>
+{{- end }}
+</body>
+</html>
