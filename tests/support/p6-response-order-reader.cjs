@@ -29,4 +29,21 @@ function outer(raw,binding){try{
  if(check.state!==o.state)return unavailable();
  return{...check,state:r.restored?check.state:'UNAVAILABLE',restored:r.restored};
 }catch{return unavailable();}}
-module.exports={project,unavailable,outer};
+const INNER_READ_STAGES=['NOT_SETTLED','INNER_FILE_ABSENT','INNER_READ_REJECTED','INNER_SCHEMA_REJECTED','INNER_REFUSED','INNER_OBSERVED'];
+function inspect(raw,binding){
+ const order=project(raw,binding);
+ return{innerReadStage:Object.hasOwn(order,'rows')?(order.state==='OBSERVED'?'INNER_OBSERVED':'INNER_REFUSED'):'INNER_SCHEMA_REJECTED',order};
+}
+function outerStage(raw,binding){try{
+ if(!Buffer.isBuffer(raw)||raw.length<1||raw.length>8192)return unavailable();
+ const r=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
+ if(r.schema===1)return outer(raw,binding);
+ if(!raw.equals(Buffer.from(JSON.stringify(r)))||!keys(r,['schema','kind','head','run','restored','innerReadStage','order','acceptance'])||r.schema!==2||r.kind!=='P6_REQUEST_LOCAL_ORDER_OUTER'||r.head!==binding.head||r.run!==binding.run||typeof r.restored!=='boolean'||r.acceptance!==0||!INNER_READ_STAGES.includes(r.innerReadStage))return unavailable();
+ const {innerReadStage,...old}=r;old.schema=1;
+ const checked=outer(Buffer.from(JSON.stringify(old)),binding);
+ if(['INNER_REFUSED','INNER_OBSERVED'].includes(innerReadStage)){
+  if(!Object.hasOwn(checked,'rows')||r.order.state!==(innerReadStage==='INNER_OBSERVED'?'OBSERVED':'UNAVAILABLE'))return unavailable();
+ }else if(!keys(r.order,['schema','kind','state','acceptance'])||r.order.schema!==1||r.order.kind!=='P6_REQUEST_LOCAL_SERVER_ORDER_PROJECTED'||r.order.state!=='UNAVAILABLE'||r.order.acceptance!==0)return unavailable();
+ return{...checked,innerReadStage,restored:r.restored,acceptance:0};
+}catch{return unavailable();}}
+module.exports={project,unavailable,inspect,outer:outerStage};

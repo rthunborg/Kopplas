@@ -2051,6 +2051,7 @@ async function run(env, runtime) {
   let native = unavailable(), lifecycle = projectRuntime(undefined, undefined, 0, "UNKNOWN");
   let mediaPair, loadLaunch;
   let responseOrder = p6ResponseReader.unavailable(), overlayRestored = false;
+  let innerReadStage = "NOT_SETTLED";
   let loadIdentity = optionalLoadUnavailable();
   let ephemeralRemoved = false, launches = 0, outcome = "UNKNOWN", settledOuter = false;
   try {
@@ -2096,7 +2097,7 @@ async function run(env, runtime) {
     }
     if (settledOuter) {
       let orderRaw;
-      try { orderRaw = await readBounded(join(folder,"p6-response-order-closed.json"),4096); responseOrder = p6ResponseReader.project(orderRaw,{head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID}); } catch { /* Optional observer only. */ }
+      try { orderRaw = await readBounded(join(folder,"p6-response-order-closed.json"),4096); const inspected = p6ResponseReader.inspect(orderRaw,{head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID}); responseOrder = inspected.order; innerReadStage = inspected.innerReadStage; } catch (error) { innerReadStage = error?.code === "ENOENT" ? "INNER_FILE_ABSENT" : "INNER_READ_REJECTED"; /* Optional observer only. No raw error is retained. */ }
       finally { orderRaw?.fill(0); }
     }
     if (launches === 0 || settledOuter) {
@@ -2105,7 +2106,7 @@ async function run(env, runtime) {
       catch { /* Exact private ephemeral-report folder only. */ }
     }
   }
-  try { await writeFile(join(env.RUNNER_TEMP,"p6-request-local-order-closed.json"),JSON.stringify({schema:1,kind:"P6_REQUEST_LOCAL_ORDER_OUTER",head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,restored:overlayRestored,order:responseOrder,acceptance:0}),{flag:"wx",mode:0o600}); } catch { /* Optional observer only. */ }
+  try { await writeFile(join(env.RUNNER_TEMP,"p6-request-local-order-closed.json"),JSON.stringify({schema:2,kind:"P6_REQUEST_LOCAL_ORDER_OUTER",head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,restored:overlayRestored,innerReadStage,order:responseOrder,acceptance:0}),{flag:"wx",mode:0o600}); } catch { /* Optional observer only. */ }
   const bytes = encodeClosed(native, lifecycle, ephemeralRemoved);
   await writeFile(join(env.RUNNER_TEMP, WITNESS), bytes, { flag: "wx", mode: 0o600 });
   if (!decodeClosed(bytes).diagnosticQualified) process.exitCode = 1;
