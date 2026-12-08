@@ -115,6 +115,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
   return (async () => {
     let cdp, frameId, armed = false, closing = false, contextClosed = false, cdpClosed = false, invalid = false;
     let events = 0, authPost = 0, authPreflight = 0, verifyHref = null, verifyUsed = false, initialVerify = null, callbackReached = false;
+    let acceptanceCloseOutcome = "UNAVAILABLE";
     const pending = new Set(), fetchIds = new Set(), network = new Map();
     let recoveryDecision = "NO_RECOVER_CANDIDATE", recoveryPauses = 0;
     let recoveryPredicate = { method: "UNAVAILABLE", reason: "NO_RECOVER_CANDIDATE" };
@@ -236,12 +237,21 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           need(armed && !closing && !invalid && mode === "recovery" && verifyHref === null && isProviderVerify(parsed(href)));
           verifyHref = href;
         },
+        firstAdminAcceptanceCloseOutcome() {
+          return mode === "app" && expectedEmail === "era-seven-day-capture-20261204@example.test"
+            ? acceptanceCloseOutcome : "UNAVAILABLE";
+        },
         beginClose() { closing = true; armed = false; },
         async requireClosed() {
+          const observeAcceptance = mode === "app" && expectedEmail === "era-seven-day-capture-20261204@example.test";
+          if (observeAcceptance) acceptanceCloseOutcome = "SETTLEMENT_PENDING";
           const settled = closing && await waitFor(() => contextClosed && cdpClosed && pending.size === 0);
+          if (observeAcceptance) acceptanceCloseOutcome = "BUILD_POLICY_PENDING";
           loadOnboardingBuildPolicy();
           const nativeAuth = mode === "app" || authPost === 1 && authPreflight === 1;
           const valid = settled && !invalid && nativeAuth && (verifyHref === null || (verifyUsed && callbackReached));
+          if (observeAcceptance) acceptanceCloseOutcome = valid ? "VALID" : !settled ? "SETTLEMENT_REFUSED"
+            : invalid ? "INVALID_REFUSED" : "OTHER_REFUSED";
           if (!valid) invalid = true;
           verifyHref = null;
           network.clear();

@@ -227,11 +227,19 @@ async function guardedContext(browser: Browser, allow: "login" | "recovery" | "a
         await installed.allowOwnedRecovery(href);
         recoveryVerify = href;
       },
-      async close() {
+      async close(point?: ReturnType<typeof createOnboardingProgramPoint>) {
+        const observe = (value: string) => { try { point?.(value); } catch { /* Preserve original close behavior. */ } };
         armed = false;
         installed.beginClose();
+        observe("ACCEPTANCE_CLOSE_CONTEXT");
         await context.close();
-        await installed.requireClosed();
+        observe("ACCEPTANCE_CLOSE_GUARD");
+        try { await installed.requireClosed(); }
+        catch (error) {
+          try { observe(`ACCEPTANCE_CLOSE_GUARD_${installed.firstAdminAcceptanceCloseOutcome()}`); } catch { /* Preserve original guard failure. */ }
+          throw error;
+        }
+        observe("ACCEPTANCE_CLOSE_OUTER");
         if (refused || recoveryVerify !== null) throw new Error("ONBOARDING_CONTEXT_POLICY");
       } };
   } catch {
@@ -434,8 +442,8 @@ async function proveCase(browser: Browser, info: TestInfo, first: boolean) {
     opened += 1;
     return context;
   };
-  const close = async (context: OwnedContext) => {
-    await context.close();
+  const close = async (context: OwnedContext, point?: ReturnType<typeof createOnboardingProgramPoint>) => {
+    await context.close(point);
     contexts.delete(context);
   };
   try {
@@ -511,7 +519,7 @@ async function proveCase(browser: Browser, info: TestInfo, first: boolean) {
       expect(readback.active && readback.intendedIdentity && readback.intendedRole && readback.ready).toBe(true);
     }
     await proved("EXPLICIT_SINGLE_ACTIVATION");
-    await close(acceptance);
+    await close(acceptance, first ? point : undefined);
 
     stage = "FRESH_UI_LOGIN";
     point(stage);
