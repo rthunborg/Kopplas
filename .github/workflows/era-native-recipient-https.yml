@@ -2,7 +2,7 @@ name: Era first administrator isolated detail
 run-name: era-first-admin-detail:${{ github.sha }}
 on:
   push:
-    branches: [codex/diagnostic-era-first-admin-fresh-login-20261208]
+    branches: [codex/diagnostic-era-invitation-render-20261208]
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   recipient:
-    if: ${{ true && github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-first-admin-fresh-login-20261208' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
+    if: ${{ true && github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-invitation-render-20261208' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -87,14 +87,14 @@ jobs:
         run: node "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" fresh-ready
       - name: Start pinned host-network Playwright protocol service
         run: node "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-fixed-tls-browser.mjs" start
-      - name: Exact first administrator native case once
+      - name: Exact signed-out invitation render diagnostic once
         timeout-minutes: 20
         run: node --experimental-strip-types "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" run
       - name: Closed onboarding result and runtime metadata
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
-          name: era-onboarding-first-admin-closed
+          name: era-invitation-render-closed
           path: |
             ${{ runner.temp }}/era-native-recipient-20261204/onboarding-native-result.json
             ${{ runner.temp }}/era-native-recipient-20261204/native-recipient-runtime.json
