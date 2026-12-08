@@ -2,7 +2,7 @@
 const keys=(o,k)=>o&&Object.getPrototypeOf(o)===Object.prototype&&Object.keys(o).sort().join(',')===k.slice().sort().join(',');
 const EVENTS=['WRITER_ABORT_ENTER','WRITER_DESTROY_CALL','INCOMPLETE_CLOSE','ADAPTER_ABORT_CALL','FINISH','COMPLETE_CLOSE'];
 function unavailable(){return{schema:1,kind:'P6_REQUEST_LOCAL_SERVER_ORDER_PROJECTED',state:'UNAVAILABLE',acceptance:0};}
-function project(raw,binding){try{
+function projectV1(raw,binding){try{
  if(!Buffer.isBuffer(raw)||raw.length<1||raw.length>4096)return unavailable();
  const r=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
  if(!raw.equals(Buffer.from(JSON.stringify(r))))return unavailable();
@@ -34,7 +34,7 @@ function inspect(raw,binding){
  const order=project(raw,binding);
  return{innerReadStage:Object.hasOwn(order,'rows')?(order.state==='OBSERVED'?'INNER_OBSERVED':'INNER_REFUSED'):'INNER_SCHEMA_REJECTED',order};
 }
-function outerStage(raw,binding){try{
+function outerStageV2(raw,binding){try{
  if(!Buffer.isBuffer(raw)||raw.length<1||raw.length>8192)return unavailable();
  const r=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
  if(r.schema===1)return outer(raw,binding);
@@ -45,5 +45,23 @@ function outerStage(raw,binding){try{
   if(!Object.hasOwn(checked,'rows')||r.order.state!==(innerReadStage==='INNER_OBSERVED'?'OBSERVED':'UNAVAILABLE'))return unavailable();
  }else if(!keys(r.order,['schema','kind','state','acceptance'])||r.order.schema!==1||r.order.kind!=='P6_REQUEST_LOCAL_SERVER_ORDER_PROJECTED'||r.order.state!=='UNAVAILABLE'||r.order.acceptance!==0)return unavailable();
  return{...checked,innerReadStage,restored:r.restored,acceptance:0};
+}catch{return unavailable();}}
+function partialShape(o){return o.capture==='CALLBACK_PARTIAL'&&Number.isSafeInteger(o.sequence)&&o.sequence>=1&&o.sequence<=24;}
+function project(raw,binding){try{
+ if(!Buffer.isBuffer(raw)||raw.length<1||raw.length>4096)return unavailable();
+ const r=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
+ if(r.schema!==2)return projectV1(raw,binding);
+ if(!raw.equals(Buffer.from(JSON.stringify(r)))||!keys(r,['schema','kind','head','run','capture','sequence','loaded','sameBuild','sameModule','sameBoot','runtimeMask','valid','rows','acceptance'])||!partialShape(r))return unavailable();
+ const {capture,sequence,...old}=r;old.schema=1;const checked=projectV1(Buffer.from(JSON.stringify(old)),binding);
+ if(!Object.hasOwn(checked,'rows'))return unavailable();
+ return{...checked,capture,sequence};
+}catch{return unavailable();}}
+function outerStage(raw,binding){try{
+ if(!Buffer.isBuffer(raw)||raw.length<1||raw.length>8192)return unavailable();
+ const r=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
+ if(!Object.hasOwn(r.order??{},'capture'))return outerStageV2(raw,binding);
+ if(!raw.equals(Buffer.from(JSON.stringify(r)))||r.schema!==2||!keys(r.order,['schema','kind','state','loaded','sameBuild','sameModule','sameBoot','runtimeMask','rows','acceptance','capture','sequence'])||!partialShape(r.order))return unavailable();
+ const {capture,sequence,...old}=r.order;const normalized={...r,order:old};const checked=outerStageV2(Buffer.from(JSON.stringify(normalized)),binding);
+ if(!Object.hasOwn(checked,'rows'))return unavailable();return{...checked,capture,sequence};
 }catch{return unavailable();}}
 module.exports={project,unavailable,inspect,outer:outerStage};
