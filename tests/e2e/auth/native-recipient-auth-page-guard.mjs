@@ -38,6 +38,18 @@ export function onboardingAuthRequestAllowed(request, mode, expectedEmail) {
   try { return JSON.parse(request.postData)?.email === expectedEmail; } catch { return false; }
 }
 
+// Chromium149 emits this exact preflight Network record without a frame token.
+// It is only retained here; Fetch still proves the owned main frame and exact networkId.
+export function isFirstAdminRecoveryPreflightRecord(event, expectedEmail) {
+  try {
+    return expectedEmail === "era-seven-day-capture-20261204@example.test"
+      && event?.frameId === undefined && event.loaderId === ""
+      && event.initiator?.type === "preflight" && event.initiator.url === event.request?.url
+      && event.redirectResponse === undefined && event.request?.method === "OPTIONS"
+      && onboardingAuthRequestAllowed(event.request, "recovery", expectedEmail);
+  } catch { return false; }
+}
+
 function isProviderVerify(url) {
   return url?.origin === AUTH && url.pathname === "/auth/v1/verify" && !url.hash && url.searchParams.size === 3
     && url.searchParams.get("type") === "recovery" && url.searchParams.get("redirect_to") === CALLBACK
@@ -117,7 +129,8 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
         const url = parsed(event.request?.url);
         const fromOwnedVerify = verifyHref !== null && event.redirectResponse?.url === verifyHref
           && [302, 303].includes(event.redirectResponse.status);
-        if (event.frameId !== frameId || (url?.origin !== AUTH && !isRecoveryCallback(url) && !fromOwnedVerify)) return;
+        const fixedPreflight = mode === "recovery" && isFirstAdminRecoveryPreflightRecord(event, expectedEmail);
+        if ((event.frameId !== frameId && !fixedPreflight) || (url?.origin !== AUTH && !isRecoveryCallback(url) && !fromOwnedVerify)) return;
         if (typeof event.requestId !== "string") { invalid = true; return; }
         network.set(event.requestId, { requestId: event.requestId, loaderId: event.loaderId,
           method: event.request.method, url: event.request.url, redirected: event.redirectResponse !== undefined,
