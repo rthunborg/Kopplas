@@ -1,7 +1,7 @@
 name: Story 35.8 exact loading signal observation
 on:
   push:
-    branches: [codex/35-8-desktop-loading-join-refusal-20261208]
+    branches: [codex/35-8-desktop-loading-snapshot-disposition-20261208]
     paths:
       - .github/workflows/story-35-8-actual-loading-signal.yml
 permissions:
@@ -26,16 +26,15 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_EVENT_NAME" = push
-          test "$GITHUB_REF" = refs/heads/codex/35-8-desktop-loading-join-refusal-20261208
+          test "$GITHUB_REF" = refs/heads/codex/35-8-desktop-loading-snapshot-disposition-20261208
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 75d3236c74f04275acf00926cda434236943b1f6"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 5572850ead3a9ac409a2c4bc75833b0dad5fe179"
           git diff-tree --no-commit-id --name-only -r HEAD | diff -u <(printf '%s\n' \
             .github/workflows/story-35-8-actual-loading-signal.yml \
             scripts/diagnostics/loading-signal-hosted-runner.mjs \
-            tests/e2e/calculations/calculation-editor-design.e2e.spec.ts \
-            tests/support/loading-signal-tape-03.mjs) -
+            tests/e2e/calculations/calculation-editor-design.e2e.spec.ts) -
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:

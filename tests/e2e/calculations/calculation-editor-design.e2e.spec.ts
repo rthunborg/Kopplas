@@ -2675,15 +2675,25 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 900 
       }
       if (signalDiagnostic) {
         let snapshot: unknown;
-        if (!page.isClosed() && typeof initialDocumentEpoch === "string") {
+        let snapshotDisposition = "UNAVAILABLE";
+        if (page.isClosed()) snapshotDisposition = "SKIPPED_PAGE_CLOSED";
+        else if (typeof initialDocumentEpoch !== "string") snapshotDisposition = "SKIPPED_INITIAL_EPOCH";
+        else {
+          type SnapshotRead = { kind: "TAPE_ABSENT" } | { kind: "RETURNED"; value: unknown } | { kind: "TIMEOUT" };
           let timer: ReturnType<typeof setTimeout> | undefined;
           try {
-            snapshot = await Promise.race([page.evaluate(key => {
+            const result = await Promise.race<SnapshotRead>([page.evaluate(key => {
               const tape = Object.getOwnPropertyDescriptor(globalThis, key)?.value;
-              if (!tape) return undefined;
-              try { return tape.snapshot(); } finally { tape.stop(); }
-            }, signalSlot), new Promise(resolve => { timer = setTimeout(resolve, 250); })]);
-          } catch { /* Page closed, document replaced, or diagnostic unavailable. */ }
+              if (!tape) return { kind: "TAPE_ABSENT" as const };
+              try { return { kind: "RETURNED" as const, value: tape.snapshot() }; } finally { tape.stop(); }
+            }, signalSlot), new Promise<SnapshotRead>(resolve => { timer = setTimeout(() => resolve({ kind: "TIMEOUT" }), 250); })]);
+            if (result.kind === "TAPE_ABSENT") snapshotDisposition = "TAPE_ABSENT";
+            else if (result.kind === "TIMEOUT") snapshotDisposition = "READ_TIMEOUT";
+            else {
+              snapshot = result.value;
+              snapshotDisposition = snapshot ? "RETURNED_PRESENT" : "RETURNED_ABSENT";
+            }
+          } catch { snapshotDisposition = "READ_REJECTED"; }
           finally { if (timer) clearTimeout(timer); }
         }
         try {
@@ -2696,7 +2706,7 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 900 
           const signal = projectLoadingSignal(snapshot, initialDocumentEpoch, original);
           const joinRefusal = projectLoadingSignalJoinRefusal(snapshot, initialDocumentEpoch, original);
           await info.attach("loading-exact-input-signal.json", { contentType: "application/json",
-            body: Buffer.from(JSON.stringify({ ...signal, joinRefusal })) });
+            body: Buffer.from(JSON.stringify({ ...signal, joinRefusal, snapshotDisposition })) });
         } catch { /* Diagnostic unavailable; preserve the original result. */ }
       }
       if (failures.length) throw new AggregateError(failures, "Loading journey primary/cleanup phases failed; see actual phase outcomes");

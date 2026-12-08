@@ -8,12 +8,13 @@ import { fileURLToPath } from "node:url";
 export const TITLE = "E35-8-T-loading / AC6: held authoritative detail navigation retains selected identity until the real response";
 export const SUITE = "Story 35.8 presentation 1280x900";
 export const GREP = "Story 35[.]8 presentation 1280x900 E35-8-T-loading / AC6:";
-const REF = "refs/heads/codex/35-8-desktop-loading-join-refusal-20261208";
+const REF = "refs/heads/codex/35-8-desktop-loading-snapshot-disposition-20261208";
 const SPEC = "calculation-editor-design.e2e.spec.ts";
+export const snapshotDispositions = Object.freeze(["UNAVAILABLE", "SKIPPED_PAGE_CLOSED", "SKIPPED_INITIAL_EPOCH", "TAPE_ABSENT", "RETURNED_ABSENT", "RETURNED_PRESENT", "READ_TIMEOUT", "READ_REJECTED"]);
 const SIGNAL_KEYS = ["cancellationSource", "inputKind", "observedSignalAbort", "ordering", "relation", "suppliedSignal"];
 const UNKNOWN = Object.freeze({ relation: "unknown", inputKind: "unknown", suppliedSignal: "unknown",
   observedSignalAbort: "unknown", ordering: "not-established", cancellationSource: "unknown" });
-const NULL_NATIVE = { report: "unavailable", nativeCase: "unknown", response: "unknown", strictTerminal: "unknown", signal: UNKNOWN, joinRefusal: "UNAVAILABLE" };
+const NULL_NATIVE = { report: "unavailable", nativeCase: "unknown", response: "unknown", strictTerminal: "unknown", signal: UNKNOWN, joinRefusal: "UNAVAILABLE", snapshotDisposition: "UNAVAILABLE" };
 
 function fixed(value, allowed) { return allowed.includes(value) ? value : "unknown"; }
 
@@ -44,13 +45,16 @@ function parseSignal(value) {
 
 
 function parseSignalRecord(value) {
-  const unavailable = { signal: UNKNOWN, joinRefusal: "UNAVAILABLE" };
-  const keys = [...SIGNAL_KEYS, "joinRefusal"].sort();
+  const unavailable = { signal: UNKNOWN, joinRefusal: "UNAVAILABLE", snapshotDisposition: "UNAVAILABLE" };
+  const keys = [...SIGNAL_KEYS, "joinRefusal", "snapshotDisposition"].sort();
   if (!value || Object.keys(value).sort().join(",") !== keys.join(",")
-    || !loadingSignalJoinRefusals.includes(value.joinRefusal)) return unavailable;
+    || !loadingSignalJoinRefusals.includes(value.joinRefusal) || !snapshotDispositions.includes(value.snapshotDisposition)) return unavailable;
   const signal = parseSignal(Object.fromEntries(SIGNAL_KEYS.map(key => [key, value[key]])));
   if ((value.joinRefusal === "NONE") !== (signal.relation === "unique-exact-url-and-owned-request")) return unavailable;
-  return { signal, joinRefusal: value.joinRefusal };
+  if (value.snapshotDisposition === "UNAVAILABLE") return unavailable;
+  if (value.snapshotDisposition === "RETURNED_PRESENT" && value.joinRefusal === "SNAPSHOT_ABSENT") return unavailable;
+  if (!["RETURNED_PRESENT", "UNAVAILABLE"].includes(value.snapshotDisposition) && value.joinRefusal !== "SNAPSHOT_ABSENT") return unavailable;
+  return { signal, joinRefusal: value.joinRefusal, snapshotDisposition: value.snapshotDisposition };
 }
 
 export function projectNative(report) {
@@ -78,10 +82,10 @@ export function projectNative(report) {
     const old = readBody(run.attachments, "loading-navigation-correlation.json", 65_536);
     const strictTerminal = fixed(old?.terminalState, ["finished", "pending", "returned-error", "rejected", "not-started"]);
     const response = fixed(old?.responseState, ["received", "null", "pending", "rejected", "not-started"]);
-    const { signal, joinRefusal } = response === "received"
+    const { signal, joinRefusal, snapshotDisposition } = response === "received"
       ? parseSignalRecord(readBody(run.attachments, "loading-exact-input-signal.json", 2048))
-      : { signal: UNKNOWN, joinRefusal: "UNAVAILABLE" };
-    return { report: "available", nativeCase: state, response, strictTerminal, signal, joinRefusal };
+      : { signal: UNKNOWN, joinRefusal: "UNAVAILABLE", snapshotDisposition: "UNAVAILABLE" };
+    return { report: "available", nativeCase: state, response, strictTerminal, signal, joinRefusal, snapshotDisposition };
   } catch { return NULL_NATIVE; }
 }
 
