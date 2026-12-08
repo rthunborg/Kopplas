@@ -4,13 +4,13 @@ import { closeSync, constants, fsyncSync, openSync, readFileSync, writeFileSync 
 import { join } from "node:path";
 import { appLocations, requireSingleDependencyGraph } from "./native-recipient-exact-app.mjs";
 import { assertHosted, requireNativeBrowserEndpoint, runtimeRoot } from "./native-recipient-runtime-metadata.mjs";
-import { readOnboardingProgramPoint, readFirstAdminRecoveryTransport, observeOnboardingCase, onboardingCases, requireOnboardingCaseSources, selectOnboardingNativeCase } from "./onboarding-native-cases.mjs";
+import { readOnboardingProgramPoint, readFirstAdminRecoveryTransport, readFirstAdminRecoveryGuardDecision, observeOnboardingCase, onboardingCases, requireOnboardingCaseSources, selectOnboardingNativeCase } from "./onboarding-native-cases.mjs";
 import { requireOnboardingGuardAdmission } from "./onboarding-native-admission.mjs";
 import { loadOnboardingBuildPolicy } from "./onboarding-build-policy.mjs";
 
 type Source = ReturnType<typeof requireSingleDependencyGraph>;
 type Observer = ReturnType<typeof observeOnboardingCase>;
-type Row = ReturnType<Observer["finish"]> & { lastProgramPoint: string; recoveryTransport: string };
+type Row = ReturnType<Observer["finish"]> & { lastProgramPoint: string; recoveryTransport: string; recoveryGuardDecision: string };
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 
 function boundSource(): { source: Source; buildIdSHA256: string } {
@@ -73,7 +73,8 @@ export default class OnboardingClosedReporter implements Reporter {
       this.rows.set(test.title, { ...observer.finish({ status: result.status, retry: result.retry, duration: result.duration,
         errorCount: result.errors.length, attachmentCount: result.attachments.length }),
         lastProgramPoint: readOnboardingProgramPoint(test.annotations),
-        recoveryTransport: readFirstAdminRecoveryTransport(test.annotations) });
+        recoveryTransport: readFirstAdminRecoveryTransport(test.annotations),
+        recoveryGuardDecision: test.title === "FIRST_ADMIN_PASSWORD_LOGIN" ? readFirstAdminRecoveryGuardDecision(test.annotations) : "UNAVAILABLE" });
     } catch { this.invalid = true; }
   }
 
@@ -85,7 +86,7 @@ export default class OnboardingClosedReporter implements Reporter {
       if (binding) buildIdSHA256 = current.buildIdSHA256;
     } catch { /* Missing binding or build cannot pass. */ }
     const cases = onboardingCases.map(item => this.rows.get(item.id) ?? {
-      fixedId: item.id, nativeStatus: "unavailable", retry0: false, durationMs: null, lastProgramPoint: "UNAVAILABLE", recoveryTransport: "UNAVAILABLE",
+      fixedId: item.id, nativeStatus: "unavailable", retry0: false, durationMs: null, lastProgramPoint: "UNAVAILABLE", recoveryTransport: "UNAVAILABLE", recoveryGuardDecision: "UNAVAILABLE",
       assertions: Object.fromEntries(item.steps.map(marker => [marker, false])), passed: false,
     });
     const passed = binding && Boolean(buildIdSHA256) && !this.invalid && !this.unexpectedOutput && this.globalErrors === 0

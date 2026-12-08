@@ -26,10 +26,10 @@ const sourcePins = Object.freeze({
   "tests/e2e/auth/onboarding-native-admission.mjs": [144, "dc61e89277523470916615ca5de3ef239c74c72faa74c1e0855c8cfd181ddff8"],
   "tests/e2e/auth/onboarding-build-policy.mjs": [6337, "367d3e9b89326353c4b7b1c49e4c3a07df0d0b8327ca1b64d01d35ae8f5755e9"],
   "tests/e2e/auth/onboarding-root-denial.mjs": [4235, "078c20f509ea6549ab658584bc3d09bfa791767182b3267ea69311234fa7975c"],
-  [`tests/e2e/auth/${inviteFile}`]: [29202, "e6887b97a243940113c7daee48f3c7503f1fd8869c15ca38667f8db9c5bbd635"],
+  [`tests/e2e/auth/${inviteFile}`]: [29460, "ea39529b51593a63db73abe5be63da7058cd5c6eb551715de81b6489ff8e7508"],
   [`tests/e2e/auth/${recoveryFile}`]: [30841, "af495f93d9c87a85ea694cb4f98c58cdae74bb923f6ef4c061441eb3ea57f9b7"],
   "tests/e2e/auth/onboarding-owned-issuer.ts": [7_037, "34fc8c4ccfdee65f91c97b957d7677276b90e2876cc00f7cfb1e8f021a63e429"],
-  "tests/e2e/auth/native-recipient-auth-page-guard.mjs": [9359, "5165a50e183b1b8433f00d101c7326ead113bc6aa8c97dd73a55d65fb049cd4f"],
+  "tests/e2e/auth/native-recipient-auth-page-guard.mjs": [11654, "5e336de98aaaafee0238c9605ea9e38e5d0e8c8f2c4f8c71b615fa5f3d43cef9"],
   "tests/factories/platform-operators.ts": [62_220, "cdf0bfb48d5b0ad7806f7bf7c8fa116ea189325ef7b5deec849c86dbb331c5e7"],
 });
 
@@ -174,5 +174,22 @@ export function readFirstAdminRecoveryTransport(annotations) {
     const rows = annotations.filter(row => own(row, "type") === recoveryTransportType);
     const value = rows.length === 1 ? own(rows[0], "description") : undefined;
     return recoveryTransportStates.includes(value) ? value : "UNAVAILABLE";
+  } catch { return "UNAVAILABLE"; }
+}
+
+// Closed first-admin getter result only. It never authorizes or sends a request.
+export const firstAdminRecoveryGuardDecisions = Object.freeze(["UNAVAILABLE", "NO_RECOVER_CANDIDATE", "PREFLIGHT_ADMITTED", "POST_ADMITTED", "METHOD_REFUSED", "CALLBACK_REFUSED", "ORIGIN_REFUSED", "EMAIL_OR_BODY_REFUSED", "OWNER_OR_ORDER_REFUSED", "GUARD_REFUSED"]);
+const firstAdminRecoveryGuardType = "ERA_FIRST_ADMIN_RECOVERY_GUARD_DECISION";
+export function recordFirstAdminRecoveryGuardDecision(info, value) {
+  try { info.annotations.push({ type: firstAdminRecoveryGuardType,
+    description: firstAdminRecoveryGuardDecisions.includes(value) ? value : "UNAVAILABLE" }); } catch { /* Optional metadata only. */ }
+}
+export function readFirstAdminRecoveryGuardDecision(annotations) {
+  if (!Array.isArray(annotations) || annotations.length > 256) return "UNAVAILABLE";
+  const own = (row, key) => row && typeof row === "object" ? Object.getOwnPropertyDescriptor(row, key)?.value : undefined;
+  try {
+    const rows = annotations.filter(row => own(row, "type") === firstAdminRecoveryGuardType);
+    const value = rows.length === 1 ? own(rows[0], "description") : undefined;
+    return firstAdminRecoveryGuardDecisions.includes(value) ? value : "UNAVAILABLE";
   } catch { return "UNAVAILABLE"; }
 }

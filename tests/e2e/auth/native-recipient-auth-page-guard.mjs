@@ -50,6 +50,22 @@ function isRecoveryCallback(url) {
     && url.searchParams.size === 1 && typeof code === "string" && code.length > 0 && code.length <= 512;
 }
 
+// Fixed decision only for the existing owned recovery-shaped pause; never grants a request.
+export const recoveryGuardDecisions = Object.freeze(["UNAVAILABLE", "NO_RECOVER_CANDIDATE", "PREFLIGHT_ADMITTED", "POST_ADMITTED", "METHOD_REFUSED", "CALLBACK_REFUSED", "ORIGIN_REFUSED", "EMAIL_OR_BODY_REFUSED", "OWNER_OR_ORDER_REFUSED", "GUARD_REFUSED"]);
+export function classifyOwnedRecoveryGuardDecision(request, expectedEmail, facts) {
+  try {
+    const url = parsed(request?.url);
+    if (!url || url.origin !== AUTH || url.pathname !== "/auth/v1/recover") return "UNAVAILABLE";
+    if (!["POST", "OPTIONS"].includes(request.method)) return "METHOD_REFUSED";
+    if (url.hash || url.searchParams.size !== 1 || url.searchParams.get("redirect_to") !== CALLBACK) return "CALLBACK_REFUSED";
+    if (header(request.headers, "origin") !== APP) return "ORIGIN_REFUSED";
+    if (!onboardingAuthRequestAllowed(request, "recovery", expectedEmail)) return "EMAIL_OR_BODY_REFUSED";
+    if (facts?.direct !== true || facts?.countAllowed !== true) return "OWNER_OR_ORDER_REFUSED";
+    if (facts?.allowed !== true) return "GUARD_REFUSED";
+    return request.method === "OPTIONS" ? "PREFLIGHT_ADMITTED" : "POST_ADMITTED";
+  } catch { return "UNAVAILABLE"; }
+}
+
 export function bindOnboardingPageGate({ context, page, mode, expectedEmail, memberPath }) {
   requireOnboardingDefaultDenial();
   const policy = loadOnboardingBuildPolicy();
@@ -59,6 +75,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
     let cdp, frameId, armed = false, closing = false, contextClosed = false, cdpClosed = false, invalid = false;
     let events = 0, authPost = 0, authPreflight = 0, verifyHref = null, verifyUsed = false, initialVerify = null, callbackReached = false;
     const pending = new Set(), fetchIds = new Set(), network = new Map();
+    let recoveryDecision = "NO_RECOVER_CANDIDATE", recoveryPauses = 0;
     const count = () => { if (++events > 8192) { invalid = true; return false; } return true; };
     const waitFor = async predicate => {
       const by = performance.now() + 1200;
@@ -102,8 +119,10 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           const url = parsed(event.request?.url);
           let allow = count() && !closing && !invalid && armed && event.frameId === frameId && url
             && event.responseStatusCode === undefined && event.responseErrorReason === undefined;
+          let recoveryDirect = false;
           if (allow && url.origin === AUTH) {
             const direct = (await networkMatch(event))?.redirected === false && event.redirectedRequestId === undefined;
+            recoveryDirect = direct;
             if (direct && mode === "recovery" && !verifyUsed && verifyHref === event.request.url
                 && event.request.method === "GET" && event.resourceType === "Document" && isProviderVerify(url)) {
               verifyUsed = true;
@@ -126,6 +145,17 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           } else if (allow) {
             allow = url.origin === APP && onboardingAppRequestAllowed(event.request, policy, memberPath);
           }
+          // Read-only classification in the existing owned frame; does not change allow/abort.
+          try {
+            if (armed && !closing && mode === "recovery" && event.frameId === frameId
+                && url?.origin === AUTH && url.pathname === "/auth/v1/recover") {
+              recoveryPauses = Math.min(3, recoveryPauses + 1);
+              recoveryDecision = recoveryPauses > 2 ? "UNAVAILABLE" : classifyOwnedRecoveryGuardDecision(event.request, expectedEmail, {
+                direct: recoveryDirect, countAllowed: event.request.method === "OPTIONS" ? authPreflight === 1 : authPost === 1,
+                allowed: allow && !invalid && !closing,
+              });
+            }
+          } catch { recoveryDecision = "UNAVAILABLE"; }
           if (allow && !invalid && !closing) await within(cdp.send("Fetch.continueRequest", { requestId: id }));
           else {
             invalid = true;
@@ -138,6 +168,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
       await within(cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }], handleAuthRequests: false }));
       armed = true;
       return {
+        recoveryGuardDecision() { return !closing && armed && recoveryGuardDecisions.includes(recoveryDecision) ? recoveryDecision : "UNAVAILABLE"; },
         async allowOwnedRecovery(href) {
           need(armed && !closing && !invalid && mode === "recovery" && verifyHref === null && isProviderVerify(parsed(href)));
           verifyHref = href;
