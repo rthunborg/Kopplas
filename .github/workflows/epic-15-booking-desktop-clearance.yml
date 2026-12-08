@@ -1,0 +1,132 @@
+name: Epic 15 desktop BookingEditor clearance
+on:
+  push:
+    branches: [codex/diagnostic-e15-desktop-stale-clearance-20261208]
+    paths: [.github/workflows/epic-15-booking-desktop-clearance.yml]
+permissions:
+  contents: read
+jobs:
+  booking-desktop-clearance:
+    if: >-
+      github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/codex/diagnostic-e15-desktop-stale-clearance-20261208' &&
+      github.event.created && !github.event.deleted && !github.event.forced &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha && github.run_attempt == '1' &&
+      github.actor == 'rthunborg' && github.actor_id == '53317458' && github.triggering_actor == 'rthunborg'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SUPABASE_TEST_REQUIRED: '1'
+      E2E_PORT: '3201'
+      DASHBOARD_PROXY_PORT: '37921'
+    steps:
+      - name: Checkout exact branch creation head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the exact creation and source scope
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec >/dev/null 2>&1
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/codex/diagnostic-e15-desktop-stale-clearance-20261208
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA aa0ac8e3a9be2f69d9748f0a042b9143b6d47c56"
+          git diff-tree --no-commit-id --name-status -r HEAD | diff -u <(printf '%s\t%s\n' \
+            A .github/workflows/epic-15-booking-desktop-clearance.yml \
+            A scripts/diagnostics/dashboard-ac9-cgroup-owner.py \
+            A scripts/diagnostics/dashboard-box-closed-reporter.mjs \
+            A scripts/diagnostics/dashboard-box-hosted-supervisor.mjs \
+            M tests/e2e/booking-series.e2e.spec.ts) -
+          for file in .github/workflows/epic-15-booking-desktop-clearance.yml scripts/diagnostics/dashboard-ac9-cgroup-owner.py scripts/diagnostics/dashboard-box-closed-reporter.mjs scripts/diagnostics/dashboard-box-hosted-supervisor.mjs tests/e2e/booking-series.e2e.spec.ts; do
+            test "$(git ls-tree HEAD -- "$file" | cut -d ' ' -f1)" = 100644
+          done
+          sha256sum --status -c <<'PINS'
+          754f97d46a6a6b73c08d30b7879ccb71533c21bdb49a46dedd06b3fdb48a9e98  scripts/diagnostics/dashboard-ac9-cgroup-owner.py
+          2a9e2883ac7cc9bf66079f90d8c4629bf4765f8411dd5bef02cd58a32560229b  scripts/diagnostics/dashboard-box-closed-reporter.mjs
+          dfe888adc11196556eebd94f17184343d4ae25854eb7cdde7962ca06d6f72c9e  scripts/diagnostics/dashboard-box-hosted-supervisor.mjs
+          bd965410d35113dfc2377885c348cb212ef2621bf2a1ed23ac4550b1dc9c56c6  tests/e2e/booking-series.e2e.spec.ts
+          PINS
+      - name: Install pnpm
+        id: pnpm
+        uses: pnpm/action-setup@v4
+      - name: Setup Node
+        id: node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install pinned repository dependencies
+        id: install
+        run: pnpm install --frozen-lockfile >/dev/null 2>&1
+      - name: Start pinned Playwright browser service
+        id: browser
+        timeout-minutes: 6
+        run: node scripts/ci/browser-runtime.mjs start >/dev/null 2>&1
+      - name: Install Supabase CLI
+        id: cli
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.115.0
+      - name: Start local Supabase stack
+        id: stack
+        run: supabase start >/dev/null 2>&1
+      - name: Apply the exact migration and seed gate
+        id: reset
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if supabase db reset >/dev/null 2>&1; then exit 0; fi
+            if node scripts/verify/check-local-supabase-reset.mjs >/dev/null 2>&1; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then sleep 15; fi
+          done
+          exit 1
+      - name: Verify the exact isolated ledger seed and Auth readiness
+        id: reset_verify
+        run: node scripts/verify/check-local-supabase-reset.mjs >/dev/null 2>&1
+      - name: List and run only the desktop stale-error case
+        id: probe
+        timeout-minutes: 14
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_path="$(command -v node)"
+          "$node_path" -e 'process.stdout.write(JSON.stringify(process.env))' | sudo -n /usr/bin/env -i PATH="/usr/bin:/bin" "$node_path" scripts/diagnostics/dashboard-box-hosted-supervisor.mjs --run
+      - name: Stop owned Playwright browser service
+        id: browser_stop
+        if: ${{ always() && (steps.browser.outcome == 'success' || steps.browser.outcome == 'failure' || steps.browser.outcome == 'cancelled') }}
+        timeout-minutes: 1
+        run: node scripts/ci/browser-runtime.mjs stop >/dev/null 2>&1
+      - name: Stop local Supabase stack
+        id: stack_stop
+        if: ${{ always() && (steps.stack.outcome == 'success' || steps.stack.outcome == 'failure' || steps.stack.outcome == 'cancelled') }}
+        timeout-minutes: 2
+        run: supabase stop >/dev/null 2>&1
+      - name: Publish one closed BookingEditor diagnostic notice
+        id: notice
+        if: ${{ always() && !cancelled() && steps.scope.outcome == 'success' }}
+        timeout-minutes: 1
+        env:
+          STEP_PNPM: ${{ steps.pnpm.outcome }}
+          STEP_NODE: ${{ steps.node.outcome }}
+          STEP_INSTALL: ${{ steps.install.outcome }}
+          STEP_BROWSER: ${{ steps.browser.outcome }}
+          STEP_CLI: ${{ steps.cli.outcome }}
+          STEP_STACK: ${{ steps.stack.outcome }}
+          STEP_RESET: ${{ steps.reset.outcome }}
+          STEP_RESETVERIFY: ${{ steps.reset_verify.outcome }}
+          STEP_PROBE: ${{ steps.probe.outcome }}
+          STEP_BROWSERSTOP: ${{ steps.browser_stop.outcome }}
+          STEP_STACKSTOP: ${{ steps.stack_stop.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_path="$(command -v node)"
+          "$node_path" -e 'process.stdout.write(JSON.stringify(process.env))' | sudo -n /usr/bin/env -i PATH="/usr/bin:/bin" "$node_path" scripts/diagnostics/dashboard-box-hosted-supervisor.mjs --notice

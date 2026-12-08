@@ -458,3 +458,48 @@ test("[P0] 15.2-E2E-009 effective inactive template assignee remains visible and
   const target=h.attempts().at(-1)!.proposedSeriesId!;const defaults=after.rawOwnedRows!.booking_series!.find(row=>row.id===target)!.defaults as {assigneeIds:string[]};
   expect(defaults.assigneeIds).toEqual([s.replacementAssigneeId]);
 });
+
+test("[P0] E15-DESKTOP-STALE wrapped error clears footer and preserves explicit reviewed retry",async({resourcePage:page,bookingSeries:h},testInfo)=>{
+  await page.setViewportSize({width:1280,height:800});
+  const s=await h.seed('existing-series');await signIn(page,s);const initial=await h.snapshot();
+  await openOccurrence(page,slot(initial,'2026-11-02'),'Detta och kommande');await ready(page,8);
+  await h.invalidateCurrentSeriesByOwnedOccurrenceEdit();
+  await editor(page).getByTestId('booking-description').fill(`${s.description} retained draft`);await ready(page,8);
+  await h.invalidateCurrentReviewByOwnedFactChange();
+  await editor(page).getByTestId('booking-description').fill(`${s.description} retained draft reviewed`);await ready(page,8);
+  await editor(page).getByTestId('booking-review-current-warnings').check();
+  await editor(page).getByTestId('booking-override-reason').fill('Old admission must be cleared');
+  const warnings=editor(page).getByTestId('booking-conflict-panel').getByRole('article');await warnings.first().getByRole('checkbox').check();
+  await h.invalidateCurrentSeriesByOwnedOccurrenceEdit();const before=await h.snapshot(),stale=await h.observeNextStaleSaveRejection();
+  await editor(page).getByTestId('booking-save').click();await stale.rejected;expect(await h.snapshot()).toEqual(before);await ready(page,8);
+  const alert=editor(page).getByTestId("booking-save-error");
+  await expect(alert).toHaveText("Förutsättningarna har ändrats. Uppdatera varningarna och granska dem igen.");
+  await alert.scrollIntoViewIfNeeded();
+  const sample=await alert.evaluate(element=>{
+    const pane=element.closest('[role="dialog"]')?.querySelector('.overflow-y-auto');
+    const controls=element.nextElementSibling;
+    if(!(pane instanceof HTMLElement)||!(controls instanceof HTMLElement))throw new Error("DESKTOP_CLEARANCE_OWNER_MISSING");
+    const range=document.createRange();range.selectNodeContents(element);
+    const lineCount=new Set([...range.getClientRects()].filter(r=>r.width>0&&r.height>0).map(r=>Math.round(r.top*10)/10)).size;
+    const a=element.getBoundingClientRect(),p=pane.getBoundingClientRect(),c=controls.getBoundingClientRect();
+    const round=(n:number)=>Math.round(n*100)/100;
+    return {version:1,lineCount,alertTop:round(a.top),alertBottom:round(a.bottom),paneTop:round(p.top),paneBottom:round(p.bottom),controlsTop:round(c.top),controlsBottom:round(c.bottom),viewportHeight:innerHeight};
+  });
+  if(!Object.values(sample).every(v=>Number.isFinite(v)&&Math.abs(v)<=10000))throw new Error("DESKTOP_CLEARANCE_SAMPLE_INVALID");
+  testInfo.annotations.push({type:"booking-desktop-clearance-v1",description:JSON.stringify(sample)});
+  expect(sample.lineCount,"DESKTOP_WRAPPED_ERROR_STATE_NOT_EXERCISED").toBeGreaterThanOrEqual(2);
+  expect(sample.alertTop).toBeGreaterThanOrEqual(sample.paneTop);
+  expect(sample.alertBottom).toBeLessThanOrEqual(sample.controlsTop);
+  expect(sample.controlsBottom).toBeLessThanOrEqual(Math.min(sample.paneBottom,sample.viewportHeight));
+  const retry=editor(page).getByTestId("booking-retry");
+  expect(await retry.evaluate(element=>{const r=element.getBoundingClientRect();const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return hit===element||(!!hit&&element.contains(hit));}),"DESKTOP_RETRY_CENTER_MUST_BE_HITTABLE").toBe(true);
+
+  await expect(editor(page).getByTestId('booking-description')).toHaveValue(`${s.description} retained draft reviewed`);
+  await expect(editor(page).getByTestId('booking-review-current-warnings')).not.toBeChecked();await expect(editor(page).getByTestId('booking-override-reason')).toHaveValue('');
+  await expect(warnings.first().getByRole('checkbox')).not.toBeChecked();
+  await editor(page).getByTestId('booking-retry').click();expect(await h.snapshot()).toEqual(before);
+  await editor(page).getByTestId('booking-review-current-warnings').check();await editor(page).getByTestId('booking-override-reason').fill('Explicit new review');
+  await save(page,h,'booking-retry');const after=await h.snapshot();expect(after.series.length).toBe(before.series.length+1);
+  expect(after.occurrences.filter(row=>!row.isException).every(row=>row.description===`${s.description} retained draft reviewed`)).toBe(true);
+});
+
