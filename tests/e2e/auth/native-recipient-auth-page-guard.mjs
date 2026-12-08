@@ -71,10 +71,12 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
   return (async () => {
     let cdp, frameId, armed = false, closing = false, contextClosed = false, cdpClosed = false, invalid = false;
     let events = 0, authPost = 0, authPreflight = 0, verifyHref = null, verifyUsed = false, initialVerify = null, callbackReached = false;
-    /** @type {"NOT_OBSERVED" | "ADMITTED" | "REFUSED" | "UNAVAILABLE" | "REFUSED_PRIOR_INVALID_EVENT_BUDGET" | "REFUSED_PRIOR_INVALID_UNEXPECTED_CONTEXT_CLOSE" | "REFUSED_PRIOR_INVALID_UNEXPECTED_CDP_CLOSE" | "REFUSED_PRIOR_INVALID_NETWORK_ID_REJECTED" | "REFUSED_PRIOR_INVALID_FETCH_ID_REJECTED" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL" | "REFUSED_PRIOR_INVALID_FETCH_TASK_FAILURE" | "REFUSED_PRIOR_INVALID_UNAVAILABLE" | "REFUSED_EVENT_BUDGET" | "REFUSED_LIFECYCLE" | "REFUSED_POLICY_FALLBACK" | "REFUSED_UNAVAILABLE"} */
+    /** @type {"NOT_OBSERVED" | "ADMITTED" | "REFUSED" | "UNAVAILABLE" | "REFUSED_PRIOR_INVALID_EVENT_BUDGET" | "REFUSED_PRIOR_INVALID_UNEXPECTED_CONTEXT_CLOSE" | "REFUSED_PRIOR_INVALID_UNEXPECTED_CDP_CLOSE" | "REFUSED_PRIOR_INVALID_NETWORK_ID_REJECTED" | "REFUSED_PRIOR_INVALID_FETCH_ID_REJECTED" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL" | "REFUSED_PRIOR_INVALID_FETCH_TASK_FAILURE" | "REFUSED_PRIOR_INVALID_UNAVAILABLE" | "REFUSED_EVENT_BUDGET" | "REFUSED_LIFECYCLE" | "REFUSED_POLICY_FALLBACK" | "REFUSED_UNAVAILABLE" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_LIFECYCLE_GATE" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_FOREIGN_FRAME" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_RESPONSE_STAGE" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_INVALID_URL" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_STATIC_NAMESPACE_QUERY" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_STATIC_NAMESPACE" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_NOTIFICATIONS" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_LOGIN" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_LANDING" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_ADMIN_USERS" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_MEMBER_DETAIL" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_FIXED_AUTH_ROUTE" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_OTHER_PATH" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_AUTH_PASSWORD_OPTIONS" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_AUTH_PASSWORD_POST" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_AUTH_OTHER" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_OUTSIDE_ORIGIN" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_UNAVAILABLE"} */
     let issuerAdminNavigation = "NOT_OBSERVED";
     /** @type {"EVENT_BUDGET" | "UNEXPECTED_CONTEXT_CLOSE" | "UNEXPECTED_CDP_CLOSE" | "NETWORK_ID_REJECTED" | "FETCH_ID_REJECTED" | "FETCH_REFUSAL" | "FETCH_TASK_FAILURE" | "UNAVAILABLE"} */
     let firstInvalid = "UNAVAILABLE";
+    /** @type {"LIFECYCLE_GATE" | "FOREIGN_FRAME" | "RESPONSE_STAGE" | "INVALID_URL" | "APP_STATIC_NAMESPACE_QUERY" | "APP_STATIC_NAMESPACE" | "APP_NOTIFICATIONS" | "APP_LOGIN" | "APP_LANDING" | "APP_ADMIN_USERS" | "APP_MEMBER_DETAIL" | "APP_FIXED_AUTH_ROUTE" | "APP_OTHER_PATH" | "AUTH_PASSWORD_OPTIONS" | "AUTH_PASSWORD_POST" | "AUTH_OTHER" | "OUTSIDE_ORIGIN" | "UNAVAILABLE"} */
+    let firstFetchRefusal = "UNAVAILABLE";
     // Record only the first existing invalid transition; never changes whether/when invalid latches.
     const latchInvalid = reason => { if (!invalid) firstInvalid = reason; invalid = true; };
     const pending = new Set(), fetchIds = new Set(), network = new Map();
@@ -154,7 +156,8 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
               && event.request.url === APP + "/admin/users" && event.responseStatusCode === undefined && event.responseErrorReason === undefined) {
             if (issuerAdminNavigation !== "NOT_OBSERVED") issuerAdminNavigation = "UNAVAILABLE";
             else if (allow && !invalid && !closing) issuerAdminNavigation = "ADMITTED";
-            else if (invalidAtEntry) issuerAdminNavigation = `REFUSED_PRIOR_INVALID_${firstInvalidAtEntry}`;
+            else if (invalidAtEntry) issuerAdminNavigation = firstInvalidAtEntry === "FETCH_REFUSAL"
+              ? `REFUSED_PRIOR_INVALID_FETCH_REFUSAL_${firstFetchRefusal}` : `REFUSED_PRIOR_INVALID_${firstInvalidAtEntry}`;
             else if (thisEventExceededBudget) issuerAdminNavigation = "REFUSED_EVENT_BUDGET";
             else if (closing || !armed) issuerAdminNavigation = "REFUSED_LIFECYCLE";
             else if (!allow) issuerAdminNavigation = "REFUSED_POLICY_FALLBACK";
@@ -162,6 +165,29 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           }
           if (allow && !invalid && !closing) await within(cdp.send("Fetch.continueRequest", { requestId: id }));
           else {
+            // Once at the original first refusal; fixed source families only, no policy/body read.
+            if (!invalid && mode === "login" && /^onboarding-issuer-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}@example\.test$/.test(expectedEmail)) {
+              try {
+                if (closing || !armed) firstFetchRefusal = "LIFECYCLE_GATE";
+                else if (event.frameId !== frameId) firstFetchRefusal = "FOREIGN_FRAME";
+                else if (event.responseStatusCode !== undefined || event.responseErrorReason !== undefined) firstFetchRefusal = "RESPONSE_STAGE";
+                else if (!url) firstFetchRefusal = "INVALID_URL";
+                else if (url.origin === APP) {
+                  if (url.pathname.startsWith("/_next/static/")) firstFetchRefusal = url.search ? "APP_STATIC_NAMESPACE_QUERY" : "APP_STATIC_NAMESPACE";
+                  else if (url.pathname === "/api/notifications") firstFetchRefusal = "APP_NOTIFICATIONS";
+                  else if (url.pathname === "/login") firstFetchRefusal = "APP_LOGIN";
+                  else if (["/", "/dashboard", "/my-day"].includes(url.pathname)) firstFetchRefusal = "APP_LANDING";
+                  else if (url.pathname === "/admin/users") firstFetchRefusal = "APP_ADMIN_USERS";
+                  else if (typeof memberPath === "string" && url.pathname === memberPath) firstFetchRefusal = "APP_MEMBER_DETAIL";
+                  else if (["/invite/accept", "/password/reset", "/auth/invite/confirm", "/password/update", "/auth/admin-recovery", "/auth/admin-recovery/confirm", "/password/admin-recovery"].includes(url.pathname)) firstFetchRefusal = "APP_FIXED_AUTH_ROUTE";
+                  else firstFetchRefusal = "APP_OTHER_PATH";
+                } else if (url.origin === AUTH) {
+                  firstFetchRefusal = url.pathname === "/auth/v1/token" && url.searchParams.size === 1 && url.searchParams.get("grant_type") === "password"
+                    ? (event.request.method === "OPTIONS" ? "AUTH_PASSWORD_OPTIONS" : event.request.method === "POST" ? "AUTH_PASSWORD_POST" : "AUTH_OTHER")
+                    : "AUTH_OTHER";
+                } else firstFetchRefusal = "OUTSIDE_ORIGIN";
+              } catch { firstFetchRefusal = "UNAVAILABLE"; }
+            }
             latchInvalid("FETCH_REFUSAL");
             await within(cdp.send("Fetch.failRequest", { requestId: id, errorReason: "BlockedByClient" }));
           }
