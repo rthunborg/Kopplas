@@ -1,7 +1,7 @@
 name: Epic 15 fixed77 General add-on (not full General gate)
 on:
   push:
-    branches: [codex/diagnostic-e15-general-fixed77-20261208]
+    branches: [codex/diagnostic-e15-general-fixed77-isolated-list-20261208]
     paths: [.github/workflows/epic-15-general-fixed77.yml]
 permissions:
   contents: read
@@ -9,7 +9,7 @@ jobs:
   general-fixed77:
     if: >-
       github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' &&
-      github.ref == 'refs/heads/codex/diagnostic-e15-general-fixed77-20261208' && github.event.created && !github.event.deleted && !github.event.forced &&
+      github.ref == 'refs/heads/codex/diagnostic-e15-general-fixed77-isolated-list-20261208' && github.event.created && !github.event.deleted && !github.event.forced &&
       github.event.before == '0000000000000000000000000000000000000000' &&
       github.event.after == github.sha && github.run_attempt == '1' &&
       github.actor == 'rthunborg' && github.actor_id == '53317458' && github.triggering_actor == 'rthunborg'
@@ -34,15 +34,15 @@ jobs:
           set -euo pipefail
           exec >/dev/null 2>&1
           test "$GITHUB_EVENT_NAME" = push
-          test "$GITHUB_REF" = refs/heads/codex/diagnostic-e15-general-fixed77-20261208
+          test "$GITHUB_REF" = refs/heads/codex/diagnostic-e15-general-fixed77-isolated-list-20261208
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 4bc7ad84bf76f4e5dbec169785d6b6a69271ffaa"
-          git diff-tree --no-commit-id --name-status -r HEAD | diff -u <(printf '%s\t%s\n' A .github/workflows/epic-15-general-fixed77.yml A scripts/diagnostics/e15-general-fixed77.mjs) -
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA b640296e75560c84c189e829353b2f85214e7624"
+          git diff-tree --no-commit-id --name-status -r HEAD | diff -u <(printf '%s\t%s\n' M .github/workflows/epic-15-general-fixed77.yml M scripts/diagnostics/e15-general-fixed77.mjs) -
           test "$(git ls-tree HEAD -- scripts/diagnostics/e15-general-fixed77.mjs | cut -d ' ' -f1)" = 100644
           sha256sum --status -c <<'PINS'
-          8c42dc86c91522645ec77194a231d9627f74b2972667609aa54967e39f26a0f6  scripts/diagnostics/e15-general-fixed77.mjs
+          69942aca3b93594ae7ed01a52cbaef15f7a88e60a05163a9d32318094128e296  scripts/diagnostics/e15-general-fixed77.mjs
           PINS
       - name: Install pnpm
         uses: pnpm/action-setup@v4
