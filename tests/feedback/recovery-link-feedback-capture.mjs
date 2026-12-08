@@ -24,7 +24,7 @@ export function coordinates(env) {
   need(/^\d+$/.test(env.GITHUB_RUN_ID ?? "") && env.GITHUB_RUN_ATTEMPT === "1" && env.GITHUB_JOB === "entry-ui-feedback"
     && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? "") && typeof env.RUNNER_TEMP === "string" && resolve(env.RUNNER_TEMP) === env.RUNNER_TEMP);
   const parent = join(env.RUNNER_TEMP, `entry-notice-${env.GITHUB_RUN_ID}-1-entry-ui-feedback`);
-  return { parent, output: join(parent, "captures"), scratch: join(parent, "playwright-scratch"), ownerPath: join(parent, "owner.json") };
+  return { parent, output: join(parent, "captures"), scratch: join(parent, "playwright-scratch"), testOutput: join(parent, "playwright-scratch", "test-output"), ownerPath: join(parent, "owner.json") };
 }
 export function ownedOutput(env, requested, create = false) {
   const c = coordinates(env); need(requested === c.output);
@@ -42,9 +42,10 @@ export function ownedOutput(env, requested, create = false) {
   return c;
 }
 export function ownedScratch(env, requested) {
-  const c = coordinates(env); need(requested === c.scratch && c.scratch !== c.output);
+  const c = coordinates(env); need(requested === c.testOutput && c.scratch !== c.output);
   ownedOutput(env, c.output, false);
   physical(c.scratch);
+  if (readdirSync(c.scratch).includes("test-output")) physical(c.testOutput);
   return c;
 }
 export function writeFrame(env, requested, id, png, metadata) {
@@ -128,11 +129,11 @@ export function stageFixed(env, requested, native) {
 }
 
 // Fixed single-purpose hosted carrier entry. Imports never enter these modes.
-export const CARRIER_REF = "refs/heads/codex/diagnostic-era-entry-notice-phase-20261208";
+export const CARRIER_REF = "refs/heads/codex/diagnostic-era-entry-notice-scratch-20261208";
 export const INDEX = "d0b9c9b10c9e0fcfba4da708e19eef31a9d72f68d5cb249fe85249915d2d94e6";
 const SELF = "tests/feedback/recovery-link-feedback-capture.mjs";
 const WORKFLOW = ".github/workflows/era-entry-ui-notice-capture.yml";
-const CHANGES = [WORKFLOW, SELF, "tests/feedback/recovery-link-feedback.config.ts", "tests/feedback/recovery-link-feedback.feedback.spec.ts"];
+const CHANGES = [WORKFLOW, SELF, "tests/feedback/recovery-link-feedback.config.ts"];
 const IMAGE = "mcr.microsoft.com/playwright:v1.61.1-noble@sha256:5b8f294aff9041b7191c34a4bab3ac270157a28774d4b0660e9743297b697e48";
 const gitBytes = (root, args) => execFileSync("git", ["-c", "core.quotepath=true", "-C", root, ...args], { timeout: 5000, maxBuffer: 2097152, stdio: ["ignore", "pipe", "pipe"] });
 function actualContext(env) {
@@ -148,7 +149,7 @@ function actualContext(env) {
     && text(app, ["status", "--porcelain=v1", "--untracked-files=all"]) === ""
     && sha(gitBytes(app, ["ls-files", "--stage"])) === INDEX
     && text(tooling, ["rev-parse", "HEAD"]) === env.GITHUB_SHA
-    && text(tooling, ["rev-list", "--parents", "-n", "1", "HEAD"]) === `${env.GITHUB_SHA} 3ae06277084aa9d99646c19b228ed00ab03b6120`
+    && text(tooling, ["rev-list", "--parents", "-n", "1", "HEAD"]) === `${env.GITHUB_SHA} 82d2c177500fa435287cc86aba916c755837b0c5`
     && text(tooling, ["diff-tree", "--no-commit-id", "--name-status", "--no-renames", "-r", "HEAD"])
       === CHANGES.map(p => `M\t${p}`).join("\n"));
   return { ...c, app, tooling };
@@ -163,7 +164,7 @@ function browserBinding(env) {
 function outputBinding(env, c) {
   browserBinding(env);
   const raw = fixed(c.ownerPath, 4096); env.ENTRY_NOTICE_OUTPUT_OWNER_SHA256 = sha(raw);
-  ownedOutput(env, c.output, false); ownedScratch(env, c.scratch);
+  ownedOutput(env, c.output, false); ownedScratch(env, c.testOutput);
 }
 const FAILURE_PHASES = ["SETUP", "DOCUMENT", "REDIRECT", "COPY", "GEOMETRY", "NETWORK", "SCREENSHOT", "CLOSE", "WRITE"];
 const caseFailureName = id => `case-failure-${id}.json`;
