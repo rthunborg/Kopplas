@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { projectCiPerformanceChanges } from "./ci-performance-contract";
 
 const wrapperPath = new URL("../../scripts/ci/with-calendar-feed-runtime.mjs", import.meta.url);
-const wrapperSha256 = "a2e7708ce5f1a6c94caab061ff298be7305e3d5364b0d0be52ff69bbd49fc348";
+const wrapperSha256 = "0a4d3ce255296fa11cc45b1db43c357df2993e9e2ceaf94f57c486d4c7fa5674";
 const integrationArgs = ["run", "test:int", "--reporter=default", "--reporter=github-actions", "--reporter=json", "--reporter=./scripts/ci/reporters/closed-integration-errors.mjs", "--outputFile=test-results/full-integration.json"];
 const browserArgs = ["run", "test:smoke"];
 const releaseBrowserArgs = ["run", "test:e2e", "--reporter=list,json"];
@@ -38,6 +38,70 @@ const releaseBrowserEntry = [
   "          CALENDAR_FEED_CI_BROWSER_SUITE: release",
   "        run: node scripts/ci/with-calendar-feed-runtime.mjs browser",
 ].join("\n") + "\n";
+
+// One finite release-only job ceiling is inverted; no other job or byte is normalized.
+const releaseBudgetJobEntry = [
+  "  e2e:",
+  "    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.calendar_feed_cause_proof) }}",
+  "    runs-on: ubuntu-24.04",
+  "    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.release_validation && 50 || 45 }}",
+].join("\n") + "\n";
+export function projectReleaseBrowserBudget(workflow: string): string {
+  workflow = workflow.replaceAll("\r\n", "\n");
+  const jobs = [...workflow.matchAll(/^  [A-Za-z0-9_-]+:\n/gm)];
+  const owned = jobs.filter(job => job[0] === "  e2e:\n");
+  assert.equal(owned.length, 1, "release budget exact e2e job");
+  assert.equal(workflow.split(releaseBudgetJobEntry).length - 1, 1, "release budget exact e2e fragment");
+  const start = owned[0].index!;
+  const end = jobs.find(job => job.index! > start)?.index ?? workflow.length;
+  const job = workflow.slice(start, end);
+  assert.ok(job.startsWith(releaseBudgetJobEntry), "release budget exact e2e placement");
+  assert.equal([...job.matchAll(/^    timeout-minutes:/gm)].length, 1, "release budget one job ceiling");
+  return workflow.slice(0, start) + job.replace(releaseBudgetJobEntry, releaseBudgetJobEntry.replace(
+    "    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.release_validation && 50 || 45 }}\n",
+    "    timeout-minutes: 45\n")) + workflow.slice(end);
+}
+
+// Finite REL22 fragments only: preserve all unrelated workflow bytes and historical guards.
+const rel22WorkflowInverse: readonly [string, string][] = [
+  [
+    "run-name: ${{ github.event_name == 'workflow_dispatch' && (inputs.rel22_capture && format('checkpoint:rel22:{0}:{1}', inputs.checkpoint_id, inputs.expected_sha) || inputs.calendar_feed_cause_proof && format('checkpoint:cause-proof:{0}:{1}', inputs.checkpoint_id, inputs.expected_sha) || format('checkpoint:{0}:{1}', inputs.checkpoint_id, inputs.expected_sha)) || format('CI {0}', github.ref_name) }}",
+    "run-name: ${{ github.event_name == 'workflow_dispatch' && (inputs.calendar_feed_cause_proof && format('checkpoint:cause-proof:{0}:{1}', inputs.checkpoint_id, inputs.expected_sha) || format('checkpoint:{0}:{1}', inputs.checkpoint_id, inputs.expected_sha)) || format('CI {0}', github.ref_name) }}"
+  ],
+  [
+    "      release_validation:\n        description: Also run exhaustive browser and dashboard diagnostics\n        type: boolean\n        required: false\n        default: false\n      rel22_capture:\n        description: Preliminary Min dag E01-E08 originals and presentation measurements\n        type: boolean\n        required: false\n        default: false\n  pull_request:",
+    "      release_validation:\n        description: Also run exhaustive browser and dashboard diagnostics\n        type: boolean\n        required: false\n        default: false\n  pull_request:"
+  ],
+  [
+    "          RELEASE_VALIDATION: ${{ inputs.release_validation || false }}\n          REL22_CAPTURE: ${{ inputs.rel22_capture || false }}\n          OTHER_DIAGNOSTICS:",
+    "          RELEASE_VALIDATION: ${{ inputs.release_validation || false }}\n          OTHER_DIAGNOSTICS:"
+  ],
+  [
+    "          if [ \"$REL22_CAPTURE\" = true ]; then\n            test \"$GITHUB_EVENT_NAME\" = workflow_dispatch\n            test \"$RELEASE_VALIDATION\" = false\n            test \"$CAUSE_PROOF\" = false\n            test \"$OTHER_DIAGNOSTICS\" = false\n          fi\n          if [ \"$CAUSE_PROOF\" = true ]; then\n            test \"$GITHUB_EVENT_NAME\" = workflow_dispatch\n            test \"$RELEASE_VALIDATION\" = false\n            test \"$OTHER_DIAGNOSTICS\" = false\n            test \"$REL22_CAPTURE\" = false\n          fi\n",
+    "          if [ \"$CAUSE_PROOF\" = true ]; then\n            test \"$GITHUB_EVENT_NAME\" = workflow_dispatch\n            test \"$RELEASE_VALIDATION\" = false\n            test \"$OTHER_DIAGNOSTICS\" = false\n          fi\n"
+  ],
+  [
+    "        if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.release_validation || inputs.rel22_capture)) }}",
+    "        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.release_validation) }}"
+  ],
+  [
+    "      - name: REL22 Min dag capture (explicit fixed opt-in)\n        if: ${{ github.event_name == 'workflow_dispatch' && inputs.rel22_capture }}\n        env:\n          PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/general-browser.json\n          CALENDAR_FEED_CI_DISPOSABLE_STACK: ${{ github.run_id }}:${{ github.run_attempt }}:${{ github.job }}\n          CALENDAR_FEED_CI_BROWSER_SUITE: rel22\n        run: node scripts/ci/with-calendar-feed-runtime.mjs browser\n\n      - name: Upload native general browser JSON",
+    "      - name: Upload native general browser JSON"
+  ]
+];
+export function projectRel22Capture(workflow: string): string {
+  let projected = workflow.replaceAll("\r\n", "\n");
+  const jobs = [...projected.matchAll(/^  [A-Za-z0-9_-]+:\n/gm)], owned = jobs.filter(job => job[0] === "  e2e:\n");
+  assert.equal(owned.length, 1, "REL22 exact e2e job");
+  const start = owned[0].index!, end = jobs.find(job => job.index! > start)?.index ?? projected.length;
+  assert.ok(projected.slice(start, end).includes("      - name: REL22 Min dag capture (explicit fixed opt-in)\n        if: ${{ github.event_name == 'workflow_dispatch' && inputs.rel22_capture }}\n        env:\n          PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/general-browser.json\n          CALENDAR_FEED_CI_DISPOSABLE_STACK: ${{ github.run_id }}:${{ github.run_attempt }}:${{ github.job }}\n          CALENDAR_FEED_CI_BROWSER_SUITE: rel22\n        run: node scripts/ci/with-calendar-feed-runtime.mjs browser\n\n"), "REL22 exact e2e entry placement");
+  for (const [entry, original] of rel22WorkflowInverse) {
+    assert.equal(projected.split(entry).length - 1, 1, "REL22 exact workflow fragment");
+    projected = projected.replace(entry, original);
+  }
+  assert.ok(!projected.includes("rel22_capture"), "REL22 unexpected input or reference");
+  return projected;
+}
 
 // Exact newly reviewed diagnostic fragments only. Every unrelated byte survives.
 const causeProofInverse: readonly [string, string][] = [
@@ -244,12 +308,20 @@ function projectTemporaryPicomatchAudit(workflow: string): string {
 const dbStartupFactsEntry = [
   "      # DB-STARTUP-CLOSED-FACTS-BEGIN",
   "      - name: Start local Supabase stack",
+  "        id: db_startup",
   "        env:",
   "          DB_STARTUP_FACTS_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}",
+  "        # Reserve16KiB for the isolated worker's own stdout/stderr: aggregate phase I/O stays <=1MiB.",
+  "        # Fixed filter is INCOMPLETE candidate hints, never a complete host inventory or absence proof.",
+  "        # This isolated child group contains ONLY the collector and its read-only ss/Docker CLI children.",
+  "        # Reserve200ms for group termination, owned-child close/stream settlement and bounded8KiB parse.",
   "        run: |",
   "          node --input-type=module <<'DB_STARTUP_FACTS'",
   "          import { spawn } from \"node:child_process\";",
   "          import { constants } from \"node:os\";",
+  "          import * as fs from \"node:fs\";",
+  "          import { posix } from \"node:path\";",
+  "          import { randomBytes, createHash } from \"node:crypto\";",
   "          // DB-STARTUP-FACTS-CODE-BEGIN",
   "          function startupBinding(env) {",
   "            const source = env.DB_STARTUP_FACTS_SOURCE, run = env.GITHUB_RUN_ID, attempt = env.GITHUB_RUN_ATTEMPT;",
@@ -263,7 +335,6 @@ const dbStartupFactsEntry = [
   "          async function collectDbStartupFacts(ports, binding, phase, startedAt) {",
   "            const record = { schemaVersion: 1, ...binding, phase, port: 54322, socketStatus: \"UNAVAILABLE\", bindCategory: \"UNKNOWN\",",
   "              matchingPublicationCount: 0, candidates: [], ownership: \"UNVERIFIED\", collectionStatus: \"UNAVAILABLE\" };",
-  "            // Reserve16KiB for the isolated worker's own stdout/stderr: aggregate phase I/O stays <=1MiB.",
   "            const byteLimit = 1_048_576 - 16_384, began = ports.clock(); let bytes = 0, attempts = 0;",
   "            const check = () => { if (bytes > byteLimit) throw \"TRUNCATED\"; if (ports.clock() - began >= 4500) throw \"TIMED_OUT\"; };",
   "            const keys = (x, expected) => x !== null && typeof x === \"object\" && !Array.isArray(x) && JSON.stringify(Object.keys(x).sort()) === JSON.stringify([...expected].sort());",
@@ -303,7 +374,6 @@ const dbStartupFactsEntry = [
   "                }",
   "                record.socketStatus = categories.length ? \"LISTENING\" : \"NOT_OBSERVED\"; record.bindCategory = merge(categories);",
   "              }",
-  "              // Fixed filter is INCOMPLETE candidate hints, never a complete host inventory or absence proof.",
   "              const list = await run(\"docker\", [\"container\", \"ls\", \"--all\", \"--filter\", \"publish=54322\", \"--format\", \"{{.ID}}\"]); check();",
   "              let ids = [];",
   "              if (list !== null) {",
@@ -361,13 +431,108 @@ const dbStartupFactsEntry = [
   "              return x;",
   "            } catch { return fallback; }",
   "          }",
-  "          async function observeDbStartupPhase(ports, binding, phase, startedAt) {",
+  "          function encodeDbStartupPair(binding, pre, post, validate) {",
+  "            const exact = (x, names) => x !== null && typeof x === 'object' && !Array.isArray(x)",
+  "              && JSON.stringify(Object.keys(x)) === JSON.stringify(names);",
+  "            if (!exact(binding, ['source', 'run', 'attempt', 'job']) || ![binding.source,binding.run,binding.attempt].every(value => typeof value === 'string') || !/^[0-9a-f]{40}$/.test(binding.source)",
+  "                || !/^[1-9][0-9]{0,19}$/.test(binding.run) || !/^[1-9][0-9]{0,9}$/.test(binding.attempt)",
+  "                || binding.job !== 'db') throw Error('CLOSED_PAIR_UNAVAILABLE');",
+  "            const records = [pre, post].map((record, index) => {",
+  "              const raw = JSON.stringify(record), phase = index === 0 ? 'PRE_START' : 'POST_FAILURE';",
+  "              if (Buffer.byteLength(raw) > 8192 || JSON.stringify(validate(raw, binding, phase)) !== raw) throw Error('CLOSED_PAIR_UNAVAILABLE');",
+  "              return record;",
+  "            });",
+  "            const bytes = Buffer.from(JSON.stringify({ schemaVersion: 1, records }) + '\\n');",
+  "            if (bytes.length > 16384) throw Error('CLOSED_PAIR_UNAVAILABLE');",
+  "            return bytes;",
+  "          }",
+  "          function persistDbStartupPair(io, binding, pre, post, root, validate) {",
+  "            let rootFd, dirFd, fileFd, complete = false;",
+  "            try {",
+  "              const bytes = encodeDbStartupPair(binding, pre, post, validate);",
+  "              const { fs, path } = io, c = fs.constants;",
+  "              if (io.platform !== 'linux' || !Number.isSafeInteger(io.uid) || io.uid < 0 || typeof root !== 'string'",
+  "                  || root === '/' || !path.isAbsolute(root) || path.resolve(root) !== root || root.includes('\\0')",
+  "                  || ![c.O_RDONLY,c.O_WRONLY,c.O_CREAT,c.O_EXCL,c.O_DIRECTORY,c.O_NOFOLLOW].every(Number.isSafeInteger)",
+  "                  || !c.O_DIRECTORY || !c.O_NOFOLLOW) return false;",
+  "              const rootStat = fs.lstatSync(root);",
+  "              if (!rootStat.isDirectory() || rootStat.isSymbolicLink() || fs.realpathSync(root) !== root) return false;",
+  "              rootFd = fs.openSync(root, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW);",
+  "              const actualRoot = fs.fstatSync(rootFd);",
+  "              if (!actualRoot.isDirectory() || actualRoot.dev !== rootStat.dev || actualRoot.ino !== rootStat.ino || actualRoot.uid !== io.uid) return false;",
+  "              const directory = 'e15-db-startup-facts-' + binding.run + '-' + binding.attempt;",
+  "              const anchoredDirectory = '/proc/self/fd/' + rootFd + '/' + directory;",
+  "              fs.mkdirSync(anchoredDirectory, { mode: 0o700 }); // no recursive/EEXIST reuse",
+  "              dirFd = fs.openSync(anchoredDirectory, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW);",
+  "              const dirStat = fs.fstatSync(dirFd);",
+  "              if (!dirStat.isDirectory() || dirStat.uid !== io.uid || (dirStat.mode & 0o777) !== 0o700) return false;",
+  "              fileFd = fs.openSync('/proc/self/fd/' + dirFd + '/startup-facts.json', c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_NOFOLLOW, 0o600);",
+  "              const fileStat = fs.fstatSync(fileFd);",
+  "              if (!fileStat.isFile() || fileStat.uid !== io.uid || fileStat.nlink !== 1 || (fileStat.mode & 0o777) !== 0o600) return false;",
+  "              for (let offset = 0; offset < bytes.length;) {",
+  "                const count = fs.writeSync(fileFd, bytes, offset, bytes.length - offset);",
+  "                if (!Number.isSafeInteger(count) || count < 1 || count > bytes.length - offset) return false;",
+  "                offset += count;",
+  "              }",
+  "              fs.fsyncSync(fileFd); fs.fsyncSync(dirFd); fs.fsyncSync(rootFd);",
+  "              complete = true;",
+  "            } catch { return false; }",
+  "            finally {",
+  "              for (const fd of [fileFd, dirFd, rootFd]) if (fd !== undefined) try { io.fs.closeSync(fd); } catch { complete = false; }",
+  "            }",
+  "            return complete;",
+  "          }",
+  "          function decodeDbStartupWriteSignal(raw, binding, pre, nonce, validate, digest) {",
+  "            const value = JSON.parse(raw);",
+  "            if (!value || Array.isArray(value) || JSON.stringify(Object.keys(value)) !== JSON.stringify(['facts','nonce','digest'])) throw Error('WRITE_SIGNAL_UNAVAILABLE');",
+  "            const facts = validate(JSON.stringify(value.facts), binding, 'POST_FAILURE');",
+  "            if (value.nonce === null && value.digest === null) return { facts, retained: false };",
+  "            if (typeof nonce !== 'string' || !/^[a-f0-9]{64}$/.test(nonce) || value.nonce !== nonce",
+  "                || typeof value.digest !== 'string' || !/^[a-f0-9]{64}$/.test(value.digest)",
+  "                || value.digest !== digest(encodeDbStartupPair(binding, pre, value.facts, validate))) throw Error('WRITE_SIGNAL_UNAVAILABLE');",
+  "            return { facts, retained: true };",
+  "          }",
+  "          function publishDbStartupEligibility(io, output, eligible) {",
+  "            if (eligible !== true) return false;",
+  "            let fd;",
+  "            try {",
+  "              const {fs,path} = io, c = fs.constants;",
+  "              if (io.platform !== 'linux' || !Number.isSafeInteger(io.uid) || io.uid < 0 || typeof output !== 'string'",
+  "                  || !path.isAbsolute(output) || path.resolve(output) !== output",
+  "                  || path.basename(path.dirname(output)) !== '_runner_file_commands'",
+  "                  || !/^set_output_[a-f0-9-]{36}$/.test(path.basename(output))",
+  "                  || fs.realpathSync(path.dirname(output)) !== path.dirname(output)",
+  "                  || ![c.O_WRONLY,c.O_APPEND,c.O_NOFOLLOW,c.O_NONBLOCK].every(Number.isSafeInteger) || !c.O_NOFOLLOW || !c.O_NONBLOCK) return false;",
+  "              const before = fs.lstatSync(output);",
+  "              if (!before.isFile() || before.isSymbolicLink() || before.uid !== io.uid || before.nlink !== 1 || before.size !== 0) return false;",
+  "              fd = fs.openSync(output, c.O_WRONLY | c.O_APPEND | c.O_NOFOLLOW | c.O_NONBLOCK);",
+  "              const actual = fs.fstatSync(fd);",
+  "              if (!actual.isFile() || actual.dev !== before.dev || actual.ino !== before.ino || actual.uid !== io.uid || actual.nlink !== 1 || actual.size !== 0) return false;",
+  "              const signal = Buffer.from('startup_facts_written=true');",
+  "              return fs.writeSync(fd, signal, 0, signal.length) === signal.length;",
+  "            } catch { return false; }",
+  "            finally { if (fd !== undefined) try { io.fs.closeSync(fd); } catch {} }",
+  "          }",
+  "          async function observeDbStartupPhase(ports, binding, phase, startedAt, preStartFacts) {",
   "            const began = ports.clock();",
+  "            const invocationNonce = phase === \"POST_FAILURE\" ? ports.nonce() : null;",
   "            const fallback = status => unavailableStartupFacts(binding, phase, status);",
-  "            // This isolated child group contains ONLY the collector and its read-only ss/Docker CLI children.",
-  "            const program = 'const {spawn}=require(\"node:child_process\");const {isIP}=require(\"node:net\");(' + collectDbStartupFacts.toString()",
-  "              + ')({spawn,isIP,clock:()=>performance.now(),wall:()=>Date.now()},' + JSON.stringify(binding) + ',' + JSON.stringify(phase) + ',' + JSON.stringify(startedAt)",
-  "              + ').then(value=>process.stdout.write(JSON.stringify(value)),()=>process.stdout.write(' + JSON.stringify(JSON.stringify(fallback(\"UNAVAILABLE\"))) + '));';",
+  "            const definitions = [unavailableStartupFacts, validatedStartupFacts, encodeDbStartupPair, persistDbStartupPair]",
+  "              .map(fn => fn.toString()).join(\";\\n\");",
+  "            const values = JSON.stringify([binding, phase, startedAt, preStartFacts ?? null, invocationNonce]);",
+  "            const program = `",
+  "              const {spawn}=require(\"node:child_process\"), {isIP}=require(\"node:net\");",
+  "              const [binding,phase,startedAt,pre,nonce]=${values};",
+  "              ${definitions};",
+  "              (${collectDbStartupFacts.toString()})({spawn,isIP,clock:()=>performance.now(),wall:()=>Date.now()}, binding,phase,startedAt)",
+  "              .then(value=>{",
+  "                if(phase!==\"POST_FAILURE\"){process.stdout.write(JSON.stringify(value));return;}",
+  "                const stored=persistDbStartupPair({fs:require(\"node:fs\"),path:require(\"node:path\").posix,platform:process.platform,uid:process.getuid?.()},",
+  "                  binding,pre,value,process.env.RUNNER_TEMP,validatedStartupFacts);",
+  "                const digest=stored?require(\"node:crypto\").createHash(\"sha256\").update(encodeDbStartupPair(binding,pre,value,validatedStartupFacts)).digest(\"hex\"):null;",
+  "                process.stdout.write(JSON.stringify({facts:value,nonce:stored?nonce:null,digest}));",
+  "              },()=>process.stdout.write(JSON.stringify(unavailableStartupFacts(binding,phase,\"UNAVAILABLE\"))));",
+  "            `;",
   "            return await new Promise(resolve => {",
   "              let child, soft, hard, active = true, chunks = [], bytes = 0, status = null;",
   "              const kill = () => { try { if (Number.isSafeInteger(child?.pid) && child.pid > 1) ports.killGroup(child.pid); else child?.kill(\"SIGKILL\"); } catch { status = status ?? \"UNAVAILABLE\"; } };",
@@ -392,10 +557,16 @@ const dbStartupFactsEntry = [
   "                  if (!active) return;",
   "                  try {",
   "                    if (code !== 0 || status || ports.clock() - began >= 5000) finish(fallback(status ?? (ports.clock() - began >= 5000 ? \"TIMED_OUT\" : \"UNAVAILABLE\")));",
-  "                    else { const value = validatedStartupFacts(Buffer.concat(chunks).toString(\"utf8\"), binding, phase); finish(ports.clock() - began < 5000 ? value : fallback(\"TIMED_OUT\")); }",
+  "                    else {",
+  "                      const raw = Buffer.concat(chunks).toString(\"utf8\");",
+  "                      const signal = phase === \"POST_FAILURE\" ? decodeDbStartupWriteSignal(raw, binding, preStartFacts, invocationNonce, validatedStartupFacts,",
+  "                        bytes => createHash(\"sha256\").update(bytes).digest(\"hex\")) : null;",
+  "                      const value = signal ? signal.facts : validatedStartupFacts(raw, binding, phase);",
+  "                      if (ports.clock() - began >= 5000) finish(fallback(\"TIMED_OUT\"));",
+  "                      else { if (signal?.retained === true) ports.persisted(); finish(value); }",
+  "                    }",
   "                  } catch { finish(fallback(\"UNAVAILABLE\")); }",
   "                });",
-  "                // Reserve200ms for group termination, owned-child close/stream settlement and bounded8KiB parse.",
   "                soft = ports.timer(() => { if (active) { status = status ?? \"TIMED_OUT\"; chunks = []; kill(); } }, Math.max(0, 4800 - (ports.clock() - began)));",
   "                hard = ports.timer(() => { if (active) { status = status ?? \"TIMED_OUT\"; kill(); finish(fallback(status)); } }, Math.max(0, 5000 - (ports.clock() - began)));",
   "              } catch { kill(); finish(fallback(\"UNAVAILABLE\")); }",
@@ -414,10 +585,12 @@ const dbStartupFactsEntry = [
   "          }",
   "          // DB-STARTUP-FACTS-CODE-END",
   "          const binding = startupBinding(process.env);",
+  "          let preStartFacts = null, retentionEligible = false;",
   "          const nativeExit = await runDbStartupBoundary({",
-  "            wall: () => Date.now(), record: value => console.log(JSON.stringify(value)),",
+  "            wall: () => Date.now(), record: value => { if (value.phase === \"PRE_START\") preStartFacts = value; console.log(JSON.stringify(value)); },",
   "            collect: (bound, phase, startedAt) => observeDbStartupPhase({ spawn, execPath: process.execPath, clock: () => performance.now(), timer: setTimeout, clear: clearTimeout,",
-  "              killGroup: pid => process.kill(-pid, \"SIGKILL\") }, bound, phase, startedAt),",
+  "              killGroup: pid => process.kill(-pid, \"SIGKILL\"), nonce: () => randomBytes(32).toString(\"hex\"),",
+  "              persisted: () => { retentionEligible = true; } }, bound, phase, startedAt, preStartFacts),",
   "            start: () => new Promise(resolve => {",
   "              let child;",
   "              try {",
@@ -428,9 +601,13 @@ const dbStartupFactsEntry = [
   "            }),",
   "          }, binding);",
   "          process.exitCode = nativeExit;",
+  "          publishDbStartupEligibility({fs,path:posix,platform:process.platform,uid:process.getuid?.()},",
+  "            process.env.GITHUB_OUTPUT, nativeExit !== 0 && retentionEligible);",
   "          DB_STARTUP_FACTS",
   "      # DB-STARTUP-CLOSED-FACTS-END",
 ].join("\n") + "\n";
+
+const dbStartupFactsUploadEntry = "\n      - name: Upload optional closed DB startup failure facts\n        if: ${{ failure() && !cancelled() && steps.db_startup.outcome == 'failure' && steps.db_startup.outputs.startup_facts_written == 'true' }}\n        uses: actions/upload-artifact@v4\n        with:\n          name: native-db-startup-facts\n          path: ${{ runner.temp }}/e15-db-startup-facts-${{ github.run_id }}-${{ github.run_attempt }}/startup-facts.json\n          retention-days: 7\n          if-no-files-found: warn\n\n";
 
 function projectDbStartupFacts(workflow: string): string {
   const jobs = [...workflow.matchAll(/^  ([A-Za-z0-9_-]+):\n/gm)];
@@ -443,8 +620,86 @@ function projectDbStartupFacts(workflow: string): string {
   }
   assert.equal(workflow.split(dbStartupFactsEntry).length - 1, 1, "DB startup facts exact workflow fragment");
   assert.equal(job.split(dbStartupFactsEntry).length - 1, 1, "DB startup facts exact db fragment");
-  return workflow.slice(0, start) + job.replace(dbStartupFactsEntry,
+  assert.equal(workflow.split(dbStartupFactsUploadEntry).length - 1, 1, "DB startup facts exact failure uploader");
+  assert.equal(job.split(dbStartupFactsUploadEntry).length - 1, 1, "DB startup facts exact db uploader");
+  assert.equal(job.split(dbStartupFactsUploadEntry + "\n      - name: Stop local Supabase stack\n").length - 1, 1, "DB startup facts uploader before owned stop");
+  return workflow.slice(0, start) + job.replace(dbStartupFactsUploadEntry, "").replace(dbStartupFactsEntry,
     "      - name: Start local Supabase stack\n        run: supabase start\n") + workflow.slice(end);
+}
+
+// Invert only the post-Era failure-artifact update, retaining the original
+// closed DB diagnostic that the historical budget/REL22 hashes already cover.
+export function projectDbStartupCarrierUpdate(workflow: string): string {
+  workflow = workflow.replaceAll("\r\n", "\n");
+  projectDbStartupFacts(workflow); // Preserve its exact fragment/job/uploader checks.
+  const begin = dbStartupFactsEntry.indexOf("          function encodeDbStartupPair(");
+  const end = dbStartupFactsEntry.indexOf("          async function observeDbStartupPhase(", begin);
+  assert.ok(begin > 0 && end > begin, "DB startup carrier exact added functions");
+  let historical = dbStartupFactsEntry.slice(0, begin) + dbStartupFactsEntry.slice(end);
+  const inverse = [
+  [
+    "        id: db_startup\n",
+    ""
+  ],
+  [
+    "        # Reserve16KiB for the isolated worker's own stdout/stderr: aggregate phase I/O stays <=1MiB.\n        # Fixed filter is INCOMPLETE candidate hints, never a complete host inventory or absence proof.\n        # This isolated child group contains ONLY the collector and its read-only ss/Docker CLI children.\n        # Reserve200ms for group termination, owned-child close/stream settlement and bounded8KiB parse.\n",
+    ""
+  ],
+  [
+    "          import * as fs from \"node:fs\";\n          import { posix } from \"node:path\";\n          import { randomBytes, createHash } from \"node:crypto\";\n",
+    ""
+  ],
+  [
+    "            const byteLimit = 1_048_576 - 16_384, began = ports.clock(); let bytes = 0, attempts = 0;\n",
+    "            // Reserve16KiB for the isolated worker's own stdout/stderr: aggregate phase I/O stays <=1MiB.\n            const byteLimit = 1_048_576 - 16_384, began = ports.clock(); let bytes = 0, attempts = 0;\n"
+  ],
+  [
+    "              const list = await run(\"docker\", [\"container\", \"ls\", \"--all\", \"--filter\", \"publish=54322\", \"--format\", \"{{.ID}}\"]); check();\n",
+    "              // Fixed filter is INCOMPLETE candidate hints, never a complete host inventory or absence proof.\n              const list = await run(\"docker\", [\"container\", \"ls\", \"--all\", \"--filter\", \"publish=54322\", \"--format\", \"{{.ID}}\"]); check();\n"
+  ],
+  [
+    "          async function observeDbStartupPhase(ports, binding, phase, startedAt, preStartFacts) {\n",
+    "          async function observeDbStartupPhase(ports, binding, phase, startedAt) {\n"
+  ],
+  [
+    "            const invocationNonce = phase === \"POST_FAILURE\" ? ports.nonce() : null;\n",
+    ""
+  ],
+  [
+    "            const definitions = [unavailableStartupFacts, validatedStartupFacts, encodeDbStartupPair, persistDbStartupPair]\n              .map(fn => fn.toString()).join(\";\\n\");\n            const values = JSON.stringify([binding, phase, startedAt, preStartFacts ?? null, invocationNonce]);\n            const program = `\n              const {spawn}=require(\"node:child_process\"), {isIP}=require(\"node:net\");\n              const [binding,phase,startedAt,pre,nonce]=${values};\n              ${definitions};\n              (${collectDbStartupFacts.toString()})({spawn,isIP,clock:()=>performance.now(),wall:()=>Date.now()}, binding,phase,startedAt)\n              .then(value=>{\n                if(phase!==\"POST_FAILURE\"){process.stdout.write(JSON.stringify(value));return;}\n                const stored=persistDbStartupPair({fs:require(\"node:fs\"),path:require(\"node:path\").posix,platform:process.platform,uid:process.getuid?.()},\n                  binding,pre,value,process.env.RUNNER_TEMP,validatedStartupFacts);\n                const digest=stored?require(\"node:crypto\").createHash(\"sha256\").update(encodeDbStartupPair(binding,pre,value,validatedStartupFacts)).digest(\"hex\"):null;\n                process.stdout.write(JSON.stringify({facts:value,nonce:stored?nonce:null,digest}));\n              },()=>process.stdout.write(JSON.stringify(unavailableStartupFacts(binding,phase,\"UNAVAILABLE\"))));\n            `;\n",
+    "            // This isolated child group contains ONLY the collector and its read-only ss/Docker CLI children.\n            const program = 'const {spawn}=require(\"node:child_process\");const {isIP}=require(\"node:net\");(' + collectDbStartupFacts.toString()\n              + ')({spawn,isIP,clock:()=>performance.now(),wall:()=>Date.now()},' + JSON.stringify(binding) + ',' + JSON.stringify(phase) + ',' + JSON.stringify(startedAt)\n              + ').then(value=>process.stdout.write(JSON.stringify(value)),()=>process.stdout.write(' + JSON.stringify(JSON.stringify(fallback(\"UNAVAILABLE\"))) + '));';\n"
+  ],
+  [
+    "                    else {\n                      const raw = Buffer.concat(chunks).toString(\"utf8\");\n                      const signal = phase === \"POST_FAILURE\" ? decodeDbStartupWriteSignal(raw, binding, preStartFacts, invocationNonce, validatedStartupFacts,\n                        bytes => createHash(\"sha256\").update(bytes).digest(\"hex\")) : null;\n                      const value = signal ? signal.facts : validatedStartupFacts(raw, binding, phase);\n                      if (ports.clock() - began >= 5000) finish(fallback(\"TIMED_OUT\"));\n                      else { if (signal?.retained === true) ports.persisted(); finish(value); }\n                    }\n",
+    "                    else { const value = validatedStartupFacts(Buffer.concat(chunks).toString(\"utf8\"), binding, phase); finish(ports.clock() - began < 5000 ? value : fallback(\"TIMED_OUT\")); }\n"
+  ],
+  [
+    "                soft = ports.timer(() => { if (active) { status = status ?? \"TIMED_OUT\"; chunks = []; kill(); } }, Math.max(0, 4800 - (ports.clock() - began)));\n",
+    "                // Reserve200ms for group termination, owned-child close/stream settlement and bounded8KiB parse.\n                soft = ports.timer(() => { if (active) { status = status ?? \"TIMED_OUT\"; chunks = []; kill(); } }, Math.max(0, 4800 - (ports.clock() - began)));\n"
+  ],
+  [
+    "          let preStartFacts = null, retentionEligible = false;\n",
+    ""
+  ],
+  [
+    "            wall: () => Date.now(), record: value => { if (value.phase === \"PRE_START\") preStartFacts = value; console.log(JSON.stringify(value)); },\n",
+    "            wall: () => Date.now(), record: value => console.log(JSON.stringify(value)),\n"
+  ],
+  [
+    "              killGroup: pid => process.kill(-pid, \"SIGKILL\"), nonce: () => randomBytes(32).toString(\"hex\"),\n              persisted: () => { retentionEligible = true; } }, bound, phase, startedAt, preStartFacts),\n",
+    "              killGroup: pid => process.kill(-pid, \"SIGKILL\") }, bound, phase, startedAt),\n"
+  ],
+  [
+    "          publishDbStartupEligibility({fs,path:posix,platform:process.platform,uid:process.getuid?.()},\n            process.env.GITHUB_OUTPUT, nativeExit !== 0 && retentionEligible);\n",
+    ""
+  ]
+] as const;
+  for (const [current, previous] of inverse) {
+    assert.equal(historical.split(current).length - 1, 1, "DB startup carrier exact inverse fragment");
+    historical = historical.replace(current, previous);
+  }
+  assert.equal(createHash("sha256").update(historical).digest("hex"), "4d801b4849bfed4e61d301b517f12ef287da2c523215a1b3eeee000c0018805d", "DB startup carrier historical diagnostic");
+  return workflow.replace(dbStartupFactsUploadEntry, "").replace(dbStartupFactsEntry, historical);
 }
 
 const storageSourceStartEntry = "      - name: Start local schema source\n        run: supabase start --exclude mailpit\n";
@@ -463,6 +718,30 @@ function projectStorageSourceMailExclusion(workflow: string): string {
   return workflow.slice(0, start)
     + job.replace(storageSourceStartEntry, historicalStorageSourceStartEntry)
     + workflow.slice(end);
+}
+
+// Extract only the exact existing optional scalar in its original step and shell.
+// This inverse pins canonical LF checkout bytes; no helper is evaluated here.
+const hostedSessionHelperPath = new URL("../../scripts/ci/fixed-chromium-prepare-hosted-session.sh", import.meta.url);
+const hostedSessionHelperSHA256 = "a9ad74450e406867f1e24e4a59d0c7c0939792aca0294d9ed083fd3dba16398f";
+const hostedSessionHelperEntry = "        run: |\n          . ./scripts/ci/fixed-chromium-prepare-hosted-session.sh\n";
+export function projectHostedSessionHelper(workflow: string, helperSource = readFileSync(hostedSessionHelperPath, "utf8")): string {
+  assert.equal(typeof helperSource, "string", "hosted session helper source required");
+  const helper = helperSource.replaceAll("\r\n", "\n");
+  assert.equal(createHash("sha256").update(helper).digest("hex"), hostedSessionHelperSHA256, "hosted session exact helper source");
+  workflow = workflow.replaceAll("\r\n", "\n");
+  const jobs = [...workflow.matchAll(/^  ([A-Za-z0-9_-]+):\n/gm)];
+  const owned = jobs.filter(job => job[1] === "fixed-chromium-application-verification");
+  assert.equal(owned.length, 1, "hosted session exact single fixed-browser job");
+  const start = owned[0].index!, end = jobs.find(job => job.index! > start)?.index ?? workflow.length;
+  const job = workflow.slice(start, end);
+  assert.equal(workflow.split(hostedSessionHelperEntry).length - 1, 1, "hosted session exact sourced entry");
+  assert.equal(job.split(hostedSessionHelperEntry).length - 1, 1, "hosted session source in fixed-browser job");
+  assert.equal(workflow.split("scripts/ci/fixed-chromium-prepare-hosted-session.sh").length - 1, 1, "hosted session unexpected helper reference");
+  const step = "      - name: Compile private reviewed broker and prepare exclusive hosted session\n        id: hosted_session\n        timeout-minutes: 2\n        env:\n          ACQUIRED_CHROMIUM: ${{ steps.fixed.outputs.executable }}\n";
+  assert.equal(job.split(step + hostedSessionHelperEntry).length - 1, 1, "hosted session exact step metadata");
+  const inline = "        run: |\n" + helper.trimEnd().split("\n").map(line => line ? "          " + line : "").join("\n") + "\n";
+  return workflow.slice(0, start) + job.replace(hostedSessionHelperEntry, inline) + workflow.slice(end);
 }
 
 function literalArgs(source: string, name: string, expected: string[]): string[] {
@@ -484,11 +763,12 @@ export function projectCalendarFeedCiCommands(workflow: string, wrapperSource = 
   const integration = literalArgs(source, "INTEGRATION_ARGS", integrationArgs).filter(arg => arg !== "--reporter=./scripts/ci/reporters/closed-integration-errors.mjs");
   const browser = literalArgs(source, "BROWSER_ARGS", browserArgs);
   const releaseBrowser = literalArgs(source, "RELEASE_BROWSER_ARGS", releaseBrowserArgs);
+  literalArgs(source, "REL22_BROWSER_ARGS", ["exec", "playwright", "test", "tests/e2e/my-day.e2e.spec.ts", "--project=chromium", "--grep", "15[.]6-E0[1-8]\\b", "--workers=1", "--retries=1", "--reporter=list,json", "--trace=off"]);
   assert.equal(createHash("sha256").update(source).digest("hex"), wrapperSha256, "calendar feed CI reviewed wrapper source");
   literalArgs(source, "CAUSE_PROOF_ARGS", ["exec","vitest","run","tests/integration/commands/calendar-feed.int.test.ts","--maxWorkers=1","--no-file-parallelism","--testNamePattern=^15[.]5-DIAG001$","--reporter=default","--reporter=github-actions","--reporter=json","--outputFile=test-results/calendar-feed-cause-proof/native.json"]);
   // Compose independently reviewed finite inverses before the historical
   // calendar/fixed-browser projection. Preserve every unrelated workflow byte.
-  let projected = projectStorageSourceMailExclusion(projectTemporaryPicomatchAudit(projectDbStartupFacts(projectCiPerformanceChanges(workflow))));
+  let projected = projectStorageSourceMailExclusion(projectTemporaryPicomatchAudit(projectDbStartupFacts(projectCiPerformanceChanges(projectRel22Capture(projectReleaseBrowserBudget(projectHostedSessionHelper(workflow)))))));
   assert.equal(projected.split(authCleanupEntry).length - 1, 1, "Auth cleanup exact diagnostic workflow fragment");
   const collectorSource = readFileSync(new URL("../../scripts/ci/auth-cleanup-collector.mjs", import.meta.url), "utf8").replaceAll("\r\n", "\n");
   assert.equal(createHash("sha256").update(collectorSource).digest("hex"), authCleanupCollectorSha256, "Auth cleanup reviewed collector source");

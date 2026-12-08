@@ -85,7 +85,9 @@ test("local wrong-job attempts and reruns cannot collect or write diagnostic art
 test("workflow collection is failure-only before unchanged teardown and cannot green a failed test", () => {
   const workflow = readFileSync(new URL("../../../../.github/workflows/ci.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
   const start = workflow.indexOf("      - name: Capture bounded owned Auth cleanup failure facts"), stop = workflow.indexOf("      - name: Stop local Supabase stack", start);
-  assert.ok(start > 0 && stop > start); const span = workflow.slice(start, stop);
+  const upload = workflow.indexOf("      - name: Upload bounded Auth cleanup failure facts", start), end = workflow.indexOf("      - name:", upload + 1);
+  assert.ok(upload > start && end > upload && end <= stop);
+  assert.ok(start > 0 && stop > start); const span = workflow.slice(start, end);
   assert.equal(span.split("failure() && !cancelled()").length, 3); assert.ok(span.includes("timeout-minutes: 1")); assert.ok(span.includes("native-auth-cleanup-facts"));
   assert.ok(!/continue-on-error|db reset|alter |log_statement|secrets\.|delete|supabase start/.test(span));
   assert.ok(workflow.includes("run: |\n          node scripts/ci/with-calendar-feed-runtime.mjs db\n          pnpm run test:pilot-performance"));
@@ -93,7 +95,10 @@ test("workflow collection is failure-only before unchanged teardown and cannot g
 
 test("only exact collector steps are inverted; original workflow hash and unrelated drift protection remain", () => {
   const workflow = readFileSync(new URL("../../../../.github/workflows/ci.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
-  const start = workflow.indexOf("      - name: Capture bounded owned Auth cleanup failure facts"), end = workflow.indexOf("      - name: Stop local Supabase stack", start), span = workflow.slice(start,end);
+  const start = workflow.indexOf("      - name: Capture bounded owned Auth cleanup failure facts"), stop = workflow.indexOf("      - name: Stop local Supabase stack", start);
+  const upload = workflow.indexOf("      - name: Upload bounded Auth cleanup failure facts", start), end = workflow.indexOf("      - name:", upload + 1);
+  assert.ok(start > 0 && upload > start && end > upload && end <= stop);
+  const span = workflow.slice(start,end);
   const inverse = (source: string) => createHash("sha256").update(projectCalendarFeedCiCommands(source)
     .replace(/      # FIXED-APPLICATION-INPUT-BEGIN\n[\s\S]*?      # FIXED-APPLICATION-INPUT-END\n/, "")
     .replace(/\n  # FIXED-APPLICATION-JOB-BEGIN\n[\s\S]*?  # FIXED-APPLICATION-JOB-END\n$/, "")).digest("hex");

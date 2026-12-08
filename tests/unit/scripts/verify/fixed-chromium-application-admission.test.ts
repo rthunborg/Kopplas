@@ -5,7 +5,7 @@ import { EventEmitter } from "node:events";
 import vm from "node:vm";
 import ts from "typescript";
 import { test } from "node:test";
-import { projectCalendarFeedCiCommands } from "../../../support/calendar-feed-ci-contract";
+import { projectCalendarFeedCiCommands, projectHostedSessionHelper } from "../../../support/calendar-feed-ci-contract";
 import { bounded, checkApplicationArguments, checkPinnedCandidate, inspectReport, runApplication, runCompatibility,
   runOwnedChild, sealEnvironment, validateProvenance, createHostedOwner, SOURCES, VISUALS } from "../../../diagnostics/fixed-chromium-application-runner.mjs";
 import { FIXED, validateReceipt } from "../../../diagnostics/no-store-stream-probe.mjs";
@@ -660,7 +660,7 @@ test("125 actual CLI reason qualification/detail bounds/nonsettling sinks retain
 
 // HOSTED-PATH-METADATA-TESTS-BEGIN: original assertions above are preserved.
 const pathMetadataCollector = () => {
-  const text = source(".github/workflows/ci.yml");
+  const text = projectHostedSessionHelper(source(".github/workflows/ci.yml"));
   const begin = text.indexOf("          # HOSTED-PATH-METADATA-COLLECTOR-BEGIN\n");
   const end = text.indexOf("          # HOSTED-PATH-METADATA-COLLECTOR-END", begin);
   assert.ok(begin > 0 && end > begin);
@@ -709,7 +709,8 @@ for (const fault of pathMetadataCases) test("actual path metadata collector " + 
   }
 });
 test("path metadata retains bounded private collection and required native success checks", () => {
-  const text = source(".github/workflows/ci.yml");
+  const workflow = source(".github/workflows/ci.yml");
+  const text = projectHostedSessionHelper(workflow);
   assert.match(text, /timeout-minutes: 2/);
   assert.match(text, /timeout --signal=TERM --kill-after=1s 2s python3/);
   assert.match(pathMetadataCollector(), /MAX_SECONDS = 1\.0/);
@@ -729,7 +730,7 @@ test("path metadata retains bounded private collection and required native succe
   assert.match(collector, /0o600/);
   assert.doesNotMatch(collector, /os\.(?:chmod|chown|system|popen)|subprocess/);
   const req = createRequire(import.meta.url), er = createRequire(req.resolve("eslint")), yr = createRequire(er.resolve("@eslint/eslintrc"));
-  const steps = yr("js-yaml").load(text).jobs["fixed-chromium-application-verification"].steps as { name: string; if?: string; with?: Record<string, unknown> }[];
+  const steps = yr("js-yaml").load(workflow).jobs["fixed-chromium-application-verification"].steps as { name: string; if?: string; with?: Record<string, unknown> }[];
   const upload = steps.find(step => step.name === "Preserve bounded private path metadata (not capability acceptance)");
   assert.ok(upload);
   assert.equal(upload.if, "${{ always() && !cancelled() && env.FIXED_CHROMIUM_HOSTED_ADMISSION == 'capability' && steps.hosted_session.outputs.path_metadata_written == 'true' }}");
@@ -748,7 +749,7 @@ test("path metadata cannot bypass source revalidation or original native failure
 
 // OWNED-PARENT-ADMISSION-TESTS-BEGIN
 const ownedParentSource = () => {
-  const text = source(".github/workflows/ci.yml");
+  const text = projectHostedSessionHelper(source(".github/workflows/ci.yml"));
   const begin = text.indexOf("          private_root=\"$(/usr/bin/timeout");
   const first = text.indexOf("          import os, stat, time\n", begin);
   const last = text.indexOf("          PY_OWNED_PARENT", first);
@@ -782,7 +783,7 @@ for (const fault of ownedParentCases) test("actual owned parent admission " + fa
 test("owned parent admission retains descriptor authority and refuses unsafe placement", () => {
   const parent = ownedParentSource();
   assert.equal(sha(parent), "4cd0bbd7f47d6f5db25d372fc9a6f08e7486833f8a0a5611d51f5c69723d4f38");
-  assert.ok(source(".github/workflows/ci.yml").includes(`private_root="$(/usr/bin/timeout --signal=TERM --kill-after=1s 2s python3 - <<'PY_OWNED_PARENT' 2>/dev/null`));
+  assert.ok(projectHostedSessionHelper(source(".github/workflows/ci.yml")).includes(`private_root="$(/usr/bin/timeout --signal=TERM --kill-after=1s 2s python3 - <<'PY_OWNED_PARENT' 2>/dev/null`));
   assert.match(parent, /MAX_SECONDS = 1\.0/); assert.match(parent, /MAX_BYTES = 4096/);
   assert.match(parent, /os\.O_RDONLY \| os\.O_DIRECTORY \| os\.O_NOFOLLOW \| os\.O_CLOEXEC/);
   assert.match(parent, /os\.fstatvfs/); assert.match(parent, /os\.ST_NOEXEC/); assert.match(parent, /os\.listxattr/);
@@ -804,7 +805,7 @@ function generatedNextEnvUnitInverse(value: string) {
     .replace('const unit = generatedNextEnvUnitInverse(source("tests/unit/scripts/verify/fixed-chromium-application-admission.test.ts"));', 'const unit = source("tests/unit/scripts/verify/fixed-chromium-application-admission.test.ts");');
 }
 function generatedNextEnvSource(marker: string, ending: string) {
-  const text = source(".github/workflows/ci.yml");
+  const text = projectHostedSessionHelper(source(".github/workflows/ci.yml"));
   const block = text.slice(text.indexOf(marker), text.indexOf(ending, text.indexOf(marker)));
   const first = block.indexOf("          import ");
   const last = block.indexOf("          PY", first);
@@ -830,7 +831,7 @@ async function runGeneratedNextEnv(fault: string) {
 test("generated Next file retains held-descriptor mutation and home-transfer ordering", { timeout: 10000 }, async () => {
   const value = await runGeneratedNextEnv("positive");
   assert.deepEqual(value.mutations, [["fchown", 6], ["fchmod", 6]]);
-  const text = source(".github/workflows/ci.yml");
+  const text = projectHostedSessionHelper(source(".github/workflows/ci.yml"));
   const root = generatedNextEnvRootSource();
   assert.match(root, /os\.O_WRONLY \| os\.O_CREAT \| os\.O_EXCL \| os\.O_NOFOLLOW \| os\.O_CLOEXEC, 0o600, dir_fd=workload/);
   assert.match(root, /call\(os\.fchown, slot, user, group\)/);
@@ -851,7 +852,7 @@ test("application binds parent descriptors while capability session behavior sta
     values.push(JSON.parse(result.stdout));
   }
   assert.equal(values[0].session, values[1].session); assert.deepEqual(values[1].calls, []);
-  const text = source(".github/workflows/ci.yml");
+  const text = projectHostedSessionHelper(source(".github/workflows/ci.yml"));
   const block = text.slice(text.indexOf("# GENERATED-NEXT-ENV-ADMISSION-BEGIN"), text.indexOf("# GENERATED-NEXT-ENV-ADMISSION-END"));
   assert.ok(block.includes('if [ "$FIXED_CHROMIUM_HOSTED_ADMISSION" = application ]; then'));
 });
