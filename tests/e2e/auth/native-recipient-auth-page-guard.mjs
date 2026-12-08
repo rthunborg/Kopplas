@@ -71,10 +71,14 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
   return (async () => {
     let cdp, frameId, armed = false, closing = false, contextClosed = false, cdpClosed = false, invalid = false;
     let events = 0, authPost = 0, authPreflight = 0, verifyHref = null, verifyUsed = false, initialVerify = null, callbackReached = false;
-    /** @type {"NOT_OBSERVED" | "ADMITTED" | "REFUSED" | "UNAVAILABLE"} */
+    /** @type {"NOT_OBSERVED" | "ADMITTED" | "REFUSED" | "UNAVAILABLE" | "REFUSED_PRIOR_INVALID_EVENT_BUDGET" | "REFUSED_PRIOR_INVALID_UNEXPECTED_CONTEXT_CLOSE" | "REFUSED_PRIOR_INVALID_UNEXPECTED_CDP_CLOSE" | "REFUSED_PRIOR_INVALID_NETWORK_ID_REJECTED" | "REFUSED_PRIOR_INVALID_FETCH_ID_REJECTED" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL" | "REFUSED_PRIOR_INVALID_FETCH_TASK_FAILURE" | "REFUSED_PRIOR_INVALID_UNAVAILABLE" | "REFUSED_EVENT_BUDGET" | "REFUSED_LIFECYCLE" | "REFUSED_POLICY_FALLBACK" | "REFUSED_UNAVAILABLE"} */
     let issuerAdminNavigation = "NOT_OBSERVED";
+    /** @type {"EVENT_BUDGET" | "UNEXPECTED_CONTEXT_CLOSE" | "UNEXPECTED_CDP_CLOSE" | "NETWORK_ID_REJECTED" | "FETCH_ID_REJECTED" | "FETCH_REFUSAL" | "FETCH_TASK_FAILURE" | "UNAVAILABLE"} */
+    let firstInvalid = "UNAVAILABLE";
+    // Record only the first existing invalid transition; never changes whether/when invalid latches.
+    const latchInvalid = reason => { if (!invalid) firstInvalid = reason; invalid = true; };
     const pending = new Set(), fetchIds = new Set(), network = new Map();
-    const count = () => { if (++events > 8192) { invalid = true; return false; } return true; };
+    const count = () => { if (++events > 8192) { latchInvalid("EVENT_BUDGET"); return false; } return true; };
     const waitFor = async predicate => {
       const by = performance.now() + 1200;
       while (!predicate() && performance.now() < by) await delay(10);
@@ -85,10 +89,10 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
       return Promise.race([promise, new Promise((_, reject) => { timeout = setTimeout(() => reject(guardError()), 1200); })])
         .finally(() => clearTimeout(timeout));
     };
-    context.on("close", () => { contextClosed = true; if (!closing) invalid = true; });
+    context.on("close", () => { contextClosed = true; if (!closing) latchInvalid("UNEXPECTED_CONTEXT_CLOSE"); });
     try {
       cdp = await within(context.newCDPSession(page));
-      cdp.on("close", () => { cdpClosed = true; if (!closing) invalid = true; });
+      cdp.on("close", () => { cdpClosed = true; if (!closing) latchInvalid("UNEXPECTED_CDP_CLOSE"); });
       frameId = (await within(cdp.send("Page.getFrameTree")))?.frameTree?.frame?.id;
       need(typeof frameId === "string" && frameId.length > 0);
       cdp.on("Network.requestWillBeSent", event => {
@@ -98,7 +102,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           && [302, 303].includes(event.redirectResponse.status);
         const issuerPreflight = mode === "login" && isIssuerLoginPreflightRecord(event, expectedEmail);
         if ((event.frameId !== frameId && !issuerPreflight) || (url?.origin !== AUTH && !isRecoveryCallback(url) && !fromOwnedVerify)) return;
-        if (typeof event.requestId !== "string") { invalid = true; return; }
+        if (typeof event.requestId !== "string") { latchInvalid("NETWORK_ID_REJECTED"); return; }
         network.set(event.requestId, { requestId: event.requestId, loaderId: event.loaderId,
           method: event.request.method, url: event.request.url, redirected: event.redirectResponse !== undefined,
           fromOwnedVerify });
@@ -113,11 +117,13 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
       cdp.on("Fetch.requestPaused", event => {
         const task = (async () => {
           const id = event.requestId;
-          if (typeof id !== "string" || fetchIds.has(id)) { invalid = true; return; }
+          if (typeof id !== "string" || fetchIds.has(id)) { latchInvalid("FETCH_ID_REJECTED"); return; }
           fetchIds.add(id);
           const url = parsed(event.request?.url);
+          const invalidAtEntry = invalid, firstInvalidAtEntry = firstInvalid;
           let allow = count() && !closing && !invalid && armed && event.frameId === frameId && url
             && event.responseStatusCode === undefined && event.responseErrorReason === undefined;
+          const thisEventExceededBudget = events > 8192;
           if (allow && url.origin === AUTH) {
             const direct = (await networkMatch(event))?.redirected === false && event.redirectedRequestId === undefined;
             if (direct && mode === "recovery" && !verifyUsed && verifyHref === event.request.url
@@ -146,15 +152,20 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           if (mode === "login" && /^onboarding-issuer-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}@example\.test$/.test(expectedEmail)
               && event.frameId === frameId && event.resourceType === "Document" && event.request.method === "GET"
               && event.request.url === APP + "/admin/users" && event.responseStatusCode === undefined && event.responseErrorReason === undefined) {
-            issuerAdminNavigation = issuerAdminNavigation === "NOT_OBSERVED"
-              ? (allow && !invalid && !closing ? "ADMITTED" : "REFUSED") : "UNAVAILABLE";
+            if (issuerAdminNavigation !== "NOT_OBSERVED") issuerAdminNavigation = "UNAVAILABLE";
+            else if (allow && !invalid && !closing) issuerAdminNavigation = "ADMITTED";
+            else if (invalidAtEntry) issuerAdminNavigation = `REFUSED_PRIOR_INVALID_${firstInvalidAtEntry}`;
+            else if (thisEventExceededBudget) issuerAdminNavigation = "REFUSED_EVENT_BUDGET";
+            else if (closing || !armed) issuerAdminNavigation = "REFUSED_LIFECYCLE";
+            else if (!allow) issuerAdminNavigation = "REFUSED_POLICY_FALLBACK";
+            else issuerAdminNavigation = "REFUSED_UNAVAILABLE";
           }
           if (allow && !invalid && !closing) await within(cdp.send("Fetch.continueRequest", { requestId: id }));
           else {
-            invalid = true;
+            latchInvalid("FETCH_REFUSAL");
             await within(cdp.send("Fetch.failRequest", { requestId: id, errorReason: "BlockedByClient" }));
           }
-        })().catch(() => { invalid = true; });
+        })().catch(() => { latchInvalid("FETCH_TASK_FAILURE"); });
         pending.add(task);
         task.then(() => pending.delete(task));
       });
