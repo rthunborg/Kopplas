@@ -1,7 +1,7 @@
 name: Story 35.8 exact P6 authorization readiness diagnostic
 on:
   push:
-    branches: [codex/diagnostic-35-8-p6-selected-response-order-20261207]
+    branches: [codex/diagnostic-35-8-p6-emitted-load-identity-20261208]
     paths:
       - .github/workflows/story-35-8-p6-diagnostic.yml
 permissions:
@@ -26,14 +26,16 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_EVENT_NAME" = push
-          test "$GITHUB_REF" = refs/heads/codex/diagnostic-35-8-p6-selected-response-order-20261207
+          test "$GITHUB_REF" = refs/heads/codex/diagnostic-35-8-p6-emitted-load-identity-20261208
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA d1baa68d38e9641a20bed9f7e93453d0722d9a85"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 9eff28d891809cb88cd5b9a0f923ea5a565fdc68"
           git diff-tree --no-commit-id --name-only -r HEAD | diff -u <(printf '%s\n' \
             .github/workflows/story-35-8-p6-diagnostic.yml \
-            scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs) - >/dev/null
+            scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs \
+            tests/support/p6-emitted-load-identity-reader.cjs \
+            tests/support/p6-emitted-load-identity.cjs) - >/dev/null
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
         with:
           dest: ${{ runner.temp }}/p6-pnpm
@@ -101,6 +103,7 @@ jobs:
         timeout-minutes: 15
         env:
           CALENDAR_FEED_CI_DISPOSABLE_STACK: ${{ github.run_id }}:${{ github.run_attempt }}:${{ github.job }}
+          P6_EMITTED_LOAD_IDENTITY: '1'
         run: '"${{ steps.runtime.outputs.node }}" scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs'
       - name: Stop the owned synthetic stack
         id: owned_stop
@@ -135,3 +138,12 @@ jobs:
           P6_MEDIA_PENDING: ${{ steps.probe.outputs.p6_media_notice }}
           P6_MEDIA_STOP_OUTCOME: ${{ steps.owned_stop.outcome }}
         run: '"${{ steps.runtime.outputs.node }}" scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs --media-notice'
+      - name: Retain optional emitted server metadata only
+        if: ${{ !cancelled() && (steps.probe.outcome == 'success' || steps.probe.outcome == 'failure') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: story-35-8-p6-emitted-load-identity-closed
+          path: ${{ runner.temp }}/p6-emitted-load-identity-closed.json
+          if-no-files-found: ignore
+          retention-days: 7
