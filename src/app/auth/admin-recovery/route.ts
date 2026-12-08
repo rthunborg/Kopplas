@@ -91,8 +91,13 @@ export async function POST(request: NextRequest) {
     const client = createClient(url, anonKey, { auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false } });
     let expiresAt: number | null = null;
     let binding: Awaited<ReturnType<typeof verifyRecoveryBinding>> = null;
+    let refusedBeforeExchange = false;
     const outcome = await exchangeAdminRecovery({
-      reserve: reservation.reserve,
+      reserve: async () => {
+        const state = await reservation.reserve();
+        refusedBeforeExchange = state === "invalid";
+        return state;
+      },
       exchange: async () => {
         const { data, error } = await client.auth.verifyOtp({ token_hash: handoff.nativeToken, type: "recovery" });
         if (error?.code === "otp_expired") return null;
@@ -122,6 +127,7 @@ export async function POST(request: NextRequest) {
       },
     });
     if (outcome === "pending") return redirect(confirmPath(tag, origin, true), origin);
+    if (outcome === "invalid" && refusedBeforeExchange) return redirect(confirmPath(tag, origin), origin);
     // The transaction's expiration, not either cookie's duration, is authoritative.
     const claimed = binding as Awaited<ReturnType<typeof verifyRecoveryBinding>>;
     if (outcome !== "ready" || !expiresAt || !claimed) return denied();

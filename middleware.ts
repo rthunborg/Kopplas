@@ -38,6 +38,10 @@ import { getSupabasePublicEnv } from "@/server/db/supabase-env";
 export async function middleware(request: NextRequest) {
   // ADR-B004: this exact GET capability must not read cookies/env or refresh auth.
   if (/^\/calendar\/feed\/[^/]+$/.test(request.nextUrl.pathname)) return NextResponse.next({ request });
+  const path = request.nextUrl.pathname;
+  const landing = request.method === "GET" || request.method === "HEAD";
+  if ((landing && (path === "/auth/admin-recovery" || path === "/auth/admin-recovery/confirm" || path === "/password/reset"))
+    || (request.method === "POST" && path === "/auth/admin-recovery")) return NextResponse.next({ request });
   let supabaseResponse = NextResponse.next({ request });
 
   try {

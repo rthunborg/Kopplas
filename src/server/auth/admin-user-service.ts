@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { invitationLandingUrl } from "@/features/admin-users/auth-email-callback";
 import { getSupabasePublicEnv } from "@/server/db/supabase-env";
-import { adminRecoveryHandoffPath, adminRecoveryParameter, newRecoverySecret, recoverySecretDigest } from "@/server/auth/admin-recovery-intent";
+import { adminRecoveryHandoffPath, adminRecoveryParameter, isRecoverySecret, newRecoverySecret, recoverySecretDigest } from "@/server/auth/admin-recovery-intent";
 
 type ResetOperation = { operationId: string; actorId: string; tenantId: string; membershipId: string };
 export type PreparedInvite = { operationId: string; membershipId: string; attemptToken: string; delivery: string; invitationDeadline?: string };
@@ -154,6 +154,29 @@ export function createRuntimeAdminUserService(deps: Omit<AdminUserServiceDepende
   });
 }
 
+type AdminRecoveryLinkStatus = "SHORT" | "SHORT_EXPIRED_PUBLIC_RECOVERY" | "ORIGINAL_GUIDANCE_EXPIRED" | "PENDING" | "UNAVAILABLE" | "STATUS_UNAVAILABLE";
+
+/** Read only after the confirmation page binds the original protected handoff. */
+export async function readAdminRecoveryLinkStatus(intent: unknown): Promise<AdminRecoveryLinkStatus> {
+  if (!isRecoverySecret(intent)) return "UNAVAILABLE";
+  try {
+    const { data, error } = await createServerAdminAuthClient().rpc("admin_password_recovery_link_status", {
+      p_intent_digest: recoverySecretDigest(intent),
+    });
+    if (!error) {
+      switch (data) {
+        case "SHORT":
+        case "SHORT_EXPIRED_PUBLIC_RECOVERY":
+        case "ORIGINAL_GUIDANCE_EXPIRED":
+        case "PENDING":
+        case "UNAVAILABLE":
+          return data;
+      }
+    }
+  } catch { /* The existing bound short form can still attempt its own reserve. */ }
+  return "STATUS_UNAVAILABLE";
+}
+
 /** Call only after the confirmation route validates its same-origin opaque handoff. */
 export function createAdminRecoveryReservation(intent: string, confirmationDigest: string) {
   const client = createServerAdminAuthClient();
@@ -162,7 +185,8 @@ export function createAdminRecoveryReservation(intent: string, confirmationDiges
     reserve: async (): Promise<"pending" | "reserved" | "invalid"> => {
       const result = await client.rpc("admin_password_recovery_confirmation", { ...args, p_action: "reserve" });
       if (result.error) throw result.error;
-      return result.data === "reserved" || result.data === "pending" ? result.data : "invalid";
+      if (result.data === "reserved" || result.data === "pending" || result.data === "invalid") return result.data;
+      throw new Error("Admin recovery confirmation unavailable");
     },
     release: async () => {
       const { error } = await client.rpc("admin_password_recovery_confirmation", { ...args, p_action: "release" });

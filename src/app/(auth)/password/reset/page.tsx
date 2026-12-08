@@ -47,6 +47,6 @@ export default function PasswordResetPage() {
     </form>
     {status === "sent" && <p className="mt-ds-5" role="status">Om e-postadressen hör till ett konto skickas en kortlivad länk. Öppna den i samma webbläsare. Om länken saknas eller har gått ut kan du begära en ny efter en stund.</p>}
     {status === "unavailable" && <p className="mt-ds-5" role="alert">Återställningen kunde inte påbörjas. Kontrollera e-postadressen och försök igen.</p>}
-    <Link href="/login" className="mt-ds-5 inline-flex min-h-control-lg items-center underline underline-offset-4">Till inloggningen</Link>
+    <Link href="/login" prefetch={false} className="mt-ds-5 inline-flex min-h-control-lg items-center underline underline-offset-4">Till inloggningen</Link>
   </main>;
 }
