@@ -99,7 +99,9 @@ for (const role of roles) test(`passive recovery feedback: ${role}`, async ({ pa
     }
     phase = "COPY";
     const expected = role === "complete-generic" ? GENERIC : UNAVAILABLE;
-    const notice = page.getByRole(role === "login-unavailable" ? "alert" : "status");
+    const notice = role === "login-unavailable"
+      ? page.getByRole("main").getByRole("alert")
+      : page.getByRole("status");
     await expect(notice).toHaveText(expected);
     await expect(notice).toBeVisible();
     await page.evaluate(() => document.fonts.ready);

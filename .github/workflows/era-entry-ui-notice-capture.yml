@@ -1,7 +1,7 @@
 name: PR176 isolated recovery notice captures
 on:
   push:
-    branches: [codex/diagnostic-era-entry-notice-scratch-20261208]
+    branches: [codex/diagnostic-era-entry-notice-main-alert-20261208]
 permissions:
   contents: read
 concurrency:
@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Checkout exact three-path tooling carrier
+      - name: Checkout exact four-path tooling carrier
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
@@ -34,11 +34,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_EVENT_NAME" = push
-          test "$GITHUB_REF" = refs/heads/codex/diagnostic-era-entry-notice-scratch-20261208
+          test "$GITHUB_REF" = refs/heads/codex/diagnostic-era-entry-notice-main-alert-20261208
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 82d2c177500fa435287cc86aba916c755837b0c5"
-          expected=$(printf 'M\t.github/workflows/era-entry-ui-notice-capture.yml\nM\ttests/feedback/recovery-link-feedback-capture.mjs\nM\ttests/feedback/recovery-link-feedback.config.ts')
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 80df92e2cd2728bdb43263e3d5ac634a54384460"
+          expected=$(printf 'M\t.github/workflows/era-entry-ui-notice-capture.yml\nM\ttests/feedback/recovery-link-feedback-capture.mjs\nM\ttests/feedback/recovery-link-feedback.config.ts\nM\ttests/feedback/recovery-link-feedback.feedback.spec.ts')
           test "$(git diff-tree --no-commit-id --name-status --no-renames -r HEAD)" = "$expected"
           test "$(git -C ../app rev-parse HEAD)" = aa308c8c28ae11e2e2943f4c7287c89fcc4b657c
           test "$(git -C ../app rev-parse 'HEAD^{tree}')" = 95a5d4ef30511eaedfed6c90ceab3b254af891d7

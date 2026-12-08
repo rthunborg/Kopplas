@@ -129,11 +129,11 @@ export function stageFixed(env, requested, native) {
 }
 
 // Fixed single-purpose hosted carrier entry. Imports never enter these modes.
-export const CARRIER_REF = "refs/heads/codex/diagnostic-era-entry-notice-scratch-20261208";
+export const CARRIER_REF = "refs/heads/codex/diagnostic-era-entry-notice-main-alert-20261208";
 export const INDEX = "d0b9c9b10c9e0fcfba4da708e19eef31a9d72f68d5cb249fe85249915d2d94e6";
 const SELF = "tests/feedback/recovery-link-feedback-capture.mjs";
 const WORKFLOW = ".github/workflows/era-entry-ui-notice-capture.yml";
-const CHANGES = [WORKFLOW, SELF, "tests/feedback/recovery-link-feedback.config.ts"];
+const CHANGES = [WORKFLOW, SELF, "tests/feedback/recovery-link-feedback.config.ts", "tests/feedback/recovery-link-feedback.feedback.spec.ts"];
 const IMAGE = "mcr.microsoft.com/playwright:v1.61.1-noble@sha256:5b8f294aff9041b7191c34a4bab3ac270157a28774d4b0660e9743297b697e48";
 const gitBytes = (root, args) => execFileSync("git", ["-c", "core.quotepath=true", "-C", root, ...args], { timeout: 5000, maxBuffer: 2097152, stdio: ["ignore", "pipe", "pipe"] });
 function actualContext(env) {
@@ -149,7 +149,7 @@ function actualContext(env) {
     && text(app, ["status", "--porcelain=v1", "--untracked-files=all"]) === ""
     && sha(gitBytes(app, ["ls-files", "--stage"])) === INDEX
     && text(tooling, ["rev-parse", "HEAD"]) === env.GITHUB_SHA
-    && text(tooling, ["rev-list", "--parents", "-n", "1", "HEAD"]) === `${env.GITHUB_SHA} 82d2c177500fa435287cc86aba916c755837b0c5`
+    && text(tooling, ["rev-list", "--parents", "-n", "1", "HEAD"]) === `${env.GITHUB_SHA} 80df92e2cd2728bdb43263e3d5ac634a54384460`
     && text(tooling, ["diff-tree", "--no-commit-id", "--name-status", "--no-renames", "-r", "HEAD"])
       === CHANGES.map(p => `M\t${p}`).join("\n"));
   return { ...c, app, tooling };
