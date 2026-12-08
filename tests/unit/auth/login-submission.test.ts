@@ -48,8 +48,16 @@ function harness(signIn: SignIn) {
       return cells[index] ?? (cells[index] = { current: initial });
     },
   };
+  const feedbackModule = { exports: {} };
+  const feedbackOutput = ts.transpileModule(
+    readFileSync("src/features/admin-users/auth-email-link-feedback.ts", "utf8"),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022 } },
+  ).outputText;
+  runInNewContext(feedbackOutput, { module: feedbackModule, exports: feedbackModule.exports });
   const modules: Record<string, unknown> = {
     react: hooks,
+    "@/features/admin-users/auth-email-link-feedback": feedbackModule.exports,
     "next/navigation": { useRouter: () => ({
       refresh: () => navigation.push("refresh"),
       replace: (destination: string) => navigation.push(`replace:${destination}`),
