@@ -116,6 +116,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
     let cdp, frameId, armed = false, closing = false, contextClosed = false, cdpClosed = false, invalid = false;
     let events = 0, authPost = 0, authPreflight = 0, verifyHref = null, verifyUsed = false, initialVerify = null, callbackReached = false;
     let acceptanceCloseOutcome = "UNAVAILABLE";
+    let firstInvalidWasAppFavicon = false;
     const pending = new Set(), fetchIds = new Set(), network = new Map();
     let recoveryDecision = "NO_RECOVER_CANDIDATE", recoveryPauses = 0;
     let recoveryPredicate = { method: "UNAVAILABLE", reason: "NO_RECOVER_CANDIDATE" };
@@ -168,6 +169,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           const recoveryEntryAllowed = Boolean(allow);
           let recoveryMatch = "NOT_CHECKED";
           let recoveryDirect = false;
+          let appFaviconPolicyRefused = false;
           if (allow && url.origin === AUTH) {
             const recoveryNetwork = await networkMatch(event);
             const direct = recoveryNetwork?.redirected === false && event.redirectedRequestId === undefined;
@@ -196,6 +198,8 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
             if (allow) callbackReached = true;
           } else if (allow) {
             allow = url.origin === APP && onboardingAppRequestAllowed(event.request, policy, memberPath);
+            appFaviconPolicyRefused = allow === false && url.origin === APP
+              && event.request.method === "GET" && url.pathname === "/favicon.ico";
           }
           // Read-only classification in the existing owned frame; does not change allow/abort.
           try {
@@ -217,6 +221,8 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           } catch { recoveryDecision = "UNAVAILABLE"; }
           if (allow && !invalid && !closing) await within(cdp.send("Fetch.continueRequest", { requestId: id }));
           else {
+            if (mode === "app" && expectedEmail === "era-seven-day-capture-20261204@example.test"
+                && appFaviconPolicyRefused && !invalid && !closing) firstInvalidWasAppFavicon = true;
             invalid = true;
             await within(cdp.send("Fetch.failRequest", { requestId: id, errorReason: "BlockedByClient" }));
           }
@@ -251,7 +257,8 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           const nativeAuth = mode === "app" || authPost === 1 && authPreflight === 1;
           const valid = settled && !invalid && nativeAuth && (verifyHref === null || (verifyUsed && callbackReached));
           if (observeAcceptance) acceptanceCloseOutcome = valid ? "VALID" : !settled ? "SETTLEMENT_REFUSED"
-            : invalid ? "INVALID_REFUSED" : "OTHER_REFUSED";
+            : invalid ? (firstInvalidWasAppFavicon ? "INVALID_APP_FAVICON_POLICY_REFUSED" : "INVALID_REFUSED")
+            : "OTHER_REFUSED";
           if (!valid) invalid = true;
           verifyHref = null;
           network.clear();
