@@ -1,7 +1,7 @@
 name: Story 35.8 exact P6 authorization readiness diagnostic
 on:
   push:
-    branches: [codex/diagnostic-35-8-p6-emitted-load-identity-20261208]
+    branches: [codex/diagnostic-35-8-p6-request-local-order-20261208]
     paths:
       - .github/workflows/story-35-8-p6-diagnostic.yml
 permissions:
@@ -26,16 +26,17 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_EVENT_NAME" = push
-          test "$GITHUB_REF" = refs/heads/codex/diagnostic-35-8-p6-emitted-load-identity-20261208
+          test "$GITHUB_REF" = refs/heads/codex/diagnostic-35-8-p6-request-local-order-20261208
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 9eff28d891809cb88cd5b9a0f923ea5a565fdc68"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA f475ec5fd86ec30a131af50c5c59cd8e91ad4b4a"
           git diff-tree --no-commit-id --name-only -r HEAD | diff -u <(printf '%s\n' \
             .github/workflows/story-35-8-p6-diagnostic.yml \
             scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs \
-            tests/support/p6-emitted-load-identity-reader.cjs \
-            tests/support/p6-emitted-load-identity.cjs) - >/dev/null
+            tests/support/p6-response-order-reader.cjs \
+            tests/support/p6-response-order.cjs \
+            tests/support/p6-response-overlay.cjs) - >/dev/null
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
         with:
           dest: ${{ runner.temp }}/p6-pnpm
@@ -145,5 +146,14 @@ jobs:
         with:
           name: story-35-8-p6-emitted-load-identity-closed
           path: ${{ runner.temp }}/p6-emitted-load-identity-closed.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Retain closed request-local server ordering only
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: story-35-8-p6-request-local-order-closed
+          path: ${{ runner.temp }}/p6-request-local-order-closed.json
           if-no-files-found: ignore
           retention-days: 7
