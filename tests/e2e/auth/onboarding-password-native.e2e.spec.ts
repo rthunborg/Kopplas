@@ -373,20 +373,24 @@ function stillPending(readback: Membership, issued: Membership, first: boolean) 
 }
 
 async function activate(own: OwnedContext, link: CapturedInvitation, email: string, password: string,
-    verifyPending: () => Promise<void>, interrupted: boolean) {
+    verifyPending: () => Promise<void>, interrupted: boolean,
+    point?: (value: "ACCEPTANCE_REAUTH" | "ACCEPTANCE_ACTIVATE" | "ACCEPTANCE_READBACK") => void) {
   await initialSignedOut(own.context, own.page);
   await own.page.goto(link.href);
   const signIn = own.page.getByRole("button", { name: "Logga in med lösenord", exact: true });
   await ready(signIn);
   await enter(own.page.getByLabel("E-post", { exact: true }), email);
   await enter(own.page.getByLabel("Lösenord", { exact: true }), password);
+  point?.("ACCEPTANCE_REAUTH");
   await signIn.click();
   const activateButton = own.page.getByRole("button", { name: "Aktivera åtkomst", exact: true });
   await expect(activateButton).toBeEnabled();
   await verifyPending();
   if (interrupted) await proved("RESUMED_UNCHANGED_INVITATION");
+  point?.("ACCEPTANCE_ACTIVATE");
   await activateButton.click();
   await expect(own.page.getByText("Åtkomsten är aktiverad.", { exact: true })).toBeVisible();
+  point?.("ACCEPTANCE_READBACK");
 }
 
 async function requireNoRecipient(email: string, id?: string) {
@@ -494,7 +498,7 @@ async function proveCase(browser: Browser, info: TestInfo, first: boolean) {
     const acceptance = await open("app");
     await activate(acceptance, link, email, password, async () => {
       stillPending(await readMembership(link, email, role), issued, first);
-    }, !first);
+    }, !first, first ? point : undefined);
     const active = await readMembership(link, email, role);
     expect(active.active && active.intendedIdentity && active.uid === issued.uid && active.tenantId === issued.tenantId
       && active.activations === 1 && (!first || active.ready)).toBe(true);
