@@ -1,7 +1,7 @@
 name: Story 35.8 exact loading signal observation
 on:
   push:
-    branches: [codex/35-8-desktop-loading-snapshot-disposition-20261208]
+    branches: [codex/35-8-desktop-passive-terminal-markers-20261208]
     paths:
       - .github/workflows/story-35-8-actual-loading-signal.yml
 permissions:
@@ -26,15 +26,14 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_EVENT_NAME" = push
-          test "$GITHUB_REF" = refs/heads/codex/35-8-desktop-loading-snapshot-disposition-20261208
+          test "$GITHUB_REF" = refs/heads/codex/35-8-desktop-passive-terminal-markers-20261208
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 5572850ead3a9ac409a2c4bc75833b0dad5fe179"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 1de637afd003aeb41a5f7d73183850eb270eb4c2"
           git diff-tree --no-commit-id --name-only -r HEAD | diff -u <(printf '%s\n' \
             .github/workflows/story-35-8-actual-loading-signal.yml \
-            scripts/diagnostics/loading-signal-hosted-runner.mjs \
-            tests/e2e/calculations/calculation-editor-design.e2e.spec.ts) -
+            scripts/diagnostics/loading-signal-hosted-runner.mjs) -
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
