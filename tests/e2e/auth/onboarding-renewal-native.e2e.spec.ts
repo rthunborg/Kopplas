@@ -1,8 +1,9 @@
 import { requireReceiverPreflight } from "./receiver-boundary-preflight";
-import { createRenewalSetupPoint, observeRenewalIssuerPasswordTransport } from "./onboarding-native-cases.mjs";
+import { createRenewalSetupPoint, observeRenewalIssuerPasswordTransport, createRenewalFreshLoginDiagnostic } from "./onboarding-native-cases.mjs";
 import { loadOnboardingBuildPolicy, onboardingAppRequestAllowed } from "./onboarding-build-policy.mjs";
 import { qualifyOnboardingDefaultDenial } from "./onboarding-root-denial.mjs";
 import { createHash, randomUUID } from "node:crypto";
+import { types as nodeUtilTypes } from "node:util";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { errors, type Browser, type BrowserContext, type Locator } from "@playwright/test";
@@ -16,7 +17,6 @@ import { appLocations } from "./native-recipient-exact-app.mjs";
 import { enrollOnboardingIssuer, type OnboardingIssuer } from "./onboarding-owned-issuer";
 import { armOwnedOnboardingPage, ownsOnboardingRootRequest } from "./native-recipient-auth-page-guard.mjs";
 import { requireOnboardingGuardAdmission } from "./onboarding-native-admission.mjs";
-
 const APP = "https://localhost:58343";
 const AUTH = "http://127.0.0.1:54321";
 const MAIL = "http://127.0.0.1:54324";
@@ -612,7 +612,13 @@ test(CASE, async ({ browser, context }, info) => {
     setupPoint("POST_SAVE_RECIPIENT_CLOSED");
     const fresh = await open("login",ADMIN_RECIPIENT);
     setupPoint("POST_SAVE_FRESH_CONTEXT_OPENED");
-    await loginByUi(fresh,ADMIN_RECIPIENT,updated,fixture.tenantA.name,true);
+    const freshLoginDiagnostic = createRenewalFreshLoginDiagnostic(setupPoint);
+    try {
+      await loginByUi(fresh,ADMIN_RECIPIENT,updated,fixture.tenantA.name,true,freshLoginDiagnostic.boundary);
+    } catch (error) {
+      try { freshLoginDiagnostic.failure(classifyFreshLoginFailure(error)); } catch { /* Preserve original rejection. */ }
+      throw error;
+    }
     setupPoint("POST_SAVE_LOGIN_RETURNED");
     await activeRecipient(userId,membershipId,fixture.tenantA.id);
     await mark("separateSignedOutPasswordLogin"); await mark("unchangedCompanyAndAdminRole"); await close(fresh);
@@ -653,3 +659,14 @@ test(CASE, async ({ browser, context }, info) => {
   requireRenewalJourney({ kind: "RENEWAL_NATIVE_JOURNEY", caseId: CASE,
     authSourceBound: sourceProof.pass === true, expiryStateBound, ...flags });
 });
+
+// Fixed exception family only: never reads message, name, stack or matcher-result values.
+function classifyFreshLoginFailure(error: unknown): "TIMEOUT" | "ASSERTION" | "ERROR" | "NON_ERROR" | "UNAVAILABLE" {
+  try {
+    if (nodeUtilTypes.isProxy(error)) return "UNAVAILABLE";
+    if (!nodeUtilTypes.isNativeError(error)) return "NON_ERROR";
+    if (Object.getPrototypeOf(error) === errors.TimeoutError.prototype) return "TIMEOUT";
+    const descriptor = Object.getOwnPropertyDescriptor(error, "matcherResult");
+    return descriptor && Object.hasOwn(descriptor, "value") ? "ASSERTION" : "ERROR";
+  } catch { return "UNAVAILABLE"; }
+}
