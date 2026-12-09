@@ -609,8 +609,11 @@ test(CASE, async ({ browser, context }, info) => {
     await fillPassword(page,updated);
     await expect(page.getByRole("status")).toContainText("Lösenordet är uppdaterat.");
     await mark("passwordSaved"); await close(recipient);
+    setupPoint("POST_SAVE_RECIPIENT_CLOSED");
     const fresh = await open("login",ADMIN_RECIPIENT);
+    setupPoint("POST_SAVE_FRESH_CONTEXT_OPENED");
     await loginByUi(fresh,ADMIN_RECIPIENT,updated,fixture.tenantA.name,true);
+    setupPoint("POST_SAVE_LOGIN_RETURNED");
     await activeRecipient(userId,membershipId,fixture.tenantA.id);
     await mark("separateSignedOutPasswordLogin"); await mark("unchangedCompanyAndAdminRole"); await close(fresh);
     const rejected = await open("login",ADMIN_RECIPIENT);
