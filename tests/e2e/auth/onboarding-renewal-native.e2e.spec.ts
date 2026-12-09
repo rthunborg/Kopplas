@@ -160,11 +160,15 @@ async function loadCarrierGuard(): Promise<ArmPage> {
   return armOwnedOnboardingPage;
 }
 
-async function guardedContext(browser: Browser, mode: Mode, expectedEmail: string, arm: ArmPage, memberPath?: string) {
+async function guardedContext(browser: Browser, mode: Mode, expectedEmail: string, arm: ArmPage, memberPath?: string, purpose: "DEFAULT" | "UPDATED_PASSWORD_RECIPIENT" = "DEFAULT") {
+  const updatedPasswordRecipient = purpose === "UPDATED_PASSWORD_RECIPIENT";
+  if (purpose !== "DEFAULT" && !(updatedPasswordRecipient && mode === "login" && expectedEmail === ADMIN_RECIPIENT)) {
+    throw new Error("ONBOARDING_RECIPIENT_VIEWPORT_PURPOSE");
+  }
   const policy = loadOnboardingBuildPolicy();
   const context = await browser.newContext({ baseURL: APP, storageState: { cookies: [], origins: [] },
     ignoreHTTPSErrors: false, serviceWorkers: "block", acceptDownloads: false,
-    ...(mode === "login" && /^onboarding-issuer-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}@example\.test$/.test(expectedEmail)
+    ...(updatedPasswordRecipient || mode === "login" && /^onboarding-issuer-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}@example\.test$/.test(expectedEmail)
       ? { viewport: { width: 360, height: 640 } } : {}) });
   let forbidden = false;
   let verify: string | null = null;
@@ -433,8 +437,8 @@ test(CASE, async ({ browser, context }, info) => {
     flags[flag] = true;
     await proved(flag);
   };
-  const open = async (mode: Mode, email: string) => {
-    const own = await guardedContext(browser, mode, email, arm, `/admin/users/${membershipId}`);
+  const open = async (mode: Mode, email: string, purpose: "DEFAULT" | "UPDATED_PASSWORD_RECIPIENT" = "DEFAULT") => {
+    const own = await guardedContext(browser, mode, email, arm, `/admin/users/${membershipId}`, purpose);
     contexts.add(own); openedContexts += 1; return own;
   };
   const close = async (own: OwnedContext) => { await own.close(); contexts.delete(own); };
@@ -610,7 +614,7 @@ test(CASE, async ({ browser, context }, info) => {
     await expect(page.getByRole("status")).toContainText("Lösenordet är uppdaterat.");
     await mark("passwordSaved"); await close(recipient);
     setupPoint("POST_SAVE_RECIPIENT_CLOSED");
-    const fresh = await open("login",ADMIN_RECIPIENT);
+    const fresh = await open("login",ADMIN_RECIPIENT,"UPDATED_PASSWORD_RECIPIENT");
     setupPoint("POST_SAVE_FRESH_CONTEXT_OPENED");
     const freshLoginDiagnostic = createRenewalFreshLoginDiagnostic(setupPoint);
     try {
