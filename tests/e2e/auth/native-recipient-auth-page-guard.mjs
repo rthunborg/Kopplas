@@ -266,16 +266,29 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
         issuerAdminNavigation() { return issuerAdminNavigation; },
         recipientAdminNavigation() { return recipientAdminNavigation; },
         beginClose() { closing = true; armed = false; },
-        async requireClosed() {
-          const settled = closing && await waitFor(() => contextClosed && cdpClosed && pending.size === 0);
-          loadOnboardingBuildPolicy();
-          const nativeAuth = mode === "app" || authPost === 1 && authPreflight === 1;
-          const valid = settled && !invalid && nativeAuth && (verifyHref === null || (verifyUsed && callbackReached));
-          if (!valid) invalid = true;
-          verifyHref = null;
-          network.clear();
-          fetchIds.clear();
-          need(valid);
+        async requireClosed(recordFailure) {
+          let failure = "POST_SAVE_FRESH_CLOSE_UNAVAILABLE";
+          try {
+            const settled = closing && await waitFor(() => contextClosed && cdpClosed && pending.size === 0);
+            failure = "POST_SAVE_FRESH_CLOSE_GUARD_BUILD_POLICY";
+            loadOnboardingBuildPolicy();
+            failure = "POST_SAVE_FRESH_CLOSE_UNAVAILABLE";
+            const nativeAuth = mode === "app" || authPost === 1 && authPreflight === 1;
+            const valid = settled && !invalid && nativeAuth && (verifyHref === null || (verifyUsed && callbackReached));
+            if (!valid) {
+              if (!settled) failure = "POST_SAVE_FRESH_CLOSE_GUARD_SETTLEMENT";
+              else if (invalid) failure = "POST_SAVE_FRESH_CLOSE_GUARD_INVALID";
+              else if (!nativeAuth) failure = "POST_SAVE_FRESH_CLOSE_GUARD_NATIVE_AUTH";
+              invalid = true;
+            }
+            verifyHref = null;
+            network.clear();
+            fetchIds.clear();
+            need(valid);
+          } catch (error) {
+            try { recordFailure?.(failure); } catch { /* Preserve native closure. */ }
+            throw error;
+          }
         },
       };
     } catch { closing = true; armed = false; throw guardError(); }

@@ -149,7 +149,7 @@ type ArmedPage = {
   allowOwnedRecovery(href: string): Promise<void>;
   issuerAdminNavigation(): "NOT_OBSERVED" | "ADMITTED" | "REFUSED" | "UNAVAILABLE" | "REFUSED_PRIOR_INVALID_EVENT_BUDGET" | "REFUSED_PRIOR_INVALID_UNEXPECTED_CONTEXT_CLOSE" | "REFUSED_PRIOR_INVALID_UNEXPECTED_CDP_CLOSE" | "REFUSED_PRIOR_INVALID_NETWORK_ID_REJECTED" | "REFUSED_PRIOR_INVALID_FETCH_ID_REJECTED" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL" | "REFUSED_PRIOR_INVALID_FETCH_TASK_FAILURE" | "REFUSED_PRIOR_INVALID_UNAVAILABLE" | "REFUSED_EVENT_BUDGET" | "REFUSED_LIFECYCLE" | "REFUSED_POLICY_FALLBACK" | "REFUSED_UNAVAILABLE" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_LIFECYCLE_GATE" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_FOREIGN_FRAME" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_RESPONSE_STAGE" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_INVALID_URL" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_STATIC_NAMESPACE_QUERY" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_STATIC_NAMESPACE" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_NOTIFICATIONS" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_LOGIN" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_LANDING" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_ADMIN_USERS" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_MEMBER_DETAIL" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_FIXED_AUTH_ROUTE" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_OTHER_PATH" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_AUTH_PASSWORD_OPTIONS" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_AUTH_PASSWORD_POST" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_AUTH_OTHER" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_OUTSIDE_ORIGIN" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_UNAVAILABLE" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_CUSTOMERS_GET_EMPTY" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_CUSTOMERS_GET_RSC" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_CUSTOMERS_GET_OTHER_QUERY" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_CUSTOMERS_OTHER_METHOD" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_CALCULATIONS_GET_EMPTY" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_CALCULATIONS_GET_RSC" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_CALCULATIONS_GET_OTHER_QUERY" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_CALCULATIONS_OTHER_METHOD" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_QUOTES_GET_EMPTY" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_QUOTES_GET_RSC" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_QUOTES_GET_OTHER_QUERY" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_QUOTES_OTHER_METHOD" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_JOBS_GET_EMPTY" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_JOBS_GET_RSC" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_JOBS_GET_OTHER_QUERY" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_JOBS_OTHER_METHOD" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_SCHEDULING_GET_EMPTY" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_SCHEDULING_GET_RSC" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_SCHEDULING_GET_OTHER_QUERY" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_SCHEDULING_OTHER_METHOD" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_TIME_REPORTS_GET_EMPTY" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_TIME_REPORTS_GET_RSC" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_TIME_REPORTS_GET_OTHER_QUERY" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_TIME_REPORTS_OTHER_METHOD" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_FILES_GET_EMPTY" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_FILES_GET_RSC" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_FILES_GET_OTHER_QUERY" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_FILES_OTHER_METHOD" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_SETTINGS_GET_EMPTY" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_SETTINGS_GET_RSC" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_SETTINGS_GET_OTHER_QUERY" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_SETTINGS_OTHER_METHOD" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_FAVICON_GET_EMPTY" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_FAVICON_GET_RSC" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_FAVICON_GET_OTHER_QUERY" | "REFUSED_PRIOR_INVALID_FETCH_REFUSAL_APP_FAVICON_OTHER_METHOD"; recipientAdminNavigation: ArmedPage["issuerAdminNavigation"];
   beginClose(): void;
-  requireClosed(): Promise<void>;
+  requireClosed(recordFailure?: (point: string) => void): Promise<void>;
 };
 type ArmPage = (input: { context: BrowserContext; page: Page; mode: Mode; expectedEmail: string; memberPath?: string }) => Promise<ArmedPage>;
 
@@ -227,12 +227,26 @@ async function guardedContext(browser: Browser, mode: Mode, expectedEmail: strin
         verifyIssued = true;
         verify = href;
       },
-      async close() {
-        exposed = false;
-        armed.beginClose();
-        await context.close();
-        await armed.requireClosed();
-        if (forbidden || verify !== null) throw new Error("ONBOARDING_RECOVERY_CONTEXT_POLICY");
+      async close(recordFreshClose?: (point: string) => void) {
+        const record = updatedPasswordRecipient ? recordFreshClose : undefined;
+        const observe = (point: string) => { try { record?.(point); } catch { /* Preserve native closure. */ } };
+        if (record) observe("POST_SAVE_FRESH_CLOSE_ENTERED");
+        let failure = "POST_SAVE_FRESH_CLOSE_UNAVAILABLE";
+        try {
+          exposed = false;
+          armed.beginClose();
+          failure = "POST_SAVE_FRESH_CLOSE_CONTEXT_REJECTED";
+          await context.close();
+          failure = "POST_SAVE_FRESH_CLOSE_UNAVAILABLE";
+          await armed.requireClosed(record ? point => { failure = point; } : undefined);
+          if (forbidden || verify !== null) {
+            if (forbidden) failure = "POST_SAVE_FRESH_CLOSE_OUTER_FORBIDDEN";
+            throw new Error("ONBOARDING_RECOVERY_CONTEXT_POLICY");
+          }
+        } catch (error) {
+          if (record) observe(failure);
+          throw error;
+        }
       },
     };
   } catch {
@@ -441,7 +455,9 @@ test(CASE, async ({ browser, context }, info) => {
     const own = await guardedContext(browser, mode, email, arm, `/admin/users/${membershipId}`, purpose);
     contexts.add(own); openedContexts += 1; return own;
   };
-  const close = async (own: OwnedContext) => { await own.close(); contexts.delete(own); };
+  const close = async (own: OwnedContext, recordFreshClose?: (point: string) => void) => {
+    await own.close(recordFreshClose); contexts.delete(own);
+  };
   const cleanupFailures: string[] = [];
   let enrollment: ReturnType<typeof enrollOnboardingIssuer> | undefined;
   let fixture: OnboardingIssuer | undefined, userId: string | undefined;
@@ -625,7 +641,7 @@ test(CASE, async ({ browser, context }, info) => {
     }
     setupPoint("POST_SAVE_LOGIN_RETURNED");
     await activeRecipient(userId,membershipId,fixture.tenantA.id);
-    await mark("separateSignedOutPasswordLogin"); await mark("unchangedCompanyAndAdminRole"); await close(fresh);
+    await mark("separateSignedOutPasswordLogin"); await mark("unchangedCompanyAndAdminRole"); await close(fresh, setupPoint);
     setupPoint("POST_SAVE_FRESH_CONTEXT_CLOSED");
     const rejected = await open("login",ADMIN_RECIPIENT);
     setupPoint("POST_SAVE_OLD_PASSWORD_CONTEXT_OPENED");
