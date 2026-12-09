@@ -1,5 +1,7 @@
 /** Exact create-only P-6 diagnostic. Module imports have no runtime side effects. */
 import assert from "node:assert/strict";
+import * as headerFS from "node:fs";
+import {types as headerTypes} from "node:util";
 import { performance } from "node:perf_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -2697,6 +2699,215 @@ export function emitP6MediaNotice(env) {
 }
 
 // END inactive paired original-request media.
+
+const p6TypeScriptHeader=(()=>{
+const codec=(()=>{
+const INDEX_SHA="cc5b1ea959e6d6c8705ed5db54f71fa1e276ccc9aaa0488f7ef9be664743b36d";
+const HEAD="453bf489b6027eb3bb4260b5dc09f54a696c5efe",TREE="02bd321aac50fe0131acafbf3b7b34bc9a161f84";
+const MAX_FRAMES=512,MAX_PREFIX=2048,MAX_SOURCE=8388608;
+const generatedNames=[".next/types/routes.d.ts",".next/types/validator.ts",".next/types/cache-life.d.ts",".next/types/root-params.d.ts"];
+const sha=raw=>createHash("sha256").update(raw).digest("hex");
+const blob=raw=>createHash("sha1").update("blob "+raw.length+"\0").update(raw).digest("hex");
+const own=(o,k)=>{if(o===null||typeof o!=="object"||headerTypes.isProxy(o))return undefined;const d=Object.getOwnPropertyDescriptor(o,k);return d&&Object.hasOwn(d,"value")?d.value:undefined;};
+const integer=(n,max)=>Number.isInteger(n)&&n>=1&&n<=max;
+function result(reason,diagnostic=null){return{schema:1,kind:"P6_TYPESCRIPT_HEADER_METADATA",status:diagnostic?"OBSERVED":"UNAVAILABLE",reason,diagnostic,origin:"OWNED_BUILD_FORMATTED_HEADER_ONLY",phase:"UNKNOWN_NOT_FENCED",actualDiagnosticObjectObserved:false,compilerReproduction:false,firstCompilerDiagnosticProven:false,acceptance:0};}
+/** Caller must independently bind these facts to the existing owned build plan and exact runtime.
+ * This pure codec neither enrolls an owner nor changes compiler mode/options/files/order. */
+function createTypeScriptHeaderObserver(options={}){
+ const sourceIndexRaw=own(options,"sourceIndexRaw"),runtimeSourceBound=own(options,"runtimeSourceBound");
+ let sourceMap,ready=false,seen=0,candidate=null,unavailable=null,sealed=false,closed;
+ try{
+  if(runtimeSourceBound!==true){unavailable="RUNTIME_SOURCE_UNBOUND";}
+  else if(headerTypes.isProxy(sourceIndexRaw)||!Buffer.isBuffer(sourceIndexRaw)||sourceIndexRaw.length>1048576||sha(sourceIndexRaw)!==INDEX_SHA){unavailable="SOURCE_INDEX_UNBOUND";}
+  else{
+   const index=JSON.parse(sourceIndexRaw.toString("utf8"));
+   if(index.schema!==1||index.head!==HEAD||index.tree!==TREE||!Array.isArray(index.tracked)||index.tracked.length>20000||JSON.stringify(index.generatedFixed)!==JSON.stringify(generatedNames))throw Error();
+   sourceMap=new Map();for(const row of index.tracked){if(typeof row.path!=="string"||row.path.length>1024||row.path.startsWith("/")||/[\\:\x00-\x1f\x7f]/.test(row.path)||row.path.split("/").some(x=>x==="."||x===".."||x==="")||! /^[a-f0-9]{40}$/.test(row.git)||sourceMap.has(row.path))throw Error();sourceMap.set(row.path,row.git);}
+   for(const name of generatedNames){if(sourceMap.has(name))throw Error();sourceMap.set(name,null);}ready=true;
+  }
+ }catch{unavailable="SOURCE_INDEX_UNBOUND";}
+ const stop=reason=>{if(!candidate&&!unavailable)unavailable=reason;};
+ return Object.freeze({
+  observe(frame){
+   if(sealed||!ready||candidate||unavailable)return;
+   if(++seen>MAX_FRAMES){stop("FRAME_CAP");return;}
+   if(typeof frame!=="string")return;
+   // The existing pinned Playwright logger supplies complete readline frames.
+   // Only a bounded prefix is inspected; all diagnostic payload text is dropped.
+   const prefix=frame.slice(0,MAX_PREFIX),outer=/^\[pid=([1-9][0-9]{0,8})\]\[(out|err)\] /.exec(prefix);
+   if(!outer)return;
+   const line=prefix.slice(outer[0].length);
+   // Exact 5.9.3 formatter boundaries only; no token reconstruction across SGR.
+   let found=/^([^\x00-\x1f\x7f]+?)\(([1-9][0-9]{0,6}),([1-9][0-9]{0,6})\): error TS([1-9][0-9]{0,5}): /.exec(line);
+   if(!found)found=/^\x1b\[96m([^\x00-\x1f\x7f]+?)\x1b\[0m:\x1b\[93m([1-9][0-9]{0,6})\x1b\[0m:\x1b\[93m([1-9][0-9]{0,6})\x1b\[0m - \x1b\[91merror\x1b\[0m\x1b\[90m TS([1-9][0-9]{0,5}): \x1b\[0m/.exec(line);
+   if(found){
+    const path=found[1],l=Number(found[2]),c=Number(found[3]),code=Number(found[4]);
+    if(!sourceMap.has(path)){stop("HEADER_SOURCE_UNBOUND");return;}
+    if(!integer(code,999999)||!integer(l,9999999)||!integer(c,9999999)){stop("HEADER_SHAPE_UNAVAILABLE");return;}
+    candidate={pid:Number(outer[1]),path,git:sourceMap.get(path),line:l,column:c,code};return;
+   }
+   const noFile=/^error TS([1-9][0-9]{0,5}): /.exec(line)??/^\x1b\[91merror\x1b\[0m\x1b\[90m TS([1-9][0-9]{0,5}): \x1b\[0m/.exec(line);
+   if(noFile){candidate={pid:Number(outer[1]),path:null,line:null,column:null,code:Number(noFile[1])};}
+  },
+  finish(options={}){
+   const ownedPid=own(options,"ownedPid"),buildSettled=own(options,"buildSettled"),initialSourceRecord=own(options,"sourceRecord");
+   let sourceRecord=initialSourceRecord,ownedSourceRaw;
+   if(sealed)return closed;sealed=true;
+   const done=(reason,diagnostic=null)=>{ownedSourceRaw?.fill(0);candidate=null;sourceMap?.clear();if(diagnostic)Object.freeze(diagnostic);closed=Object.freeze(result(reason,diagnostic));return closed;};
+   if(unavailable)return done(unavailable);
+   if(buildSettled!==true)return done("BUILD_UNSETTLED");
+   if(!candidate)return done("NO_COMPLETE_HEADER");
+   if(!integer(ownedPid,999999999)||ownedPid!==candidate.pid)return done("OWNED_PID_UNBOUND");
+   if(candidate.path===null)return done("NO_SOURCE_LOCATION",{code:candidate.code,sourceId:null,sourceKind:"NO_FILE",line:null,column:null});
+   try{
+    const resolver=own(options,"resolveSource");
+    if(sourceRecord===undefined&&resolver!==undefined){
+     if(own(options,"buildFailed")!==true)return done("BUILD_UNSETTLED");
+     if(typeof resolver!=="function"||headerTypes.isProxy(resolver))return done("SOURCE_CONTENT_UNBOUND");
+     sourceRecord=resolver(candidate.path);
+     const owned=own(sourceRecord,"raw");if(!headerTypes.isProxy(owned)&&Buffer.isBuffer(owned))ownedSourceRaw=owned;
+    }
+    const raw=own(sourceRecord,"raw"),path=own(sourceRecord,"path");
+    if(path!==candidate.path||headerTypes.isProxy(raw)||!Buffer.isBuffer(raw)||raw.length>MAX_SOURCE)return done("SOURCE_CONTENT_UNBOUND");
+    let sourceKind;
+    if(candidate.git!==null){if(blob(raw)!==candidate.git)return done("SOURCE_CONTENT_UNBOUND");sourceKind="TRACKED_GIT_BLOB";}
+    else{const expected=own(sourceRecord,"expectedSHA256");if(own(sourceRecord,"ownedBuildSnapshotVerified")!==true||typeof expected!=="string"||! /^[a-f0-9]{64}$/.test(expected)||sha(raw)!==expected)return done("GENERATED_SNAPSHOT_UNBOUND");sourceKind="NEXT_GENERATED_OWNED_SNAPSHOT";}
+    const text=raw.toString("utf8");if(!Buffer.from(text,"utf8").equals(raw))return done("SOURCE_ENCODING_UNAVAILABLE");
+    const lines=text.split(/\r\n|[\r\n\u2028\u2029]/);if(candidate.line>lines.length||candidate.column>lines[candidate.line-1].length+1)return done("SOURCE_LOCATION_UNAVAILABLE");
+    return done("COMPLETE_FORMATTED_HEADER",{code:candidate.code,sourceId:candidate.path,sourceKind,line:candidate.line,column:candidate.column});
+   }catch{return done("SOURCE_CONTENT_UNBOUND");}
+  }
+ });
+}
+
+return{createTypeScriptHeaderObserver};})();
+const resolver=(()=>{
+const INDEX_SHA="cc5b1ea959e6d6c8705ed5db54f71fa1e276ccc9aaa0488f7ef9be664743b36d";
+const CAP=8388608;
+const need=v=>{if(!v)throw Error("P6_TS_SOURCE_REFUSED")};
+const sha=b=>createHash("sha256").update(b).digest("hex");
+const same=(a,b)=>['dev','ino','uid','mode','size','mtimeNs','ctimeNs','nlink'].every(k=>a[k]===b[k]);
+/** Internal same-owned failed-build adapter only. No path is taken from arbitrary text. */
+function createSingleSourceResolver({workspace,uid,sourceIndexRaw,generatedRootAbsentBefore=false,platform=process.platform,ops=headerFS}){
+ need(platform==='linux'&&typeof workspace==='string'&&workspace.startsWith('/')&&workspace!=='/'&&!workspace.endsWith('/')&&Number.isInteger(uid)&&uid>=0);
+ need(Buffer.isBuffer(sourceIndexRaw)&&sourceIndexRaw.length<=1048576&&sha(sourceIndexRaw)===INDEX_SHA);
+ const index=JSON.parse(sourceIndexRaw.toString('utf8')),allowed=new Set(index.tracked.map(r=>r.path)),generated=new Set(index.generatedFixed);
+ const nofollow=ops.constants.O_NOFOLLOW,nonblock=ops.constants.O_NONBLOCK;need(Number.isInteger(nofollow)&&nofollow>0&&Number.isInteger(nonblock)&&nonblock>0);
+ let used=false;
+ return path=>{
+  need(!used);used=true;need(typeof path==='string'&&(allowed.has(path)||generated.has(path))&&!path.split('/').some(v=>!v||v==='.'||v==='..')&&!/[\\\x00-\x1f]/.test(path));
+  if(generated.has(path))need(generatedRootAbsentBefore===true);
+  const target=posix.join(workspace,path);need(target.startsWith(workspace+'/'));const parents=[workspace];let parent=workspace;
+  for(const segment of path.split('/').slice(0,-1)){parent=posix.join(parent,segment);parents.push(parent);}
+  const snapshots=parents.map(p=>{const s=ops.lstatSync(p,{bigint:true});need(s.isDirectory()&&!s.isSymbolicLink()&&s.uid===BigInt(uid)&&ops.realpathSync(p)===p);return{path:p,stat:s};});
+  const entry=ops.lstatSync(target,{bigint:true});need(entry.isFile()&&!entry.isSymbolicLink()&&entry.uid===BigInt(uid)&&entry.nlink===1n&&entry.size>=0n&&entry.size<=BigInt(CAP));
+  let fd,buffer,returnedRaw;
+  try{
+   fd=ops.openSync(target,ops.constants.O_RDONLY|nofollow|nonblock);const before=ops.fstatSync(fd,{bigint:true});
+   need(before.isFile()&&same(before,entry)&&ops.realpathSync('/proc/self/fd/'+fd)===target);
+   const size=Number(before.size),limit=size+1;buffer=Buffer.alloc(limit);let n=0;
+   while(n<limit){const amount=ops.readSync(fd,buffer,n,Math.min(65536,limit-n),n);need(Number.isInteger(amount)&&amount>=0&&amount<=Math.min(65536,limit-n));if(amount===0)break;n+=amount;}
+   const after=ops.fstatSync(fd,{bigint:true});need(n===size&&same(before,after)&&ops.realpathSync('/proc/self/fd/'+fd)===target);
+   const final=ops.lstatSync(target,{bigint:true});need(final.isFile()&&!final.isSymbolicLink()&&same(final,after));
+   for(const p of snapshots){const s=ops.lstatSync(p.path,{bigint:true});need(s.isDirectory()&&!s.isSymbolicLink()&&same(s,p.stat)&&ops.realpathSync(p.path)===p.path);}
+   returnedRaw=Buffer.from(buffer.subarray(0,n));const raw=returnedRaw;return generated.has(path)?{path,raw,ownedBuildSnapshotVerified:true,expectedSHA256:sha(raw)}:{path,raw};
+  }finally{buffer?.fill(0);if(fd!==undefined){try{ops.closeSync(fd);}catch{returnedRaw?.fill(0);throw Error("P6_TS_SOURCE_REFUSED");}}}
+ };
+}
+
+return{createSingleSourceResolver};})();
+const binding=(()=>{
+// Source-bound non-TTY Next progress fence; no new observation hook or transport.
+function createHeaderTypeScriptFence(){
+ let phase=0,invalid=false,phasePid;
+ const prefixes=['  ','\x1b[37m\x1b[1m \x1b[22m\x1b[39m '],events=['✓ ','\x1b[32m\x1b[1m✓\x1b[22m\x1b[39m '];
+ const after=(s,a)=>{for(const p of a)if(s.startsWith(p))return s.slice(p.length);return''};
+ const advance=(n,pid)=>{if((phasePid!==undefined&&phasePid!==pid)||n!==phase+1)invalid=true;else{phase=n;phasePid=pid}};
+ return Object.freeze({observe(frame){if(invalid||typeof frame!=='string'||frame.length>512)return;const m=/^\[pid=([1-9][0-9]{0,9})\]\[out\] /.exec(frame);if(!m)return;const text=frame.slice(m[0].length);if(/[\r\n]/.test(text))return;const info=after(text,prefixes);if(info==='Creating an optimized production build ...')advance(1,Number(m[1]));else if(/^Compiled successfully in (?:[0-9]{1,6}ms|[0-9]{1,6}(?:\.[0-9])?s|[0-9]{1,6}\.[0-9]min)$/.test(after(text,events)))advance(2,Number(m[1]));else if(info==='Running TypeScript ...')advance(3,Number(m[1]));else if(/^Collecting page data using (?:1 worker|(?:[2-9]|[1-9][0-9]{1,5}) workers) \.\.\.$/.test(info))advance(4,Number(m[1]));},active(){return !invalid&&phase===3},ownerPid(){return phasePid}});
+}
+/** Local record-only wrapper; original launch/options/outcome/error/close objects pass through. */
+function bindHeaderToOwnedBuild({createObserver,sourceResolver,sourceIndexRaw,runtimeSourceBound}){
+ const observer=createObserver({sourceIndexRaw,runtimeSourceBound}),fence=createHeaderTypeScriptFence();let launches=0,pid,closed=false;
+ return Object.freeze({
+  decorate(stock){const launch=stock.launchProcess;return Object.freeze({...stock,launchProcess(options){launches++;const originalLog=options.log;const wrapped={...options,log(frame){try{return originalLog(frame)}finally{try{if(!closed){fence.observe(frame);if(fence.active())observer.observe(frame)}}catch{/* metadata cannot replace the original log outcome */}}}};return Promise.resolve(Reflect.apply(launch,stock,[wrapped])).then(handle=>{try{if(launches===1&&Number.isInteger(handle?.launchedProcess?.pid))pid=handle.launchedProcess.pid}catch{}return handle;});}})},
+  finish(startup){closed=true;const e=startup?.buildEvidence,failed=launches===1&&fence.active()&&fence.ownerPid()===pid&&startup?.rows?.[0]?.outcome==='EXIT_NONZERO'&&e?.stream==='OBSERVED_ONLY'&&Number.isInteger(e?.exitCode)&&e.exitCode>0&&e.lastPhase==='TYPESCRIPT_STARTED';return observer.finish({ownedPid:pid,buildSettled:failed,buildFailed:failed,resolveSource:sourceResolver});}
+ });
+}
+
+return{bindHeaderToOwnedBuild};})();
+const source=(()=>{
+// Fixed source provenance only; failures disable metadata and never alter the build.
+const HEADER_BASE='453bf489b6027eb3bb4260b5dc09f54a696c5efe';
+const HEADER_TREE='02bd321aac50fe0131acafbf3b7b34bc9a161f84';
+const HEADER_INDEX_SHA='cc5b1ea959e6d6c8705ed5db54f71fa1e276ccc9aaa0488f7ef9be664743b36d';
+const HEADER_GENERATED=['.next/types/routes.d.ts','.next/types/validator.ts','.next/types/cache-life.d.ts','.next/types/root-params.d.ts'];
+const HEADER_DOTENV=['.env','.env.local','.env.production','.env.production.local','.env.test','.env.test.local'];
+const HEADER_PINS=[{"name":"next/dist/server/config.js","bytes":95699,"sha256":"7824da4f810a6912a85f922ef572d1881f90693413ce6eb6ea69aaabb9fa240a","cap":131072},{"name":"next/dist/server/config-shared.js","bytes":14739,"sha256":"cc8b6197fd97a12b0d9257c9d7d4288347053fc8712b021d03c3bfad7a19cdd3","cap":32768},{"name":"next/dist/build/type-check.js","bytes":7456,"sha256":"09ccafabe63cde0bed5c9a4233efb0f055984ab9244e65449d5c3e59bbee0743","cap":32768},{"name":"next/dist/build/spinner.js","bytes":5134,"sha256":"be1c8c897dee1b0ee241eb8b8797440c7e80467ffd218475b6e3a3bd5d2faade","cap":32768},{"name":"next/dist/lib/verify-typescript-setup.js","bytes":13141,"sha256":"5b5dd09d64ceb9fdab76d75d99fc9646341cdd07290ac88756103e7b9fce3db9","cap":32768},{"name":"next/dist/lib/typescript/runTypeCheckCli.js","bytes":1521,"sha256":"ebec45a6082332d8bb4938ee2d382c63eeee46f95323e6d7e8d2d41d60252682","cap":32768},{"name":"next/dist/lib/typescript/runTypeScriptCli.js","bytes":9295,"sha256":"9462f0a83eb0c24e7cd1c33d22abade44e63664ff2897a74ddb88b70abe3c16a","cap":32768},{"name":"next/dist/build/index.js","bytes":192584,"sha256":"2799d2454917571699b37390caf74242ff0ba41ec696a5480b3d392916530ce8","cap":262144},{"name":"next/package.json","bytes":3188,"sha256":"546222266ef4402af870e96f03964570038e8498f4a4f7cb6dcf591f08cb07ec","cap":32768},{"name":"typescript/package.json","bytes":3620,"sha256":"822ef7ca6452205657b6288b066481ecf508bfbf43455d715cf7d3ec457561e6","cap":32768},{"name":"typescript/bin/tsc","bytes":45,"sha256":"8d5fa5bd883fec0979fc2004f1fe1d99aef40570155d550eadc0b03b55513bf0","cap":32768},{"name":"typescript/lib/tsc.js","bytes":267,"sha256":"2cffde0b8c6760dfb0b5b0382bbb7e00ba6a8b2d981b9205b256a700a481d983","cap":32768},{"name":"typescript/lib/_tsc.js","bytes":6213092,"sha256":"e8f349eabd48486bdb2bf9dc1a00c89d58297270c54b745838879e2859194419","cap":8388608},{"name":"typescript/lib/typescript.js","bytes":9112572,"sha256":"3ae902c92cc44dace175c0e69e13a4b0899f6983c6121d76b9ab8dd5795e7675","cap":16777216}];
+function sourceIndexFromTree(raw){
+ if(!Buffer.isBuffer(raw)||raw.length<1||raw.length>4194304)throw Error('HEADER_INDEX');
+ const text=new TextDecoder('utf-8',{fatal:true}).decode(raw);if(!text.endsWith('\0'))throw Error('HEADER_INDEX');
+ const tracked=[],seen=new Set();for(const item of text.slice(0,-1).split('\0')){
+  const m=/^(100644|100755) blob ([a-f0-9]{40})\t([^\x00-\x1f\x7f]+)$/.exec(item);if(!m)throw Error('HEADER_INDEX');
+  const path=m[3];if(path.startsWith('/')||/[\\:]/.test(path)||path.split('/').some(v=>!v||v==='.'||v==='..')||seen.has(path))throw Error('HEADER_INDEX');seen.add(path);
+  if(/\.(?:ts|tsx|js|mjs|cjs|mts|json)$/.test(path))tracked.push({path,git:m[2]});
+ }
+ tracked.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+ const result=Buffer.from(JSON.stringify({schema:1,head:HEADER_BASE,tree:HEADER_TREE,tracked,generatedFixed:HEADER_GENERATED},null,2)+'\n');
+ if(createHash('sha256').update(result).digest('hex')!==HEADER_INDEX_SHA){result.fill(0);throw Error('HEADER_INDEX');}return result;
+}
+function headerInputsAbsent(workspace,env,ops){
+ if(Object.hasOwn(env,'NODE_ENV')&&env.NODE_ENV!=='production')return false;
+ if(['__NEXT_PRIVATE_STANDALONE_CONFIG','NODE_OPTIONS','NODE_PATH','LD_PRELOAD','LD_LIBRARY_PATH'].some(k=>Object.hasOwn(env,k)))return false;
+ for(const name of HEADER_DOTENV){try{ops.lstatSync(posix.join(workspace,name));return false}catch(e){if(e?.code!=='ENOENT')return false}}
+ return true;
+}
+async function bindHeaderSources({workspace,env,req,bytes,canonical,ops,treeBytes}){
+ let sourceIndexRaw;
+ try{
+  if(!headerInputsAbsent(workspace,env,ops))throw Error('HEADER_SOURCE');sourceIndexRaw=sourceIndexFromTree(treeBytes());
+  const exactFiles=[['next.config.ts','883694123b99fc52c8e3459568bed4965a551c92988705759daff124c645f48a',4096],['tsconfig.json','cdee2afdf6577f9d608a8b6a2880c27c72d52b3fdb4175d6841c39c1593d5063',4096],['package.json','a64e7bcf1e3c3514871905b1522cd06c8d03179238079c8bbb2dd71d7f73c264',4096]];
+  for(const [name,pin,cap]of exactFiles){let raw;try{const file=posix.join(workspace,name);if(await canonical(file)!==file)throw Error();raw=await bytes(file,cap);if(createHash('sha256').update(raw).digest('hex')!==pin)throw Error()}finally{raw?.fill(0)}}
+  for(const p of HEADER_PINS){let raw;try{const file=req.resolve(p.name);if(!file.startsWith(workspace+'/node_modules/.pnpm/')||await canonical(file)!==file)throw Error();raw=await bytes(file,p.cap);if(createHash('sha256').update(raw).digest('hex')!==p.sha256||req.resolve(p.name)!==file||await canonical(file)!==file)throw Error()}finally{raw?.fill(0)}}
+  let generatedRootAbsentBefore=false;
+  try{const dir=posix.join(workspace,'.next'),s=ops.lstatSync(dir);if(!s.isDirectory()||s.isSymbolicLink()||ops.realpathSync(dir)!==dir)throw Error();try{ops.lstatSync(posix.join(dir,'types'))}catch(e){if(e?.code==='ENOENT')generatedRootAbsentBefore=true;else throw e}}catch(e){if(e?.code==='ENOENT')generatedRootAbsentBefore=true;}
+  return{runtimeSourceBound:true,sourceIndexRaw,generatedRootAbsentBefore};
+ }catch{sourceIndexRaw?.fill(0);return{runtimeSourceBound:false,sourceIndexRaw:Buffer.alloc(0),generatedRootAbsentBefore:false};}
+}
+
+return{bindHeaderSources,sourceIndexFromTree,headerInputsAbsent};})();
+
+const fallback=()=>codec.createTypeScriptHeaderObserver({}).finish({});
+function treeBytes(env){return execFileSync('git',['ls-tree','-r','-z','453bf489b6027eb3bb4260b5dc09f54a696c5efe'],{cwd:env.GITHUB_WORKSPACE,env,stdio:['ignore','pipe','ignore'],timeout:5000,maxBuffer:4194304});}
+async function prepare(env){
+ let rawTree,pre,bridge,sourceResolver;
+ try{
+  rawTree=treeBytes(env);
+  const args={workspace:env.GITHUB_WORKSPACE,env,req:createRequire(join(env.GITHUB_WORKSPACE,'package.json')),bytes:runtimeBytes,canonical:realpath,ops:headerFS,treeBytes:()=>Buffer.from(rawTree)};
+  pre=await source.bindHeaderSources(args);
+  if(pre.runtimeSourceBound)sourceResolver=resolver.createSingleSourceResolver({workspace:env.GITHUB_WORKSPACE,uid:process.getuid(),sourceIndexRaw:pre.sourceIndexRaw,generatedRootAbsentBefore:pre.generatedRootAbsentBefore});
+  bridge=binding.bindHeaderToOwnedBuild({createObserver:codec.createTypeScriptHeaderObserver,sourceResolver,sourceIndexRaw:pre.sourceIndexRaw,runtimeSourceBound:pre.runtimeSourceBound});
+  return{decorate:adapter=>bridge.decorate(adapter),async finish(startup){let post;try{post=await source.bindHeaderSources(args);return pre.runtimeSourceBound&&post.runtimeSourceBound?bridge.finish(startup):fallback();}catch{return fallback()}finally{pre.sourceIndexRaw.fill(0);post?.sourceIndexRaw.fill(0);rawTree?.fill(0)}}};
+ }catch{rawTree?.fill(0);pre?.sourceIndexRaw.fill(0);return{decorate:adapter=>adapter,async finish(){return fallback()}}}
+}
+function decode(raw,env){
+ if(!Buffer.isBuffer(raw)||raw.length<1||raw.length>1024)throw Error('HEADER_SHAPE');
+ const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));if(!raw.equals(Buffer.from(JSON.stringify(value))))throw Error('HEADER_SHAPE');
+ let rawTree,indexRaw;
+ try{rawTree=treeBytes(env);indexRaw=source.sourceIndexFromTree(rawTree);const index=JSON.parse(indexRaw),tracked=new Set(index.tracked.map(r=>r.path)),generated=new Set(index.generatedFixed);
+ const exact=(v,k)=>v&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).sort().join(',')===k.slice().sort().join(',');const integer=(n,max)=>Number.isInteger(n)&&n>=1&&n<=max;
+const reasons=['RUNTIME_SOURCE_UNBOUND','SOURCE_INDEX_UNBOUND','FRAME_CAP','HEADER_SOURCE_UNBOUND','HEADER_SHAPE_UNAVAILABLE','BUILD_UNSETTLED','NO_COMPLETE_HEADER','OWNED_PID_UNBOUND','SOURCE_CONTENT_UNBOUND','GENERATED_SNAPSHOT_UNBOUND','SOURCE_ENCODING_UNAVAILABLE','SOURCE_LOCATION_UNAVAILABLE'];
+function header(v){if(!exact(v,['schema','kind','status','reason','diagnostic','origin','phase','actualDiagnosticObjectObserved','compilerReproduction','firstCompilerDiagnosticProven','acceptance'])||v.schema!==1||v.kind!=='P6_TYPESCRIPT_HEADER_METADATA'||v.origin!=='OWNED_BUILD_FORMATTED_HEADER_ONLY'||v.phase!=='UNKNOWN_NOT_FENCED'||v.actualDiagnosticObjectObserved!==false||v.compilerReproduction!==false||v.firstCompilerDiagnosticProven!==false||v.acceptance!==0||Buffer.byteLength(JSON.stringify(v))>1024)throw Error('HEADER_SHAPE');
+ if(v.status==='UNAVAILABLE'){if(v.diagnostic!==null||!reasons.includes(v.reason))throw Error('HEADER_UNAVAILABLE');return v;}
+ if(v.status!=='OBSERVED'||!exact(v.diagnostic,['code','sourceId','sourceKind','line','column'])||!integer(v.diagnostic.code,999999))throw Error('HEADER_DIAG');const d=v.diagnostic;
+ if(v.reason==='NO_SOURCE_LOCATION'){if(d.sourceKind!=='NO_FILE'||d.sourceId!==null||d.line!==null||d.column!==null)throw Error('HEADER_NOFILE');return v;}
+ if(v.reason!=='COMPLETE_FORMATTED_HEADER'||typeof d.sourceId!=='string'||!integer(d.line,9999999)||!integer(d.column,9999999)||!(d.sourceKind==='TRACKED_GIT_BLOB'&&tracked.has(d.sourceId)||d.sourceKind==='NEXT_GENERATED_OWNED_SNAPSHOT'&&generated.has(d.sourceId)))throw Error('HEADER_SOURCE');return v;}
+
+ return header(value);
+ }finally{rawTree?.fill(0);indexRaw?.fill(0)}
+}
+return Object.freeze({prepare,decode,fallback});
+})();
+
 const STARTUP_COMPONENT_PATH = "scripts/diagnostics/p6-startup-phases.mjs";
 const STARTUP_COMPONENT_SHA = "81f326a9ab7c8828969eed542e86daf4efea79a070a1f1d15130130510d16a85";
 const STARTUP_ENTRY = "import {pathToFileURL} from 'node:url';\nimport {join} from 'node:path';\nlet code=1;\ntry{const driver=await import(pathToFileURL(join(process.env.GITHUB_WORKSPACE,'scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs')).href);code=await driver.runStartupChild(process.env);}catch{}\nprocess.exit(code===0?0:1);\n";
@@ -2766,7 +2977,7 @@ export async function assertStartupChildOwner(env,scope,deadline=performance.now
   return {runtime,optionalLoad,expectedConfig};
 }
 export async function runStartupChild(env) {
-  let admitted=false,result,component;
+  let admitted=false,result,component,typescriptHeader=p6TypeScriptHeader.fallback();
   const scope=env.P6_COLL_OUTPUT_SCOPE;
   try {
     const owner=await assertStartupChildOwner(env,scope);admitted=true;
@@ -2782,7 +2993,9 @@ export async function runStartupChild(env) {
     // It is captured once, never renewed per assertion or inspection.
     const ownerDeadline=performance.now()+240000;
     const adapter=component.ownedApiAdapter(apis,childEnv,()=>assertStartupChildOwner(process.env,scope,ownerDeadline));
-    result=await component.runBuildOnly(plan,adapter);
+    const headerObserver=await p6TypeScriptHeader.prepare(childEnv);
+    result=await component.runBuildOnly(plan,headerObserver.decorate(adapter));
+    typescriptHeader=await headerObserver.finish(result);
   } catch { result=startupUnavailable(); }
   if(!admitted)return 1;
   try {
@@ -2790,6 +3003,7 @@ export async function runStartupChild(env) {
     const bytes=component.encodeStartup(result);
     await writeFile(join(scope,"p6-startup-phases-closed.json"),bytes,{flag:"wx",mode:0o600});
     bytes.fill(0);
+    try{const headerBytes=Buffer.from(JSON.stringify(typescriptHeader));try{runtimeNeed(headerBytes.length<=1024,"RECEIPT");await writeFile(join(scope,"p6-typescript-header-closed.json"),headerBytes,{flag:"wx",mode:0o600});}finally{headerBytes.fill(0)}}catch{/* Optional fixed metadata never replaces the original build result. */}
     return result.completion==="BUILD_EXIT_ZERO"?0:1;
   } catch { return 1; }
 }
@@ -2816,7 +3030,7 @@ async function runStartup(env,runtime) {
   if(!equalBinding(await readFixedObject(join(ownScope,"stack-intent.json"),4096),binding))negate();
   const folder=await mkdtemp(join(env.RUNNER_TEMP,"p6-auth-private-"));await matchScope(env,folder);
   const component=await startupModule(env);
-  let startup=startupUnavailable(),startupRead="NOT_SETTLED",restored=false,removed=false,launches=0,outcome="UNKNOWN",settledOuter=false;
+  let startup=startupUnavailable(),startupRead="NOT_SETTLED",restored=false,removed=false,launches=0,outcome="UNKNOWN",settledOuter=false,typescriptHeader=p6TypeScriptHeader.fallback();
   let lifecycle=projectRuntime(undefined,undefined,0,"UNKNOWN"),runtimeUse="UNVERIFIED";
   try {
     const load=await optionalLoadLaunch(env,cwd,folder);
@@ -2840,7 +3054,8 @@ async function runStartup(env,runtime) {
     });
     lifecycle=projectRuntime(result.receipt,result.exitCode,launches,outcome);
     if(settledOuter){let raw;try{raw=await readBounded(join(folder,"p6-startup-phases-closed.json"),2048);startup=component.decodeStartup(raw);startupRead="OBSERVED";}
-      catch(error){startupRead=error?.code==="ENOENT"?"ABSENT":"REFUSED";}finally{raw?.fill(0);}}
+      catch(error){startupRead=error?.code==="ENOENT"?"ABSENT":"REFUSED";}finally{raw?.fill(0);}
+      let headerRaw;try{headerRaw=await readBounded(join(folder,"p6-typescript-header-closed.json"),1024);typescriptHeader=p6TypeScriptHeader.decode(headerRaw,env);}catch{typescriptHeader=p6TypeScriptHeader.fallback();}finally{headerRaw?.fill(0);}}
   } catch { lifecycle=projectRuntime(undefined,undefined,launches>0?1:0,outcome); }
   finally {
     if(launches===0||settledOuter){
@@ -2851,7 +3066,7 @@ async function runStartup(env,runtime) {
   try{runtimeUse=await closeStartupRuntime(env);}catch{}
   const qualified=startupRead==="OBSERVED"&&startupChainQualified(startup,lifecycle,restored,removed,runtimeUse);
   const outer={schema:2,kind:"P6_BUILD_ONLY_OUTER",head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,startupRead,startup,
-    lifecycle,restored,ephemeralRemoved:removed,runtimeUse,buildOnlyQualified:qualified,requiredExternalStop:"NOT_OBSERVED_AT_PRODUCER",caseExecution:"NOT_RUN",acceptance:0};
+    lifecycle,restored,ephemeralRemoved:removed,runtimeUse,buildOnlyQualified:qualified,requiredExternalStop:"NOT_OBSERVED_AT_PRODUCER",caseExecution:"NOT_RUN",acceptance:0,typescriptHeader};
   const bytes=Buffer.from(JSON.stringify(outer));runtimeNeed(bytes.length<=8192,"RECEIPT");
   await writeFile(join(env.RUNNER_TEMP,"p6-request-local-order-closed.json"),bytes,{flag:"wx",mode:0o600});bytes.fill(0);
   const functional=encodeClosed(unavailable(),lifecycle,removed);
