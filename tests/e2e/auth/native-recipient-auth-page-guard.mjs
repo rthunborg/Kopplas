@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { types } from "node:util";
+import { appLocations } from "./native-recipient-exact-app.mjs";
 import { requireOnboardingGuardAdmission } from "./onboarding-native-admission.mjs";
 import { loadOnboardingBuildPolicy, onboardingAppRequestAllowed } from "./onboarding-build-policy.mjs";
 import { requireOnboardingDefaultDenial } from "./onboarding-root-denial.mjs";
@@ -50,7 +51,7 @@ function continueRuntimeIdentity(context, cdp) {
 }
 function bindContinueErrorSource(context, cdp) {
   try {
-    const fromGuard = createRequire(import.meta.url);
+    const fromGuard = createRequire(join(appLocations().tooling, "package.json"));
     const fromTest = createRequire(fromGuard.resolve("@playwright/test/package.json"));
     const fromPlaywright = createRequire(fromTest.resolve("playwright/package.json"));
     const metadata = fromPlaywright.resolve("playwright-core/package.json");

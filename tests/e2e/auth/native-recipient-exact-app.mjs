@@ -6,7 +6,7 @@ import { isAbsolute, join, resolve } from "node:path";
 export const APP_HEAD = "0735b1da7fc2dfbfc194f1c2c855a720fb918f8a";
 export const APP_TREE = "245c59549cab9ee12f1a55207728becdd638e8d7";
 export const APP_INDEX = "a4a24d3d6610c49d7b8e867f1ad86aa3abe54774f4e97613ad5192a27d3f8b62";
-export const EXACT_REF = "refs/heads/codex/diagnostic-era-first-invalid-continue-kind-20261209";
+export const EXACT_REF = "refs/heads/codex/diagnostic-era-first-invalid-continue-kind-list-fix-20261209";
 const need = (condition, code) => { if (!condition) throw new Error(code); };
 const sha = value => createHash("sha256").update(value).digest("hex");
 const PINS = Object.freeze({
