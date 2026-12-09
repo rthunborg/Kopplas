@@ -11,13 +11,13 @@ import { onboardingCases, requireOnboardingCaseListing, requireOnboardingCaseSou
 import { requireOnboardingGuardAdmission } from "./onboarding-native-admission.mjs";
 import { writeOnboardingBuildPolicy, loadOnboardingBuildPolicy } from "./onboarding-build-policy.mjs";
 export { assertHosted, runtimeRoot, ORIGIN, REF };
-export const BASE = "a03b966d584c49573338b79827c19c8867a2064b";
+export const BASE = "440f882738bbfa3ee578c80386d83825cdcfdb22";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
-const recoverySHA = "ee329908c6c2e2f211cc51ecb5a5237d23a96495318f83c8f3da820621f147f3";
-const isolatedProfileSHA = "7f78a6b609ae957623ec39b1bde34b14acd26de0a7b38a3288081ed5fddf3cb3";
+const recoverySHA = "630a7d956d45573b98ce181b5f85aab58447b5a6d35f33e7a2c36cfc2fecef96";
+const isolatedProfileSHA = "d152de3879336e4235991b306ae8ac1ad43a27d6e3ddaf37bc23dd3a663655a4";
 const recoveryName = "onboarding-local-recovery.html";
-const exactChanges = "M\t.github/workflows/era-native-recipient-https.yml\nM\ttests/e2e/auth/native-recipient-exact-app.mjs\nM\ttests/e2e/auth/native-recipient-hosted-control.mjs\nM\ttests/e2e/auth/native-recipient-runtime-metadata.mjs\nM\ttests/e2e/auth/onboarding-native-cases.mjs";
+const exactChanges = "M\t.github/workflows/era-native-recipient-https.yml\nM\ttests/e2e/auth/native-recipient-auth-page-guard.mjs\nM\ttests/e2e/auth/native-recipient-carrier.pure.test.mjs\nM\ttests/e2e/auth/native-recipient-exact-app.mjs\nM\ttests/e2e/auth/native-recipient-fixed-tls-browser.mjs\nM\ttests/e2e/auth/native-recipient-hosted-control.mjs\nM\ttests/e2e/auth/native-recipient-loopback-certificate.ps1\nM\ttests/e2e/auth/native-recipient-loopback-https.mjs\nM\ttests/e2e/auth/native-recipient-network-fixture.ts\nM\ttests/e2e/auth/native-recipient-runtime-metadata.mjs\nM\ttests/e2e/auth/onboarding-build-policy.mjs\nM\ttests/e2e/auth/onboarding-local-profile.mjs\nM\ttests/e2e/auth/onboarding-local-recovery.html\nM\ttests/e2e/auth/onboarding-native-cases.mjs\nM\ttests/e2e/auth/onboarding-renewal-native.e2e.spec.ts\nM\ttests/e2e/auth/playwright.native-recipient-https.config.ts\nA\ttests/e2e/auth/receiver-boundary-preflight.ts\nA\ttests/e2e/auth/receiver-boundary.mjs";
 export const sha = b => createHash("sha256").update(b).digest("hex");
 const save = (f, value) => {
   const fd = openSync(f, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
@@ -86,7 +86,7 @@ function prepare() {
 }
 function certificate() {
   const root = runtimeRoot(), cert = new X509Certificate(readFileSync(join(root, "loopback.cer")));
-  if (cert.ca || cert.checkIP("127.0.0.1") !== "127.0.0.1" || cert.subjectAltName !== "IP Address:127.0.0.1" || Date.parse(cert.validTo) - Date.now() > 46 * 60_000 || Date.parse(cert.validTo) < Date.now() + 15 * 60_000) throw new Error("LOOPBACK_CERTIFICATE_IDENTITY_REQUIRED");
+  if (cert.ca || cert.checkHost("localhost", { subject: "never", wildcards: false }) !== "localhost" || cert.subjectAltName !== "DNS:localhost" || Date.parse(cert.validTo) - Date.now() > 46 * 60_000 || Date.parse(cert.validTo) < Date.now() + 15 * 60_000) throw new Error("LOOPBACK_CERTIFICATE_IDENTITY_REQUIRED");
   if ((statSync(join(root, "loopback.pfx")).mode & 0o077) !== 0) throw new Error("PRIVATE_PFX_MODE_REQUIRED");
   save(join(root, "certificate.json"), { spki: createHash("sha256").update(cert.publicKey.export({ type: "spki", format: "der" })).digest("base64"), certSHA256: sha(cert.raw), origin: ORIGIN, validTo: cert.validTo, nonCA: true, serverOnly: true });
 }

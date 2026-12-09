@@ -5,7 +5,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { appLocations, exactAppBinding } from "./native-recipient-exact-app.mjs";
 import { runtimeRoot } from "./native-recipient-runtime-metadata.mjs";
 
-const APP = "https://127.0.0.1:58343";
+const APP = "https://localhost:58343";
 const CAP = 1_048_576;
 const need = value => { if (!value) throw new Error("ONBOARDING_FINITE_BUILD_POLICY_REFUSED"); };
 const digest = value => createHash("sha256").update(value).digest("hex");

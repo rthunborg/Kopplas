@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 const configSHA256 = "2e705621c89872cc0291e3ee54a08e55e072a14272b43e6248874650549bdfed";
-export const onboardingOrigin = "https://127.0.0.1:58343";
+export const onboardingOrigin = "https://localhost:58343";
 export const recoveryTemplatePath = "./supabase/templates/onboarding-local-recovery.html";
 export const recoverySubject = "Återställ lösenord för det isolerade Kopplas-testet";
 export const mailBudgets = Object.freeze({

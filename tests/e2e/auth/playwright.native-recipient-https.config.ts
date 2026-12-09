@@ -27,8 +27,8 @@ export default defineConfig({
   projects: [{ name: onboardingProject, use: { ...devices["Desktop Chrome"] } }],
   webServer: {
     cwd: app, command: `node "${join(tooling, "tests/e2e/auth/native-recipient-loopback-https.mjs")}" serve`,
-    // Backend readiness; TLS is independently checked by the runner before tests.
-    url: "http://127.0.0.1:58344/login", timeout: 240_000, reuseExistingServer: false,
+    // Owned public listener opens only after authenticated IPC backend-ready. TLS/app proof is the accountless preflight.
+    port: 58343, timeout: 240_000, reuseExistingServer: false,
     stdout: "ignore", stderr: "ignore", gracefulShutdown: { signal: "SIGTERM", timeout: 12_000 },
     env: { NEXT_PUBLIC_APP_URL: ORIGIN, NEXT_PUBLIC_SUPABASE_URL: LOCAL_SUPABASE_URL,
       NEXT_PUBLIC_SUPABASE_ANON_KEY: LOCAL_SUPABASE_ANON_KEY,

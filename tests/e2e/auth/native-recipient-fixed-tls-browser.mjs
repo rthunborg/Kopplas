@@ -47,7 +47,7 @@ function publicCertificateSpki(source) {
   const cert = new X509Certificate(raw), manifestRaw = readFileSync(join(root, "certificate.json")); need(manifestRaw.length <= 4096, "PUBLIC_CERTIFICATE_MANIFEST_CAP");
   const manifest = JSON.parse(manifestRaw.toString("utf8"));
   const spki = createHash("sha256").update(cert.publicKey.export({ type: "spki", format: "der" })).digest("base64");
-  need(!cert.ca && cert.checkIP("127.0.0.1") === "127.0.0.1" && cert.subjectAltName === "IP Address:127.0.0.1" && manifest.spki === spki && manifest.certSHA256 === sha(cert.raw) && manifest.origin === ORIGIN && manifest.nonCA === true && manifest.serverOnly === true && manifest.validTo === cert.validTo, "OWNED_PUBLIC_CERTIFICATE_IDENTITY_REQUIRED");
+  need(!cert.ca && cert.checkHost("localhost", { subject: "never", wildcards: false }) === "localhost" && cert.subjectAltName === "DNS:localhost" && manifest.spki === spki && manifest.certSHA256 === sha(cert.raw) && manifest.origin === ORIGIN && manifest.nonCA === true && manifest.serverOnly === true && manifest.validTo === cert.validTo, "OWNED_PUBLIC_CERTIFICATE_IDENTITY_REQUIRED");
   need(Date.parse(cert.validTo) > Date.now() + 15 * 60_000 && Date.parse(cert.validTo) <= Date.now() + 46 * 60_000, "OWNED_PUBLIC_CERTIFICATE_WINDOW_REQUIRED");
   return spki;
 }

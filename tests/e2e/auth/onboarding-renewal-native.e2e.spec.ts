@@ -1,3 +1,4 @@
+import { requireReceiverPreflight } from "./receiver-boundary-preflight";
 import { createRenewalSetupPoint, observeRenewalIssuerPasswordTransport } from "./onboarding-native-cases.mjs";
 import { loadOnboardingBuildPolicy, onboardingAppRequestAllowed } from "./onboarding-build-policy.mjs";
 import { qualifyOnboardingDefaultDenial } from "./onboarding-root-denial.mjs";
@@ -16,7 +17,7 @@ import { enrollOnboardingIssuer, type OnboardingIssuer } from "./onboarding-owne
 import { armOwnedOnboardingPage, ownsOnboardingRootRequest } from "./native-recipient-auth-page-guard.mjs";
 import { requireOnboardingGuardAdmission } from "./onboarding-native-admission.mjs";
 
-const APP = "https://127.0.0.1:58343";
+const APP = "https://localhost:58343";
 const AUTH = "http://127.0.0.1:54321";
 const MAIL = "http://127.0.0.1:54324";
 const ADMIN_RECIPIENT = "era-password-admin-reset-20261207@example.test";
@@ -413,6 +414,7 @@ test(CASE, async ({ browser, context }, info) => {
   await qualifyOnboardingDefaultDenial(browser);
   const sourceProof = await requireRenewalRuntimeSource();
   await installIsolatedStatus();
+  await requireReceiverPreflight(info);
   await proved("AUTH_SOURCE_BOUND");
   const setupPoint = createRenewalSetupPoint(info);
   setupPoint("GUARD_LOAD");
@@ -527,7 +529,7 @@ test(CASE, async ({ browser, context }, info) => {
         setupPoint("RECEIVER_HTTP200_CONFIRM_AFTER_FAILURE_UNAVAILABLE");
         const receiverObservation = receiverMain.evaluate(main => {
           if (!(main instanceof HTMLElement) || main.tagName !== "MAIN" || !main.isConnected
-            || main.ownerDocument.location.origin !== "https://127.0.0.1:58343"
+            || main.ownerDocument.location.origin !== "https://localhost:58343"
             || main.ownerDocument.location.pathname !== "/auth/admin-recovery/confirm") return "AMBIGUOUS_OR_UNAVAILABLE";
           const alerts = main.querySelectorAll(':scope > p[role="alert"]');
           const forms = main.querySelectorAll(':scope > form[method="post"][action="/auth/admin-recovery"]');

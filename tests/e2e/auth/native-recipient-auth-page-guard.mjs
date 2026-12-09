@@ -3,7 +3,7 @@ import { requireOnboardingGuardAdmission } from "./onboarding-native-admission.m
 import { loadOnboardingBuildPolicy, onboardingAppRequestAllowed } from "./onboarding-build-policy.mjs";
 import { requireOnboardingDefaultDenial } from "./onboarding-root-denial.mjs";
 
-const APP = "https://127.0.0.1:58343";
+const APP = "https://localhost:58343";
 const AUTH = "http://127.0.0.1:54321";
 const CALLBACK = `${APP}/auth/invite/confirm`;
 const guardError = () => new Error("ONBOARDING_AUTH_PAGE_GUARD_REFUSED");

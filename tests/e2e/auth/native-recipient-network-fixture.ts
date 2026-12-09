@@ -15,12 +15,12 @@ export const test = base.extend({
     const manifest = JSON.parse(readFileSync(join(root, "certificate.json"), "utf8")) as { spki: string };
     await witness(base, "FIXTURE_TLS_HEALTH_ENTERED");
     await new Promise<void>((done, reject) => {
-      const request = https.get("https://127.0.0.1:58343/__era_native_tls_ready", { ca: cert.toString(), timeout: 3_000, rejectUnauthorized: true, agent: false }, response => {
+      const request = https.get("https://localhost:58343/__era_native_tls_ready", { ca: cert.toString(), timeout: 3_000, rejectUnauthorized: true, agent: false, family: 4, lookup(host, _options, done) { if (host !== "localhost") return done(new Error("NATIVE_TLS_LOCALHOST_REQUIRED"), "", 4); done(null, "127.0.0.1", 4); } }, response => {
         const peer = new X509Certificate((response.socket as import("node:tls").TLSSocket).getPeerCertificate().raw);
         const spki = createHash("sha256").update(peer.publicKey.export({ type: "spki", format: "der" })).digest("base64");
         let count = 0; const pieces: Buffer[] = [];
         response.on("data", (part: Buffer) => { count += part.length; if (count > 512) { request.destroy(); reject(new Error("NATIVE_TLS_HEALTH_CAP")); } else pieces.push(part); });
-        response.on("end", () => { if (response.statusCode !== 200 || spki !== manifest.spki || Buffer.concat(pieces).toString() !== '{"kind":"ERA_NATIVE_TLS","origin":"https://127.0.0.1:58343"}') reject(new Error("NATIVE_TLS_HEALTH_IDENTITY")); else done(); });
+        response.on("end", () => { if (response.statusCode !== 200 || spki !== manifest.spki || Buffer.concat(pieces).toString() !== '{"kind":"ERA_NATIVE_TLS","origin":"https://localhost:58343"}') reject(new Error("NATIVE_TLS_HEALTH_IDENTITY")); else done(); });
       });
       request.on("error", () => reject(new Error("NATIVE_TLS_HEALTH_UNAVAILABLE"))); request.on("timeout", () => request.destroy());
     });
@@ -29,7 +29,7 @@ export const test = base.extend({
     await context.routeWebSocket(/.*/, socket => { forbidden = true; socket.close(); });
     await context.route("**/*", async (route) => {
       const url = new URL(route.request().url());
-      if (url.origin === "https://127.0.0.1:58343" && !url.username && !url.password) await route.continue();
+      if (url.origin === "https://localhost:58343" && !url.username && !url.password) await route.continue();
       else { forbidden = true; await route.abort("blockedbyclient"); }
     });
     await witness(base, "FIXTURE_POLICY_PASSED");

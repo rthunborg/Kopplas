@@ -11,29 +11,37 @@ export const onboardingCases = Object.freeze([Object.freeze({
 export const onboardingTestMatch = Object.freeze([recoveryFile]);
 export const onboardingProject = "chromium";
 const sourcePins = Object.freeze({
+  "tests/e2e/auth/receiver-boundary-preflight.ts": [
+    6348,
+    "195786e7b4227ec68c09b25eb8f47cb2d22ba3d0fcde499437e687bd3f40bb56"
+  ],
+  "tests/e2e/auth/receiver-boundary.mjs": [
+    7902,
+    "293f2a0272d22949b7638953c29b9b8875dafb02b94f2f4b3146fb0a92eca2e3"
+  ],
   "tests/e2e/auth/native-recipient-auth-page-guard.mjs": [
     23033,
-    "dd1d5cdea787c98f4b87c6da65c3b55656b3d8ea1cc166c1b7558708020f47c7"
+    "bcfbbad3438f3706c37215d15057f441c0039d0c27cc7efa82a6925f53edbaab"
   ],
   "tests/e2e/auth/native-recipient-exact-app.mjs": [
-    7149,
-    "21ed2fd5b208e592b4ceee1f4f8826443856ee008dea2351f4e7f85896ec8f45"
+    7155,
+    "f7262e7fdba2d07c9d90c27b7a6815d53e4f07a8f8ec9422aff11c266d35ed3e"
   ],
   "tests/e2e/auth/native-recipient-runtime-metadata.mjs": [
-    1669,
-    "f6ddafb1ea3edb8f23e478a1953c816f9058b650f4c8474641860467a1b1021b"
+    1675,
+    "fb0e700f21cd6e780c4152f8cc62cbdef4b03160cb23507a56f8efd61baf8c08"
   ],
   "tests/e2e/auth/onboarding-build-policy.mjs": [
     6337,
-    "367d3e9b89326353c4b7b1c49e4c3a07df0d0b8327ca1b64d01d35ae8f5755e9"
+    "b3e24492b70198f36dccf544ab7efc0bc97029d7a90edf2a6f64328074e95ee6"
   ],
   "tests/e2e/auth/onboarding-local-profile.mjs": [
     2169,
-    "0eaf5d9c16517683de3fdf4165c6c109472d86c850ff8b53d9743ac84bf9e25d"
+    "6633cacd76f2f950eb250045ca9b9681b9547f438d4a66c84536adbae35e8126"
   ],
   "tests/e2e/auth/onboarding-local-recovery.html": [
     619,
-    "ee329908c6c2e2f211cc51ecb5a5237d23a96495318f83c8f3da820621f147f3"
+    "630a7d956d45573b98ce181b5f85aab58447b5a6d35f33e7a2c36cfc2fecef96"
   ],
   "tests/e2e/auth/onboarding-native-admission.mjs": [
     144,
@@ -48,16 +56,16 @@ const sourcePins = Object.freeze({
     "34fc8c4ccfdee65f91c97b957d7677276b90e2876cc00f7cfb1e8f021a63e429"
   ],
   "tests/e2e/auth/onboarding-renewal-native.e2e.spec.ts": [
-    41172,
-    "a972cf0a6cfb6e1cc4a4afa7870637c42a640e508e9b14c08e71c86457b1acb8"
+    41286,
+    "350041b2a1c45d85bf2fe43391ebc8822707d448c001029942040517e285aec7"
   ],
   "tests/e2e/auth/onboarding-root-denial.mjs": [
     4235,
     "078c20f509ea6549ab658584bc3d09bfa791767182b3267ea69311234fa7975c"
   ],
   "tests/e2e/auth/playwright.native-recipient-https.config.ts": [
-    2956,
-    "5cf84721a18ab5567c57f45d50031cb8e73c7ae0471055ca101d58e21f1cf855"
+    2972,
+    "5cafdafe8349889b9f0a6cfc46574383760d53b3706dbe5ed3be7ecba38bea0b"
   ],
   "tests/e2e/auth/renewal-age-owned-fixture.sql": [
     8952,
@@ -82,6 +90,14 @@ const sourcePins = Object.freeze({
   "tests/factories/platform-operators.ts": [
     62220,
     "cdf0bfb48d5b0ad7806f7bf7c8fa116ea189325ef7b5deec849c86dbb331c5e7"
+  ],
+  "tests/e2e/auth/native-recipient-network-fixture.ts": [
+    3314,
+    "14b37663cba29679a5b6a369b67c27f41570fc80f4e42ba99068d3424ede7979"
+  ],
+  "tests/e2e/auth/native-recipient-carrier.pure.test.mjs": [
+    4062,
+    "9ae2c3fff41b84220e05634e5b98f4d88a243236eceaf4ac184882c5cb90bc43"
   ]
 });
 
@@ -182,7 +198,7 @@ export function observeRenewalIssuerPasswordTransport(page, info, expectedEmail)
       return url.origin === "http://127.0.0.1:54321" && url.pathname === "/auth/v1/token"
         && !url.username && !url.password && !url.hash && url.searchParams.size === 1
         && url.searchParams.get("grant_type") === "password"
-        && request.headers().origin === "https://127.0.0.1:58343"
+        && request.headers().origin === "https://localhost:58343"
         && typeof expectedEmail === "string" && request.postDataJSON()?.email === expectedEmail;
     } catch { return false; }
   };
