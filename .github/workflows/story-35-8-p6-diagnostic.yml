@@ -8,12 +8,11 @@ permissions:
   contents: read
 jobs:
   p6-auth-readiness:
-    if: true && github.repository == 'rthunborg/Kopplas' && github.repository_id == '1269069679' && github.actor == 'rthunborg' && github.actor_id == '53317458' && github.triggering_actor == 'rthunborg' && !github.event.created && !github.event.forced && !github.event.deleted && github.event.before == 'fb7f0877c63d35007e7a856ad67bb49229bb9c9e' && github.run_attempt == '1' && github.event.after == github.sha
+    if: true && github.repository == 'rthunborg/Kopplas' && github.repository_id == '1269069679' && github.actor == 'rthunborg' && github.actor_id == '53317458' && github.triggering_actor == 'rthunborg' && !github.event.created && !github.event.forced && !github.event.deleted && github.event.before == 'aab22b278f5510920a4793dfb6c333b3d3f015ed' && github.run_attempt == '1' && github.event.after == github.sha
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       SUPABASE_TEST_REQUIRED: '1'
-      P6_STARTUP_PHASES_ONLY: '1'
       BOOKING_CONFLICT_ATTESTATION_KEY_ID: test_v1
       BOOKING_CONFLICT_ATTESTATION_HMAC_SECRET: local-test-only-booking-conflict-attestation-secret-v1
     steps:
@@ -31,10 +30,9 @@ jobs:
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA fb7f0877c63d35007e7a856ad67bb49229bb9c9e"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA aab22b278f5510920a4793dfb6c333b3d3f015ed"
           git diff-tree --no-commit-id --name-only -r HEAD | diff -u <(printf '%s\n' \
-            .github/workflows/story-35-8-p6-diagnostic.yml \
-            scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs) - >/dev/null
+            .github/workflows/story-35-8-p6-diagnostic.yml) - >/dev/null
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
         with:
           dest: ${{ runner.temp }}/p6-pnpm
@@ -97,13 +95,13 @@ jobs:
           exit 1
       - name: Verify the same migration, seed and Auth state
         run: node scripts/verify/check-local-supabase-reset.mjs >/dev/null 2>&1
-      - name: Observe only the fixed owned Next build without Chromium
+      - name: Observe only the one P6 authorization readiness case
         id: probe
         timeout-minutes: 15
         env:
           CALENDAR_FEED_CI_DISPOSABLE_STACK: ${{ github.run_id }}:${{ github.run_attempt }}:${{ github.job }}
           P6_EMITTED_LOAD_IDENTITY: '1'
-        run: '"${{ steps.runtime.outputs.node }}" scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs --startup-phases'
+        run: '"${{ steps.runtime.outputs.node }}" scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs'
       - name: Stop the owned synthetic stack
         id: owned_stop
         if: ${{ always() && steps.stack.outcome != 'skipped' }}
