@@ -211,6 +211,38 @@ export function classifyFirstAdminRenderFetchRefusal(event, url, facts) {
   } catch { return "FETCH_UNAVAILABLE"; }
 }
 
+// Record only the selected admitted outside-cohort Fetch envelope, never its raw values.
+const outsideRequestKinds = Object.freeze(["STATIC_SCRIPT_GET", "STATIC_STYLESHEET_GET", "STATIC_FONT_GET", "STATIC_IMAGE_GET", "STATIC_OTHER_GET", "INVITE_ACCEPT_DOCUMENT_GET", "INVITE_ACCEPT_OTHER_GET", "INVITE_ACCEPT_POST", "LOGIN_DOCUMENT_GET", "LOGIN_OTHER_GET", "FIXED_AUTH_DOCUMENT_GET", "FIXED_AUTH_OTHER_GET", "FIXED_AUTH_POST", "APP_OTHER_DOCUMENT_GET", "APP_OTHER_FETCH_GET", "APP_OTHER_OTHER_GET", "APP_OTHER_POST", "UNAVAILABLE"]);
+const outsideResourceTypes = Object.freeze(["Document","Stylesheet","Image","Media","Font","Script","TextTrack","XHR","Fetch","Prefetch","EventSource","WebSocket","Manifest","SignedExchange","Ping","CSPViolationReport","Preflight","FedCM","Other"]);
+function classifyFirstAdminOutsideRequest(event, url, facts) {
+  try {
+    if (!outsideResourceTypes.includes(event.resourceType)) return "UNAVAILABLE";
+    const family = classifyFirstAdminRenderFetchRefusal(event, url, facts);
+    const method = event.request?.method;
+    if (method === "GET" && family === "FETCH_APP_STATIC_EMPTY") {
+      return event.resourceType === "Script" ? "STATIC_SCRIPT_GET"
+        : event.resourceType === "Stylesheet" ? "STATIC_STYLESHEET_GET"
+          : event.resourceType === "Font" ? "STATIC_FONT_GET"
+            : event.resourceType === "Image" ? "STATIC_IMAGE_GET" : "STATIC_OTHER_GET";
+    }
+    if (family === "FETCH_APP_INVITE_ACCEPT") {
+      if (method === "POST") return "INVITE_ACCEPT_POST";
+      if (method === "GET") return event.resourceType === "Document" ? "INVITE_ACCEPT_DOCUMENT_GET" : "INVITE_ACCEPT_OTHER_GET";
+    }
+    if (method === "GET" && family === "FETCH_APP_LOGIN") return event.resourceType === "Document" ? "LOGIN_DOCUMENT_GET" : "LOGIN_OTHER_GET";
+    if (family === "FETCH_APP_FIXED_AUTH_ROUTE") {
+      if (method === "POST") return "FIXED_AUTH_POST";
+      if (method === "GET") return event.resourceType === "Document" ? "FIXED_AUTH_DOCUMENT_GET" : "FIXED_AUTH_OTHER_GET";
+    }
+    if (family === "FETCH_APP_OTHER_PATH") {
+      if (method === "POST") return "APP_OTHER_POST";
+      if (method === "GET") return event.resourceType === "Document" ? "APP_OTHER_DOCUMENT_GET"
+        : ["Fetch", "XHR"].includes(event.resourceType) ? "APP_OTHER_FETCH_GET" : "APP_OTHER_OTHER_GET";
+    }
+    return "UNAVAILABLE";
+  } catch { return "UNAVAILABLE"; }
+}
+
 // Observation only, using the existing owned CDP session. No command, wait or policy decision.
 function observeBootstrapTerminalAtCatch(frameId) {
   const rows = new Map(), cap = 128;
@@ -358,7 +390,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
       };
       cdp.on("Fetch.requestPaused", event => {
         let taskCommand = "UNAVAILABLE";
-        let continueWait, bootstrapCandidate;
+        let continueWait, bootstrapCandidate, outsideRequestKind;
         const task = (async () => {
           const id = event.requestId;
           if (typeof id !== "string" || fetchIds.has(id)) { latchInvalid("FETCH_ID_REJECTED"); return; }
@@ -425,6 +457,9 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
             const errorBinding = continueErrorBinding && continueBindingIsCurrent(context, cdp, continueErrorBinding)
               ? continueErrorBinding : undefined;
             bootstrapCandidate = bootstrapTerminal?.paused(event, url);
+            if (bootstrapCandidate === "OUTSIDE_BOOTSTRAP_COHORT") {
+              outsideRequestKind = classifyFirstAdminOutsideRequest(event, url, {closing, armed, frameId, memberPath});
+            }
             const send = cdp.send("Fetch.continueRequest", { requestId: id });
             if (observeFirstInvalid) continueWait = { deadlineError: undefined, errorBinding };
             await within(send, continueWait);
@@ -452,6 +487,9 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
                 : contextClosed || cdpClosed ? "AFTER_OWNED_CLOSE_EVENT" : "AFTER_BEGIN_CLOSE_NO_OWNED_CLOSE_EVENT";
               if (firstMissingJobPhase === "BEFORE_BEGIN_CLOSE") {
                 firstMissingJobTerminal = bootstrapTerminal?.finish(bootstrapCandidate) ?? "UNAVAILABLE";
+                if (firstMissingJobTerminal === "OUTSIDE_BOOTSTRAP_COHORT") {
+                  firstMissingJobTerminal += "_" + (outsideRequestKinds.includes(outsideRequestKind) ? outsideRequestKind : "UNAVAILABLE");
+                }
               }
             }
             latchInvalid(reason);
