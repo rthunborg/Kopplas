@@ -319,6 +319,90 @@ function observeBootstrapTerminalAtCatch(frameId) {
   };
 }
 
+// Passive only. IDs and exact paths are bounded, process-local matching keys.
+function observeOutsideStaticScriptTerminalAtCatch(frameId) {
+  const rows = new Map(), cap = 128;
+  let contains, stopped = false;
+  const validId = value => typeof value === "string" && value.length > 0 && value.length <= 256;
+  const stop = () => { stopped = true; contains = undefined; rows.clear(); };
+  const guard = operation => {
+    try { return operation(); } catch { stop(); return undefined; }
+  };
+  function reserve(id) {
+    if (!validId(id)) return undefined;
+    if (rows.has(id)) return rows.get(id);
+    if (rows.size >= cap) { stop(); return undefined; }
+    const row = { path: undefined, started: false, paused: false, terminal: undefined };
+    rows.set(id, row);
+    return row;
+  }
+  function directScriptPath(event, url, resourceType) {
+    return event.frameId === frameId && resourceType === "Script" && event.request?.method === "GET"
+      && url?.origin === APP && url.pathname.length <= 4096 && url.pathname.startsWith("/_next/static/")
+      && event.request.url === APP + url.pathname && contains(url.pathname) === false
+      ? url.pathname : undefined;
+  }
+  return {
+    bind(test) {
+      if (!stopped && !contains && typeof test === "function") contains = test;
+    },
+    request(event, url) {
+      guard(() => {
+        if (!contains) return;
+        const id = event.requestId, row = reserve(id);
+        if (!row) return;
+        const path = directScriptPath(event, url, event.type);
+        if (!path || row.started || row.terminal !== undefined || event.redirectResponse !== undefined
+            || !validId(event.loaderId) || (row.path !== undefined && row.path !== path)) {
+          rows.set(id, null);
+          return;
+        }
+        row.path = path;
+        row.started = true;
+      });
+    },
+    paused(event, url) {
+      return guard(() => {
+        if (!contains) return undefined;
+        const id = event.networkId, row = reserve(id);
+        if (!row) return undefined;
+        const path = directScriptPath(event, url, event.resourceType);
+        if (!path || row.paused || event.redirectedRequestId !== undefined || event.responseStatusCode !== undefined
+            || event.responseErrorReason !== undefined || (row.path !== undefined && row.path !== path)) {
+          rows.set(id, null);
+          return undefined;
+        }
+        row.path = path;
+        row.paused = true;
+        return { id, row };
+      });
+    },
+    terminal(event, outcome) {
+      guard(() => {
+        if (!contains) return;
+        const id = event.requestId, row = reserve(id);
+        if (!row) return;
+        if (!row.started || row.terminal !== undefined || (outcome === "FAILED" && event.type !== "Script")) {
+          rows.set(id, null);
+          return;
+        }
+        row.terminal = outcome;
+      });
+    },
+    finish(candidate) {
+      const value = guard(() => {
+        if (!contains || !candidate || rows.get(candidate.id) !== candidate.row || !candidate.row.started) return "NETWORK_UNAVAILABLE";
+        if (candidate.row.terminal === "FINISHED") return "NETWORK_FINISHED_BY_CATCH";
+        if (candidate.row.terminal === "FAILED") return "NETWORK_FAILED_BY_CATCH";
+        return "NETWORK_NO_TERMINAL_BY_CATCH";
+      });
+      stop();
+      return value ?? "NETWORK_UNAVAILABLE";
+    },
+    stop,
+  };
+}
+
 export function bindOnboardingPageGate({ context, page, mode, expectedEmail, memberPath }) {
   requireOnboardingDefaultDenial();
   const policy = loadOnboardingBuildPolicy();
@@ -363,10 +447,12 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
       frameId = (await within(cdp.send("Page.getFrameTree")))?.frameTree?.frame?.id;
       need(typeof frameId === "string" && frameId.length > 0);
       const bootstrapTerminal = observeFirstInvalid ? observeBootstrapTerminalAtCatch(frameId) : undefined;
+      const outsideStaticTerminal = observeFirstInvalid ? observeOutsideStaticScriptTerminalAtCatch(frameId) : undefined;
       cdp.on("Network.requestWillBeSent", event => {
         if (!count()) return;
         const url = parsed(event.request?.url);
         bootstrapTerminal?.request(event, url);
+        outsideStaticTerminal?.request(event, url);
         const fromOwnedVerify = verifyHref !== null && event.redirectResponse?.url === verifyHref
           && [302, 303].includes(event.redirectResponse.status);
         const fixedPreflight = mode === "recovery" && isFirstAdminRecoveryPreflightRecord(event, expectedEmail)
@@ -378,8 +464,14 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           fromOwnedVerify });
       });
       if (bootstrapTerminal) {
-        cdp.on("Network.loadingFinished", event => bootstrapTerminal.terminal(event, "FINISHED"));
-        cdp.on("Network.loadingFailed", event => bootstrapTerminal.terminal(event, "FAILED"));
+        cdp.on("Network.loadingFinished", event => {
+          bootstrapTerminal.terminal(event, "FINISHED");
+          outsideStaticTerminal?.terminal(event, "FINISHED");
+        });
+        cdp.on("Network.loadingFailed", event => {
+          bootstrapTerminal.terminal(event, "FAILED");
+          outsideStaticTerminal?.terminal(event, "FAILED");
+        });
       }
       await within(cdp.send("Network.enable"));
       const networkMatch = async event => {
@@ -390,12 +482,13 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
       };
       cdp.on("Fetch.requestPaused", event => {
         let taskCommand = "UNAVAILABLE";
-        let continueWait, bootstrapCandidate, outsideRequestKind;
+        let continueWait, bootstrapCandidate, outsideRequestKind, outsideStaticCandidate;
         const task = (async () => {
           const id = event.requestId;
           if (typeof id !== "string" || fetchIds.has(id)) { latchInvalid("FETCH_ID_REJECTED"); return; }
           fetchIds.add(id);
           const url = parsed(event.request?.url);
+          outsideStaticCandidate = outsideStaticTerminal?.paused(event, url);
           const recoveryInvalidAtEntry = invalid;
           let allow = count() && !closing && !invalid && armed && event.frameId === frameId && url
             && event.responseStatusCode === undefined && event.responseErrorReason === undefined;
@@ -489,6 +582,9 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
                 firstMissingJobTerminal = bootstrapTerminal?.finish(bootstrapCandidate) ?? "UNAVAILABLE";
                 if (firstMissingJobTerminal === "OUTSIDE_BOOTSTRAP_COHORT") {
                   firstMissingJobTerminal += "_" + (outsideRequestKinds.includes(outsideRequestKind) ? outsideRequestKind : "UNAVAILABLE");
+                  if (outsideRequestKind === "STATIC_SCRIPT_GET") {
+                    firstMissingJobTerminal += "_" + (outsideStaticTerminal?.finish(outsideStaticCandidate) ?? "NETWORK_UNAVAILABLE");
+                  }
                 }
               }
             }
@@ -513,14 +609,14 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           need(armed && !closing && !invalid && mode === "recovery" && verifyHref === null && isProviderVerify(parsed(href)));
           verifyHref = href;
         },
-        bindFirstAdminBootstrapTerminalCohort(contains) { bootstrapTerminal?.bind(contains); },
+        bindFirstAdminBootstrapTerminalCohort(contains) { bootstrapTerminal?.bind(contains); outsideStaticTerminal?.bind(contains); },
         firstAdminAcceptanceCloseOutcome() {
           if (mode !== "app" || expectedEmail !== "era-seven-day-capture-20261204@example.test") return "UNAVAILABLE";
           return acceptanceCloseOutcome === "INVALID_CONTINUE_SEND_NO_INTERCEPTION_JOB" && firstMissingJobPhase
             ? acceptanceCloseOutcome + "_" + firstMissingJobPhase + (firstMissingJobTerminal ? "_" + firstMissingJobTerminal : "")
             : acceptanceCloseOutcome;
         },
-        beginClose() { closing = true; armed = false; bootstrapTerminal?.stop(); },
+        beginClose() { closing = true; armed = false; bootstrapTerminal?.stop(); outsideStaticTerminal?.stop(); },
         async requireClosed() {
           const observeAcceptance = mode === "app" && expectedEmail === "era-seven-day-capture-20261204@example.test";
           if (observeAcceptance) acceptanceCloseOutcome = "SETTLEMENT_PENDING";
