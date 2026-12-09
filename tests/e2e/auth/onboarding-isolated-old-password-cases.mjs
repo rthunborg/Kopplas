@@ -24,12 +24,12 @@ const sourcePins = Object.freeze({
     "0350455d0228b9e71ba35471e0d42a634a4e77b735cd1981b6f25c3f8e86c883"
   ],
   "tests/e2e/auth/native-recipient-exact-app.mjs": [
-    7155,
-    "df6dc8482f71d1d417bd5475f64827fea20396821a6f7c8814123b81c232d515"
+    7153,
+    "b43b4e855ffe7e3f597a41b4742db479c01d89e97825c152a2b9d9f23e134593"
   ],
   "tests/e2e/auth/native-recipient-runtime-metadata.mjs": [
-    1675,
-    "893482b91f2eb51862558ab86f77fda9d1030f788bb746da3050db39a0c006bc"
+    1673,
+    "cf0b9c3f01c16660c2e97c44814c5feafd1a1171e3099a0457b43825ad1fc251"
   ],
   "tests/e2e/auth/onboarding-build-policy.mjs": [
     6337,
@@ -112,8 +112,8 @@ const sourcePins = Object.freeze({
     "01710e713e9bedf3fc70ae2a1b2425a03dfd4a2c035540ae710edbdcabf64acb"
   ],
   "tests/e2e/auth/onboarding-isolated-old-password-native.e2e.spec.ts": [
-    17691,
-    "6c19d53fbd256969c770e21f7d72218d7b5181317de95a309e0297211a9a12b4"
+    17633,
+    "4aa1563e379c15c20051f75d5d778f4045d0b090d5ed329547aefb3db9a9631d"
   ],
   "tests/e2e/auth/onboarding-isolated-old-password-closed-reporter.ts": [
     5656,

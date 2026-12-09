@@ -6,7 +6,7 @@ import { isAbsolute, join, resolve } from "node:path";
 export const APP_HEAD = "f92853bc9c39c66ca8f41cd3f2dadb30e0424b72";
 export const APP_TREE = "52b4f28b0d144e5a749dd144f70f2ea6a83f919d";
 export const APP_INDEX = "3082c8338c4d6b6978251fa1b09dfd799f27b6b3fa73c567247e1c7346314727";
-export const EXACT_REF = "refs/heads/codex/diagnostic-era-isolated-old-password-rotation-20261209";
+export const EXACT_REF = "refs/heads/codex/diagnostic-era-isolated-old-password-header-20261209";
 const need = (condition, code) => { if (!condition) throw new Error(code); };
 const sha = value => createHash("sha256").update(value).digest("hex");
 const PINS = Object.freeze({

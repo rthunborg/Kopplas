@@ -291,8 +291,7 @@ test(onboardingCases[0].id, async ({ browser, context }, info) => {
     await proved("OWNED_AUTH_400");
     let invalidCredentials = false;
     try {
-      const deniedBody = await denied.json() as { error_code?: unknown } | null;
-      invalidCredentials = deniedBody?.error_code === "invalid_credentials";
+      invalidCredentials = (await denied.headerValue("x-sb-error-code")) === "invalid_credentials";
     } catch { /* Project only the fixed comparison. */ }
     expect(invalidCredentials).toBe(true);
     await proved("INVALID_CREDENTIALS");

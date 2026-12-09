@@ -11,13 +11,13 @@ import { onboardingCases, requireOnboardingCaseListing, requireOnboardingCaseSou
 import { requireOnboardingGuardAdmission } from "./onboarding-native-admission.mjs";
 import { writeOnboardingBuildPolicy, loadOnboardingBuildPolicy } from "./onboarding-build-policy.mjs";
 export { assertHosted, runtimeRoot, ORIGIN, REF };
-export const BASE = "e4c994e846b6495c43a2c86f3b31873fb114bdac";
+export const BASE = "a419b0f741f84a26367289861f3f855a146029ea";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
 const recoverySHA = "630a7d956d45573b98ce181b5f85aab58447b5a6d35f33e7a2c36cfc2fecef96";
 const isolatedProfileSHA = "d152de3879336e4235991b306ae8ac1ad43a27d6e3ddaf37bc23dd3a663655a4";
 const recoveryName = "onboarding-local-recovery.html";
-const exactChanges = "M\t.github/workflows/era-native-recipient-https.yml\nM\ttests/e2e/auth/native-recipient-exact-app.mjs\nM\ttests/e2e/auth/native-recipient-hosted-control.mjs\nM\ttests/e2e/auth/native-recipient-runtime-metadata.mjs\nA\ttests/e2e/auth/onboarding-isolated-old-password-cases.mjs\nA\ttests/e2e/auth/onboarding-isolated-old-password-closed-reporter.ts\nA\ttests/e2e/auth/onboarding-isolated-old-password-native.e2e.spec.ts\nM\ttests/e2e/auth/playwright.native-recipient-https.config.ts";
+const exactChanges = "M\t.github/workflows/era-native-recipient-https.yml\nM\ttests/e2e/auth/native-recipient-exact-app.mjs\nM\ttests/e2e/auth/native-recipient-hosted-control.mjs\nM\ttests/e2e/auth/native-recipient-runtime-metadata.mjs\nM\ttests/e2e/auth/onboarding-isolated-old-password-cases.mjs\nM\ttests/e2e/auth/onboarding-isolated-old-password-native.e2e.spec.ts";
 export const sha = b => createHash("sha256").update(b).digest("hex");
 const save = (f, value) => {
   const fd = openSync(f, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
