@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   p6-auth-readiness:
-    if: true && github.repository == 'rthunborg/Kopplas' && github.repository_id == '1269069679' && github.actor == 'rthunborg' && github.actor_id == '53317458' && github.triggering_actor == 'rthunborg' && !github.event.created && !github.event.forced && !github.event.deleted && github.event.before == '6fe515e1e741d873f069a2ba32156196b255140b' && github.run_attempt == '1' && github.event.after == github.sha
+    if: true && github.repository == 'rthunborg/Kopplas' && github.repository_id == '1269069679' && github.actor == 'rthunborg' && github.actor_id == '53317458' && github.triggering_actor == 'rthunborg' && !github.event.created && !github.event.forced && !github.event.deleted && github.event.before == 'c7eadc20ed1d4b20bb4620bce221eb9edd8d571c' && github.run_attempt == '1' && github.event.after == github.sha
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -30,14 +30,10 @@ jobs:
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 6fe515e1e741d873f069a2ba32156196b255140b"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA c7eadc20ed1d4b20bb4620bce221eb9edd8d571c"
           git diff-tree --no-commit-id --name-only -r HEAD | diff -u <(printf '%s\n' \
             .github/workflows/story-35-8-p6-diagnostic.yml \
-            scripts/diagnostics/owned-command-ack.mjs \
-            scripts/diagnostics/owned-command-live-bridge.mjs \
-            scripts/diagnostics/owned-command-result.cjs \
-            scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs \
-            tests/e2e/calculations/calculation-mutation-safety.e2e.spec.ts) - >/dev/null
+            scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs) - >/dev/null
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
         with:
           dest: ${{ runner.temp }}/p6-pnpm
