@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "kind": "PRIVATE_EXACT_ONE_NODE_IMAGE_PREFLIGHT",
+  "parent": "7dfd8a58c3218f1355859964896c89797e9a1af3",
+  "parentTree": "706d3208eeec62e3fb5c1da4252396091a327e55",
+  "ref": "refs/heads/codex/diagnostic-era-browser-module-preflight-20261209",
+  "head": null,
+  "tree": null,
+  "runId": null,
+  "jobId": null,
+  "jobName": "recipient",
+  "attempt": 1,
+  "image": "mcr.microsoft.com/playwright:v1.61.1-noble@sha256:5b8f294aff9041b7191c34a4bab3ac270157a28774d4b0660e9743297b697e48",
+  "entry": {
+    "file": "image-probe-entry.mjs.txt",
+    "bytes": 29108,
+    "sha256": "561c44ad73c01a33f0dc137d8b2d96d5f20900854b0c24abee70880860fa3a4e"
+  },
+  "sourceCapsuleSHA256": "058ff77aef04cdbbb9f56fffdddceb20c22188a3f1c11cd31dbe57073e4a5795",
+  "files": [
+    {
+      "name": "index.js",
+      "bytes": 697,
+      "sha256": "a58fb2cec4293e7dcf73c58a179898a4f3986666451a19da4e731fa3af63265b"
+    },
+    {
+      "name": "lib/bootstrap.js",
+      "bytes": 3481,
+      "sha256": "97ffe165e8e45f1b51a713b3f380d383e4e183727135fe9a5e045ec62e9310ab"
+    },
+    {
+      "name": "lib/coreBundle.js",
+      "bytes": 3352341,
+      "sha256": "6be5c2ea035554e9b184b1dbc7aa5e7f1fb428dd1b5c202022858dcfae9bee27"
+    },
+    {
+      "name": "lib/utilsBundle.js",
+      "bytes": 3143574,
+      "sha256": "1295945f0054d2504c9b751945b15aa3c672530ad5a340f3f9636e5e238f304a"
+    },
+    {
+      "name": "package.json",
+      "bytes": 876,
+      "sha256": "759e376f995bf39edd4810d699b99469bab1d7428b6fbc78d41912f367df7ba9"
+    },
+    {
+      "name": "browsers.json",
+      "bytes": 1939,
+      "sha256": "ee39bc924bc3d1bd895626c2910f1292d109bbfeeb5abd113acb45e1951cc942"
+    }
+  ],
+  "inputCap": 16777216,
+  "entryArgCap": 65536,
+  "stdoutCap": 2048,
+  "role": "era-browser-module-preflight-closed",
+  "member": "browser-module-preflight.json",
+  "archiveCap": 16384,
+  "memberCap": 2048,
+  "step": "Exact no-browser module preflight once",
+  "uploader": "Retain only closed browser module preflight",
+  "stop": "Stop exact owned browser service",
+  "componentFreeze": {
+    "path": "C:\\DEV\\Kopplas\\tmp\\private\\era-onboarding-browser-service-observer-loader-private-20261209\\successor-03\\author-freeze-03.json",
+    "sha256": "65ad68b6bf1d32a0f191589641837dec7328f34facd40a8951bfaaf9a15bf715"
+  },
+  "componentIndependentGO": {
+    "path": "C:\\DEV\\Kopplas\\tmp\\private\\era-onboarding-captured-graph03-independent-20261209\\independent-high-component-review-01.json",
+    "sha256": "992803afbc51f565f31fe4d0082d542656383bfa7be185022889ad14a934126c"
+  },
+  "sourceOriginAffinity": "https://127.0.0.1:58343",
+  "serviceEndpointReservedButNotListened": "ws://127.0.0.1:33171/",
+  "stdinSource": "Six exact public stock files from already-qualified host package, not an Auth/user body. Exclusively seed in own container; no npm/install/child or network is needed in probe.",
+  "caseExecution": "NOT_RUN",
+  "acceptance": 0
+}

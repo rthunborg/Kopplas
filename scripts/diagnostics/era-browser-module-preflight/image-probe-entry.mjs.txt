@@ -1,0 +1,332 @@
+import * as fs from 'node:fs';
+import net from 'node:net';
+import cp from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {createRequire,builtinModules} from 'node:module';
+import * as nodeModule from 'node:module';
+import {join,resolve,dirname} from 'node:path';
+import {pathToFileURL} from 'node:url';
+const PREFLIGHT_REF='refs/heads/codex/diagnostic-era-browser-module-preflight-20261209';
+const FILE_PINS=[{"name":"index.js","bytes":697,"sha256":"a58fb2cec4293e7dcf73c58a179898a4f3986666451a19da4e731fa3af63265b"},{"name":"lib/bootstrap.js","bytes":3481,"sha256":"97ffe165e8e45f1b51a713b3f380d383e4e183727135fe9a5e045ec62e9310ab"},{"name":"lib/coreBundle.js","bytes":3352341,"sha256":"6be5c2ea035554e9b184b1dbc7aa5e7f1fb428dd1b5c202022858dcfae9bee27"},{"name":"lib/utilsBundle.js","bytes":3143574,"sha256":"1295945f0054d2504c9b751945b15aa3c672530ad5a340f3f9636e5e238f304a"},{"name":"package.json","bytes":876,"sha256":"759e376f995bf39edd4810d699b99469bab1d7428b6fbc78d41912f367df7ba9"},{"name":"browsers.json","bytes":1939,"sha256":"ee39bc924bc3d1bd895626c2910f1292d109bbfeeb5abd113acb45e1951cc942"}];
+const CAPSULE_SHA="058ff77aef04cdbbb9f56fffdddceb20c22188a3f1c11cd31dbe57073e4a5795";
+const EMPTY_SHA="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+/** Pure bounded record-only native-service observer. It owns no browser command. */
+function createClosedBrowserObserver(selection) {
+  const keys=(v,n)=>v&&typeof v==='object'&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).sort().join(',')===n.slice().sort().join(',');
+  if(!keys(selection,['href','sourceSHA256'])||typeof selection.href!=='string'||selection.href.length>4096
+    ||!/^https:\/\/127\.0\.0\.1:58343\/_next\/static\/[A-Za-z0-9_./-]+\.js$/.test(selection.href)
+    ||selection.href.split('/').some(v=>v==='.'||v==='..')||!/^\w{64}$/.test(selection.sourceSHA256)||!/^[a-f0-9]{64}$/.test(selection.sourceSHA256))throw Error('CLOSED_SELECTION_REFUSED');
+  const id=v=>typeof v==='string'&&v.length>0&&v.length<=256;
+  let context,page,target,frame,rawSession,connection,start,rawPause,routeSlot,rawSlot,invalid=false,sealed=false,contextClosed=false,result;
+  const fail=()=>{invalid=true;};
+  const safe=fn=>{if(sealed)return;try{return fn();}catch{fail();}};
+  const ownSession=s=>s&&s._connection===connection;
+  const row=(session,fetchId,networkId,loaderId)=>({session,fetchId,networkId,loaderId,commandId:undefined,callback:undefined,invoked:false,reply:'NOT_OBSERVED',closed:false});
+  const selected=(event,type)=>event?.request?.url===selection.href&&event.request.method==='GET'&&event.frameId===frame&&type==='Script';
+  function coherent(){return start&&rawPause&&routeSlot&&rawSlot&&routeSlot.session!==rawSlot.session
+    &&routeSlot.networkId===start.requestId&&rawPause.networkId===start.requestId
+    &&routeSlot.loaderId===start.loaderId&&rawSlot.loaderId===start.loaderId;}
+  function terminal(session,event,kind){
+    if(session!==rawSession||!start||event.requestId!==start.requestId)return;
+    if(start.terminal!==undefined||(kind==='FAILED'&&event.type!=='Script')){fail();return;}
+    start.terminal=kind;
+  }
+  return Object.freeze({
+    preAttach(ctx,pg,tid,isPage){safe(()=>{
+      if(context||!isPage||!ctx||!pg||pg.browserContext!==ctx||pg.delegate?._targetId!==tid||!id(tid)){fail();return;}
+      const fid=pg.mainFrame()?._id;
+      if(!id(fid)||!ctx._browser?._connection){fail();return;}
+      context=ctx;page=pg;target=tid;frame=fid;connection=ctx._browser._connection;
+    });},
+    attached(tid,session){safe(()=>{
+      if(!context||tid!==target||rawSession||!ownSession(session)){fail();return;}rawSession=session;
+    });},
+    route(manager,willInfo,event,pauseInfo,pause,route){safe(()=>{
+      if(!context||manager?._page!==page)return;
+      const known=start?.requestId??rawPause?.networkId??routeSlot?.networkId;
+      // The selected native generation remains selected even when its URL changes.
+      if(known&&event?.requestId===known&&(routeSlot||event?.request?.url!==selection.href||event.redirectResponse!==undefined)){fail();return;}
+      if(event?.request?.url!==selection.href&&pause?.request?.url!==selection.href)return;
+      if(routeSlot||contextClosed||!route||!selected(event,event.type)||!selected(pause,pause.resourceType)
+        ||event.redirectResponse!==undefined||pause.redirectedRequestId!==undefined||pause.responseStatusCode!==undefined
+        ||pause.responseErrorReason!==undefined||!id(event.requestId)||!id(event.loaderId)||pause.networkId!==event.requestId
+        ||!id(pause.requestId)||route._session!==pauseInfo?.session||route._interceptionId!==pause.requestId
+        ||!ownSession(route._session)||route._session===rawSession||!ownSession(willInfo?.session)){fail();return;}
+      routeSlot=row(route._session,pause.requestId,event.requestId,event.loaderId);
+    });},
+    event(session,method,event){safe(()=>{
+      if(session!==rawSession)return;
+      const known=start?.requestId??rawPause?.networkId??routeSlot?.networkId;
+      if(method==='Network.requestWillBeSent'&&known&&event?.requestId===known
+        &&(start||event?.request?.url!==selection.href||event.redirectResponse!==undefined)){fail();return;}
+      if(method==='Fetch.requestPaused'&&((known&&event?.networkId===known
+        &&(rawPause||event?.request?.url!==selection.href||event.redirectedRequestId!==undefined))
+        ||(rawPause&&event?.redirectedRequestId===rawPause.requestId))){fail();return;}
+      if(method==='Network.requestWillBeSent'&&event?.request?.url===selection.href){
+        if(start||contextClosed||!selected(event,event.type)||!id(event.requestId)||!id(event.loaderId)||event.redirectResponse!==undefined){fail();return;}
+        start={requestId:event.requestId,loaderId:event.loaderId,terminal:undefined};
+        if(rawPause){if(rawPause.networkId!==start.requestId){fail();return;}rawSlot=row(rawSession,rawPause.requestId,start.requestId,start.loaderId);}
+      }else if(method==='Fetch.requestPaused'&&event?.request?.url===selection.href){
+        if(rawPause||contextClosed||!selected(event,event.resourceType)||!id(event.requestId)||!id(event.networkId)
+          ||event.redirectedRequestId!==undefined||event.responseStatusCode!==undefined||event.responseErrorReason!==undefined){fail();return;}
+        rawPause={requestId:event.requestId,networkId:event.networkId};
+        // A command before same-session Network generation binding stays unknown.
+        if(start){if(rawPause.networkId!==start.requestId){fail();return;}rawSlot=row(rawSession,rawPause.requestId,start.requestId,start.loaderId);}
+      }else if(method==='Network.loadingFinished')terminal(session,event,'FINISHED');
+      else if(method==='Network.loadingFailed')terminal(session,event,'FAILED');
+    });},
+    sent(session,method,params,commandId,callback){safe(()=>{
+      const slot=session===routeSlot?.session?routeSlot:session===rawSlot?.session?rawSlot:undefined;
+      if(!slot||method!=='Fetch.continueRequest'||params?.requestId!==slot.fetchId)return;
+      if(slot.invoked||contextClosed||!Number.isSafeInteger(commandId)||commandId<=0||!callback||typeof callback.resolve!=='function'||typeof callback.reject!=='function'){fail();return;}
+      slot.invoked=true;slot.commandId=commandId;slot.callback=callback;
+    });},
+    replied(session,event,callback){safe(()=>{
+      const slot=session===routeSlot?.session?routeSlot:session===rawSlot?.session?rawSlot:undefined;
+      if(!slot||event?.id!==slot.commandId)return;
+      if(!slot.invoked||slot.reply!=='NOT_OBSERVED'||slot.callback!==callback||slot.closed||contextClosed){fail();return;}
+      slot.reply=event.error?event.error.message==='Invalid InterceptionId.'?'NATIVE_MISSING_INTERCEPTION_JOB':'NATIVE_OTHER_REJECTION':'NATIVE_ACK';
+      slot.callback=undefined;
+    });},
+    disposed(session){safe(()=>{for(const slot of [routeSlot,rawSlot])if(slot?.session===session){if(slot.closed)fail();slot.closed=true;}});},
+    closed(ctx){safe(()=>{if(ctx===context){if(contextClosed)fail();contextClosed=true;}});},
+    finish(){
+      if(sealed)return result;
+      const joined=!invalid&&coherent(),settled=joined&&contextClosed&&routeSlot.closed&&rawSlot.closed
+        &&routeSlot.reply!=='NOT_OBSERVED'&&rawSlot.reply!=='NOT_OBSERVED'&&start.terminal!==undefined;
+      const fixed=slot=>Object.freeze({reply:joined?slot.reply:'UNAVAILABLE'});
+      result=Object.freeze({schema:1,kind:'ACCOUNTLESS_NATIVE_OWNER_PAIR',
+        disposition:settled&&start.terminal==='FINISHED'&&routeSlot.reply==='NATIVE_ACK'&&rawSlot.reply==='NATIVE_ACK'?'OBSERVED_SCOPED_PAIR':'REFUSED_OR_UNAVAILABLE',
+        PLAYWRIGHT_ROUTE_OWNER:fixed(routeSlot),OWNED_PAGE_CDP_OWNER:fixed(rawSlot),
+        terminal:joined?(start.terminal??'NOT_OBSERVED'):'UNAVAILABLE',settlement:settled?'VERIFIED':'UNAVAILABLE',
+        guardTaskDrain:'NOT_OBSERVED_AT_SERVICE',providerStop:'NOT_OBSERVED_AT_SERVICE',
+        actor:'UNKNOWN',historicalCauseProven:false,acceptance:0});
+      sealed=true;context=page=target=frame=rawSession=connection=start=rawPause=routeSlot=rawSlot=undefined;
+      return result;
+    },
+  });
+}
+
+const graph=(()=>{
+const need=v=>{if(!v)throw Error('CAPTURED_MODULE_GRAPH_REFUSED');};
+const sha=b=>createHash('sha256').update(b).digest('hex');
+const SOURCE_FILES=Object.freeze([
+ Object.freeze({name:'index.js',sha256:'a58fb2cec4293e7dcf73c58a179898a4f3986666451a19da4e731fa3af63265b',cap:8192}),
+ Object.freeze({name:'lib/bootstrap.js',sha256:'97ffe165e8e45f1b51a713b3f380d383e4e183727135fe9a5e045ec62e9310ab',cap:32768}),
+ Object.freeze({name:'lib/coreBundle.js',sha256:'6be5c2ea035554e9b184b1dbc7aa5e7f1fb428dd1b5c202022858dcfae9bee27',cap:4194304}),
+ Object.freeze({name:'lib/utilsBundle.js',sha256:'1295945f0054d2504c9b751945b15aa3c672530ad5a340f3f9636e5e238f304a',cap:4194304}),
+]);
+const PACKAGE={name:'package.json',sha256:'759e376f995bf39edd4810d699b99469bab1d7428b6fbc78d41912f367df7ba9',cap:32768};
+const BROWSERS={name:'browsers.json',sha256:'ee39bc924bc3d1bd895626c2910f1292d109bbfeeb5abd113acb45e1951cc942',cap:32768};
+const ALL=[...SOURCE_FILES,PACKAGE,BROWSERS];
+const states=new WeakMap();let outstanding;
+const same=(a,b)=>['dev','ino','uid','mode','size','mtimeNs','ctimeNs','nlink'].every(k=>a[k]===b[k]);
+/** Test adapter is virtual-only; actual entry always uses native fs/platform/uid. */
+function captureStockGraph(packageRoot,ops=fs,platform=process.platform,uid=process.getuid?.()){
+ need(!outstanding&&platform==='linux'&&Number.isSafeInteger(uid)&&uid>=0&&typeof packageRoot==='string');
+ const root=resolve(packageRoot);need(root===packageRoot&&ops.realpathSync(root)===root);
+ const parentPaths=[root,join(root,'lib')],parents=parentPaths.map(path=>{
+  const stat=ops.lstatSync(path,{bigint:true});need(stat.isDirectory()&&!stat.isSymbolicLink()&&stat.uid===BigInt(uid)&&ops.realpathSync(path)===path);return{path,stat};
+ });
+ const flags=ops.constants;need(Number.isInteger(flags.O_NOFOLLOW)&&flags.O_NOFOLLOW>0&&Number.isInteger(flags.O_NONBLOCK)&&flags.O_NONBLOCK>0);
+ const captured=new Map();let total=0;
+ function read(file){
+  const path=join(root,file.name),entry=ops.lstatSync(path,{bigint:true});let fd,buffer,returned;
+  need(entry.isFile()&&!entry.isSymbolicLink()&&entry.uid===BigInt(uid)&&entry.nlink===1n&&entry.size>0n&&entry.size<=BigInt(file.cap));
+  try{
+   fd=ops.openSync(path,flags.O_RDONLY|flags.O_NOFOLLOW|flags.O_NONBLOCK);
+   const before=ops.fstatSync(fd,{bigint:true});need(before.isFile()&&same(before,entry)&&ops.realpathSync('/proc/self/fd/'+fd)===path);
+   const size=Number(before.size);buffer=Buffer.alloc(size+1);let n=0;
+   while(n<buffer.length){const got=ops.readSync(fd,buffer,n,Math.min(65536,buffer.length-n),n);need(Number.isInteger(got)&&got>=0&&got<=Math.min(65536,buffer.length-n));if(!got)break;n+=got;}
+   const after=ops.fstatSync(fd,{bigint:true});need(n===size&&same(before,after)&&ops.realpathSync('/proc/self/fd/'+fd)===path);
+   const last=ops.lstatSync(path,{bigint:true});need(last.isFile()&&!last.isSymbolicLink()&&same(last,after));
+   need(sha(buffer.subarray(0,n))===file.sha256);returned=Buffer.from(buffer.subarray(0,n));return returned;
+  }finally{
+   buffer?.fill(0);
+   if(fd!==undefined){try{ops.closeSync(fd);}catch{returned?.fill(0);throw Error('CAPTURED_MODULE_GRAPH_REFUSED');}}
+  }
+ }
+ try{
+  const metadata=read(PACKAGE);captured.set(PACKAGE.name,metadata);const p=JSON.parse(metadata);need(p.name==='playwright-core'&&p.version==='1.61.1');
+  const registry=read(BROWSERS);captured.set(BROWSERS.name,registry);need(Array.isArray(JSON.parse(registry).browsers));
+  for(const file of SOURCE_FILES){const raw=read(file);captured.set(file.name,raw);total+=raw.length;need(total<=8500000);}
+  for(const p of parents){const stat=ops.lstatSync(p.path,{bigint:true});need(stat.isDirectory()&&!stat.isSymbolicLink()&&same(stat,p.stat)&&ops.realpathSync(p.path)===p.path);}
+  const capsule=Object.freeze({kind:'EXACT_CAPTURED_STOCK_GRAPH',root,files:4,sourceBytes:total,executed:false});
+  states.set(capsule,{root,captured});outstanding=capsule;return capsule;
+ }catch(error){for(const raw of captured.values())raw.fill(0);captured.clear();throw error;}
+}
+function release(capsule){const state=states.get(capsule);if(state){for(const raw of state.captured.values())raw.fill(0);state.captured.clear();states.delete(capsule);}if(outstanding===capsule)outstanding=undefined;}
+/** No module source is reopened after capture. No browser API is invoked. */
+function loadCapturedStock(capsule,selection,instrumentCore,key){
+ const state=states.get(capsule);need(state&&outstanding===capsule);
+ let hook,deregistered=false;
+ try{
+  need(typeof nodeModule.registerHooks==='function'&&typeof instrumentCore==='function'&&typeof key==='string');
+  const {root,captured}=state,entry=join(root,'index.js'),core=join(root,'lib/coreBundle.js');
+  const req=createRequire(entry),byURL=new Map(),urls={};
+  for(const file of ALL){const path=join(root,file.name),url=pathToFileURL(path).href;need(!req.cache[path]);const raw=captured.get(file.name);need(Buffer.isBuffer(raw)&&sha(raw)===file.sha256);byURL.set(url,{name:file.name,path,raw,loads:0});urls[file.name]=url;}
+  const patch=instrumentCore(captured.get('lib/coreBundle.js'),selection);
+  need(typeof patch.source==='string'&&patch.stockSHA256===SOURCE_FILES[2].sha256
+    &&sha(Buffer.from(patch.source))===patch.instrumentedSHA256);
+  const builtins=new Set(builtinModules.map(v=>v.replace(/^node:/,'')));
+  const edges=new Map([
+   [urls['index.js']+'\0./lib/bootstrap',urls['lib/bootstrap.js']],
+   [urls['index.js']+'\0./lib/coreBundle',urls['lib/coreBundle.js']],
+   [urls['lib/coreBundle.js']+'\0./utilsBundle',urls['lib/utilsBundle.js']],
+  ]);
+  hook=nodeModule.registerHooks({
+   resolve(specifier,context,nextResolve){
+    if(builtins.has(specifier.replace(/^node:/,'')))return nextResolve(specifier,context);
+    let url=edges.get(context.parentURL+'\0'+specifier);
+    if(context.parentURL===urls['index.js']&&(specifier===entry||specifier===urls['index.js']))url=urls['index.js'];
+    if(context.parentURL===urls['index.js']&&(specifier===core||specifier===urls['lib/coreBundle.js']))url=urls['lib/coreBundle.js'];
+    if(context.parentURL===urls['lib/coreBundle.js']&&(specifier===join(root,'package.json')||specifier===urls['package.json']))url=urls['package.json'];
+    if(context.parentURL===urls['lib/coreBundle.js']&&(specifier===join(root,'browsers.json')||specifier===urls['browsers.json']))url=urls['browsers.json'];
+    need(url&&byURL.has(url));return{url,format:url===urls['package.json']||url===urls['browsers.json']?'json':'commonjs',shortCircuit:true};
+   },
+   load(url,context,nextLoad){
+    if(url.startsWith('node:'))return nextLoad(url,context);
+    const row=byURL.get(url),format=row?.name==='package.json'||row?.name==='browsers.json'?'json':'commonjs';need(row&&++row.loads===1&&(context.format===undefined||context.format===format));
+    const expected=ALL.find(v=>v.name===row.name);need(sha(row.raw)===expected.sha256);
+    return{format,source:row.name==='lib/coreBundle.js'?patch.source:row.raw.toString('utf8'),shortCircuit:true};
+   },
+  });
+  const stock=req(entry),exported=req(core),descriptor=Object.getOwnPropertyDescriptor(exported,key);
+  need([...byURL.values()].every(row=>row.loads===1)&&descriptor&&typeof descriptor.value?.finish==='function'&&descriptor.enumerable===false&&typeof stock?.chromium?.launchServer==='function');
+  hook.deregister();hook=undefined;deregistered=true;
+  return Object.freeze({stock,proof:descriptor.value,loadHookDeregistered:deregistered,sourceSHA256:patch.instrumentedSHA256,
+   capturedGraphFiles:4,capturedDataModules:2,sourceReimports:0,logger:Object.freeze({isEnabled(){return false;},log(){throw Error('RAW_PROTOCOL_LOGGING_REFUSED');}})});
+ }finally{try{hook?.deregister();}finally{release(capsule);}}
+}
+
+return Object.freeze({captureStockGraph,loadCapturedStock});
+})();
+const loader=(()=>{
+const {captureStockGraph,loadCapturedStock}=graph;
+const CORE_SHA='6be5c2ea035554e9b184b1dbc7aa5e7f1fb428dd1b5c202022858dcfae9bee27';
+const registerHooks=nodeModule.registerHooks;
+const sha=b=>createHash('sha256').update(b).digest('hex');
+const need=v=>{if(!v)throw Error('EXACT_CLOSED_LOADER_REFUSED');};
+const KEY='__kopplasAccountlessNativeProofV1';
+const NAME='__kopplasClosedNativeObserverV1';
+function instrumentCore(raw,selection){
+  need(Buffer.isBuffer(raw)&&raw.length===3352341&&sha(raw)===CORE_SHA);
+  // Validate selection with the same pure factory before generating any code.
+  createClosedBrowserObserver(selection);
+  let source=raw.toString('utf8');const edits=[];
+  const replace=(before,after)=>{need(source.split(before).length===2);source=source.replace(before,after);edits.push({before,after});};
+  const inCR=(before,after)=>{
+    const first='    CRSession = class _CRSession extends SdkObject {',last='    CDPSession = class _CDPSession extends SdkObject {';
+    need(source.split(first).length===2&&source.split(last).length===2);
+    const a=source.indexOf(first),b=source.indexOf(last,a),part=source.slice(a,b);
+    need(part.split(before).length===2);
+    source=source.slice(0,a)+part.replace(before,after)+source.slice(b);edits.push({before,after,scope:'CRSession'});
+  };
+  need(!source.includes(NAME)&&!source.includes(KEY));
+  replace('"use strict";\nvar __create = Object.create;','"use strict";\nconst '+NAME+'=('+createClosedBrowserObserver.toString()+')('+JSON.stringify(selection)+');\nvar __create = Object.create;');
+  replace('        const rootSession = await this._browser._clientRootSession();\n        return rootSession.attachToTarget(targetId);',
+    '        '+NAME+'.preAttach(this,page,targetId,page instanceof Page);\n        const rootSession = await this._browser._clientRootSession();\n        return rootSession.attachToTarget(targetId);');
+  replace('        return new _CDPSession(this._session, sessionId);',
+    '        const selectedSession = new _CDPSession(this._session, sessionId);\n        '+NAME+'.attached(targetId,selectedSession._session);\n        return selectedSession;');
+  replace('        this._requestIdToRequest.set(requestWillBeSentEvent.requestId, request2);',
+    '        '+NAME+'.route(this,requestWillBeSentSessionInfo,requestWillBeSentEvent,requestPausedSessionInfo,requestPausedEvent,route2);\n        this._requestIdToRequest.set(requestWillBeSentEvent.requestId, request2);');
+  inCR('          this._callbacks.set(id, { resolve, reject, error: new ProtocolError("error", method) });',
+    '          this._callbacks.set(id, { resolve, reject, error: new ProtocolError("error", method) });\n          '+NAME+'.sent(this,method,params2,id,this._callbacks.get(id));');
+  inCR('            callback.error.setMessage(object.error.message);\n            callback.reject(callback.error);','            callback.error.setMessage(object.error.message);\n            callback.reject(callback.error);\n            '+NAME+'.replied(this,object,callback);');
+  inCR('            callback.resolve(object.result);\n          }\n        } else if (object.id && object.error?.code === -32001) {','            callback.resolve(object.result);\n            '+NAME+'.replied(this,object,callback);\n          }\n        } else if (object.id && object.error?.code === -32001) {');
+  inCR('            if (this._eventListener)\n              this._eventListener(object.method, object.params);',
+    '            '+NAME+'.event(this,object.method,object.params);\n            if (this._eventListener)\n              this._eventListener(object.method, object.params);');
+  inCR('        this._connection._sessions.delete(this._sessionId);','        this._connection._sessions.delete(this._sessionId);\n        '+NAME+'.disposed(this);');
+  replace('        this.emit(_BrowserContext.Events.Close);','        this.emit(_BrowserContext.Events.Close);\n        '+NAME+'.closed(this);');
+  const suffix='\nObject.defineProperty(module.exports,'+JSON.stringify(KEY)+',{value:Object.freeze({finish:'+NAME+'.finish}),enumerable:false,writable:false,configurable:false});\n';
+  source+=suffix;
+  let inverse=source.slice(0,-suffix.length);
+  for(const {before,after}of edits.slice().reverse()){need(inverse.split(after).length===2);inverse=inverse.replace(after,before);}
+  need(Buffer.from(inverse).equals(raw));
+  return Object.freeze({source,edits:Object.freeze(edits),suffix,stockSHA256:CORE_SHA,instrumentedSHA256:sha(Buffer.from(source))});
+}
+function debugIsAbsent(env){
+  return ['DEBUG','DEBUG_FILE','PWDEBUG','PWDEBUGIMPL','NODE_OPTIONS','NODE_PATH','LD_PRELOAD','LD_LIBRARY_PATH','PW_INSTRUMENT_MODULES'].every(key=>!Object.hasOwn(env,key));
+}
+/** Same fixed stock browser options; callable suppression exists only in-process. */
+function fixedClosedLaunchOptions(config){
+  need(config&&Object.getPrototypeOf(config)===Object.prototype
+    &&Object.keys(config).sort().join(',')===['host','port','wsPath','headless','timeout','args'].sort().join(',')
+    &&config.host==='127.0.0.1'&&config.port===33171&&config.wsPath==='/'&&config.headless===true&&config.timeout===30000
+    &&Array.isArray(config.args)&&config.args.length===1
+    &&typeof config.args[0]==='string'&&/^--ignore-certificate-errors-spki-list=[A-Za-z0-9+/]{43}=$/.test(config.args[0]));
+  const spki=config.args[0].slice('--ignore-certificate-errors-spki-list='.length);
+  need(Buffer.from(spki,'base64').length===32&&Buffer.from(spki,'base64').toString('base64')===spki);
+  return Object.freeze({...config,args:Object.freeze([...config.args]),logger:Object.freeze({isEnabled(){return false;},log(){throw Error('RAW_PROTOCOL_LOGGING_REFUSED');}})});
+}
+/** Load the exact stock public API with one scoped public Node load hook; NEVER launch. */
+function loadInstrumentedStock(packageRoot,selection){
+  need(debugIsAbsent(process.env)&&typeof registerHooks==='function'&&typeof packageRoot==='string');
+  const capsule=captureStockGraph(packageRoot);
+  return loadCapturedStock(capsule,selection,instrumentCore,KEY);
+}
+
+return Object.freeze({loadInstrumentedStock,instrumentCore,KEY,debugIsAbsent,fixedClosedLaunchOptions});
+})();
+const PROBE_KIND='ERA_BROWSER_MODULE_PREFLIGHT';
+const INPUT_CAP=16777216,OUTPUT_CAP=2048;
+const fixed=(condition)=>{if(!condition)throw Error('FIXED_PREFLIGHT_REFUSED');};
+const digest=raw=>createHash('sha256').update(raw).digest('hex');
+const exact=(value,keys)=>value&&Object.getPrototypeOf(value)===Object.prototype&&Object.keys(value).sort().join(',')===keys.slice().sort().join(',');
+const state={schemaVersion:1,kind:PROBE_KIND,entryReached:true,source:null,owner:null,entrySHA256:null,
+ capsuleSHA256:null,outcome:'INPUT_REFUSED',nodeVersion:null,uid:null,publicHookSupported:false,
+ capturedCodeFiles:0,capturedDataFiles:0,fdCustodyVerified:false,sourceReimports:null,hookRetired:false,
+ forbiddenEffectAttempts:0,fixture:'NOT_ARMED_MODULE_ONLY',nativeOwnerPair:'NOT_RUN',
+ browserAuthSmtpDbOrProduct:'NOT_RUN',physicalCleanup:'EXTERNAL_OWNED_STOP_REQUIRED',acceptance:0};
+let phase='INPUT',root,stdinRaw,pieces=[],sourceCapsule;
+try{
+ const index=process.execArgv.indexOf('--eval');fixed(index>=0&&typeof process.execArgv[index+1]==='string');
+ state.entrySHA256=digest(Buffer.from(process.execArgv[index+1]));
+ let total=0;for(;;){const part=Buffer.alloc(65536),n=fs.readSync(0,part,0,part.length,null);if(!n){part.fill(0);break;}total+=n;fixed(total<=INPUT_CAP);pieces.push(part.subarray(0,n));}
+ stdinRaw=Buffer.concat(pieces);const input=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(stdinRaw));
+ fixed(exact(input,['schema','source','owner','entrySHA256','sourceCapsule'])&&input.schema===1&&input.entrySHA256===state.entrySHA256);
+ const s=input.source;
+ fixed(exact(s,['head','tree','ref','runId','attempt','jobName'])&&/^[a-f0-9]{40}$/.test(s.head)&&/^[a-f0-9]{40}$/.test(s.tree)
+  &&s.ref===PREFLIGHT_REF&&Number.isSafeInteger(s.runId)&&s.runId>0&&s.attempt===1&&s.jobName==='recipient'
+  &&input.owner===s.runId+':1:recipient');
+ state.source=s;state.owner=input.owner;
+ sourceCapsule=input.sourceCapsule;fixed(exact(sourceCapsule,['schema','kind','files'])&&sourceCapsule.schema===1&&sourceCapsule.kind==='EXACT_STOCK_MODULE_CAPSULE'
+  &&Array.isArray(sourceCapsule.files)&&sourceCapsule.files.length===FILE_PINS.length);
+ state.capsuleSHA256=digest(Buffer.from(JSON.stringify(sourceCapsule)));fixed(state.capsuleSHA256===CAPSULE_SHA);
+ for(let i=0;i<FILE_PINS.length;i++){
+  const record=sourceCapsule.files[i],pin=FILE_PINS[i];fixed(exact(record,['name','bytes','sha256','base64'])&&record.name===pin.name&&record.bytes===pin.bytes&&record.sha256===pin.sha256&&typeof record.base64==='string');
+  const raw=Buffer.from(record.base64,'base64');try{fixed(raw.length===pin.bytes&&raw.toString('base64')===record.base64&&digest(raw)===pin.sha256);}finally{raw.fill(0);}
+ }
+ stdinRaw.fill(0);stdinRaw=undefined;for(const p of pieces)p.fill(0);pieces=[];
+ phase='RUNTIME';
+ fixed(process.platform==='linux'&&/^v[0-9]{1,2}\.[0-9]{1,3}\.[0-9]{1,3}$/.test(process.version));state.nodeVersion=process.version;
+ fixed(typeof process.getuid==='function');state.uid=process.getuid();fixed(Number.isSafeInteger(state.uid)&&state.uid>=0&&state.uid<=2147483647);
+ fixed(loader.debugIsAbsent(process.env));state.publicHookSupported=typeof nodeModule.registerHooks==='function';
+ if(!state.publicHookSupported){state.outcome='NODE_PUBLIC_HOOK_UNAVAILABLE';throw Error('FIXED_PREFLIGHT_REFUSED');}
+ const deny=()=>{state.forbiddenEffectAttempts++;throw Error('FORBIDDEN_PREFLIGHT_EFFECT');};
+ net.Socket.prototype.connect=deny;net.Server.prototype.listen=deny;cp.ChildProcess.prototype.spawn=deny;
+ cp.spawnSync=deny;cp.execSync=deny;cp.execFileSync=deny;
+ phase='STAGING';root=fs.mkdtempSync('/tmp/era-module-preflight-');
+ fixed(fs.realpathSync(root)===root);const rootStat=fs.lstatSync(root);fixed(rootStat.isDirectory()&&!rootStat.isSymbolicLink()&&rootStat.uid===state.uid&&(rootStat.mode&0o777)===0o700);
+ const packageRoot=join(root,'playwright-core');fs.mkdirSync(packageRoot,{mode:0o700});fs.mkdirSync(join(packageRoot,'lib'),{mode:0o700});
+ for(const record of sourceCapsule.files){const raw=Buffer.from(record.base64,'base64'),path=join(packageRoot,record.name);let fd;
+  try{fd=fs.openSync(path,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o400);fs.writeFileSync(fd,raw);fs.fsyncSync(fd);}finally{if(fd!==undefined)fs.closeSync(fd);raw.fill(0);}}
+ sourceCapsule=undefined;
+ phase='CAPTURE';const capsule=graph.captureStockGraph(packageRoot);
+ state.capturedCodeFiles=4;state.capturedDataFiles=2;state.fdCustodyVerified=true;
+ phase='LOAD';const loaded=graph.loadCapturedStock(capsule,{href:'https://127.0.0.1:58343/_next/static/__module_only_no_request__.js',sourceSHA256:EMPTY_SHA},loader.instrumentCore,loader.KEY);
+ fixed(loaded.capturedGraphFiles===4&&loaded.capturedDataModules===2&&loaded.sourceReimports===0&&loaded.loadHookDeregistered===true);
+ fixed(loaded.proof.finish().disposition==='REFUSED_OR_UNAVAILABLE'&&Object.keys(loaded.proof).join(',')==='finish');
+ state.sourceReimports=0;state.hookRetired=true;
+ fixed(state.forbiddenEffectAttempts===0);state.outcome='MODULE_ONLY_READY';
+}catch{
+ if(state.forbiddenEffectAttempts>0)state.outcome='FORBIDDEN_EFFECT_ATTEMPT';
+ else if(state.outcome!=='NODE_PUBLIC_HOOK_UNAVAILABLE')state.outcome=phase==='INPUT'?'INPUT_REFUSED':phase==='RUNTIME'?'RUNTIME_REFUSED':phase==='STAGING'?'SOURCE_STAGING_REFUSED':phase==='CAPTURE'?'GRAPH_CAPTURE_REFUSED':'MODULE_LOAD_REFUSED';
+}finally{
+ stdinRaw?.fill(0);for(const p of pieces)p.fill(0);sourceCapsule=undefined;
+ // Public source files remain only inside this exact disposable owned container.
+ // No removal, shared cleanup, browser stop, or external ownership is attempted.
+ const output=Buffer.from(JSON.stringify(state));
+ if(output.length>OUTPUT_CAP){process.stdout.write('{"schemaVersion":1,"kind":"ERA_BROWSER_MODULE_PREFLIGHT_OUTPUT_REFUSED","acceptance":0}');process.exitCode=1;}
+ else{process.stdout.write(output);process.exitCode=state.outcome==='MODULE_ONLY_READY'?0:1;}
+}

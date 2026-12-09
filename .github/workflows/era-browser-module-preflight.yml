@@ -1,0 +1,64 @@
+name: Era exact no-browser image module preflight
+run-name: era-browser-module-preflight:${{ github.sha }}
+on:
+  push:
+    branches: [codex/diagnostic-era-browser-module-preflight-20261209]
+permissions:
+  contents: read
+concurrency:
+  group: era-onboarding-four-cases-20261207
+  cancel-in-progress: false
+jobs:
+  recipient:
+    if: ${{ true && github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-browser-module-preflight-20261209' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: tooling
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.after }}
+          fetch-depth: 0
+          path: tooling
+          persist-credentials: false
+      - name: Checkout exact unchanged dependency source only
+        uses: actions/checkout@v4
+        with:
+          ref: 0735b1da7fc2dfbfc194f1c2c855a720fb918f8a
+          path: app
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: app/.nvmrc
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - name: Retrieve unchanged exact frozen dependency graph
+        working-directory: app
+        run: pnpm install --frozen-lockfile
+      - name: Exact source and scope preflight
+        id: prepare
+        run: |
+          set -euo pipefail
+          umask 077
+          node scripts/diagnostics/era-browser-module-preflight/host-preflight-entry.mjs prepare
+      - name: Explicitly stage only the pinned existing image
+        run: node scripts/diagnostics/era-browser-module-preflight/host-preflight-entry.mjs stage
+      - name: Exact no-browser module preflight once
+        run: node scripts/diagnostics/era-browser-module-preflight/host-preflight-entry.mjs probe
+      - name: Stop exact owned browser service
+        if: ${{ always() && steps.prepare.outcome == 'success' }}
+        run: node scripts/ci/browser-runtime.mjs stop
+      - name: Retain only closed browser module preflight
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: era-browser-module-preflight-closed
+          path: ${{ runner.temp }}/browser-module-preflight.json
+          if-no-files-found: error
+          retention-days: 7
