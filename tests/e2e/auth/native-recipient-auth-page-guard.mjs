@@ -222,6 +222,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
     let acceptanceCloseOutcome = "UNAVAILABLE";
     let firstInvalidWasAppFavicon = false;
     let firstInvalidReason = "UNAVAILABLE";
+    let firstMissingJobPhase;
     const observeFirstInvalid = mode === "app" && expectedEmail === "era-seven-day-capture-20261204@example.test";
     const latchInvalid = reason => {
       if (!invalid && observeFirstInvalid) firstInvalidReason = firstAdminRenderInvalidReasons.includes(reason) ? reason : "UNAVAILABLE";
@@ -362,6 +363,11 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
             } else if (continueWait && error !== null && (typeof error === "object" || typeof error === "function")) {
               reason = continueErrorReason(error, context, cdp, continueWait.errorBinding);
             }
+            // Snapshot only the first qualified reply on this owned task; do not alter its failure.
+            if (!invalid && reason === "CONTINUE_SEND_NO_INTERCEPTION_JOB") {
+              firstMissingJobPhase = !closing ? "BEFORE_BEGIN_CLOSE"
+                : contextClosed || cdpClosed ? "AFTER_OWNED_CLOSE_EVENT" : "AFTER_BEGIN_CLOSE_NO_OWNED_CLOSE_EVENT";
+            }
             latchInvalid(reason);
           } else {
             latchInvalid(taskCommand === "CONTINUE" ? "CONTINUE_COMMAND_REJECTED" : taskCommand === "FAIL" ? "FAIL_COMMAND_REJECTED" : "FETCH_TASK_FAILURE");
@@ -384,8 +390,9 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           verifyHref = href;
         },
         firstAdminAcceptanceCloseOutcome() {
-          return mode === "app" && expectedEmail === "era-seven-day-capture-20261204@example.test"
-            ? acceptanceCloseOutcome : "UNAVAILABLE";
+          if (mode !== "app" || expectedEmail !== "era-seven-day-capture-20261204@example.test") return "UNAVAILABLE";
+          return acceptanceCloseOutcome === "INVALID_CONTINUE_SEND_NO_INTERCEPTION_JOB" && firstMissingJobPhase
+            ? acceptanceCloseOutcome + "_" + firstMissingJobPhase : acceptanceCloseOutcome;
         },
         beginClose() { closing = true; armed = false; },
         async requireClosed() {
