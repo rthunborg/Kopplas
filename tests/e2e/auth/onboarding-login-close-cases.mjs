@@ -24,12 +24,12 @@ const sourcePins = Object.freeze({
     "0350455d0228b9e71ba35471e0d42a634a4e77b735cd1981b6f25c3f8e86c883"
   ],
   "tests/e2e/auth/native-recipient-exact-app.mjs": [
-    7145,
-    "2318d44087471673c57d265aa2efeb3986bfbb3b78fded4bf2351acecb2ef6bb"
+    7156,
+    "87ac88beb63cf161141fedf31c0ec00dcced418decd0194931711a0b48d649f6"
   ],
   "tests/e2e/auth/native-recipient-runtime-metadata.mjs": [
-    1665,
-    "b853aeebd39d8ed652104622a328aa6f95c86b476a9a06522fda300f6e8a997e"
+    1676,
+    "648894282e505dcf97531e1ce09c08713f529998405fff25ee520b6590aa0864"
   ],
   "tests/e2e/auth/onboarding-build-policy.mjs": [
     6337,
@@ -101,7 +101,7 @@ const sourcePins = Object.freeze({
   ],
   "tests/e2e/auth/onboarding-login-close-native.e2e.spec.ts": [
     15150,
-    "9e666192144038f91466451d1f91cca9719a93a3fbb5eadff21d31a61302e165"
+    "f90dbe514b3f5e7f5deef7f85d069350fa6e378f536dcbe4ea3917d1c9f320ef"
   ],
   "tests/e2e/auth/onboarding-login-close-closed-reporter.ts": [
     5812,

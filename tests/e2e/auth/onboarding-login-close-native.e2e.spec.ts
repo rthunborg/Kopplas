@@ -250,7 +250,7 @@ test(onboardingCases[0].id, async ({ browser, context }, info) => {
     await adminQuery(`insert into public.tenant_memberships (id,tenant_id,user_id,role,status,invited_email)
       values ($1,$2,$3,'tenant_admin','active',$4)`, [membershipId,fixture.tenantA.id,userId,ADMIN_RECIPIENT]);
     await adminQuery(`insert into public.membership_roles(tenant_id,membership_id,role)
-      values ($1,$2,'tenant_admin')`, [membershipId,fixture.tenantA.id]);
+      values ($1,$2,'tenant_admin')`, [fixture.tenantA.id,membershipId]);
     await activeRecipient(userId,membershipId,fixture.tenantA.id);
     expect(fixture.adminA.id !== userId && fixture.adminA.email !== ADMIN_RECIPIENT).toBe(true);
     await proved("FIXTURE_SEEDED");
