@@ -500,10 +500,67 @@ test(CASE, async ({ browser, context }, info) => {
     setupPoint("RECEIVER_SIGNED_OUT");
     const oldResponse = await page.goto(oldLink.href);
     setupPoint("RECEIVER_OLD_NAV_RETURNED");
-    expect(oldResponse?.status()).toBe(200);
+    // ADDED PROBES: fixed verdicts from the existing returned response and URL only.
+    const receiverHTTPStatus = oldResponse?.status();
+    setupPoint(receiverHTTPStatus === 200 ? "RECEIVER_HTTP_200"
+      : receiverHTTPStatus === undefined ? "RECEIVER_BAD_HTTP_NO_RESPONSE"
+      : receiverHTTPStatus === 400 ? "RECEIVER_BAD_HTTP_400"
+      : Number.isInteger(receiverHTTPStatus) && receiverHTTPStatus >= 200 && receiverHTTPStatus < 300 ? "RECEIVER_BAD_HTTP_OTHER_2XX"
+      : Number.isInteger(receiverHTTPStatus) && receiverHTTPStatus >= 300 && receiverHTTPStatus < 400 ? "RECEIVER_BAD_HTTP_OTHER_3XX"
+      : Number.isInteger(receiverHTTPStatus) && receiverHTTPStatus >= 400 && receiverHTTPStatus < 500 ? "RECEIVER_BAD_HTTP_OTHER_4XX"
+      : Number.isInteger(receiverHTTPStatus) && receiverHTTPStatus >= 500 && receiverHTTPStatus < 600 ? "RECEIVER_BAD_HTTP_OTHER_5XX" : "RECEIVER_BAD_HTTP_UNCLASSIFIED");
+    expect(receiverHTTPStatus).toBe(200);
     const oldLanding = new URL(page.url());
-    expect(oldLanding.origin === APP && oldLanding.pathname === "/auth/admin-recovery/confirm").toBe(true);
-    await expect(page.getByRole("main").getByRole("alert")).toContainText("Länken för att byta lösenord har gått ut.");
+    const receiverOriginMatches = oldLanding.origin === APP;
+    const receiverRouteMatches = receiverOriginMatches && oldLanding.pathname === "/auth/admin-recovery/confirm";
+    setupPoint(receiverRouteMatches ? "RECEIVER_HTTP200_CONFIRM_ROUTE"
+      : receiverOriginMatches ? "RECEIVER_HTTP200_BAD_PATH" : "RECEIVER_HTTP200_BAD_ORIGIN");
+    expect(receiverRouteMatches).toBe(true);
+    const receiverMain = page.getByRole("main");
+    try {
+      await expect(receiverMain.getByRole("alert")).toContainText("Länken för att byta lösenord har gått ut.");
+    } catch (receiverGuidanceError) {
+      // ADDED PROBE: one fixed local main-region classification after the original assertion fails.
+      // It supplies neither the historical branch at failure time nor API/visibility/pass credit.
+      let receiverReadTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        setupPoint("RECEIVER_HTTP200_CONFIRM_AFTER_FAILURE_UNAVAILABLE");
+        const receiverObservation = receiverMain.evaluate(main => {
+          if (!(main instanceof HTMLElement) || main.tagName !== "MAIN" || !main.isConnected
+            || main.ownerDocument.location.origin !== "https://127.0.0.1:58343"
+            || main.ownerDocument.location.pathname !== "/auth/admin-recovery/confirm") return "AMBIGUOUS_OR_UNAVAILABLE";
+          const alerts = main.querySelectorAll(':scope > p[role="alert"]');
+          const forms = main.querySelectorAll(':scope > form[method="post"][action="/auth/admin-recovery"]');
+          if (alerts.length > 1 || forms.length > 1 || alerts.length && forms.length) return "AMBIGUOUS_OR_UNAVAILABLE";
+          if (alerts.length === 1) {
+            const text = alerts[0].textContent;
+            if (typeof text !== "string" || text.length > 512) return "AMBIGUOUS_OR_UNAVAILABLE";
+            if (text.trim() === "Länken för att byta lösenord har gått ut. Du kan själv begära en ny länk. Ange din nuvarande e-postadress och öppna det nya mejlet i samma webbläsare.") return "EXPECTED_EXPIRED";
+            if (text.trim() === "Länken kunde inte bekräftas.") return "GENERIC_INVALID";
+            if (text.trim() === "Tiden för den här återställningslänken har gått ut.") return "ORIGINAL_GUIDANCE_EXPIRED";
+          }
+          if (forms.length === 1) {
+            const buttons = forms[0].querySelectorAll("button");
+            if (buttons.length === 1 && buttons[0].textContent?.trim() === "Fortsätt") return "SHORT_FORM";
+          }
+          return "AMBIGUOUS_OR_UNAVAILABLE";
+        }, undefined, { timeout: 250 }).catch(() => "UNAVAILABLE" as const);
+        // The SDK timeout bounds locator acquisition; this race bounds our wait only.
+        // A late read has no marker side effect and is owned by the unchanged context cleanup.
+        const receiverBranch = await Promise.race([receiverObservation, new Promise<"UNAVAILABLE">(resolve => {
+          receiverReadTimer = setTimeout(() => resolve("UNAVAILABLE"), 250);
+        })]);
+        switch (receiverBranch) {
+          case "EXPECTED_EXPIRED": setupPoint("RECEIVER_HTTP200_CONFIRM_AFTER_FAILURE_EXPECTED_EXPIRED"); break;
+          case "GENERIC_INVALID": setupPoint("RECEIVER_HTTP200_CONFIRM_AFTER_FAILURE_GENERIC_INVALID"); break;
+          case "ORIGINAL_GUIDANCE_EXPIRED": setupPoint("RECEIVER_HTTP200_CONFIRM_AFTER_FAILURE_ORIGINAL_GUIDANCE_EXPIRED"); break;
+          case "SHORT_FORM": setupPoint("RECEIVER_HTTP200_CONFIRM_AFTER_FAILURE_SHORT_FORM"); break;
+          case "AMBIGUOUS_OR_UNAVAILABLE": setupPoint("RECEIVER_HTTP200_CONFIRM_AFTER_FAILURE_AMBIGUOUS_OR_UNAVAILABLE"); break;
+        }
+      } catch { /* Diagnostic refusal never replaces the original guidance failure. */ }
+      finally { if (receiverReadTimer) clearTimeout(receiverReadTimer); }
+      throw receiverGuidanceError;
+    }
     setupPoint("RECEIVER_GUIDANCE_VISIBLE");
     await mark("expiredGuidanceVisible");
     await expect(page.getByRole("button", { name: "Fortsätt", exact: true })).toHaveCount(0);
