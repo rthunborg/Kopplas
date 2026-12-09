@@ -211,6 +211,82 @@ export function classifyFirstAdminRenderFetchRefusal(event, url, facts) {
   } catch { return "FETCH_UNAVAILABLE"; }
 }
 
+// Observation only, using the existing owned CDP session. No command, wait or policy decision.
+function observeBootstrapTerminalAtCatch(frameId) {
+  const rows = new Map(), cap = 128;
+  let contains, stopped = false;
+  const validId = value => typeof value === "string" && value.length > 0 && value.length <= 256;
+  const stop = () => { stopped = true; contains = undefined; rows.clear(); };
+  const guard = operation => {
+    try { return operation(); } catch { stop(); return undefined; }
+  };
+  function remember(id, row) {
+    if (!validId(id) || rows.size >= cap) return stop();
+    rows.set(id, row);
+  }
+  const script = (event, url) => event.frameId === frameId && url?.origin === APP
+    && !url.search && !url.hash && event.request?.method === "GET" && contains(url.pathname);
+  return {
+    bind(test) {
+      if (stopped || contains || typeof test !== "function") return;
+      contains = test;
+    },
+    request(event, url) {
+      guard(() => {
+        if (!contains) return;
+        const id = event.requestId;
+        if (rows.has(id)) { rows.set(id, null); return; }
+        const linked = event.redirectResponse === undefined && event.type === "Script"
+          && validId(event.loaderId) && script(event, url);
+        remember(id, linked ? { path: url.pathname, paused: false, terminal: undefined } : null);
+      });
+    },
+    terminal(event, outcome) {
+      guard(() => {
+        if (!contains) return;
+        const id = event.requestId;
+        if (!rows.has(id)) { remember(id, null); return; }
+        const row = rows.get(id);
+        if (!row) return;
+        if (row.terminal !== undefined || (outcome === "FAILED" && event.type !== "Script")) {
+          rows.set(id, null);
+          return;
+        }
+        row.terminal = outcome;
+      });
+    },
+    paused(event, url) {
+      return guard(() => {
+        if (!contains) return undefined;
+        const id = event.networkId, row = rows.get(id);
+        if (row?.paused || (row && (event.redirectedRequestId !== undefined
+            || event.resourceType !== "Script" || !script(event, url) || row.path !== url.pathname))) {
+          rows.set(id, null);
+          return undefined;
+        }
+        if (event.frameId !== frameId || event.redirectedRequestId !== undefined) return undefined;
+        if (event.resourceType !== "Script" || !script(event, url)) return "OUTSIDE_BOOTSTRAP_COHORT";
+        if (!validId(id) || !row) return undefined;
+        row.paused = true;
+        return { id, row };
+      });
+    },
+    finish(candidate) {
+      const observed = guard(() => {
+        if (!contains) return undefined;
+        if (candidate === "OUTSIDE_BOOTSTRAP_COHORT") return candidate;
+        if (!candidate || rows.get(candidate.id) !== candidate.row) return undefined;
+        if (candidate.row.terminal === "FINISHED") return "BOOTSTRAP_SCRIPT_FINISHED_BY_CATCH";
+        if (candidate.row.terminal === "FAILED") return "BOOTSTRAP_SCRIPT_FAILED_BY_CATCH";
+        return "BOOTSTRAP_SCRIPT_NO_TERMINAL_BY_CATCH";
+      });
+      stop();
+      return observed ?? "UNAVAILABLE";
+    },
+    stop,
+  };
+}
+
 export function bindOnboardingPageGate({ context, page, mode, expectedEmail, memberPath }) {
   requireOnboardingDefaultDenial();
   const policy = loadOnboardingBuildPolicy();
@@ -222,7 +298,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
     let acceptanceCloseOutcome = "UNAVAILABLE";
     let firstInvalidWasAppFavicon = false;
     let firstInvalidReason = "UNAVAILABLE";
-    let firstMissingJobPhase;
+    let firstMissingJobPhase, firstMissingJobTerminal;
     const observeFirstInvalid = mode === "app" && expectedEmail === "era-seven-day-capture-20261204@example.test";
     const latchInvalid = reason => {
       if (!invalid && observeFirstInvalid) firstInvalidReason = firstAdminRenderInvalidReasons.includes(reason) ? reason : "UNAVAILABLE";
@@ -254,9 +330,11 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
       cdp.on("close", () => { cdpClosed = true; if (!closing) latchInvalid("UNEXPECTED_CDP_CLOSE"); });
       frameId = (await within(cdp.send("Page.getFrameTree")))?.frameTree?.frame?.id;
       need(typeof frameId === "string" && frameId.length > 0);
+      const bootstrapTerminal = observeFirstInvalid ? observeBootstrapTerminalAtCatch(frameId) : undefined;
       cdp.on("Network.requestWillBeSent", event => {
         if (!count()) return;
         const url = parsed(event.request?.url);
+        bootstrapTerminal?.request(event, url);
         const fromOwnedVerify = verifyHref !== null && event.redirectResponse?.url === verifyHref
           && [302, 303].includes(event.redirectResponse.status);
         const fixedPreflight = mode === "recovery" && isFirstAdminRecoveryPreflightRecord(event, expectedEmail)
@@ -267,6 +345,10 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           method: event.request.method, url: event.request.url, redirected: event.redirectResponse !== undefined,
           fromOwnedVerify });
       });
+      if (bootstrapTerminal) {
+        cdp.on("Network.loadingFinished", event => bootstrapTerminal.terminal(event, "FINISHED"));
+        cdp.on("Network.loadingFailed", event => bootstrapTerminal.terminal(event, "FAILED"));
+      }
       await within(cdp.send("Network.enable"));
       const networkMatch = async event => {
         if (typeof event.networkId !== "string") return null;
@@ -276,7 +358,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
       };
       cdp.on("Fetch.requestPaused", event => {
         let taskCommand = "UNAVAILABLE";
-        let continueWait;
+        let continueWait, bootstrapCandidate;
         const task = (async () => {
           const id = event.requestId;
           if (typeof id !== "string" || fetchIds.has(id)) { latchInvalid("FETCH_ID_REJECTED"); return; }
@@ -342,6 +424,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
             taskCommand = "CONTINUE";
             const errorBinding = continueErrorBinding && continueBindingIsCurrent(context, cdp, continueErrorBinding)
               ? continueErrorBinding : undefined;
+            bootstrapCandidate = bootstrapTerminal?.paused(event, url);
             const send = cdp.send("Fetch.continueRequest", { requestId: id });
             if (observeFirstInvalid) continueWait = { deadlineError: undefined, errorBinding };
             await within(send, continueWait);
@@ -367,6 +450,9 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
             if (!invalid && reason === "CONTINUE_SEND_NO_INTERCEPTION_JOB") {
               firstMissingJobPhase = !closing ? "BEFORE_BEGIN_CLOSE"
                 : contextClosed || cdpClosed ? "AFTER_OWNED_CLOSE_EVENT" : "AFTER_BEGIN_CLOSE_NO_OWNED_CLOSE_EVENT";
+              if (firstMissingJobPhase === "BEFORE_BEGIN_CLOSE") {
+                firstMissingJobTerminal = bootstrapTerminal?.finish(bootstrapCandidate) ?? "UNAVAILABLE";
+              }
             }
             latchInvalid(reason);
           } else {
@@ -389,12 +475,14 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           need(armed && !closing && !invalid && mode === "recovery" && verifyHref === null && isProviderVerify(parsed(href)));
           verifyHref = href;
         },
+        bindFirstAdminBootstrapTerminalCohort(contains) { bootstrapTerminal?.bind(contains); },
         firstAdminAcceptanceCloseOutcome() {
           if (mode !== "app" || expectedEmail !== "era-seven-day-capture-20261204@example.test") return "UNAVAILABLE";
           return acceptanceCloseOutcome === "INVALID_CONTINUE_SEND_NO_INTERCEPTION_JOB" && firstMissingJobPhase
-            ? acceptanceCloseOutcome + "_" + firstMissingJobPhase : acceptanceCloseOutcome;
+            ? acceptanceCloseOutcome + "_" + firstMissingJobPhase + (firstMissingJobTerminal ? "_" + firstMissingJobTerminal : "")
+            : acceptanceCloseOutcome;
         },
-        beginClose() { closing = true; armed = false; },
+        beginClose() { closing = true; armed = false; bootstrapTerminal?.stop(); },
         async requireClosed() {
           const observeAcceptance = mode === "app" && expectedEmail === "era-seven-day-capture-20261204@example.test";
           if (observeAcceptance) acceptanceCloseOutcome = "SETTLEMENT_PENDING";

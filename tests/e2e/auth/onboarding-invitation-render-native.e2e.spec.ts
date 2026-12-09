@@ -59,7 +59,7 @@ async function guardedContext(browser: Browser, allow: "login" | "recovery" | "a
     const installed = await armOwnedOnboardingPage({ context, page, mode: allow, expectedEmail });
     guard = installed;
     armed = true;
-    return { context, page, firstAdminRecoveryPredicate() { try { return installed.firstAdminRecoveryPredicate(); } catch { return {method:"UNAVAILABLE",reason:"UNAVAILABLE"}; } }, recoveryGuardDecision() { try { return installed.recoveryGuardDecision(); } catch { return "UNAVAILABLE"; } }, async allowOwnedRecovery(href: string) {
+    return { context, page, bindFirstAdminBootstrapTerminalCohort: installed.bindFirstAdminBootstrapTerminalCohort, firstAdminRecoveryPredicate() { try { return installed.firstAdminRecoveryPredicate(); } catch { return {method:"UNAVAILABLE",reason:"UNAVAILABLE"}; } }, recoveryGuardDecision() { try { return installed.recoveryGuardDecision(); } catch { return "UNAVAILABLE"; } }, async allowOwnedRecovery(href: string) {
         await installed.allowOwnedRecovery(href);
         recoveryVerify = href;
       },
@@ -106,7 +106,7 @@ test("INVITATION_SIGNED_OUT_RENDER_ONLY", async ({ browser }, info) => {
   try {
     // This is a fixed guard identity, not an account lookup or account creation.
     own = await guardedContext(browser, "app", "era-seven-day-capture-20261204@example.test");
-    stopBootstrapObservation = observeRenderBootstrap(own.page, info);
+    stopBootstrapObservation = observeRenderBootstrap(own.page, info, own.bindFirstAdminBootstrapTerminalCohort);
     await initialSignedOut(own.context, own.page);
     await proved("SIGNED_OUT");
     const synthetic = new URL("/invite/accept", APP);
