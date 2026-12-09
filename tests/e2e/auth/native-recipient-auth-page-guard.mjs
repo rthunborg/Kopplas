@@ -332,7 +332,7 @@ function observeOutsideStaticScriptTerminalAtCatch(frameId) {
     if (!validId(id)) return undefined;
     if (rows.has(id)) return rows.get(id);
     if (rows.size >= cap) { stop(); return undefined; }
-    const row = { path: undefined, started: false, paused: false, terminal: undefined };
+    const row = { path: undefined, started: false, paused: false, terminal: undefined, failure: undefined };
     rows.set(id, row);
     return row;
   }
@@ -387,13 +387,32 @@ function observeOutsideStaticScriptTerminalAtCatch(frameId) {
           return;
         }
         row.terminal = outcome;
+        if (outcome === "FAILED") {
+          // Keep fixed classes only, on this exact same Network generation.
+          const canceled = event.canceled === undefined ? "CANCELED_UNSPECIFIED"
+            : event.canceled === true ? "CANCELED_TRUE" : event.canceled === false ? "CANCELED_FALSE" : undefined;
+          const error = typeof event.errorText !== "string" ? undefined
+            : event.errorText === "net::ERR_ABORTED" ? "ERROR_NET_ABORTED"
+            : event.errorText.length > 0 ? "ERROR_OTHER_PRESENT" : "ERROR_EMPTY";
+          row.failure = canceled && error ? canceled + "_" + error : "DETAILS_UNAVAILABLE";
+        }
       });
     },
-    finish(candidate) {
+    beforeSend(candidate) {
+      return guard(() => {
+        if (!contains || !candidate || rows.get(candidate.id) !== candidate.row || !candidate.row.started) return "UNAVAILABLE";
+        return candidate.row.terminal === undefined ? "NO_TERMINAL" : candidate.row.terminal;
+      }) ?? "UNAVAILABLE";
+    },
+    finish(candidate, beforeSend) {
       const value = guard(() => {
         if (!contains || !candidate || rows.get(candidate.id) !== candidate.row || !candidate.row.started) return "NETWORK_UNAVAILABLE";
         if (candidate.row.terminal === "FINISHED") return "NETWORK_FINISHED_BY_CATCH";
-        if (candidate.row.terminal === "FAILED") return "NETWORK_FAILED_BY_CATCH";
+        if (candidate.row.terminal === "FAILED") {
+          const timing = beforeSend === "FAILED" ? "FAILED_BEFORE_SEND"
+            : beforeSend === "NO_TERMINAL" ? "NO_TERMINAL_BEFORE_SEND" : undefined;
+          return timing && candidate.row.failure ? "NETWORK_FAILED_BY_CATCH_" + timing + "_" + candidate.row.failure : "NETWORK_UNAVAILABLE";
+        }
         return "NETWORK_NO_TERMINAL_BY_CATCH";
       });
       stop();
@@ -482,7 +501,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
       };
       cdp.on("Fetch.requestPaused", event => {
         let taskCommand = "UNAVAILABLE";
-        let continueWait, bootstrapCandidate, outsideRequestKind, outsideStaticCandidate;
+        let continueWait, bootstrapCandidate, outsideRequestKind, outsideStaticCandidate, outsideStaticBeforeSend;
         const task = (async () => {
           const id = event.requestId;
           if (typeof id !== "string" || fetchIds.has(id)) { latchInvalid("FETCH_ID_REJECTED"); return; }
@@ -553,6 +572,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
             if (bootstrapCandidate === "OUTSIDE_BOOTSTRAP_COHORT") {
               outsideRequestKind = classifyFirstAdminOutsideRequest(event, url, {closing, armed, frameId, memberPath});
             }
+            outsideStaticBeforeSend = outsideStaticTerminal?.beforeSend(outsideStaticCandidate);
             const send = cdp.send("Fetch.continueRequest", { requestId: id });
             if (observeFirstInvalid) continueWait = { deadlineError: undefined, errorBinding };
             await within(send, continueWait);
@@ -583,7 +603,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
                 if (firstMissingJobTerminal === "OUTSIDE_BOOTSTRAP_COHORT") {
                   firstMissingJobTerminal += "_" + (outsideRequestKinds.includes(outsideRequestKind) ? outsideRequestKind : "UNAVAILABLE");
                   if (outsideRequestKind === "STATIC_SCRIPT_GET") {
-                    firstMissingJobTerminal += "_" + (outsideStaticTerminal?.finish(outsideStaticCandidate) ?? "NETWORK_UNAVAILABLE");
+                    firstMissingJobTerminal += "_" + (outsideStaticTerminal?.finish(outsideStaticCandidate, outsideStaticBeforeSend) ?? "NETWORK_UNAVAILABLE");
                   }
                 }
               }

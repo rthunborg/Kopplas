@@ -11,7 +11,7 @@ import { renderCases as onboardingCases, renderNotRun as firstAdminNotRun, requi
 import { requireOnboardingGuardAdmission } from "./onboarding-native-admission.mjs";
 import { writeOnboardingBuildPolicy, loadOnboardingBuildPolicy } from "./onboarding-build-policy.mjs";
 export { assertHosted, runtimeRoot, ORIGIN, REF };
-export const BASE = "7a9d6b53db88259d17ba13bb4b8ef778d5b776b0";
+export const BASE = "a2d3f6ab1bae3ec0197801c0cf4473fc81b6f687";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
 const recoverySHA = "ee329908c6c2e2f211cc51ecb5a5237d23a96495318f83c8f3da820621f147f3";
