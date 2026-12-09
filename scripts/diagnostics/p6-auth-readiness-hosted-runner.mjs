@@ -12,6 +12,8 @@ import optionalLoadIdentity from "../../tests/support/p6-emitted-load-identity-r
 import p6ResponseOrder from "../../tests/support/p6-response-order.cjs";
 import p6ResponseOverlay from "../../tests/support/p6-response-overlay.cjs";
 import p6ResponseReader from "../../tests/support/p6-response-order-reader.cjs";
+import { createOwnedCommandBridge } from "./owned-command-live-bridge.mjs";
+import ownedCommandResult from "./owned-command-result.cjs";
 const { projectOptionalLoadIdentity, unavailable: optionalLoadUnavailable } = optionalLoadIdentity;
 const requireHere = createRequire(import.meta.url);
 
@@ -341,6 +343,7 @@ function createBridge({ api, page, server, target, testInfo, admittedBrowser }) 
   let active, refusal, closed = false, disposed = false, optionalDisposed = true;
   let previousLoader = frame._currentDocument.documentId;
   let stage = 0, pendingNav, rawFrames = 0;
+  let ownedCommandBridge;
 
   const reject = code => { refusal ??= code; return false; };
   const ownerStatus = () => {
@@ -429,6 +432,7 @@ function createBridge({ api, page, server, target, testInfo, admittedBrowser }) 
     if (!row) return;
     if (!row.link || row.terminal) return reject('UNBOUND');
     row.terminal = terminal;
+    try { ownedCommandBridge?.terminal(row.link.request,terminal); } catch { /* Optional metadata only. */ }
     if (terminal === 'failed') {
       if (active?.phase === 'BASELINE' && active.commit && row.phase === active && !row.isDocument && row.loader === active.commit.loader)
         row.abortObservation = p6FailureEventObservation(event.canceled,active.navigationPrecursor);
@@ -540,6 +544,9 @@ function createBridge({ api, page, server, target, testInfo, admittedBrowser }) 
     if (ownerStatus() === 'VALID') optionalCancellation.enroll(page,page.context(),admittedBrowser);
     else optionalCancellation.unavailable();
   } catch { optionalCancellation.unavailable(); }
+  // Read-only private capabilities: no new domain, listener, request or lifecycle.
+  try { ownedCommandBridge = createOwnedCommandBridge({session,manager,server,frame,context,page,target,ownerStatus,rows,byRequest,
+    state:() => ({closed,refusal,active,pendingNav})}); } catch { /* Original admission remains authoritative. */ }
 
   function bridgeRow(request) {
     if (closed || refusal || !active || !requireOwner()) return undefined;
@@ -610,7 +617,9 @@ function createBridge({ api, page, server, target, testInfo, admittedBrowser }) 
           if (row.phase.phase !== 'BASELINE') return;
           row.cancellationAdmissions = Math.min(2,(row.cancellationAdmissions ?? 0) + 1);
           if (!['TITLE','TAX'].includes(role) || row.cancellationAdmissions !== 1) cancellationOrder.unavailable('SELECTED_SET');
-          else { row.cancellationRole = role; row.cancellationResponse = actual; }
+          else { row.cancellationRole = role; row.cancellationResponse = actual;
+            try { ownedCommandBridge?.admit(row); } catch { /* Optional metadata only. */ }
+          }
         },
         observeFailure() {
           try {
@@ -649,12 +658,14 @@ function createBridge({ api, page, server, target, testInfo, admittedBrowser }) 
     if (!requireOwner()) return incompleteGuard('BRIDGE_OWNER');
     previousLoader = active.commit.loader;
     phaseResults.push(Object.freeze({ commit: 1, sameDocument: active.same }));
+    if (active.phase === 'BASELINE') { try { ownedCommandBridge?.seal(); } catch { /* Optional metadata only. */ } }
     active = undefined;
     return true;
   }
 
   function close() {
     if (closed) return disposed && optionalDisposed;
+    try { ownedCommandBridge?.close(); } catch { /* Restore before original listener/row disposal. */ }
     closed = true;
     try {
       for (const [source, event, callback] of listeners) source.off(event, callback);
@@ -674,9 +685,11 @@ function createBridge({ api, page, server, target, testInfo, admittedBrowser }) 
       if (closed || refusal || active || phase !== PHASES[stage] || !requireOwner()) return reject('ORDER');
       stage++;
       active = { phase, commit: undefined, same: 0, publicFrames: 0, expectedPublic: [], navigationPrecursor:'NONE_OBSERVED' };
+      try { ownedCommandBridge?.begin(); } catch { /* Optional metadata only. */ }
       return true;
     },
     admit, admitResponse, phaseComplete, close,
+    ownedCommandFinal() { if (!ownedCommandBridge) throw Error("P6_COMMAND_BRIDGE_NOT_INSTALLED"); return ownedCommandBridge.final(); },
     noteCancellationEvent(name) { cancellationOrder.mark(name); },
     cancellationSnapshot() {
       if (!optionalCancellation.available()) return p6OrderUnavailable('REGISTRY');
@@ -1108,6 +1121,7 @@ function createCase(bridge) {
   }
   return Object.freeze({
     begin, response, routeDecision, controls, finish, close, terminalSnapshot,
+    ownedCommandFinal() { return bridge.ownedCommandFinal(); },
     noteCancellationEvent(name) { try { bridge.noteCancellationEvent?.(name); } catch { /* Optional metadata cannot change the body. */ } },
     cancellationSnapshot() { try { return bridge.cancellationSnapshot?.() ?? p6OrderUnavailable(); } catch { return p6OrderUnavailable(); } },
     browserEnforcementSnapshot() { try { return bridge.browserEnforcementSnapshot?.() ?? p6EnforcementUnavailable(); } catch { return p6EnforcementUnavailable(); } },
@@ -1924,6 +1938,18 @@ function projectProof(outcome) {
 }
 
 /** @param {unknown} execution */
+export const P6_OWNED_COMMAND_ANNOTATION = ownedCommandResult.ANNOTATION;
+export function encodeP6OwnedCommandAnnotation(value) { return ownedCommandResult.encode(value); }
+function projectP6OwnedCommandReport(report) {
+  const pair = selectP6MediaExactTest(report);
+  if (!pair.selected || pair.native.status !== "available" || pair.native.attachmentCount !== 1
+      || JSON.stringify(pair.native) !== JSON.stringify(projectNative(report))) return undefined;
+  // Count/equality of nulls do not establish the original named native witness.
+  const witness = readWitness(pair.selected.results[0].attachments);
+  if (!witness || witness.execution === null || witness.execution === undefined) return undefined;
+  return ownedCommandResult.read(pair.selected.annotations);
+}
+
 export function encodeP6TestWitness(outcome, execution = emptyExecution(), browserEnforcement) {
   const projection = outcome === undefined || outcome === null ? null : projectProof(outcome);
   const value = { schema: ARTIFACT_SCHEMA, case: TITLE, projection, execution: projectExecution(execution) };
@@ -2195,7 +2221,7 @@ async function run(env, runtime) {
   let native = unavailable(), lifecycle = projectRuntime(undefined, undefined, 0, "UNKNOWN");
   let mediaPair, loadLaunch;
   let responseOrder = p6ResponseReader.unavailable(), overlayRestored = false;
-  let browserEnforcement;
+  let browserEnforcement, ownedCommandAck;
   let innerReadStage = "NOT_SETTLED";
   let loadIdentity = optionalLoadUnavailable();
   let ephemeralRemoved = false, launches = 0, outcome = "UNKNOWN", settledOuter = false;
@@ -2225,6 +2251,7 @@ async function run(env, runtime) {
       const report = await readFixedObject(nativePath, 16 * 1024 * 1024);
       native = projectNative(report);
       try { browserEnforcement = projectP6BrowserEnforcementReport(report); } catch { /* Optional evidence only. */ }
+      try { ownedCommandAck = projectP6OwnedCommandReport(report); } catch { /* Unknown; no extra native success or raw error. */ }
       try { p6RegisterMediaReport(report, runtime); mediaPair = projectP6MediaPair(report); }
       catch { /* Original native result remains authoritative. */ }
     }
@@ -2252,7 +2279,7 @@ async function run(env, runtime) {
       catch { /* Exact private ephemeral-report folder only. */ }
     }
   }
-  try { await writeFile(join(env.RUNNER_TEMP,"p6-request-local-order-closed.json"),(withP6BrowserEnforcement({schema:2,kind:"P6_REQUEST_LOCAL_ORDER_OUTER",head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,restored:overlayRestored,innerReadStage,order:responseOrder,acceptance:0},browserEnforcement,8192) ?? JSON.stringify({schema:2,kind:"P6_REQUEST_LOCAL_ORDER_OUTER",head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,restored:overlayRestored,innerReadStage,order:responseOrder,acceptance:0})),{flag:"wx",mode:0o600}); } catch { /* Optional observer only. */ }
+  try { await writeFile(join(env.RUNNER_TEMP,"p6-request-local-order-closed.json"),ownedCommandResult.augmentOuter(Buffer.from(withP6BrowserEnforcement({schema:2,kind:"P6_REQUEST_LOCAL_ORDER_OUTER",head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,restored:overlayRestored,innerReadStage,order:responseOrder,acceptance:0},browserEnforcement,8192) ?? JSON.stringify({schema:2,kind:"P6_REQUEST_LOCAL_ORDER_OUTER",head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,restored:overlayRestored,innerReadStage,order:responseOrder,acceptance:0})),ownedCommandAck),{flag:"wx",mode:0o600}); } catch { /* Optional observer only. */ }
   const bytes = encodeClosed(native, lifecycle, ephemeralRemoved);
   await writeFile(join(env.RUNNER_TEMP, WITNESS), bytes, { flag: "wx", mode: 0o600 });
   if (!decodeClosed(bytes).diagnosticQualified) process.exitCode = 1;

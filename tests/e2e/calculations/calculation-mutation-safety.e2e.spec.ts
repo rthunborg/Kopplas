@@ -900,6 +900,12 @@ test("P6-UNRESOLVED-SCOPE-DIAG-001", async ({ page }, info) => {
         info.annotations.push({ type: method.P6_MEDIA_ANNOTATION, description: media.encode() });
       }
     } catch { /* Metadata absence never replaces the original result. */ }
+    try {
+      if (proof && info.annotations.length < 16 && !info.annotations.some(item => item.type === method.P6_OWNED_COMMAND_ANNOTATION)) {
+        info.annotations.push({ type: method.P6_OWNED_COMMAND_ANNOTATION,
+          description: method.encodeP6OwnedCommandAnnotation(proof.ownedCommandFinal()) });
+      }
+    } catch { /* Optional final-only metadata cannot replace the original result. */ }
   }
   if (primary) throw primary;
   expect(proof?.outcome().refusal).toBe("NONE");
