@@ -648,8 +648,20 @@ function createBridge({ api, page, server, target, testInfo, admittedBrowser }) 
     } catch { reject('OWNER'); return undefined; }
   }
 
+  function captureFirstUnresolvedRow(row) {
+    try {
+      if (ownerStatus() !== 'VALID' || !active || active.phase !== 'BASELINE' || row.phase !== active
+          || !row.link || row.terminal !== undefined || !token(row.loader) || !token(active.commit?.loader)) return undefined;
+      const rowKind = row.isDocument === true && row !== active.commit ? 'OTHER_DOCUMENT'
+        : row.isDocument === false ? 'SAME_TARGET_POST' : undefined;
+      if (!rowKind || row.cancellationAdmissions !== undefined || row.cancellationRole !== undefined) return undefined;
+      return projectP6BridgeRow({phase:'BASELINE',rowKind,roleAdmission:'UNADMITTED',
+        loaderMatch:row.loader === active.commit.loader ? 'CURRENT_COMMIT' : 'OTHER',terminal:'UNOBSERVED',linked:true});
+    } catch { return undefined; }
+  }
+
   function phaseComplete(note) {
-    const incompleteGuard = code => { note?.(code); return false; };
+    const incompleteGuard = (code, observation) => { note?.(code, observation); return false; };
     if (closed || refusal || !active) return incompleteGuard('BRIDGE_PHASE');
     if (!active.commit) return incompleteGuard('BRIDGE_COMMIT');
     if (pendingNav) return incompleteGuard('BRIDGE_PENDING_NAV');
@@ -657,7 +669,8 @@ function createBridge({ api, page, server, target, testInfo, admittedBrowser }) 
     if (active.publicFrames !== 1 + active.same) return incompleteGuard('BRIDGE_PUBLIC_COUNT');
     if (active.commit.loader !== frame._currentDocument?.documentId) return incompleteGuard('BRIDGE_LOADER');
     const unresolved = [...rows.values()].find(row => row.phase === active && (!row.link || !row.terminal));
-    if (unresolved) return incompleteGuard(unresolved.link ? 'BRIDGE_ROW_NONTERMINAL' : 'BRIDGE_ROW_UNLINKED');
+    if (unresolved) return incompleteGuard(unresolved.link ? 'BRIDGE_ROW_NONTERMINAL' : 'BRIDGE_ROW_UNLINKED',
+      unresolved.link ? captureFirstUnresolvedRow(unresolved) : undefined);
     if (!requireOwner()) return incompleteGuard('BRIDGE_OWNER');
     previousLoader = active.commit.loader;
     phaseResults.push(Object.freeze({ commit: 1, sameDocument: active.same }));
@@ -827,6 +840,29 @@ function projectPending(value) {
       || !value.counts.every(count => boundedInteger(count,0,32)) || !boundedInteger(value.overflowMask,0,31)) invalid();
   return { counts: [...value.counts], overflowMask: value.overflowMask };
 }
+// Fixed same-point metadata only. Absence preserves every legacy witness byte.
+function projectP6BridgeRow(value) {
+  if (value === null || typeof value !== 'object' || headerTypes.isProxy(value)
+      || Object.getPrototypeOf(value) !== Object.prototype) invalid();
+  const fields = ['phase','rowKind','roleAdmission','loaderMatch','terminal','linked'];
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  if (Object.keys(descriptors).sort().join(',') !== fields.slice().sort().join(',')
+      || fields.some(key => !Object.hasOwn(descriptors[key],'value'))) invalid();
+  const v = Object.fromEntries(fields.map(key => [key,descriptors[key].value]));
+  if (v.phase !== 'BASELINE' || !['OTHER_DOCUMENT','SAME_TARGET_POST'].includes(v.rowKind)
+      || v.roleAdmission !== 'UNADMITTED' || !['CURRENT_COMMIT','OTHER'].includes(v.loaderMatch)
+      || v.terminal !== 'UNOBSERVED' || v.linked !== true
+      || (v.rowKind === 'OTHER_DOCUMENT' && v.loaderMatch !== 'OTHER')) invalid();
+  return Object.freeze({phase:v.phase,rowKind:v.rowKind,roleAdmission:v.roleAdmission,loaderMatch:v.loaderMatch,terminal:v.terminal,linked:true});
+}
+function p6BridgeRowFitsFailure(row, pending, terminal) {
+  return row?.roleAdmission === 'UNADMITTED' && pending?.overflowMask === 0 && pending.counts.every(count => count === 0)
+    && terminal?.capture === 'CAPTURED' && terminal.phase === 'BASELINE'
+    && terminal.extras.extraCalls === 0 && terminal.extras.otherPhaseCalls === 0
+    && terminal.extras.unclassified === false && terminal.extras.overflow === false
+    && ['document','title','tax'].every(key => terminal[key].cardinality === 'SINGLE' && terminal[key].calls === 1
+      && terminal[key].nativeTerminal === 'FINISHED' && terminal[key].awaited === 'RESOLVED_NULL');
+}
 export function projectExecution(value) {
   if (!exact(value, EXECUTION_KEYS) || !['CAPTURED','UNAVAILABLE'].includes(value.capture)) invalid();
   if (value.capture === 'UNAVAILABLE') {
@@ -840,11 +876,18 @@ export function projectExecution(value) {
   let first = null, atFailure = null;
   if (value.bodyOutcome === 'FAILED') {
     const item = value.firstBodyFailure;
-    if (!exact(item,['point','region','finalGuard']) || typeof item.point !== 'string' || !Object.hasOwn(EXECUTION_POINTS,item.point) || item.region !== EXECUTION_POINTS[item.point]
+    const hasBridgeRow = Object.hasOwn(item,'bridgeRow');
+    if (!exact(item,['point','region','finalGuard',...(hasBridgeRow ? ['bridgeRow'] : [])]) || typeof item.point !== 'string' || !Object.hasOwn(EXECUTION_POINTS,item.point) || item.region !== EXECUTION_POINTS[item.point]
         || (!['UNKNOWN','AFTER_BASELINE'].includes(item.point) && value.baselineComplete)
         || (item.point === 'AFTER_BASELINE' && !value.baselineComplete)) invalid();
     if (item.point === 'BASELINE_FINAL_GUARDS' ? !FINAL_GUARDS.includes(item.finalGuard) : item.finalGuard !== null) invalid();
     first = {point:item.point,region:item.region,finalGuard:item.finalGuard}; atFailure = projectPending(value.pendingAtFailure);
+    if (hasBridgeRow) {
+      if (item.point !== 'BASELINE_FINAL_GUARDS' || item.finalGuard !== 'BRIDGE_ROW_NONTERMINAL') invalid();
+      const descriptor = Object.getOwnPropertyDescriptor(item,'bridgeRow');
+      if (!descriptor || !Object.hasOwn(descriptor,'value')) invalid();
+      first.bridgeRow = projectP6BridgeRow(descriptor.value);
+    }
   } else if (value.firstBodyFailure !== null || value.pendingAtFailure !== null) invalid();
   if (value.bodyOutcome === 'PASSED' && !value.baselineComplete) invalid();
   const after = value.drain === 'UNAVAILABLE' ? null : projectPending(value.pendingAfterDrain);
@@ -853,6 +896,7 @@ export function projectExecution(value) {
   if (value.bodyOutcome !== 'FAILED' && value.terminalAtFailure !== null) invalid();
   const terminalAfterDrain = value.drain !== 'UNAVAILABLE' ? projectTerminalSnapshot(value.terminalAfterDrain) : null;
   if (value.drain === 'UNAVAILABLE' && value.terminalAfterDrain !== null) invalid();
+  if (first?.bridgeRow && !p6BridgeRowFitsFailure(first.bridgeRow,atFailure,terminalAtFailure)) invalid();
   return {capture:'CAPTURED',bodyOutcome:value.bodyOutcome,firstBodyFailure:first,baselineComplete:value.baselineComplete,
     route:value.route,drain:value.drain,caseListeners:value.caseListeners,bridgeListeners:value.bridgeListeners,
     pendingAtFailure:atFailure,pendingAfterDrain:after,terminalAtFailure,terminalAfterDrain,cancellationOrder:projectP6CancellationOrder(value.cancellationOrder)};
@@ -864,7 +908,7 @@ function executionQualified(value) {
 }
 export function createP6Execution() {
   let valid = true, active = 'UNKNOWN', body = 'UNAVAILABLE', first = null, baseline = false, mask = 0;
-  let finalGuard = null, cancellationOrder = p6OrderUnavailable();
+  let finalGuard = null, bridgeRow, cancellationOrder = p6OrderUnavailable();
   let route = 'UNAVAILABLE', drain = 'UNAVAILABLE', caseListeners = 'UNAVAILABLE', bridgeListeners = 'UNAVAILABLE';
   let atFailure = null, afterDrain = null, terminalAtFailure = null, terminalAfterDrain = null;
   const counts = [0,0,0,0,0], registered = new WeakMap();
@@ -876,9 +920,13 @@ export function createP6Execution() {
     start(point) { safe(() => { if (!Object.hasOwn(EXECUTION_POINTS,point)) valid = false; else active = point; }); },
     complete(point) { safe(() => { if (active !== point) valid = false; active = 'UNKNOWN'; }); },
     baselineComplete() { safe(() => { baseline = true; active = 'AFTER_BASELINE'; }); },
-    finalGuard(code) { safe(() => {
-      if (body === 'UNAVAILABLE' && active === 'BASELINE_FINAL_GUARDS' && finalGuard === null && FINAL_GUARDS.includes(code))
+    finalGuard(code, observation) { safe(() => {
+      if (body === 'UNAVAILABLE' && active === 'BASELINE_FINAL_GUARDS' && finalGuard === null && FINAL_GUARDS.includes(code)) {
         finalGuard = code;
+        if (code === 'BRIDGE_ROW_NONTERMINAL' && observation !== undefined) {
+          try { bridgeRow = projectP6BridgeRow(observation); } catch { /* Optional metadata loss preserves the original guard. */ }
+        }
+      }
     }); },
     bodyFailed(terminal) { safe(() => {
       if (body !== 'UNAVAILABLE') return;
@@ -886,6 +934,8 @@ export function createP6Execution() {
       first = {point:active,region:EXECUTION_POINTS[active],finalGuard:active === 'BASELINE_FINAL_GUARDS' ? finalGuard ?? 'UNAVAILABLE' : null};
       atFailure = snapshot();
       terminalAtFailure = projectTerminalSnapshot(terminal ?? terminalSnapshotUnavailable());
+      if (active === 'BASELINE_FINAL_GUARDS' && finalGuard === 'BRIDGE_ROW_NONTERMINAL' && bridgeRow !== undefined
+          && p6BridgeRowFitsFailure(bridgeRow,atFailure,terminalAtFailure)) first.bridgeRow = bridgeRow;
     }); },
     bodyPassed() { safe(() => { if (body !== 'UNAVAILABLE') { valid = false; return; } body = 'PASSED'; active = 'UNKNOWN'; }); },
     track(kind,promise) { safe(() => {
@@ -1091,7 +1141,7 @@ function createCase(bridge) {
     return true;
   }
   function finish({ quiet, drained, operations, inputGaps, saturated, originalNoReplay }) {
-    const note = code => execution?.finalGuard(code);
+    const note = (code, observation) => execution?.finalGuard(code, observation);
     const incompleteGuard = code => { note(code); return stop('COMPLETION'); };
     if (!phase || closed || incomplete) note('ADAPTER_PHASE');
     requirePhase();
@@ -2063,7 +2113,7 @@ function projectFinal(native, runtime, ephemeralRemoved) {
       || (native.status === "unavailable" && (native.case !== "unknown" || native.witness !== null || native.execution !== null || native.attachmentCount !== null))
       || (native.status === "available" && native.case === "unknown")) invalid();
   const witness = native.witness === null ? null : projectProof(native.witness);
-  const execution = native.execution === null ? null : projectExecution(native.execution);
+  let execution = native.execution === null ? null : projectExecution(native.execution);
   const fields = ["runnerExit","launches","keyOutcome","keyDeleted","dbClosed","custodyRetained","nativeExit","failureCount","nativeScope","physicalShutdown","authAbsence"];
   if (!exact(runtime, fields) || ![0,1,"unknown"].includes(runtime.runnerExit) || ![0,1].includes(runtime.launches)
       || !["not-attempted","rollback-confirmed","deleted-confirmed","unverified","unknown"].includes(runtime.keyOutcome)
@@ -2073,6 +2123,14 @@ function projectFinal(native, runtime, ephemeralRemoved) {
       || [runtime.keyDeleted,runtime.dbClosed,runtime.custodyRetained,ephemeralRemoved].some(value => typeof value !== "boolean")
       || runtime.keyDeleted !== (runtime.keyOutcome === "deleted-confirmed")
       || (runtime.launches === 0 && (runtime.nativeExit !== "unknown" || runtime.nativeScope !== "UNKNOWN"))) invalid();
+  // Optional row detail belongs only to the same final failed native/runtime join.
+  // Late-finally timeout/interruption keeps the exact legacy outer record.
+  if (execution?.firstBodyFailure?.bridgeRow !== undefined
+      && !(native.status === 'available' && native.case === 'failed' && runtime.runnerExit === 1
+        && runtime.nativeExit === 1 && runtime.launches === 1 && runtime.nativeScope === 'SETTLED_WITH_FAILURE')) {
+    const {bridgeRow, ...legacyFailure} = execution.firstBodyFailure;
+    execution = {...execution,firstBodyFailure:legacyFailure};
+  }
   const diagnosticQualified = native.status === "available" && native.case === "passed" && native.attachmentCount === 1
       && witness?.refusal === "NONE" && runtime.runnerExit === 0 && runtime.launches === 1
       && runtime.keyDeleted && runtime.dbClosed && !runtime.custodyRetained && runtime.nativeExit === 0
@@ -2821,7 +2879,7 @@ const binding=(()=>{
 // Source-bound non-TTY Next progress fence; no new observation hook or transport.
 function createHeaderTypeScriptFence(){
  let phase=0,invalid=false,phasePid;
- const prefixes=['  ','\x1b[37m\x1b[1m \x1b[22m\x1b[39m '],events=['✓ ','\x1b[32m\x1b[1m✓\x1b[22m\x1b[39m '];
+ const prefixes=['  ','\x1b[37m\x1b[1m \x1b[22m\x1b[39m '],events=['âœ“ ','\x1b[32m\x1b[1mâœ“\x1b[22m\x1b[39m '];
  const after=(s,a)=>{for(const p of a)if(s.startsWith(p))return s.slice(p.length);return''};
  const advance=(n,pid)=>{if((phasePid!==undefined&&phasePid!==pid)||n!==phase+1)invalid=true;else{phase=n;phasePid=pid}};
  return Object.freeze({observe(frame){if(invalid||typeof frame!=='string'||frame.length>512)return;const m=/^\[pid=([1-9][0-9]{0,9})\]\[out\] /.exec(frame);if(!m)return;const text=frame.slice(m[0].length);if(/[\r\n]/.test(text))return;const info=after(text,prefixes);if(info==='Creating an optimized production build ...')advance(1,Number(m[1]));else if(/^Compiled successfully in (?:[0-9]{1,6}ms|[0-9]{1,6}(?:\.[0-9])?s|[0-9]{1,6}\.[0-9]min)$/.test(after(text,events)))advance(2,Number(m[1]));else if(info==='Running TypeScript ...')advance(3,Number(m[1]));else if(/^Collecting page data using (?:1 worker|(?:[2-9]|[1-9][0-9]{1,5}) workers) \.\.\.$/.test(info))advance(4,Number(m[1]));},active(){return !invalid&&phase===3},ownerPid(){return phasePid}});
