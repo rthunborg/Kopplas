@@ -11,7 +11,7 @@ import { onboardingCases, requireOnboardingCaseListing, requireOnboardingCaseSou
 import { requireOnboardingGuardAdmission } from "./onboarding-native-admission.mjs";
 import { writeOnboardingBuildPolicy, loadOnboardingBuildPolicy } from "./onboarding-build-policy.mjs";
 export { assertHosted, runtimeRoot, ORIGIN, REF };
-export const BASE = "9819ea6a3e2cc8315f73c743fa29a17feda370fa";
+export const BASE = "f2e311285025b0d571873678d13af23490941d27";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
 const recoverySHA = "630a7d956d45573b98ce181b5f85aab58447b5a6d35f33e7a2c36cfc2fecef96";

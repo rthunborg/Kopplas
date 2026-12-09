@@ -626,7 +626,9 @@ test(CASE, async ({ browser, context }, info) => {
     setupPoint("POST_SAVE_LOGIN_RETURNED");
     await activeRecipient(userId,membershipId,fixture.tenantA.id);
     await mark("separateSignedOutPasswordLogin"); await mark("unchangedCompanyAndAdminRole"); await close(fresh);
+    setupPoint("POST_SAVE_FRESH_CONTEXT_CLOSED");
     const rejected = await open("login",ADMIN_RECIPIENT);
+    setupPoint("POST_SAVE_OLD_PASSWORD_CONTEXT_OPENED");
     await signedOut(rejected.context,rejected.page);
     const login = rejected.page.getByRole("button", { name: "Logga in", exact: true });
     await ready(login); await enter(rejected.page.getByLabel("E-post", { exact: true }),ADMIN_RECIPIENT);
