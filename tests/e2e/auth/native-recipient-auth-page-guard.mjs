@@ -1,7 +1,90 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { types } from "node:util";
 import { requireOnboardingGuardAdmission } from "./onboarding-native-admission.mjs";
 import { loadOnboardingBuildPolicy, onboardingAppRequestAllowed } from "./onboarding-build-policy.mjs";
 import { requireOnboardingDefaultDenial } from "./onboarding-root-denial.mjs";
+
+const continueCoreSHA256 = "6be5c2ea035554e9b184b1dbc7aa5e7f1fb428dd1b5c202022858dcfae9bee27";
+const continueChromiumVersion = "149.0.7827.55";
+const continueClientSendSHA256 = "764c926aeee27e25920fed9c61b87b2f12003d930f379c90fbdcdc0ba3b35366";
+const continueClientDispatchSHA256 = "07673f3ff6f2fab5826253aaa8013221c5950de23362d384eb4e2e0396f4b952";
+const continueClientErrorSHA256 = "9ca4c3cba4756a494f0fd4d03c7eeeff634b8c3fa3abd6de3c5640a0371a71df";
+const continueProtocolReasons = new Map([
+  ["Fetch domain is not enabled", "CONTINUE_SEND_FETCH_DISABLED"],
+  ["Invalid InterceptionId.", "CONTINUE_SEND_NO_INTERCEPTION_JOB"],
+  ["Invalid state for continueInterceptedRequest", "CONTINUE_SEND_INVALID_STATE"],
+]);
+const continueFunctionText = Function.prototype.toString;
+const continueSHA256 = value => createHash("sha256").update(value).digest("hex");
+const continueObject = value => value !== null && typeof value === "object" && !types.isProxy(value);
+function continueData(value, key) {
+  if (!continueObject(value)) return undefined;
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  return descriptor && Object.hasOwn(descriptor, "value") ? descriptor.value : undefined;
+}
+function continueFunctionDigest(value) {
+  return typeof value === "function" && !types.isProxy(value)
+    ? continueSHA256(Reflect.apply(continueFunctionText, value, [])) : undefined;
+}
+function continuePrototypeMethod(value, key) {
+  return continueObject(value) && !Object.hasOwn(value, key) ? continueData(Object.getPrototypeOf(value), key) : undefined;
+}
+function continueRuntimeIdentity(context, cdp) {
+  const browser = continueData(context, "_browser");
+  const browserInfo = continueData(browser, "_initializer");
+  const connection = continueData(cdp, "_connection");
+  const channel = continueData(cdp, "_channel");
+  const send = continuePrototypeMethod(cdp, "send");
+  const dispatch = continuePrototypeMethod(connection, "dispatch");
+  if (continueData(context, "_type") !== "BrowserContext"
+      || continueData(cdp, "_type") !== "CDPSession" || continueData(browser, "_type") !== "Browser"
+      || continueData(browserInfo, "name") !== "chromium" || continueData(browserInfo, "version") !== continueChromiumVersion
+      || !continueObject(connection) || !channel || typeof channel !== "object"
+      || continueData(context, "_connection") !== connection || continueData(browser, "_connection") !== connection
+      || typeof send !== "function" || typeof dispatch !== "function") return undefined;
+  return { browser, browserInfo, connection, channel, send, dispatch };
+}
+function bindContinueErrorSource(context, cdp) {
+  try {
+    const fromGuard = createRequire(import.meta.url);
+    const fromTest = createRequire(fromGuard.resolve("@playwright/test/package.json"));
+    const fromPlaywright = createRequire(fromTest.resolve("playwright/package.json"));
+    const metadata = fromPlaywright.resolve("playwright-core/package.json");
+    if (JSON.parse(readFileSync(metadata, "utf8")).version !== "1.61.1"
+        || continueSHA256(readFileSync(join(dirname(metadata), "lib/coreBundle.js"))) !== continueCoreSHA256) return undefined;
+    const binding = continueRuntimeIdentity(context, cdp);
+    if (continueFunctionDigest(binding?.send) !== continueClientSendSHA256
+        || continueFunctionDigest(binding?.dispatch) !== continueClientDispatchSHA256) return undefined;
+    return binding;
+  } catch { return undefined; }
+}
+function continueBindingIsCurrent(context, cdp, binding) {
+  try {
+    const current = binding && continueRuntimeIdentity(context, cdp);
+    return Boolean(current && Object.entries(binding).every(([key, value]) => current[key] === value));
+  } catch { return false; }
+}
+function continueErrorReason(error, context, cdp, binding) {
+  try {
+    if (!continueBindingIsCurrent(context, cdp, binding)
+        || !continueObject(error) || !types.isNativeError(error)) return "CONTINUE_SEND_REJECTED";
+    const errorPrototype = Object.getPrototypeOf(error);
+    if (!continueObject(errorPrototype) || Object.getPrototypeOf(errorPrototype) !== Error.prototype
+        || continueFunctionDigest(continueData(errorPrototype, "constructor")) !== continueClientErrorSHA256
+        || continueData(error, "name") !== "Error") return "CONTINUE_SEND_REJECTED";
+    const message = continueData(error, "message");
+    if (typeof message !== "string" || message.length > 128) return "CONTINUE_SEND_REJECTED";
+    for (const [suffix, reason] of continueProtocolReasons) {
+      const expected = "Protocol error (Fetch.continueRequest): " + suffix;
+      if (message === expected || message === "cdpSession.send: " + expected) return reason;
+    }
+  } catch { /* Optional evidence cannot replace the original wait result. */ }
+  return "CONTINUE_SEND_REJECTED";
+}
 
 const APP = "https://127.0.0.1:58343";
 const AUTH = "http://127.0.0.1:54321";
@@ -108,7 +191,7 @@ export function classifyFirstAdminRecoveryPredicate(facts) {
 }
 
 // Fixed first-invalid metadata only; no request decision, network command or raw value escapes.
-export const firstAdminRenderInvalidReasons = Object.freeze(["EVENT_BUDGET", "UNEXPECTED_CONTEXT_CLOSE", "UNEXPECTED_CDP_CLOSE", "NETWORK_ID_REJECTED", "FETCH_ID_REJECTED", "FETCH_ENTRY_LIFECYCLE", "FETCH_WRONG_FRAME", "FETCH_RESPONSE_STAGE", "FETCH_INVALID_URL", "FETCH_APP_STATIC_EMPTY", "FETCH_APP_STATIC_QUERY", "FETCH_APP_INVITE_ACCEPT", "FETCH_APP_LOGIN", "FETCH_APP_FIXED_AUTH_ROUTE", "FETCH_APP_MEMBER_DETAIL", "FETCH_APP_OTHER_PATH", "FETCH_AUTH_ORIGIN", "FETCH_OTHER_ORIGIN", "FETCH_UNAVAILABLE", "CONTINUE_COMMAND_REJECTED", "CONTINUE_LOCAL_DEADLINE", "CONTINUE_SEND_REJECTED", "CONTINUE_WAIT_UNAVAILABLE", "FAIL_COMMAND_REJECTED", "FETCH_TASK_FAILURE"]);
+export const firstAdminRenderInvalidReasons = Object.freeze(["EVENT_BUDGET", "UNEXPECTED_CONTEXT_CLOSE", "UNEXPECTED_CDP_CLOSE", "NETWORK_ID_REJECTED", "FETCH_ID_REJECTED", "FETCH_ENTRY_LIFECYCLE", "FETCH_WRONG_FRAME", "FETCH_RESPONSE_STAGE", "FETCH_INVALID_URL", "FETCH_APP_STATIC_EMPTY", "FETCH_APP_STATIC_QUERY", "FETCH_APP_INVITE_ACCEPT", "FETCH_APP_LOGIN", "FETCH_APP_FIXED_AUTH_ROUTE", "FETCH_APP_MEMBER_DETAIL", "FETCH_APP_OTHER_PATH", "FETCH_AUTH_ORIGIN", "FETCH_OTHER_ORIGIN", "FETCH_UNAVAILABLE", "CONTINUE_COMMAND_REJECTED", "CONTINUE_LOCAL_DEADLINE", "CONTINUE_SEND_REJECTED", "CONTINUE_SEND_FETCH_DISABLED", "CONTINUE_SEND_NO_INTERCEPTION_JOB", "CONTINUE_SEND_INVALID_STATE", "CONTINUE_WAIT_UNAVAILABLE", "FAIL_COMMAND_REJECTED", "FETCH_TASK_FAILURE"]);
 export function classifyFirstAdminRenderFetchRefusal(event, url, facts) {
   try {
     if (facts.closing || !facts.armed) return "FETCH_ENTRY_LIFECYCLE";
@@ -165,6 +248,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
     context.on("close", () => { contextClosed = true; if (!closing) latchInvalid("UNEXPECTED_CONTEXT_CLOSE"); });
     try {
       cdp = await within(context.newCDPSession(page));
+      const continueErrorBinding = observeFirstInvalid ? bindContinueErrorSource(context, cdp) : undefined;
       cdp.on("close", () => { cdpClosed = true; if (!closing) latchInvalid("UNEXPECTED_CDP_CLOSE"); });
       frameId = (await within(cdp.send("Page.getFrameTree")))?.frameTree?.frame?.id;
       need(typeof frameId === "string" && frameId.length > 0);
@@ -254,8 +338,10 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           } catch { recoveryDecision = "UNAVAILABLE"; }
           if (allow && !invalid && !closing) {
             taskCommand = "CONTINUE";
+            const errorBinding = continueErrorBinding && continueBindingIsCurrent(context, cdp, continueErrorBinding)
+              ? continueErrorBinding : undefined;
             const send = cdp.send("Fetch.continueRequest", { requestId: id });
-            if (observeFirstInvalid) continueWait = { deadlineError: undefined };
+            if (observeFirstInvalid) continueWait = { deadlineError: undefined, errorBinding };
             await within(send, continueWait);
           }
           else {
@@ -273,7 +359,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
             if (continueWait?.deadlineError !== undefined && error === continueWait.deadlineError) {
               reason = "CONTINUE_LOCAL_DEADLINE";
             } else if (continueWait && error !== null && (typeof error === "object" || typeof error === "function")) {
-              reason = "CONTINUE_SEND_REJECTED";
+              reason = continueErrorReason(error, context, cdp, continueWait.errorBinding);
             }
             latchInvalid(reason);
           } else {
