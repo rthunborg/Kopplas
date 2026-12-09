@@ -2066,9 +2066,43 @@ function projectProof(outcome) {
 /** @param {unknown} execution */
 export const P6_OWNED_COMMAND_ANNOTATION = ownedCommandResult.ANNOTATION;
 export function encodeP6OwnedCommandAnnotation(value) { return ownedCommandResult.encode(value); }
+// Only optional command/enforcement readers may admit the fixed stock failure
+// companion. Never inspect/open its path or body; the P6 witness is decoded only
+// by the unchanged original readWitness method after this shape preflight.
+function p6OptionalAttachmentShape(attachments,status) {
+  try {
+    if (!Array.isArray(attachments) || headerTypes.isProxy(attachments)) return false;
+    const length=Object.getOwnPropertyDescriptor(attachments,'length');
+    if (!length || !Object.hasOwn(length,'value')) return false;
+    if (length.value===1) return true; // Exact legacy optional path.
+    if (length.value!==2 || status!=='failed' || Reflect.ownKeys(attachments).length!==3) return false;
+    let witness=0,companion=0;
+    for (const index of ['0','1']) {
+      const slot=Object.getOwnPropertyDescriptor(attachments,index);
+      if (!slot || !Object.hasOwn(slot,'value')) return false;
+      const item=slot.value;
+      if (!item || typeof item!=='object' || headerTypes.isProxy(item) || Object.getPrototypeOf(item)!==Object.prototype) return false;
+      const keys=Reflect.ownKeys(item);
+      if (keys.length!==3) return false;
+      const name=Object.getOwnPropertyDescriptor(item,'name'),contentType=Object.getOwnPropertyDescriptor(item,'contentType');
+      if (!name || !contentType || !Object.hasOwn(name,'value') || !Object.hasOwn(contentType,'value')) return false;
+      if (name.value===WITNESS) {
+        const body=Object.getOwnPropertyDescriptor(item,'body');
+        if (contentType.value!=='application/json' || !body || !Object.hasOwn(body,'value')) return false;
+        witness++; // Body value is left to the original bounded witness decoder.
+      } else if (name.value==='error-context' && contentType.value==='text/markdown') {
+        const path=Object.getOwnPropertyDescriptor(item,'path');
+        if (!path || !Object.hasOwn(path,'value') || typeof path.value!=='string') return false;
+        companion++; // Type-only; no path value is kept, matched, read or emitted.
+      } else return false;
+    }
+    return witness===1 && companion===1;
+  } catch { return false; }
+}
+
 function projectP6OwnedCommandReport(report) {
-  const pair = selectP6MediaExactTest(report);
-  if (!pair.selected || pair.native.status !== "available" || pair.native.attachmentCount !== 1
+  const pair = selectP6MediaExactTest(report, true);
+  if (!pair.selected || pair.native.status !== "available" || ![1,2].includes(pair.native.attachmentCount)
       || JSON.stringify(pair.native) !== JSON.stringify(projectNative(report))) return undefined;
   // Count/equality of nulls do not establish the original named native witness.
   const witness = readWitness(pair.selected.results[0].attachments);
@@ -2645,7 +2679,7 @@ export const p6MediaSynthetic = Object.freeze({
   create: p6MediaPrivate.createSyntheticMediaWitness,
   read: p6MediaPrivate.readSyntheticMedia,
 });
-function selectP6MediaExactTest(report) {
+function selectP6MediaExactTest(report, optionalStockCompanion = false) {
   try {
     let count = 0, selected;
     const files = [FILE, "calculations/calculation-mutation-safety.e2e.spec.ts", "calculation-mutation-safety.e2e.spec.ts"];
@@ -2667,15 +2701,18 @@ function selectP6MediaExactTest(report) {
         || (run.status === "passed" && (selected.status !== "expected" || run.errors.length !== 0))
         || (["failed", "timedOut", "interrupted"].includes(run.status) && selected.status !== "unexpected")
         || (run.status === "skipped" && selected.status !== "skipped")) return { native: unavailable(), selected: null };
+    if (optionalStockCompanion && !p6OptionalAttachmentShape(run.attachments,run.status)) return { native: unavailable(), selected: null };
     const witness = readWitness(run.attachments);
+    if (optionalStockCompanion && run.attachments.length===2 && (!witness || witness.projection===null || witness.execution===null || witness.execution===undefined))
+      return { native: unavailable(), selected: null };
     return { native: { status: "available", case: run.status, witness: witness?.projection ?? null, execution: witness?.execution ?? null,
       attachmentCount: Array.isArray(run.attachments) && run.attachments.length <= 16 ? run.attachments.length : null }, selected };
   } catch { return { native: unavailable(), selected: null }; }
 }
 function projectP6BrowserEnforcementReport(report) {
   try {
-    const pair = selectP6MediaExactTest(report);
-    if (!pair.selected || pair.native.status !== "available" || pair.native.attachmentCount !== 1
+    const pair = selectP6MediaExactTest(report, true);
+    if (!pair.selected || pair.native.status !== "available" || ![1,2].includes(pair.native.attachmentCount)
         || JSON.stringify(pair.native) !== JSON.stringify(projectNative(report))) return p6EnforcementUnavailable();
     const witness = readWitness(pair.selected.results[0].attachments);
     return projectP6BrowserEnforcement(witness?.browserEnforcement ?? p6EnforcementUnavailable());
