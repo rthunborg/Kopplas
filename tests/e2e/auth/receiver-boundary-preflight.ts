@@ -11,7 +11,7 @@ import { loadOnboardingBuildPolicy } from "./onboarding-build-policy.mjs";
 import { requireOnboardingGuardAdmission } from "./onboarding-native-admission.mjs";
 import { executeBoundary } from "./receiver-boundary.mjs";
 
-const ADMITTED_REF: string | null = "refs/heads/codex/diagnostic-era-renewal-fresh-context-close-first-invalid-20261209";
+const ADMITTED_REF: string | null = "refs/heads/codex/diagnostic-era-renewal-old-password-audit-20261209";
 const CASE = "RECEIVER_ONLY_ABSENT_HANDOFF_HTTP_BOUNDARY";
 function bounded(path: string, cap: number) {
   if(!Number.isSafeInteger(cap)||cap<1||cap>8192||typeof process.getuid!=="function")throw Error("RECEIVER_FILE_REFUSED");
@@ -38,7 +38,7 @@ function bounded(path: string, cap: number) {
 }
 export async function requireReceiverPreflight(info: TestInfo) {
   // No transport, SQL or credential operation is reachable before a fresh exact admission.
-  if(ADMITTED_REF===null||process.env.GITHUB_REF!==ADMITTED_REF||info.retry!==0||info.project.retries!==0||info.title!=="ADMIN_EXPIRED_LINK_PUBLIC_RENEWAL_FRESH_LOGIN")throw Error("RECEIVER_PROBE_UNBOUND");
+  if(ADMITTED_REF===null||process.env.GITHUB_REF!==ADMITTED_REF||info.retry!==0||info.project.retries!==0||info.title!=="ADMIN_EXPIRED_LINK_RENEWAL_OLD_PASSWORD_SAME_FIXTURE_AUDIT")throw Error("RECEIVER_PROBE_UNBOUND");
   requireOnboardingGuardAdmission();assertLocalStack();requireSingleDependencyGraph();
   const source=exactAppBinding();loadOnboardingBuildPolicy();const root=runtimeRoot();
   const ready=JSON.parse(bounded(join(root,"local-ready.json"),8192).toString());

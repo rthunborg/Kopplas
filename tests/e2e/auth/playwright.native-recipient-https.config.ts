@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { assertHosted, requireNativeBrowserEndpoint, runtimeRoot, ORIGIN } from "./native-recipient-runtime-metadata.mjs";
 import { LOCAL_SUPABASE_URL, LOCAL_SUPABASE_ANON_KEY, LOCAL_SUPABASE_SERVICE_ROLE_KEY, LOCAL_TEST_PROVISIONING_ATTESTATION_KEY_ID, LOCAL_TEST_PROVISIONING_ATTESTATION_SECRET } from "../../../../app/tests/support/test-env";
 import { appLocations, requireSingleDependencyGraph } from "./native-recipient-exact-app.mjs";
-import { onboardingProject, onboardingTestMatch, requireOnboardingCaseSources } from "./onboarding-login-close-cases.mjs";
+import { onboardingProject, onboardingTestMatch, requireOnboardingCaseSources } from "./onboarding-old-password-audit-cases.mjs";
 import { requireOnboardingGuardAdmission } from "./onboarding-native-admission.mjs";
 requireOnboardingGuardAdmission();
 assertHosted(); requireNativeBrowserEndpoint(); requireSingleDependencyGraph();
@@ -18,7 +18,7 @@ export default defineConfig({
   workers: 1, fullyParallel: false, forbidOnly: true, retries: 0,
   timeout: 60_000, expect: { timeout: 15_000 },
   outputDir: join(runtimeRoot(), "private-runner"),
-  reporter: [["./onboarding-login-close-closed-reporter.ts"]],
+  reporter: [["./onboarding-old-password-audit-closed-reporter.ts"]],
   use: { baseURL: ORIGIN, actionTimeout: 15_000, navigationTimeout: 30_000,
     trace: "off", video: "off", screenshot: "off", ignoreHTTPSErrors: false,
     serviceWorkers: "block", storageState: { cookies: [], origins: [] },

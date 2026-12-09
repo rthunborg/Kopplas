@@ -7,17 +7,17 @@ import { request as httpRequest } from "node:http";
 import { assertHosted, requireNativeBrowserEndpoint, runtimeRoot, ORIGIN, REF } from "./native-recipient-runtime-metadata.mjs";
 import { appLocations, exactAppBinding, bindToolingDependencies, requireSingleDependencyGraph } from "./native-recipient-exact-app.mjs";
 import { deriveOnboardingProfile, mailpitRecipientPattern, recoverySubject } from "./onboarding-local-profile.mjs";
-import { onboardingCases, requireOnboardingCaseListing, requireOnboardingCaseSources } from "./onboarding-login-close-cases.mjs";
+import { onboardingCases, requireOnboardingCaseListing, requireOnboardingCaseSources } from "./onboarding-old-password-audit-cases.mjs";
 import { requireOnboardingGuardAdmission } from "./onboarding-native-admission.mjs";
 import { writeOnboardingBuildPolicy, loadOnboardingBuildPolicy } from "./onboarding-build-policy.mjs";
 export { assertHosted, runtimeRoot, ORIGIN, REF };
-export const BASE = "0d4585c04afbd7990e04a38ca3885c561a9140d2";
+export const BASE = "38abdc1ba47471e6dd964fb65f3202df5cebccb9";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
 const recoverySHA = "630a7d956d45573b98ce181b5f85aab58447b5a6d35f33e7a2c36cfc2fecef96";
 const isolatedProfileSHA = "d152de3879336e4235991b306ae8ac1ad43a27d6e3ddaf37bc23dd3a663655a4";
 const recoveryName = "onboarding-local-recovery.html";
-const exactChanges = "M\t.github/workflows/era-native-recipient-https.yml\nM\ttests/e2e/auth/native-recipient-exact-app.mjs\nM\ttests/e2e/auth/native-recipient-hosted-control.mjs\nM\ttests/e2e/auth/native-recipient-runtime-metadata.mjs\nM\ttests/e2e/auth/onboarding-login-close-cases.mjs\nM\ttests/e2e/auth/onboarding-login-close-native.e2e.spec.ts";
+const exactChanges = "M\t.github/workflows/era-native-recipient-https.yml\nM\ttests/e2e/auth/native-recipient-exact-app.mjs\nM\ttests/e2e/auth/native-recipient-hosted-control.mjs\nM\ttests/e2e/auth/native-recipient-runtime-metadata.mjs\nA\ttests/e2e/auth/onboarding-old-password-audit-cases.mjs\nA\ttests/e2e/auth/onboarding-old-password-audit-closed-reporter.ts\nA\ttests/e2e/auth/onboarding-old-password-audit-native.e2e.spec.ts\nM\ttests/e2e/auth/playwright.native-recipient-https.config.ts\nM\ttests/e2e/auth/receiver-boundary-preflight.ts";
 export const sha = b => createHash("sha256").update(b).digest("hex");
 const save = (f, value) => {
   const fd = openSync(f, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
@@ -294,16 +294,16 @@ async function run() {
     if (code !== 0) throw new Error("NATIVE_RECIPIENT_ATTEMPT_FAILED");
     stages.pass("NATIVE");
     stages.enter("NATIVE_REPORT", "REPORT_READ");
-    const outputText = readFileSync(join(root, "isolated-login-close-result.json"), "utf8");
+    const outputText = readFileSync(join(root, "renewal-old-password-audit-result.json"), "utf8");
     if (Buffer.byteLength(outputText) > 4096) throw new Error("ONBOARDING_CLOSED_RESULT_CAP");
     stages.point("NATIVE_REPORT", "REPORT_PARSE");
     const output = JSON.parse(outputText);
     stages.point("NATIVE_REPORT", "REPORT_GUARD");
-    if (output.kind !== "ERA_ISOLATED_LOGIN_CLOSE_RESULT" || output.status !== "passed" || output.nativeRunStatus !== "passed"
+    if (output.kind !== "ERA_RENEWAL_OLD_PASSWORD_AUDIT_RESULT" || output.status !== "passed" || output.nativeRunStatus !== "passed"
         || output.sourceBindingVerified !== true || output.buildIdSHA256 !== buildIdSHA256 || output.globalErrors !== 0 || output.unexpectedOutput !== false
         || output.physicalOrReleaseCredit !== false || !Array.isArray(output.cases) || output.cases.length !== onboardingCases.length || onboardingCases.some((item, index) => {
           const row = output.cases[index];
-          return row?.fixedId !== item.id || row.refusalFamily !== "NOT_OBSERVED" || row.passed !== true || row.nativeStatus !== "passed" || row.retry0 !== true
+          return row?.fixedId !== item.id || row.passed !== true || row.nativeStatus !== "passed" || row.retry0 !== true
             || item.steps.some(marker => row.assertions?.[marker] !== true);
         }) || JSON.stringify(output.source) !== JSON.stringify(source)) throw new Error("NATIVE_RECIPIENT_RESULT_FAILED");
     stages.pass("NATIVE_REPORT");
