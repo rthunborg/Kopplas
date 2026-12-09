@@ -1,0 +1,102 @@
+name: Epic 15 INT001 serial-prefix diagnostic
+on:
+  push:
+    branches: [codex/diagnostic-e15-int001-serial-prefix-20261209]
+    paths: [.github/workflows/epic-15-int001-serial-prefix.yml]
+permissions:
+  contents: read
+jobs:
+  general-int001-prefix:
+    if: >-
+      github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/codex/diagnostic-e15-int001-serial-prefix-20261209' && github.event.created && !github.event.deleted && !github.event.forced &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha && github.run_attempt == '1' &&
+      github.actor == 'rthunborg' && github.actor_id == '53317458' && github.triggering_actor == 'rthunborg'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SUPABASE_TEST_REQUIRED: '1'
+      BOOKING_CONFLICT_ATTESTATION_KEY_ID: 'test_v1'
+      BOOKING_CONFLICT_ATTESTATION_HMAC_SECRET: 'local-test-only-booking-conflict-attestation-secret-v1'
+      CALENDAR_FEED_CI_DISPOSABLE_STACK: ${{ github.run_id }}:${{ github.run_attempt }}:${{ github.job }}
+    steps:
+      - name: Checkout exact branch creation head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify sole parent and exact two added paths
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec >/dev/null 2>&1
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/codex/diagnostic-e15-int001-serial-prefix-20261209
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 61c34d51655e078622175963c5bf782c4dfeb82a"
+          git diff-tree --no-commit-id --name-status -r HEAD | diff -u <(printf '%s\t%s\n' A .github/workflows/epic-15-int001-serial-prefix.yml A scripts/diagnostics/e15-int001-serial-prefix.mjs) -
+          test "$(git ls-tree HEAD -- scripts/diagnostics/e15-int001-serial-prefix.mjs | cut -d ' ' -f1)" = 100644
+          sha256sum --status -c <<'PINS'
+          31b5cc4e427658d408aca53fe78032e460e5ca727461a5d34d4769551a0dc0c9  scripts/diagnostics/e15-int001-serial-prefix.mjs
+          PINS
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install exact repository dependencies
+        run: pnpm install --frozen-lockfile >/dev/null 2>&1
+      - name: Start pinned owned browser
+        id: browser
+        timeout-minutes: 6
+        run: node scripts/ci/browser-runtime.mjs start >/dev/null 2>&1
+      - name: Install exact Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.115.0
+      - name: Start owned local stack
+        id: stack
+        run: supabase start >/dev/null 2>&1
+      - name: Exact migrate seed and readiness
+        id: reset
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if supabase db reset >/dev/null 2>&1; then exit 0; fi
+            if node scripts/verify/check-local-supabase-reset.mjs >/dev/null 2>&1; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then sleep 15; fi
+          done
+          exit 1
+      - name: Strict exact ledger seed and Auth verification
+        run: node scripts/verify/check-local-supabase-reset.mjs >/dev/null 2>&1
+      - name: Run the exact eight-case serial prefix
+        id: fixed77
+        timeout-minutes: 32
+        run: node scripts/diagnostics/e15-int001-serial-prefix.mjs --run >/dev/null 2>&1
+      - name: Stop owned browser
+        id: browser_stop
+        if: ${{ always() && (steps.browser.outcome == 'success' || steps.browser.outcome == 'failure' || steps.browser.outcome == 'cancelled') }}
+        timeout-minutes: 1
+        run: node scripts/ci/browser-runtime.mjs stop >/dev/null 2>&1
+      - name: Stop owned local stack
+        id: stack_stop
+        if: ${{ always() && (steps.stack.outcome == 'success' || steps.stack.outcome == 'failure' || steps.stack.outcome == 'cancelled') }}
+        timeout-minutes: 2
+        run: supabase stop >/dev/null 2>&1
+      - name: Upload only closed serial-prefix records
+        if: ${{ always() && !cancelled() && steps.scope.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: e15-int001-serial-prefix-closed
+          path: |
+            test-results/int001-serial-prefix/cases.json
+            test-results/int001-serial-prefix/lifecycle.json
+          retention-days: 7
+          if-no-files-found: error
