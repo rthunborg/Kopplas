@@ -4,33 +4,40 @@ import {createHash} from 'node:crypto';
 const need=v=>{if(!v)throw Error('EXACT_MODULE_PROBE_PLAN_REFUSED');};
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-export const PROFILE_STATIC_SHA256='e404a81b9e63c0fe27962dded96d4ba6bb3e7353edf756371b94fff5b3b6605e';
+export const PROFILE_STATIC_SHA256='d8a87af57febfae1a4495c68eb82647b2ef3c6e2d7966e03894ec59b699e5cb9';
 const repoDigest=image=>image.replace(/:[^/:@]+(?=@sha256:)/,'');
+const captureRefusals=new WeakMap();
+const captureNeed=(v,code)=>{if(!v){const e=Error('HOST_SOURCE_CAPTURE_REFUSED');captureRefusals.set(e,code);throw e;}};
+export const HOST_REFUSALS=Object.freeze(['DEPENDENCY_RESOLVE','HOST_CAPTURE_RUNTIME_REFUSED','HOST_CAPTURE_ROOT_OR_PARENT_REFUSED','HOST_CAPTURE_FLAGS_REFUSED','HOST_CAPTURE_KIND_REFUSED','HOST_CAPTURE_UID_REFUSED','HOST_CAPTURE_NLINK_REFUSED','HOST_CAPTURE_LENGTH_REFUSED','HOST_CAPTURE_IDENTITY_OR_HASH_REFUSED','HOST_CAPTURE_OPERATION_REFUSED','PLAN_BINDING','IMAGE_INSPECT','CONTAINER_CREATE','RECEIPT_PERSIST','CONTAINER_INSPECT']);
+export function fixedHostRefusal(phase,error){return phase==='HOST_CAPTURE'?captureRefusals.get(error)??'HOST_CAPTURE_OPERATION_REFUSED':HOST_REFUSALS.includes(phase)?phase:null;}
 export function assertProfile(profile){need(sha(Buffer.from(JSON.stringify({...profile,head:null,tree:null,runId:null,jobId:null})))===PROFILE_STATIC_SHA256);}
 export function makeCapsule(profile,packageRoot,ops=fs,platform=process.platform,uid=process.getuid?.()){
  assertProfile(profile);
- need(platform==='linux'&&Number.isSafeInteger(uid)&&uid>=0&&typeof packageRoot==='string');
- const root=resolve(packageRoot);need(root===packageRoot&&ops.realpathSync(root)===root);
+ captureNeed(platform==='linux'&&Number.isSafeInteger(uid)&&uid>=0&&typeof packageRoot==='string','HOST_CAPTURE_RUNTIME_REFUSED');
+ const root=resolve(packageRoot);captureNeed(root===packageRoot&&ops.realpathSync(root)===root,'HOST_CAPTURE_ROOT_OR_PARENT_REFUSED');
  const same=(a,b)=>['dev','ino','uid','mode','size','mtimeNs','ctimeNs','nlink'].every(k=>a[k]===b[k]);
- const parents=[root,join(root,'lib')].map(path=>{const stat=ops.lstatSync(path,{bigint:true});need(stat.isDirectory()&&!stat.isSymbolicLink()&&stat.uid===BigInt(uid)&&ops.realpathSync(path)===path);return{path,stat};});
- const c=ops.constants;need(Number.isInteger(c.O_NOFOLLOW)&&c.O_NOFOLLOW>0&&Number.isInteger(c.O_NONBLOCK)&&c.O_NONBLOCK>0);
+ const parents=[root,join(root,'lib')].map(path=>{const stat=ops.lstatSync(path,{bigint:true});captureNeed(stat.isDirectory()&&!stat.isSymbolicLink()&&stat.uid===BigInt(uid)&&ops.realpathSync(path)===path,'HOST_CAPTURE_ROOT_OR_PARENT_REFUSED');return{path,stat};});
+ const c=ops.constants;captureNeed(Number.isInteger(c.O_NOFOLLOW)&&c.O_NOFOLLOW>0&&Number.isInteger(c.O_NONBLOCK)&&c.O_NONBLOCK>0,'HOST_CAPTURE_FLAGS_REFUSED');
  const captured=[];
  try{
   for(const pin of profile.files){
    const path=join(root,pin.name),entry=ops.lstatSync(path,{bigint:true});let fd,raw;
-   need(entry.isFile()&&!entry.isSymbolicLink()&&entry.uid===BigInt(uid)&&entry.nlink===1n&&entry.size===BigInt(pin.bytes));
+   captureNeed(entry.isFile()&&!entry.isSymbolicLink(),'HOST_CAPTURE_KIND_REFUSED');
+   captureNeed(entry.uid===BigInt(uid),'HOST_CAPTURE_UID_REFUSED');
+   captureNeed(entry.nlink===1n,'HOST_CAPTURE_NLINK_REFUSED');
+   captureNeed(entry.size===BigInt(pin.bytes),'HOST_CAPTURE_LENGTH_REFUSED');
    try{
     fd=ops.openSync(path,c.O_RDONLY|c.O_NOFOLLOW|c.O_NONBLOCK);
-    const before=ops.fstatSync(fd,{bigint:true});need(before.isFile()&&same(entry,before)&&ops.realpathSync('/proc/self/fd/'+fd)===path);
+    const before=ops.fstatSync(fd,{bigint:true});captureNeed(before.isFile()&&same(entry,before)&&ops.realpathSync('/proc/self/fd/'+fd)===path,'HOST_CAPTURE_IDENTITY_OR_HASH_REFUSED');
     raw=Buffer.alloc(pin.bytes+1);let n=0;
-    while(n<raw.length){const got=ops.readSync(fd,raw,n,Math.min(65536,raw.length-n),n);need(Number.isInteger(got)&&got>=0&&got<=Math.min(65536,raw.length-n));if(!got)break;n+=got;}
-    const after=ops.fstatSync(fd,{bigint:true});need(n===pin.bytes&&same(before,after)&&ops.realpathSync('/proc/self/fd/'+fd)===path);
-    const last=ops.lstatSync(path,{bigint:true});need(last.isFile()&&!last.isSymbolicLink()&&same(last,after)&&sha(raw.subarray(0,n))===pin.sha256);
+    while(n<raw.length){const got=ops.readSync(fd,raw,n,Math.min(65536,raw.length-n),n);captureNeed(Number.isInteger(got)&&got>=0&&got<=Math.min(65536,raw.length-n),'HOST_CAPTURE_IDENTITY_OR_HASH_REFUSED');if(!got)break;n+=got;}
+    const after=ops.fstatSync(fd,{bigint:true});captureNeed(n===pin.bytes&&same(before,after)&&ops.realpathSync('/proc/self/fd/'+fd)===path,'HOST_CAPTURE_IDENTITY_OR_HASH_REFUSED');
+    const last=ops.lstatSync(path,{bigint:true});captureNeed(last.isFile()&&!last.isSymbolicLink()&&same(last,after)&&sha(raw.subarray(0,n))===pin.sha256,'HOST_CAPTURE_IDENTITY_OR_HASH_REFUSED');
     captured.push({...pin,base64:raw.subarray(0,n).toString('base64')});
    }finally{raw?.fill(0);if(fd!==undefined)ops.closeSync(fd);}
   }
-  for(const p of parents){const after=ops.lstatSync(p.path,{bigint:true});need(after.isDirectory()&&!after.isSymbolicLink()&&same(after,p.stat)&&ops.realpathSync(p.path)===p.path);}
-  const capsule={schema:1,kind:'EXACT_STOCK_MODULE_CAPSULE',files:captured};need(sha(Buffer.from(JSON.stringify(capsule)))===profile.sourceCapsuleSHA256);return capsule;
+  for(const p of parents){const after=ops.lstatSync(p.path,{bigint:true});captureNeed(after.isDirectory()&&!after.isSymbolicLink()&&same(after,p.stat)&&ops.realpathSync(p.path)===p.path,'HOST_CAPTURE_IDENTITY_OR_HASH_REFUSED');}
+  const capsule={schema:1,kind:'EXACT_STOCK_MODULE_CAPSULE',files:captured};captureNeed(sha(Buffer.from(JSON.stringify(capsule)))===profile.sourceCapsuleSHA256,'HOST_CAPTURE_IDENTITY_OR_HASH_REFUSED');return capsule;
  }catch(e){captured.length=0;throw e;}
 }
 export function makePlan(profile,entry,capsule,env,platform=process.platform){
@@ -62,14 +69,15 @@ export function fallback(plan){return{schemaVersion:1,kind:'ERA_BROWSER_MODULE_P
  outcome:'PROBE_NOT_REACHED',nodeVersion:null,uid:null,publicHookSupported:false,capturedCodeFiles:0,capturedDataFiles:0,fdCustodyVerified:false,sourceReimports:null,hookRetired:false,forbiddenEffectAttempts:0,
  fixture:'NOT_ARMED_MODULE_ONLY',nativeOwnerPair:'NOT_RUN',browserAuthSmtpDbOrProduct:'NOT_RUN',physicalCleanup:'EXTERNAL_OWNED_STOP_REQUIRED',acceptance:0};}
 /** Effect adapters have no defaults. Future exact hosted caller supplies them after admission. */
-export async function executeOwnedProbe(plan,{docker,saveReceipt,saveClosed,parseClosed}){
+export async function executeOwnedProbe(plan,{docker,saveReceipt,saveClosed,parseClosed,recordPhase=()=>{}}){
  need(typeof docker==='function'&&typeof saveReceipt==='function'&&typeof saveClosed==='function'&&typeof parseClosed==='function');
- const images=await docker(['image','inspect',plan.image],{timeout:10000,maxBuffer:1048576});need(images.code===0);
+ recordPhase('IMAGE_INSPECT');const images=await docker(['image','inspect',plan.image],{timeout:10000,maxBuffer:1048576});need(images.code===0);
  const imageRows=JSON.parse(images.stdout);need(Array.isArray(imageRows)&&imageRows.length===1);const image=imageRows[0];need(image.RepoDigests?.includes(repoDigest(plan.image)));
- const made=await docker(plan.args,{timeout:30000,maxBuffer:8192});need(made.code===0&&/^[a-f0-9]{64}$/.test(made.stdout.trim()));const id=made.stdout.trim();
+ recordPhase('CONTAINER_CREATE');const made=await docker(plan.args,{timeout:30000,maxBuffer:8192});need(made.code===0&&/^[a-f0-9]{64}$/.test(made.stdout.trim()));const id=made.stdout.trim();
  // Registration precedes start; any uncertain start retains exact Stop authority.
- await saveReceipt(plan.receiptName,{owner:plan.owner,containerId:id,image:plan.image,playwrightVersion:'1.61.1',pullMs:null,readyMs:null,browserVersion:null,kind:'MODULE_ONLY_PROBE_NO_BROWSER'});
- const before=await docker(['inspect',id],{timeout:10000,maxBuffer:1048576});need(before.code===0);const rows=JSON.parse(before.stdout);need(rows.length===1);validateContainer(rows[0],image,plan,id);
+ recordPhase('RECEIPT_PERSIST');await saveReceipt(plan.receiptName,{owner:plan.owner,containerId:id,image:plan.image,playwrightVersion:'1.61.1',pullMs:null,readyMs:null,browserVersion:null,kind:'MODULE_ONLY_PROBE_NO_BROWSER'});
+ recordPhase('CONTAINER_INSPECT');const before=await docker(['inspect',id],{timeout:10000,maxBuffer:1048576});need(before.code===0);const rows=JSON.parse(before.stdout);need(rows.length===1);validateContainer(rows[0],image,plan,id);
+ recordPhase(null); // No pre-start phase may leak into native start/decode.
  let result=fallback(plan),nativeExit='unknown';
  try{
   const run=await docker(['start','--attach','--interactive',id],{input:plan.input,timeout:plan.maxRunMs,maxBuffer:16384});

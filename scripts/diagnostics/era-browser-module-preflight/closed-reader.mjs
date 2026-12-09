@@ -1,4 +1,4 @@
-import {assertProfile} from './host-plan.mjs';
+import {assertProfile,HOST_REFUSALS} from './host-plan.mjs';
 const need=v=>{if(!v)throw Error('CLOSED_MODULE_PREFLIGHT_REFUSED');};
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const exact=(v,ks)=>v&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).sort().join(',')===ks.slice().sort().join(',');
@@ -39,7 +39,7 @@ export function decodeClosed(raw,plan,nativeExit){
 /** Called only after independently authenticated exact terminal role/ZIP admission. */
 export function joinTerminal(closed,authority,profile){
  assertProfile(profile);
- need(exact(closed,['result','nativeExit']));
+ need(exact(closed,['result','nativeExit','hostRefusal']));
  const plan={source:{head:profile.head,tree:profile.tree,ref:profile.ref,runId:profile.runId,attempt:1,jobName:'recipient'},owner:profile.runId+':1:recipient',entrySHA256:profile.entry.sha256,capsuleSHA256:profile.sourceCapsuleSHA256};
  need(/^[a-f0-9]{40}$/.test(profile.head)&&/^[a-f0-9]{40}$/.test(profile.tree)&&Number.isSafeInteger(profile.runId)&&profile.runId>0&&Number.isSafeInteger(profile.jobId)&&profile.jobId>0);
  need(exact(authority,['head','tree','ref','runId','attempt','jobId','jobName','completed','probe','uploader','stop','role','members'])
@@ -48,11 +48,12 @@ export function joinTerminal(closed,authority,profile){
   &&['success','failure'].includes(authority.probe)&&authority.uploader==='success'&&authority.stop==='success'
   &&authority.role==='era-browser-module-preflight-closed'&&equal(authority.members,['browser-module-preflight.json']));
  const r=decodeClosed(Buffer.from(JSON.stringify(closed.result)),plan,closed.nativeExit);
+ need(closed.hostRefusal===null||HOST_REFUSALS.includes(closed.hostRefusal)&&!r.entryReached&&r.outcome==='PROBE_NOT_REACHED'&&closed.nativeExit==='unknown');
  need((authority.probe==='success')===(r.outcome==='MODULE_ONLY_READY'&&closed.nativeExit===0));
  return Object.freeze({disposition:r.outcome==='MODULE_ONLY_READY'?'MODULE_ONLY_QUALIFIED':'FAILED_OR_UNAVAILABLE',outcome:r.outcome,
-  source:plan.source,entryReached:r.entryReached,nodeVersion:r.nodeVersion,uid:r.uid,publicHookSupported:r.publicHookSupported,
+  source:plan.source,hostRefusal:closed.hostRefusal,entryReached:r.entryReached,nodeVersion:r.nodeVersion,uid:r.uid,publicHookSupported:r.publicHookSupported,
   capturedCodeFiles:r.capturedCodeFiles,capturedDataFiles:r.capturedDataFiles,fdCustodyVerified:r.fdCustodyVerified,hookRetired:r.hookRetired,
-  sourceProvenance:'EXACT_HOST_STOCK_CAPSULE_SEEDED_IN_OWN_IMAGE_NAMESPACE',nativeExit:closed.nativeExit,
+  sourceProvenance:r.fdCustodyVerified?'EXACT_HOST_STOCK_CAPSULE_SEEDED_IN_OWN_IMAGE_NAMESPACE':'NOT_ESTABLISHED',nativeExit:closed.nativeExit,
   stop:'OFFICIAL_PROVIDER_STEP_SUCCESS',physicalCleanup:'NOT_INFERRED',nativeOwnerPair:'NOT_RUN',productOrBrowser:'NOT_RUN',acceptance:0});
 }
 export function decodeMember(raw,authority,profile){
