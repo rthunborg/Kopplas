@@ -16,12 +16,12 @@ const sourcePins = Object.freeze({
     "dd1d5cdea787c98f4b87c6da65c3b55656b3d8ea1cc166c1b7558708020f47c7"
   ],
   "tests/e2e/auth/native-recipient-exact-app.mjs": [
-    7147,
-    "3a38cf489dbe5136c455cf87b674b334fc1ab8d28d06e8e8a0c9f7dee154de0a"
+    7149,
+    "21ed2fd5b208e592b4ceee1f4f8826443856ee008dea2351f4e7f85896ec8f45"
   ],
   "tests/e2e/auth/native-recipient-runtime-metadata.mjs": [
-    1667,
-    "f073190b0ad840255f3b3f6bff95cb21d4bfea7a517902d08dedf5cf5c39ace8"
+    1669,
+    "f6ddafb1ea3edb8f23e478a1953c816f9058b650f4c8474641860467a1b1021b"
   ],
   "tests/e2e/auth/onboarding-build-policy.mjs": [
     6337,
