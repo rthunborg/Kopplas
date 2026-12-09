@@ -104,7 +104,15 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
     /** @type {"LIFECYCLE_GATE" | "FOREIGN_FRAME" | "RESPONSE_STAGE" | "INVALID_URL" | "APP_STATIC_NAMESPACE_QUERY" | "APP_STATIC_NAMESPACE" | "APP_NOTIFICATIONS" | "APP_LOGIN" | "APP_LANDING" | "APP_ADMIN_USERS" | "APP_MEMBER_DETAIL" | "APP_FIXED_AUTH_ROUTE" | "APP_OTHER_PATH" | "AUTH_PASSWORD_OPTIONS" | "AUTH_PASSWORD_POST" | "AUTH_OTHER" | "OUTSIDE_ORIGIN" | "UNAVAILABLE" | "APP_CUSTOMERS_GET_EMPTY" | "APP_CUSTOMERS_GET_RSC" | "APP_CUSTOMERS_GET_OTHER_QUERY" | "APP_CUSTOMERS_OTHER_METHOD" | "APP_CALCULATIONS_GET_EMPTY" | "APP_CALCULATIONS_GET_RSC" | "APP_CALCULATIONS_GET_OTHER_QUERY" | "APP_CALCULATIONS_OTHER_METHOD" | "APP_QUOTES_GET_EMPTY" | "APP_QUOTES_GET_RSC" | "APP_QUOTES_GET_OTHER_QUERY" | "APP_QUOTES_OTHER_METHOD" | "APP_JOBS_GET_EMPTY" | "APP_JOBS_GET_RSC" | "APP_JOBS_GET_OTHER_QUERY" | "APP_JOBS_OTHER_METHOD" | "APP_SCHEDULING_GET_EMPTY" | "APP_SCHEDULING_GET_RSC" | "APP_SCHEDULING_GET_OTHER_QUERY" | "APP_SCHEDULING_OTHER_METHOD" | "APP_TIME_REPORTS_GET_EMPTY" | "APP_TIME_REPORTS_GET_RSC" | "APP_TIME_REPORTS_GET_OTHER_QUERY" | "APP_TIME_REPORTS_OTHER_METHOD" | "APP_FILES_GET_EMPTY" | "APP_FILES_GET_RSC" | "APP_FILES_GET_OTHER_QUERY" | "APP_FILES_OTHER_METHOD" | "APP_SETTINGS_GET_EMPTY" | "APP_SETTINGS_GET_RSC" | "APP_SETTINGS_GET_OTHER_QUERY" | "APP_SETTINGS_OTHER_METHOD" | "APP_FAVICON_GET_EMPTY" | "APP_FAVICON_GET_RSC" | "APP_FAVICON_GET_OTHER_QUERY" | "APP_FAVICON_OTHER_METHOD"} */
     let firstFetchRefusal = "UNAVAILABLE";
     // Record only the first existing invalid transition; never changes whether/when invalid latches.
-    const latchInvalid = reason => { if (!invalid) firstInvalid = reason; invalid = true; };
+    /** @type {"BEFORE_BEGIN_CLOSE" | "AT_OR_AFTER_BEGIN_CLOSE" | undefined} */
+    let firstInvalidClosePhase;
+    const latchInvalid = reason => {
+      if (!invalid) {
+        firstInvalid = reason;
+        firstInvalidClosePhase = closing ? "AT_OR_AFTER_BEGIN_CLOSE" : "BEFORE_BEGIN_CLOSE";
+      }
+      invalid = true;
+    };
     const pending = new Set(), fetchIds = new Set(), network = new Map();
     const count = () => { if (++events > 8192) { latchInvalid("EVENT_BUDGET"); return false; } return true; };
     const waitFor = async predicate => {
@@ -277,7 +285,11 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
             const valid = settled && !invalid && nativeAuth && (verifyHref === null || (verifyUsed && callbackReached));
             if (!valid) {
               if (!settled) failure = "POST_SAVE_FRESH_CLOSE_GUARD_SETTLEMENT";
-              else if (invalid) failure = "POST_SAVE_FRESH_CLOSE_GUARD_INVALID";
+              else if (invalid) {
+                failure = recordFailure && firstInvalidClosePhase !== undefined
+                  ? `POST_SAVE_FRESH_CLOSE_GUARD_INVALID_${firstInvalidClosePhase}_${firstInvalid}`
+                  : "POST_SAVE_FRESH_CLOSE_GUARD_INVALID";
+              }
               else if (!nativeAuth) failure = "POST_SAVE_FRESH_CLOSE_GUARD_NATIVE_AUTH";
               invalid = true;
             }
