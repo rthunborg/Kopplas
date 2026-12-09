@@ -2107,20 +2107,36 @@ async function readFixedObject(path, size) {
   } catch { return undefined; }
   finally { bytes?.fill(0); }
 }
+// Only fixed source-backed message anchors cross this optional boundary.
+// Message/stack/cause/location/value and numeric exit values are never exported.
+export function reportGlobalErrorGroup(report) {
+  if (!Array.isArray(report?.errors) || report.errors.length === 0) return null;
+  if (report.errors.length !== 1) return "OTHER_OR_MULTIPLE";
+  const message = report.errors[0]?.message;
+  if (typeof message !== "string" || Buffer.byteLength(message) > 4096) return "OTHER_OR_MULTIPLE";
+  if (message === "Error: Process from config.webServer exited early.") return "WEB_SERVER_CHILD_EXIT";
+  const exit = /^Error: Process from config\.webServer was not able to start\. Exit code: ([1-9][0-9]{0,2})$/.exec(message);
+  if (exit && Number(exit[1]) <= 255) return "WEB_SERVER_CHILD_EXIT";
+  if (message === "Error: Timed out waiting 240000ms from config.webServer.") return "WEB_SERVER_READINESS_TIMEOUT";
+  if (message === 'Error: No tests found.\nMake sure that arguments are regular expressions matching test files.\nYou may need to escape symbols like "$" or "*" and quote the arguments.') return "NO_SELECTED_TESTS";
+  if (["Error: Story 11.3 acceptance fixture has no invited membership",
+    "Error: Safe-events adapter requires this runner's fresh server handshake"].includes(message)) return "SETUP_FIXED_REFUSAL";
+  return "OTHER_OR_MULTIPLE";
+}
 // Fixed metadata only; this read retains the original bounded report path/cap.
 // ABSENT means this owned read returned ENOENT, not that no file ever existed.
 export async function readNativeReport(path) {
   let bytes;
   try {
     bytes = await readBounded(path, 16 * 1024 * 1024);
-    if (!bytes) return { report: undefined, native: unavailable(), nativeReport: "READ_OR_PARSE_REFUSED" };
+    if (!bytes) return { report: undefined, native: unavailable(), nativeReport: "READ_OR_PARSE_REFUSED", globalErrorGroup: null };
     const report = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     const native = projectNative(report);
     const nativeReport = native.status === "available" ? "SELECTED"
       : Array.isArray(report?.errors) && report.errors.length ? "REPORT_GLOBAL_ERROR" : "SELECTION_REFUSED";
-    return { report, native, nativeReport };
+    return { report, native, nativeReport, globalErrorGroup: nativeReport === "REPORT_GLOBAL_ERROR" ? reportGlobalErrorGroup(report) : null };
   } catch (error) {
-    return { report: undefined, native: unavailable(), nativeReport: error?.code === "ENOENT" ? "ABSENT" : "READ_OR_PARSE_REFUSED" };
+    return { report: undefined, native: unavailable(), nativeReport: error?.code === "ENOENT" ? "ABSENT" : "READ_OR_PARSE_REFUSED", globalErrorGroup: null };
   } finally { bytes?.fill(0); }
 }
 async function optionalLoadLaunch(env, cwd, folder) {
@@ -2238,7 +2254,7 @@ async function run(env, runtime) {
   let mediaPair, loadLaunch;
   let responseOrder = p6ResponseReader.unavailable(), overlayRestored = false;
   let browserEnforcement, ownedCommandAck;
-  let innerReadStage = "NOT_SETTLED", nativeReport = null;
+  let innerReadStage = "NOT_SETTLED", nativeReport = null, globalErrorGroup = null;
   let loadIdentity = optionalLoadUnavailable();
   let ephemeralRemoved = false, launches = 0, outcome = "UNKNOWN", settledOuter = false;
   try {
@@ -2266,7 +2282,7 @@ async function run(env, runtime) {
     if (settledOuter) {
       const selectedReport = await readNativeReport(nativePath);
       const report = selectedReport.report;
-      native = selectedReport.native; nativeReport = selectedReport.nativeReport;
+      native = selectedReport.native; nativeReport = selectedReport.nativeReport; globalErrorGroup = selectedReport.globalErrorGroup;
       try { browserEnforcement = projectP6BrowserEnforcementReport(report); } catch { /* Optional evidence only. */ }
       try { ownedCommandAck = projectP6OwnedCommandReport(report); } catch { /* Unknown; no extra native success or raw error. */ }
       try { p6RegisterMediaReport(report, runtime); mediaPair = projectP6MediaPair(report); }
@@ -2296,7 +2312,7 @@ async function run(env, runtime) {
       catch { /* Exact private ephemeral-report folder only. */ }
     }
   }
-  try { await writeFile(join(env.RUNNER_TEMP,"p6-request-local-order-closed.json"),ownedCommandResult.augmentOuter(Buffer.from(withP6BrowserEnforcement({schema:3,kind:"P6_REQUEST_LOCAL_ORDER_OUTER",head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,restored:overlayRestored,innerReadStage,nativeReport,order:responseOrder,acceptance:0},browserEnforcement,8192) ?? JSON.stringify({schema:3,kind:"P6_REQUEST_LOCAL_ORDER_OUTER",head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,restored:overlayRestored,innerReadStage,nativeReport,order:responseOrder,acceptance:0})),ownedCommandAck),{flag:"wx",mode:0o600}); } catch { /* Optional observer only. */ }
+  try { await writeFile(join(env.RUNNER_TEMP,"p6-request-local-order-closed.json"),ownedCommandResult.augmentOuter(Buffer.from(withP6BrowserEnforcement({schema:4,kind:"P6_REQUEST_LOCAL_ORDER_OUTER",head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,restored:overlayRestored,innerReadStage,nativeReport,globalErrorGroup,order:responseOrder,acceptance:0},browserEnforcement,8192) ?? JSON.stringify({schema:4,kind:"P6_REQUEST_LOCAL_ORDER_OUTER",head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,restored:overlayRestored,innerReadStage,nativeReport,globalErrorGroup,order:responseOrder,acceptance:0})),ownedCommandAck),{flag:"wx",mode:0o600}); } catch { /* Optional observer only. */ }
   const bytes = encodeClosed(native, lifecycle, ephemeralRemoved);
   await writeFile(join(env.RUNNER_TEMP, WITNESS), bytes, { flag: "wx", mode: 0o600 });
   if (!decodeClosed(bytes).diagnosticQualified) process.exitCode = 1;
