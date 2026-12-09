@@ -1,8 +1,8 @@
-name: Era one recovery renewal case isolated HTTPS
-run-name: era-recovery-renewal-one-case:${{ github.sha }}
+name: Era isolated login and guarded close diagnostic
+run-name: era-isolated-login-close:${{ github.sha }}
 on:
   push:
-    branches: [codex/diagnostic-era-renewal-fresh-context-close-first-invalid-20261209]
+    branches: [codex/diagnostic-era-isolated-login-close-20261209]
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   recipient:
-    if: ${{ true && github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-renewal-fresh-context-close-first-invalid-20261209' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
+    if: ${{ true && github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-isolated-login-close-20261209' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -65,7 +65,7 @@ jobs:
           const input = ts.readConfigFile(path.join(app, 'tsconfig.json'), ts.sys.readFile);
           if (input.error) throw new Error('EXACT_CARRIER_TSCONFIG_REFUSED');
           const cfg = ts.parseJsonConfigFileContent(input.config, ts.sys, app);
-          const roots = ['tests/e2e/auth/onboarding-renewal-native.e2e.spec.ts', 'tests/e2e/auth/playwright.native-recipient-https.config.ts', 'tests/e2e/auth/onboarding-native-closed-reporter.ts', 'tests/factories/platform-operators.ts'].map(p => path.join(tooling, p));
+          const roots = ['tests/e2e/auth/onboarding-login-close-native.e2e.spec.ts', 'tests/e2e/auth/playwright.native-recipient-https.config.ts', 'tests/e2e/auth/onboarding-login-close-closed-reporter.ts', 'tests/factories/platform-operators.ts'].map(p => path.join(tooling, p));
           const program = ts.createProgram(roots, { ...cfg.options, baseUrl: app, noEmit: true, incremental: false });
           if (cfg.errors.length || ts.getPreEmitDiagnostics(program).length) throw new Error('EXACT_CARRIER_TYPECHECK_REFUSED');
           ERA_CARRIER_TYPES
@@ -95,18 +95,17 @@ jobs:
           node "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" ready
       - name: Start pinned host-network Playwright protocol service
         run: node "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-fixed-tls-browser.mjs" start
-      - name: Exact one native renewal case once
+      - name: Exact one native login-close diagnostic once
         timeout-minutes: 20
         run: node --experimental-strip-types "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" run
-      - name: Closed onboarding result and runtime metadata
+      - name: Closed login-close result and runtime metadata
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
-          name: era-renewal-one-case-closed
+          name: era-isolated-login-close-closed
           path: |
-            ${{ runner.temp }}/era-native-recipient-20261204/onboarding-native-result.json
+            ${{ runner.temp }}/era-native-recipient-20261204/isolated-login-close-result.json
             ${{ runner.temp }}/era-native-recipient-20261204/native-recipient-runtime.json
-            ${{ runner.temp }}/era-native-recipient-20261204/renewal-runtime-binding.json
           if-no-files-found: error
           retention-days: 7
       - name: Stop exact owned browser service
@@ -136,11 +135,3 @@ jobs:
           path: ${{ runner.temp }}/era-native-recipient-20261204/recipient-run-stage-diagnostic.json
           if-no-files-found: error
           retention-days: 7
-      - name: Closed accountless receiver preflight only
-        if: ${{ always() && !cancelled() && steps.prepare.outcome == 'success' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: era-receiver-http-boundary-closed
-          path: ${{ runner.temp }}/era-native-recipient-20261204/receiver-http-boundary.json
-          retention-days: 7
-          if-no-files-found: error

@@ -274,7 +274,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
         issuerAdminNavigation() { return issuerAdminNavigation; },
         recipientAdminNavigation() { return recipientAdminNavigation; },
         beginClose() { closing = true; armed = false; },
-        async requireClosed(recordFailure) {
+        async requireClosed(recordFailure, includeFirstRefusalFamily = false) {
           let failure = "POST_SAVE_FRESH_CLOSE_UNAVAILABLE";
           try {
             const settled = closing && await waitFor(() => contextClosed && cdpClosed && pending.size === 0);
@@ -287,7 +287,11 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
               if (!settled) failure = "POST_SAVE_FRESH_CLOSE_GUARD_SETTLEMENT";
               else if (invalid) {
                 failure = recordFailure && firstInvalidClosePhase !== undefined
-                  ? `POST_SAVE_FRESH_CLOSE_GUARD_INVALID_${firstInvalidClosePhase}_${firstInvalid}`
+                  ? (includeFirstRefusalFamily && mode === "login"
+                      && expectedEmail === "era-password-admin-reset-20261207@example.test"
+                      && firstInvalidClosePhase === "BEFORE_BEGIN_CLOSE" && firstInvalid === "FETCH_REFUSAL"
+                    ? `POST_SAVE_FRESH_CLOSE_GUARD_INVALID_BEFORE_BEGIN_CLOSE_FETCH_REFUSAL:${firstFetchRefusal}`
+                    : `POST_SAVE_FRESH_CLOSE_GUARD_INVALID_${firstInvalidClosePhase}_${firstInvalid}`)
                   : "POST_SAVE_FRESH_CLOSE_GUARD_INVALID";
               }
               else if (!nativeAuth) failure = "POST_SAVE_FRESH_CLOSE_GUARD_NATIVE_AUTH";
