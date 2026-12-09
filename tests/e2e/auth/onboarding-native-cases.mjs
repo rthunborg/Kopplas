@@ -12,24 +12,24 @@ export const onboardingTestMatch = Object.freeze([recoveryFile]);
 export const onboardingProject = "chromium";
 const sourcePins = Object.freeze({
   "tests/e2e/auth/receiver-boundary-preflight.ts": [
-    6335,
-    "31732c7920a845f318fec60a875535dff1fdbb0d122508d5f97a91c3a55e6b90"
+    6341,
+    "0f97607cb97b7c0ca6b6118a1fd43f4c1cf3df19828451c94d11fee91baa688f"
   ],
   "tests/e2e/auth/receiver-boundary.mjs": [
     7902,
     "293f2a0272d22949b7638953c29b9b8875dafb02b94f2f4b3146fb0a92eca2e3"
   ],
   "tests/e2e/auth/native-recipient-auth-page-guard.mjs": [
-    23859,
-    "8f5230b98cf26932c52b35c26dcb6c78181ed1292ffac49d87782a0b4e20a2f5"
+    24700,
+    "e4b3981e1e8d1049c5f644103d68b02e4743f10de89b1ed96c15cca90f6a312d"
   ],
   "tests/e2e/auth/native-recipient-exact-app.mjs": [
-    7142,
-    "679aaed4a4d2216dd6cce3cb24aca9fbb71d7cc30f067463ff81febd095c6a77"
+    7148,
+    "87ed9e464fd465735bebf26ccffdb0c6f9d8cc14788218d249381ae8b13438de"
   ],
   "tests/e2e/auth/native-recipient-runtime-metadata.mjs": [
-    1662,
-    "558877de6363f12c6b1bca0c98169f2358881c3cc78f495516bd9527730ec3b9"
+    1668,
+    "465a0aee3edca664030ea9d0c5f08f7689f7e71765a2121d2d0260352b85fa44"
   ],
   "tests/e2e/auth/onboarding-build-policy.mjs": [
     6337,

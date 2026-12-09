@@ -63,6 +63,18 @@ export function isRenewalRecoveryPreflightRecord(event, expectedEmail) {
   } catch { return false; }
 }
 
+// Only the selected renewal recipient's password-login native preflight is retained.
+// Original owned Fetch correlation, directness, POST identity and counters still decide.
+export function isRenewalRecipientLoginPreflightRecord(event, expectedEmail) {
+  try {
+    return expectedEmail === "era-password-admin-reset-20261207@example.test"
+      && event?.frameId === undefined && event.loaderId === ""
+      && event.initiator?.type === "preflight" && event.initiator.url === event.request?.url
+      && event.redirectResponse === undefined && event.request?.method === "OPTIONS"
+      && onboardingAuthRequestAllowed(event.request, "login", expectedEmail);
+  } catch { return false; }
+}
+
 function isProviderVerify(url) {
   return url?.origin === AUTH && url.pathname === "/auth/v1/verify" && !url.hash && url.searchParams.size === 3
     && url.searchParams.get("type") === "recovery" && url.searchParams.get("redirect_to") === CALLBACK
@@ -116,7 +128,8 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           && [302, 303].includes(event.redirectResponse.status);
         const issuerPreflight = mode === "login" && isIssuerLoginPreflightRecord(event, expectedEmail);
         const renewalPreflight = mode === "recovery" && isRenewalRecoveryPreflightRecord(event, expectedEmail);
-        if ((event.frameId !== frameId && !issuerPreflight && !renewalPreflight) || (url?.origin !== AUTH && !isRecoveryCallback(url) && !fromOwnedVerify)) return;
+        const recipientLoginPreflight = mode === "login" && isRenewalRecipientLoginPreflightRecord(event, expectedEmail);
+        if ((event.frameId !== frameId && !issuerPreflight && !renewalPreflight && !recipientLoginPreflight) || (url?.origin !== AUTH && !isRecoveryCallback(url) && !fromOwnedVerify)) return;
         if (typeof event.requestId !== "string") { latchInvalid("NETWORK_ID_REJECTED"); return; }
         network.set(event.requestId, { requestId: event.requestId, loaderId: event.loaderId,
           method: event.request.method, url: event.request.url, redirected: event.redirectResponse !== undefined,
