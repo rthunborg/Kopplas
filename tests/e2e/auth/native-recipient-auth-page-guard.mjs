@@ -108,7 +108,7 @@ export function classifyFirstAdminRecoveryPredicate(facts) {
 }
 
 // Fixed first-invalid metadata only; no request decision, network command or raw value escapes.
-export const firstAdminRenderInvalidReasons = Object.freeze(["EVENT_BUDGET", "UNEXPECTED_CONTEXT_CLOSE", "UNEXPECTED_CDP_CLOSE", "NETWORK_ID_REJECTED", "FETCH_ID_REJECTED", "FETCH_ENTRY_LIFECYCLE", "FETCH_WRONG_FRAME", "FETCH_RESPONSE_STAGE", "FETCH_INVALID_URL", "FETCH_APP_STATIC_EMPTY", "FETCH_APP_STATIC_QUERY", "FETCH_APP_INVITE_ACCEPT", "FETCH_APP_LOGIN", "FETCH_APP_FIXED_AUTH_ROUTE", "FETCH_APP_MEMBER_DETAIL", "FETCH_APP_OTHER_PATH", "FETCH_AUTH_ORIGIN", "FETCH_OTHER_ORIGIN", "FETCH_UNAVAILABLE", "CONTINUE_COMMAND_REJECTED", "FAIL_COMMAND_REJECTED", "FETCH_TASK_FAILURE"]);
+export const firstAdminRenderInvalidReasons = Object.freeze(["EVENT_BUDGET", "UNEXPECTED_CONTEXT_CLOSE", "UNEXPECTED_CDP_CLOSE", "NETWORK_ID_REJECTED", "FETCH_ID_REJECTED", "FETCH_ENTRY_LIFECYCLE", "FETCH_WRONG_FRAME", "FETCH_RESPONSE_STAGE", "FETCH_INVALID_URL", "FETCH_APP_STATIC_EMPTY", "FETCH_APP_STATIC_QUERY", "FETCH_APP_INVITE_ACCEPT", "FETCH_APP_LOGIN", "FETCH_APP_FIXED_AUTH_ROUTE", "FETCH_APP_MEMBER_DETAIL", "FETCH_APP_OTHER_PATH", "FETCH_AUTH_ORIGIN", "FETCH_OTHER_ORIGIN", "FETCH_UNAVAILABLE", "CONTINUE_COMMAND_REJECTED", "CONTINUE_LOCAL_DEADLINE", "CONTINUE_SEND_REJECTED", "CONTINUE_WAIT_UNAVAILABLE", "FAIL_COMMAND_REJECTED", "FETCH_TASK_FAILURE"]);
 export function classifyFirstAdminRenderFetchRefusal(event, url, facts) {
   try {
     if (facts.closing || !facts.armed) return "FETCH_ENTRY_LIFECYCLE";
@@ -152,10 +152,15 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
       while (!predicate() && performance.now() < by) await delay(10);
       return predicate();
     };
-    const within = promise => {
+    const within = (promise, continueWait) => {
       let timeout;
-      return Promise.race([promise, new Promise((_, reject) => { timeout = setTimeout(() => reject(guardError()), 1200); })])
-        .finally(() => clearTimeout(timeout));
+      return Promise.race([promise, new Promise((_, reject) => {
+        timeout = setTimeout(() => {
+          const error = guardError();
+          if (continueWait) continueWait.deadlineError = error;
+          reject(error);
+        }, 1200);
+      })]).finally(() => clearTimeout(timeout));
     };
     context.on("close", () => { contextClosed = true; if (!closing) latchInvalid("UNEXPECTED_CONTEXT_CLOSE"); });
     try {
@@ -185,6 +190,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
       };
       cdp.on("Fetch.requestPaused", event => {
         let taskCommand = "UNAVAILABLE";
+        let continueWait;
         const task = (async () => {
           const id = event.requestId;
           if (typeof id !== "string" || fetchIds.has(id)) { latchInvalid("FETCH_ID_REJECTED"); return; }
@@ -248,7 +254,9 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           } catch { recoveryDecision = "UNAVAILABLE"; }
           if (allow && !invalid && !closing) {
             taskCommand = "CONTINUE";
-            await within(cdp.send("Fetch.continueRequest", { requestId: id }));
+            const send = cdp.send("Fetch.continueRequest", { requestId: id });
+            if (observeFirstInvalid) continueWait = { deadlineError: undefined };
+            await within(send, continueWait);
           }
           else {
             if (mode === "app" && expectedEmail === "era-seven-day-capture-20261204@example.test"
@@ -259,7 +267,19 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
             taskCommand = "FAIL";
             await within(cdp.send("Fetch.failRequest", { requestId: id, errorReason: "BlockedByClient" }));
           }
-        })().catch(() => { latchInvalid(taskCommand === "CONTINUE" ? "CONTINUE_COMMAND_REJECTED" : taskCommand === "FAIL" ? "FAIL_COMMAND_REJECTED" : "FETCH_TASK_FAILURE"); });
+        })().catch(error => {
+          if (taskCommand === "CONTINUE" && observeFirstInvalid) {
+            let reason = "CONTINUE_WAIT_UNAVAILABLE";
+            if (continueWait?.deadlineError !== undefined && error === continueWait.deadlineError) {
+              reason = "CONTINUE_LOCAL_DEADLINE";
+            } else if (continueWait && error !== null && (typeof error === "object" || typeof error === "function")) {
+              reason = "CONTINUE_SEND_REJECTED";
+            }
+            latchInvalid(reason);
+          } else {
+            latchInvalid(taskCommand === "CONTINUE" ? "CONTINUE_COMMAND_REJECTED" : taskCommand === "FAIL" ? "FAIL_COMMAND_REJECTED" : "FETCH_TASK_FAILURE");
+          }
+        });
         pending.add(task);
         task.then(() => pending.delete(task));
       });
