@@ -2,7 +2,7 @@ name: Era renewal old password and same-fixture audit
 run-name: era-renewal-old-password-audit:${{ github.sha }}
 on:
   push:
-    branches: [codex/diagnostic-era-renewal-old-password-audit-last-safe-cut-20261209]
+    branches: [codex/diagnostic-era-renewal-same-fixture-denial-ui-audit-20261209]
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   recipient:
-    if: ${{ true && github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-renewal-old-password-audit-last-safe-cut-20261209' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
+    if: ${{ true && github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-renewal-same-fixture-denial-ui-audit-20261209' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:

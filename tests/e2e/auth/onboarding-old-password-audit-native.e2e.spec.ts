@@ -639,11 +639,15 @@ test(CASE, async ({ browser, context }, info) => {
     await enter(rejected.page.getByLabel("Lösenord", { exact: true }),initial);
     const rejectedResponse = rejected.page.waitForResponse(response => response.request().method()==="POST"
       && response.url()===`${AUTH}/auth/v1/token?grant_type=password`);
+    void rejectedResponse.catch(() => undefined);
     await login.click();
     const denied = await rejectedResponse; expect(denied.status()).toBe(400);
-    const deniedBody = await denied.json() as { error_code?: unknown };
-    expect(deniedBody.error_code === "invalid_credentials").toBe(true);
-    await expect(rejected.page.getByRole("alert")).toBeVisible();
+    let invalidCredentials = false;
+    try {
+      invalidCredentials = (await denied.headerValue("x-sb-error-code")) === "invalid_credentials";
+    } catch { /* Project only the fixed comparison. */ }
+    expect(invalidCredentials).toBe(true);
+    await expect(rejected.page.getByRole("alert").and(rejected.page.locator("#login-error"))).toBeVisible();
     expect(pathname(rejected.page.url()) === "/login").toBe(true);
     expect((await rejected.context.cookies()).some(cookie => authCookie.test(cookie.name))).toBe(false);
     await mark("oldPasswordRejected"); await close(rejected);
