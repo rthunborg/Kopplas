@@ -2698,13 +2698,13 @@ export function emitP6MediaNotice(env) {
 
 // END inactive paired original-request media.
 const STARTUP_COMPONENT_PATH = "scripts/diagnostics/p6-startup-phases.mjs";
-const STARTUP_COMPONENT_SHA = "93b5c7bc868c2ebc72b7d715efaaf65066bf76c1eb5196441d5020168ef4a96f";
+const STARTUP_COMPONENT_SHA = "ca5910fca973d2034996c90448493e464ae53bb0c3f7f181c59c04529b123eff";
 const STARTUP_ENTRY = "import {pathToFileURL} from 'node:url';\nimport {join} from 'node:path';\nlet code=1;\ntry{const driver=await import(pathToFileURL(join(process.env.GITHUB_WORKSPACE,'scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs')).href);code=await driver.runStartupChild(process.env);}catch{}\nprocess.exit(code===0?0:1);\n";
 function startupMode(env) { runtimeNeed(env.P6_STARTUP_PHASES_ONLY === "1", "CONTEXT"); }
 function startupUnavailable() {
-  return {schema:1,kind:"P6_STARTUP_PHASES_CLOSED",scope:"FIXED_OWNED_WEBSERVER_CHAIN",caseExecution:"NOT_RUN",
+  return {schema:2,kind:"P6_BUILD_ONLY_CLOSED",scope:"FIXED_OWNED_BUILD_COMMAND",caseExecution:"NOT_RUN",
     rows:["BUILD","OVERLAY_PREPARE","PRELOADED_START"].map(phase=>({phase,outcome:"NOT_RUN"})),startupStop:"NOT_STARTED",
-    completion:"REFUSED",physicalCleanup:"UNVERIFIED_BY_COMPONENT",acceptance:0};
+    completion:"REFUSED",buildEvidence:{exitCode:null,markers:[],stream:"NOT_CAPTURED"},physicalCleanup:"UNVERIFIED_BY_COMPONENT",acceptance:0};
 }
 async function startupModule(env) {
   startupMode(env);
@@ -2782,7 +2782,7 @@ export async function runStartupChild(env) {
     // It is captured once, never renewed per assertion or inspection.
     const ownerDeadline=performance.now()+240000;
     const adapter=component.ownedApiAdapter(apis,childEnv,()=>assertStartupChildOwner(process.env,scope,ownerDeadline));
-    result=await component.runStartupPhases(plan,adapter);
+    result=await component.runBuildOnly(plan,adapter);
   } catch { result=startupUnavailable(); }
   if(!admitted)return 1;
   try {
@@ -2790,7 +2790,7 @@ export async function runStartupChild(env) {
     const bytes=component.encodeStartup(result);
     await writeFile(join(scope,"p6-startup-phases-closed.json"),bytes,{flag:"wx",mode:0o600});
     bytes.fill(0);
-    return result.completion==="READY_STOP_RETURNED"?0:1;
+    return result.completion==="BUILD_EXIT_ZERO"?0:1;
   } catch { return 1; }
 }
 async function closeStartupRuntime(env) {
@@ -2802,7 +2802,7 @@ async function closeStartupRuntime(env) {
   return "ARCHIVE_SUPERVISOR_BOUND_WORKER_NOT_ESTABLISHED";
 }
 export function startupChainQualified(startup,lifecycle,restored,removed,runtimeUse) {
-  return startup?.completion==="READY_STOP_RETURNED"&&lifecycle.runnerExit===0&&lifecycle.launches===1
+  return startup?.completion==="BUILD_EXIT_ZERO"&&lifecycle.runnerExit===0&&lifecycle.launches===1
     &&lifecycle.keyOutcome==="deleted-confirmed"&&lifecycle.keyDeleted===true&&lifecycle.dbClosed===true
     &&lifecycle.custodyRetained===false&&lifecycle.nativeExit===0&&lifecycle.failureCount===0&&lifecycle.nativeScope==="SETTLED"
     &&restored===true&&removed===true&&runtimeUse==="ARCHIVE_SUPERVISOR_BOUND_WORKER_NOT_ESTABLISHED";
@@ -2850,8 +2850,8 @@ async function runStartup(env,runtime) {
   }
   try{runtimeUse=await closeStartupRuntime(env);}catch{}
   const qualified=startupRead==="OBSERVED"&&startupChainQualified(startup,lifecycle,restored,removed,runtimeUse);
-  const outer={schema:1,kind:"P6_STARTUP_ONLY_OUTER",head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,startupRead,startup,
-    lifecycle,restored,ephemeralRemoved:removed,runtimeUse,phaseChainQualified:qualified,requiredExternalStop:"NOT_OBSERVED_AT_PRODUCER",caseExecution:"NOT_RUN",acceptance:0};
+  const outer={schema:2,kind:"P6_BUILD_ONLY_OUTER",head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,startupRead,startup,
+    lifecycle,restored,ephemeralRemoved:removed,runtimeUse,buildOnlyQualified:qualified,requiredExternalStop:"NOT_OBSERVED_AT_PRODUCER",caseExecution:"NOT_RUN",acceptance:0};
   const bytes=Buffer.from(JSON.stringify(outer));runtimeNeed(bytes.length<=8192,"RECEIPT");
   await writeFile(join(env.RUNNER_TEMP,"p6-request-local-order-closed.json"),bytes,{flag:"wx",mode:0o600});bytes.fill(0);
   const functional=encodeClosed(unavailable(),lifecycle,removed);

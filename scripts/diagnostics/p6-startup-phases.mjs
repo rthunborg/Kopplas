@@ -1,6 +1,7 @@
 /** Fixed owned startup diagnostic component. Importing never starts a workload. */
 import {createHash} from 'node:crypto';
 import {performance} from 'node:perf_hooks';
+import {StringDecoder} from 'node:string_decoder';
 import {createRequire} from 'node:module';
 import {lstatSync,realpathSync,constants,openSync,fstatSync,readSync,closeSync} from 'node:fs';
 import {join,posix,resolve} from 'node:path';
@@ -13,6 +14,8 @@ const pins={
  runner:['node_modules/.pnpm/playwright@1.61.1/node_modules/playwright/lib/runner/index.js','42772378ebad5d2387726d02d377721112edbdde99d495c1259855ddb701b08e',524288],
  core:['node_modules/.pnpm/playwright-core@1.61.1/node_modules/playwright-core/lib/coreBundle.js','6be5c2ea035554e9b184b1dbc7aa5e7f1fb428dd1b5c202022858dcfae9bee27',4194304],
 };
+const buildMarkerPins=[["node_modules/next/dist/cli/next-build.js","1a8c0895db27ea589ab12483cef1a4a2c2e7aa76f0ca0dd0d1db12e62e135407",32768],["node_modules/next/dist/lib/typescript/diagnosticFormatter.js","3df7ca7a824674ec3821b569aadd1e7a01df0fc0dc95e230ba640a72c0edcad9",32768],["node_modules/next/dist/build/webpack-build/impl.js","421731ea3b8122fb42321462bb8b0556b635976a14f163860449e4ce0f729f72",32768]];
+
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const need=v=>{if(!v)throw Error('P6_STARTUP_REFUSED');};
 const safe=p=>typeof p==='string'&&p.length<=4096&&p.startsWith('/')&&posix.normalize(p)===p&&/^\/[A-Za-z0-9._/-]+$/.test(p)&&!p.includes('//');
@@ -78,37 +81,57 @@ export function makeStartupPlan({workspace,folder,node,env,loaded,optionalLoad})
  }else need(options.env.P6_EMITTED_LOAD_IDENTITY===undefined);
  need(options.env.P6_RESPONSE_ORDER_ENABLED==='1'&&options.env.P6_ORDER_DIRECTORY===folder);
  need(options.command===[build,overlay,start].join(' && '));
+ const buildRequire=createRequire(join(workspace,'package.json'));
+ for(const [rel,pin,cap]of buildMarkerPins){const requested=rel.slice('node_modules/'.length),file=buildRequire.resolve(requested);
+  need(typeof file==='string'&&file.length<=4096&&posix.normalize(file)===file&&file.startsWith(workspace+'/node_modules/.pnpm/')&&realpathSync(file)===file);
+  const raw=exactBytes(file,cap);try{need(sha(raw)===pin&&realpathSync(file)===file&&buildRequire.resolve(requested)===file);}finally{raw.fill(0);}}
  const plan=Object.freeze({kind:'P6_FIXED_STARTUP_PLAN'});
  plans.set(plan,{workspace,env:{...env},options:{...options,env:{...options.env}},commands:[build,overlay,start]});return plan;
 }
 
 const phaseRow=(phase,outcome='NOT_RUN')=>({phase,outcome});
-const empty=()=>({schema:1,kind:'P6_STARTUP_PHASES_CLOSED',scope:'FIXED_OWNED_WEBSERVER_CHAIN',caseExecution:'NOT_RUN',
- rows:['BUILD','OVERLAY_PREPARE','PRELOADED_START'].map(p=>phaseRow(p)),startupStop:'NOT_STARTED',completion:'REFUSED',physicalCleanup:'UNVERIFIED_BY_COMPONENT',acceptance:0});
+const empty=()=>({schema:2,kind:'P6_BUILD_ONLY_CLOSED',scope:'FIXED_OWNED_BUILD_COMMAND',caseExecution:'NOT_RUN',
+ rows:['BUILD','OVERLAY_PREPARE','PRELOADED_START'].map(p=>phaseRow(p)),startupStop:'NOT_STARTED',completion:'REFUSED',
+ buildEvidence:{exitCode:null,markers:[],stream:'NOT_CAPTURED'},physicalCleanup:'UNVERIFIED_BY_COMPONENT',acceptance:0});
 const natural=['NOT_RUN','EXIT_ZERO','EXIT_NONZERO','SIGNALLED','TIMED_OUT','LAUNCH_REFUSED','STDIO_LIMIT','UNKNOWN'];
-const starts=['NOT_RUN','READY','CHILD_EXIT','READINESS_TIMEOUT','PORT_REFUSED','SETUP_REFUSED','UNKNOWN'];
+const markerNames=['BUILD_ERROR_OCCURRED','COMPILE_FAILED','TYPE_ERROR'];
+/** Fixed source-qualified text presence only, never a causal assertion. Neither raw
+ * lines nor arguments leave this transient bounded line recognizer. */
+export function createBuildMarkerCollector(){
+ const decoders=[new StringDecoder('utf8'),new StringDecoder('utf8')],pending=['',''],discard=[false,false],pendingBytes=[0,0],found=new Set();let lost=false,closed=false;
+ function line(s){const clean=s.replace(/\x1b\[[0-9;]*m/g,'').replace(/\r$/,'');
+  if(clean==='> Build error occurred')found.add('BUILD_ERROR_OCCURRED');
+  if(clean==='Failed to compile.')found.add('COMPILE_FAILED');
+  if(clean.startsWith('Type error: '))found.add('TYPE_ERROR');
+ }
+ function text(i,s){for(const c of s){if(c==='\n'){if(!discard[i])line(pending[i]);pending[i]='';pendingBytes[i]=0;discard[i]=false;}
+  else if(!discard[i]){if(pendingBytes[i]+Buffer.byteLength(c)>4096){pending[i]='';discard[i]=true;lost=true;}else{pending[i]+=c;pendingBytes[i]+=Buffer.byteLength(c);}}}}
+ return Object.freeze({feed(i,chunk){need(!closed&&(i===0||i===1)&&(typeof chunk==='string'||Buffer.isBuffer(chunk)));text(i,decoders[i].write(Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk)));},
+  finish(flushTail=false){need(typeof flushTail==='boolean');if(!closed){for(let i=0;i<2;i++){const tail=decoders[i].end();if(flushTail&&!lost){text(i,tail);if(!discard[i]&&pending[i])line(pending[i]);}pending[i]='';pendingBytes[i]=0;}closed=true;}return markerNames.filter(k=>found.has(k));},truncated(){return lost;}});
+}
 export function projectStartup(value){
- need(value&&Object.keys(value).sort().join(',')===['schema','kind','scope','caseExecution','rows','startupStop','completion','physicalCleanup','acceptance'].sort().join(','));
- need(value.schema===1&&value.kind==='P6_STARTUP_PHASES_CLOSED'&&value.scope==='FIXED_OWNED_WEBSERVER_CHAIN'&&value.caseExecution==='NOT_RUN'&&value.physicalCleanup==='UNVERIFIED_BY_COMPONENT'&&value.acceptance===0);
- need(Array.isArray(value.rows)&&value.rows.length===3&&['NOT_STARTED','RETURNED','UNVERIFIED'].includes(value.startupStop));
- const rows=value.rows.map((r,i)=>{need(r&&Object.keys(r).sort().join(',')==='outcome,phase'&&r.phase===['BUILD','OVERLAY_PREPARE','PRELOADED_START'][i]&&(i<2?natural:starts).includes(r.outcome));return{phase:r.phase,outcome:r.outcome};});
- if(rows[0].outcome!=='EXIT_ZERO')need(rows[1].outcome==='NOT_RUN'&&rows[2].outcome==='NOT_RUN');
- if(rows[1].outcome!=='EXIT_ZERO')need(rows[2].outcome==='NOT_RUN');
- need((['NOT_RUN','SETUP_REFUSED'].includes(rows[2].outcome))===(value.startupStop==='NOT_STARTED'));
- const good=rows[0].outcome==='EXIT_ZERO'&&rows[1].outcome==='EXIT_ZERO'&&rows[2].outcome==='READY'&&value.startupStop==='RETURNED';
- need(value.completion===(good?'READY_STOP_RETURNED':value.startupStop==='UNVERIFIED'?'CLEANUP_UNVERIFIED':'REFUSED'));
- return{schema:1,kind:value.kind,scope:value.scope,caseExecution:'NOT_RUN',rows,startupStop:value.startupStop,completion:value.completion,physicalCleanup:value.physicalCleanup,acceptance:0};
+ need(value&&Object.keys(value).sort().join(',')===['schema','kind','scope','caseExecution','rows','startupStop','completion','buildEvidence','physicalCleanup','acceptance'].sort().join(','));
+ need(value.schema===2&&value.kind==='P6_BUILD_ONLY_CLOSED'&&value.scope==='FIXED_OWNED_BUILD_COMMAND'&&value.caseExecution==='NOT_RUN'&&value.physicalCleanup==='UNVERIFIED_BY_COMPONENT'&&value.acceptance===0);
+ need(Array.isArray(value.rows)&&value.rows.length===3&&value.startupStop==='NOT_STARTED');
+ const rows=value.rows.map((r,i)=>{need(r&&Object.keys(r).sort().join(',')==='outcome,phase'&&r.phase===['BUILD','OVERLAY_PREPARE','PRELOADED_START'][i]&&(i===0?natural.includes(r.outcome):r.outcome==='NOT_RUN'));return{phase:r.phase,outcome:r.outcome};});
+ const e=value.buildEvidence;need(e&&Object.keys(e).sort().join(',')==='exitCode,markers,stream'&&(e.exitCode===null||Number.isInteger(e.exitCode)&&e.exitCode>=0&&e.exitCode<=255)
+  &&Array.isArray(e.markers)&&e.markers.length<=3&&e.markers.every((x,i)=>markerNames.includes(x)&&(i===0||markerNames.indexOf(e.markers[i-1])<markerNames.indexOf(x)))&&['NOT_CAPTURED','OBSERVED_ONLY','PARTIAL'].includes(e.stream));
+ const b=rows[0].outcome;
+ if(['NOT_RUN','LAUNCH_REFUSED'].includes(b))need(e.exitCode===null&&e.markers.length===0&&e.stream==='NOT_CAPTURED');
+ if(e.stream==='NOT_CAPTURED')need(e.exitCode===null&&e.markers.length===0);
+ if(e.exitCode!==null)need(e.stream!=='NOT_CAPTURED');
+ if(b==='EXIT_ZERO')need(e.exitCode===0&&e.stream!=='NOT_CAPTURED');
+ if(b==='EXIT_NONZERO')need(e.exitCode!==null&&e.exitCode>0&&e.stream!=='NOT_CAPTURED');
+ if(['TIMED_OUT','SIGNALLED','STDIO_LIMIT'].includes(b))need(e.exitCode===null);
+ if(b==='TIMED_OUT')need(e.stream!=='OBSERVED_ONLY');
+ if(b==='STDIO_LIMIT')need(e.stream==='PARTIAL');
+ need(value.completion===(b==='EXIT_ZERO'?'BUILD_EXIT_ZERO':'REFUSED'));
+ return{schema:2,kind:value.kind,scope:value.scope,caseExecution:'NOT_RUN',rows,startupStop:'NOT_STARTED',completion:value.completion,
+  buildEvidence:{exitCode:e.exitCode,markers:e.markers.slice(),stream:e.stream},physicalCleanup:value.physicalCleanup,acceptance:0};
 }
 export function encodeStartup(value){const raw=Buffer.from(JSON.stringify(projectStartup(value)));need(raw.length<=OUTPUT_CAP);return raw;}
 export function decodeStartup(raw){need(Buffer.isBuffer(raw)&&raw.length>0&&raw.length<=OUTPUT_CAP);const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));const out=projectStartup(value);need(encodeStartup(out).equals(raw));return out;}
 
-function startupError(error,url){
- const m=error?.message;if(typeof m!=='string'||Buffer.byteLength(m)>4096)return'UNKNOWN';
- if(m==='Process from config.webServer exited early.'||/^Process from config\.webServer was not able to start\. Exit code: [1-9][0-9]{0,2}$/.test(m))return'CHILD_EXIT';
- if(/^Timed out waiting [1-9][0-9]{0,5}ms from config\.webServer\.$/.test(m))return'READINESS_TIMEOUT';
- if(m===url+' is already used, make sure that nothing is running on the port/url or set reuseExistingServer:true in config.webServer.')return'PORT_REFUSED';
- return'UNKNOWN';
-}
 async function beforeDeadline(promise,deadline,d){
  // Observe an already-created promise even when this boundary is expired.
  const observed=Promise.resolve(promise).then(value=>({value}),error=>({rejected:true,error}));
@@ -117,12 +140,17 @@ async function beforeDeadline(promise,deadline,d){
  finally{if(timer!==undefined)d.clearTimer(timer);}
 }
 async function naturalPhase(command,p,deadline,d){
- let handle,overflow=false,counts=[0,0],settle,outcome='LAUNCH_REFUSED';
+ let handle,overflow=false,counts=[0,0],settle,outcome='LAUNCH_REFUSED',exitCode=null,terminal=false,collector,sealed=false;
+ const finish=outcome=>{
+  sealed=true;
+  const flushTail=!!(terminal&&!overflow&&collector&&!collector.truncated());
+  return{outcome,evidence:{exitCode,markers:collector?.finish(flushTail)??[],stream:collector?(terminal&&!overflow&&!collector.truncated()?'OBSERVED_ONLY':'PARTIAL'):'NOT_CAPTURED'}};
+ };
  const finished=new Promise(resolve=>{settle=resolve;});
  try{
   const owner=await beforeDeadline(Promise.resolve().then(()=>d.assertOwner()),deadline,d);
-  if(owner.timedOut)return'TIMED_OUT';if(owner.rejected)return'LAUNCH_REFUSED';
-  if(d.clock()>=deadline)return'TIMED_OUT';
+  if(owner.timedOut)return finish('TIMED_OUT');if(owner.rejected)return finish('LAUNCH_REFUSED');
+  if(d.clock()>=deadline)return finish('TIMED_OUT');
   const acquisition=Promise.resolve().then(()=>{need(d.clock()<deadline);return d.launchProcess({command,env:{...defaults,...p.env,...p.options.env},cwd:p.workspace,stdio:'stdin',shell:true,
    attemptToGracefullyClose:async()=>{throw Error('skip graceful shutdown');},log:()=>{},onExit:(code,signal)=>settle({code,signal}),tempDirectories:[]});});
   const acquired=await beforeDeadline(acquisition,deadline,d);
@@ -130,44 +158,32 @@ async function naturalPhase(command,p,deadline,d){
    // Only the handle returned by this exact already-owned launch may settle late.
    // The fresh child exit + unchanged outer supervisor remain final authority.
    acquisition.then(late=>{if(late?.launchedProcess&&typeof late.gracefullyClose==='function')return late.gracefullyClose();},()=>{}).catch(()=>{});
-   return acquired.timedOut?'TIMED_OUT':'LAUNCH_REFUSED';
+   return finish(acquired.timedOut?'TIMED_OUT':'LAUNCH_REFUSED');
   }
   handle=acquired.value;
   need(handle?.launchedProcess&&typeof handle.gracefullyClose==='function');
-  for(const [i,name]of ['stdout','stderr'].entries())handle.launchedProcess[name].on('data',chunk=>{counts[i]+=typeof chunk==='string'?Buffer.byteLength(chunk):chunk.length;if(counts[i]>STDIO_CAP&&!overflow){overflow=true;void handle.gracefullyClose().catch(()=>{});settle({overflow:true});}});
+  collector=createBuildMarkerCollector();
+  for(const [i,name]of ['stdout','stderr'].entries())handle.launchedProcess[name].on('data',chunk=>{if(sealed)return;counts[i]+=typeof chunk==='string'?Buffer.byteLength(chunk):chunk.length;if(counts[i]<=STDIO_CAP)collector.feed(i,chunk);if(counts[i]>STDIO_CAP&&!overflow){overflow=true;void handle.gracefullyClose().catch(()=>{});settle({overflow:true});}});
   const result=await beforeDeadline(finished,deadline,d);
+  terminal=!result.timedOut&&!result.rejected&&!overflow;
+  if(terminal&&!result.value.signal&&Number.isInteger(result.value.code)&&result.value.code>=0&&result.value.code<=255)exitCode=result.value.code;
   outcome=result.timedOut?'TIMED_OUT':result.rejected?'UNKNOWN':overflow?'STDIO_LIMIT':result.value.signal?'SIGNALLED':result.value.code===0?'EXIT_ZERO':Number.isInteger(result.value.code)&&result.value.code>0&&result.value.code<=255?'EXIT_NONZERO':'UNKNOWN';
- }catch{outcome='LAUNCH_REFUSED';}
+ }catch{outcome=handle?'UNKNOWN':'LAUNCH_REFUSED';}
  finally{if(handle){const stopped=await beforeDeadline(Promise.resolve().then(()=>handle.gracefullyClose()),deadline,d);if(outcome==='EXIT_ZERO'&&(stopped.timedOut||stopped.rejected))outcome='UNKNOWN';}}
- return outcome;
+ return finish(outcome);
 }
 
-/** Dependencies are the admitted owner's original launch/readiness capabilities.
- * Must run in its fresh child under the existing session/subreaper supervisor.
- * The owner reads this record then joins the original outer settlement/Stop proof.
- * This component never certifies full-tree cleanup or calls runtimeWorker. */
-export async function runStartupPhases(plan,deps){
- const p=plans.get(plan);need(p&&typeof deps.assertOwner==='function'&&typeof deps.launchProcess==='function'&&typeof deps.webServer==='function');
+/** Build only; the fixed original overlay/start commands are verified but never invoked.
+ * Existing owner/deadline/launcher/late settlement remain authoritative. */
+export async function runBuildOnly(plan,deps){
+ const p=plans.get(plan);need(p&&typeof deps.assertOwner==='function'&&typeof deps.launchProcess==='function');
  const d={clock:()=>performance.now(),setTimer:setTimeout,clearTimer:clearTimeout,...deps},result=empty();
  const deadline=d.clock()+LIMIT;
  const initialOwner=await beforeDeadline(Promise.resolve().then(()=>d.assertOwner()),deadline,d);
  need(!initialOwner.timedOut&&!initialOwner.rejected);
- for(let i=0;i<2;i++){result.rows[i].outcome=await naturalPhase(p.commands[i],p,deadline,d);if(result.rows[i].outcome!=='EXIT_ZERO')return decodeStartup(encodeStartup(result));}
- let plugin;
- try{
-  const owner=await beforeDeadline(Promise.resolve().then(()=>d.assertOwner()),deadline,d);
-  need(!owner.timedOut&&!owner.rejected&&d.clock()<deadline);
-  plugin=d.webServer({...p.options,env:{...p.options.env},command:p.commands[2],timeout:Math.max(1,deadline-d.clock())});
-  need(plugin&&typeof plugin.setup==='function'&&typeof plugin.teardown==='function');
-  result.rows[2].outcome='UNKNOWN';result.startupStop='UNVERIFIED';
-  const ready=await beforeDeadline(plugin.setup({},p.workspace,{onStdOut(){},onStdErr(){}}),deadline,d);
-  result.rows[2].outcome=ready.timedOut?'READINESS_TIMEOUT':ready.rejected?startupError(ready.error,p.options.url):'READY';
- }catch(error){result.rows[2].outcome=plugin?startupError(error,p.options.url):'SETUP_REFUSED';result.startupStop=plugin?'UNVERIFIED':'NOT_STARTED';}
- finally{
-  if(plugin){const stopped=await beforeDeadline(Promise.resolve().then(()=>plugin.teardown()),deadline,d);result.startupStop=stopped.timedOut||stopped.rejected?'UNVERIFIED':'RETURNED';}
- }
- if(result.rows[2].outcome==='READY'&&result.startupStop==='RETURNED')result.completion='READY_STOP_RETURNED';
- else if(result.startupStop==='UNVERIFIED')result.completion='CLEANUP_UNVERIFIED';
+ const build=await naturalPhase(p.commands[0],p,deadline,d);
+ result.rows[0].outcome=build.outcome;result.buildEvidence=build.evidence;
+ if(build.outcome==='EXIT_ZERO')result.completion='BUILD_EXIT_ZERO';
  return decodeStartup(encodeStartup(result));
 }
 
