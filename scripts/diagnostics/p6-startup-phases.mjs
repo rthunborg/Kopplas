@@ -16,6 +16,18 @@ const pins={
 };
 const buildMarkerPins=[["node_modules/next/dist/cli/next-build.js","1a8c0895db27ea589ab12483cef1a4a2c2e7aa76f0ca0dd0d1db12e62e135407",32768],["node_modules/next/dist/lib/typescript/diagnosticFormatter.js","3df7ca7a824674ec3821b569aadd1e7a01df0fc0dc95e230ba640a72c0edcad9",32768],["node_modules/next/dist/build/webpack-build/impl.js","421731ea3b8122fb42321462bb8b0556b635976a14f163860449e4ce0f729f72",32768]];
 
+const buildProgressPins=[
+ ["node_modules/next/dist/build/index.js","2799d2454917571699b37390caf74242ff0ba41ec696a5480b3d392916530ce8",262144],
+ ["node_modules/next/dist/build/type-check.js","09ccafabe63cde0bed5c9a4233efb0f055984ab9244e65449d5c3e59bbee0743",16384],
+ ["node_modules/next/dist/build/spinner.js","be1c8c897dee1b0ee241eb8b8797440c7e80467ffd218475b6e3a3bd5d2faade",16384],
+ ["node_modules/next/dist/build/output/log.js","fb7f9b2b2e88fc6a83b129b8d7f133b4af8a1251ae3ba288f2d0b1b463a1fee3",8192],
+ ["node_modules/next/dist/build/duration-to-string.js","1bec8197f6e80b899aba6b6d24d2ea8016c039bd89274fc6bdd5f26424e1a61a",8192],
+ ["node_modules/next/dist/lib/picocolors.js","201b2901a817fdefb6a6bddfb2da36a8360374606463f147e1022a7893c62366",16384],
+ ["node_modules/next/dist/server/config.js","7824da4f810a6912a85f922ef572d1881f90693413ce6eb6ea69aaabb9fa240a",131072],
+ ["node_modules/next/dist/server/config-shared.js","cc8b6197fd97a12b0d9257c9d7d4288347053fc8712b021d03c3bfad7a19cdd3",32768],
+ ["node_modules/next/dist/export/worker.js","d86fa62d245e1c5420f21ba1bd39c99690ab2451983f729a0957f6fc4a2a72d9",32768],
+];
+
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const need=v=>{if(!v)throw Error('P6_STARTUP_REFUSED');};
 const safe=p=>typeof p==='string'&&p.length<=4096&&p.startsWith('/')&&posix.normalize(p)===p&&/^\/[A-Za-z0-9._/-]+$/.test(p)&&!p.includes('//');
@@ -82,17 +94,18 @@ export function makeStartupPlan({workspace,folder,node,env,loaded,optionalLoad})
  need(options.env.P6_RESPONSE_ORDER_ENABLED==='1'&&options.env.P6_ORDER_DIRECTORY===folder);
  need(options.command===[build,overlay,start].join(' && '));
  const buildRequire=createRequire(join(workspace,'package.json'));
- for(const [rel,pin,cap]of buildMarkerPins){const requested=rel.slice('node_modules/'.length),file=buildRequire.resolve(requested);
+ for(const [rel,pin,cap]of [...buildMarkerPins,...buildProgressPins]){const requested=rel.slice('node_modules/'.length),file=buildRequire.resolve(requested);
   need(typeof file==='string'&&file.length<=4096&&posix.normalize(file)===file&&file.startsWith(workspace+'/node_modules/.pnpm/')&&realpathSync(file)===file);
   const raw=exactBytes(file,cap);try{need(sha(raw)===pin&&realpathSync(file)===file&&buildRequire.resolve(requested)===file);}finally{raw.fill(0);}}
  const plan=Object.freeze({kind:'P6_FIXED_STARTUP_PLAN'});
- plans.set(plan,{workspace,env:{...env},options:{...options,env:{...options.env}},commands:[build,overlay,start]});return plan;
+ plans.set(plan,{workspace,env:{...env},options:{...options,env:{...options.env}},commands:[build,overlay,start],
+  dotenvLoaderVerified:verifiedDotenvLoader(workspace,buildRequire)});return plan;
 }
 
 const phaseRow=(phase,outcome='NOT_RUN')=>({phase,outcome});
-const empty=()=>({schema:2,kind:'P6_BUILD_ONLY_CLOSED',scope:'FIXED_OWNED_BUILD_COMMAND',caseExecution:'NOT_RUN',
+const empty=()=>({schema:4,kind:'P6_BUILD_ONLY_CLOSED',scope:'FIXED_OWNED_BUILD_COMMAND',caseExecution:'NOT_RUN',
  rows:['BUILD','OVERLAY_PREPARE','PRELOADED_START'].map(p=>phaseRow(p)),startupStop:'NOT_STARTED',completion:'REFUSED',
- buildEvidence:{exitCode:null,markers:[],stream:'NOT_CAPTURED'},physicalCleanup:'UNVERIFIED_BY_COMPONENT',acceptance:0});
+ buildEvidence:{exitCode:null,markers:[],stream:'NOT_CAPTURED',lastPhase:'UNKNOWN',failureFamily:'UNKNOWN',excerpts:unavailableExcerpts('UNSETTLED')},physicalCleanup:'UNVERIFIED_BY_COMPONENT',acceptance:0});
 const natural=['NOT_RUN','EXIT_ZERO','EXIT_NONZERO','SIGNALLED','TIMED_OUT','LAUNCH_REFUSED','STDIO_LIMIT','UNKNOWN'];
 const markerNames=['BUILD_ERROR_OCCURRED','COMPILE_FAILED','TYPE_ERROR'];
 /** Fixed source-qualified text presence only, never a causal assertion. Neither raw
@@ -109,14 +122,240 @@ export function createBuildMarkerCollector(){
  return Object.freeze({feed(i,chunk){need(!closed&&(i===0||i===1)&&(typeof chunk==='string'||Buffer.isBuffer(chunk)));text(i,decoders[i].write(Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk)));},
   finish(flushTail=false){need(typeof flushTail==='boolean');if(!closed){for(let i=0;i<2;i++){const tail=decoders[i].end();if(flushTail&&!lost){text(i,tail);if(!discard[i]&&pending[i])line(pending[i]);}pending[i]='';pendingBytes[i]=0;}closed=true;}return markerNames.filter(k=>found.has(k));},truncated(){return lost;}});
 }
+
+const phaseNames=['UNKNOWN','OPTIMIZED_BUILD_STARTED','COMPILE_COMPLETED','TYPESCRIPT_STARTED','PAGE_DATA_STARTED'];
+const failureFamilies=['UNKNOWN','NEXT_CONFIG_LOAD_ERROR','PRERENDER_EARLY_EXIT'];
+const framePrefix=/^\[pid=[1-9][0-9]{0,9}\]\[(out|err)\] /;
+const infoPrefixes=['  ','\x1b[37m\x1b[1m \x1b[22m\x1b[39m '];
+const eventPrefixes=['✓ ','\x1b[32m\x1b[1m✓\x1b[22m\x1b[39m '];
+const errorPrefixes=['⨯ ','\x1b[31m\x1b[1m⨯\x1b[22m\x1b[39m '];
+const compileLine=/^Compiled successfully in (?:[0-9]{1,6}ms|[0-9]{1,6}(?:\.[0-9])?s|[0-9]{1,6}\.[0-9]min)$/;
+const collectLine=/^Collecting page data using (?:1 worker|(?:[2-9]|[1-9][0-9]{1,5}) workers) \.\.\.$/;
+const configLoadLine='Failed to load next.config.ts, see more info here https://nextjs.org/docs/messages/next-config-error';
+const prerenderExitLine=/^Export encountered an error on \/[A-Za-z0-9_./~%()[\]@+-]{0,192}(?:: \/[A-Za-z0-9_./~%()[\]@+-]{0,192})?, exiting the build\.$/;
+const unobservedPhase=()=>({lastPhase:'UNKNOWN',failureFamily:'UNKNOWN'});
+
+function afterPrefix(text,prefixes){
+ for(const prefix of prefixes)if(text.startsWith(prefix))return text.slice(prefix.length);
+ return '';
+}
+
+/** Read only Playwright's framed pipe lines. Keep enums and an order bit, never text, PID or route. */
+function createBuildPhaseObserver(){
+ let phase=0,failure='UNKNOWN',contradiction=false;
+ function advance(next){
+  const valid=next===phase+1||(next===4&&phase===2); // Type checking can be configured off.
+  if(!valid||failure!=='UNKNOWN')contradiction=true;
+  else phase=next;
+ }
+ function recordFailure(next,requiredPhase){
+  if(phase!==requiredPhase||failure!=='UNKNOWN')contradiction=true;
+  else failure=next;
+ }
+ return {
+  observe(frame){
+   if(contradiction||typeof frame!=='string'||frame.length>512)return;
+   const prefix=framePrefix.exec(frame);
+   if(!prefix)return;
+   const text=frame.slice(prefix[0].length);
+   if(/[\r\n]/.test(text))return;
+   if(prefix[1]==='out'){
+    const info=afterPrefix(text,infoPrefixes);
+    if(info==='Creating an optimized production build ...')advance(1);
+    else if(compileLine.test(afterPrefix(text,eventPrefixes)))advance(2);
+    else if(info==='Running TypeScript ...')advance(3);
+    else if(collectLine.test(info))advance(4);
+   }else if(afterPrefix(text,errorPrefixes)===configLoadLine){
+    recordFailure('NEXT_CONFIG_LOAD_ERROR',0);
+   }else if(prerenderExitLine.test(text)){
+    recordFailure('PRERENDER_EARLY_EXIT',4);
+   }
+  },
+  closed(outcome){
+   if(contradiction||!['EXIT_ZERO','EXIT_NONZERO'].includes(outcome)||(failure!=='UNKNOWN'&&outcome!=='EXIT_NONZERO'))return unobservedPhase();
+   return{lastPhase:phaseNames[phase],failureFamily:failure};
+  }
+ };
+}
+
+
+// Fixed public diagnostic words. Every output word is a value from this map, never a raw substring.
+const excerptWords=new Map((
+ 'a all an and app at be before build builder building by cache call cannot check checking client code collect collecting compile compiled compiler compiling configuration connect connection could create data declaration default dependencies dependency directory does during empty end error errors expected export failed failure file find for found from generated generation has import importing in incompatible initialize input internal invalid is it load loading matching missing module modules must next no not null object of on only open or output package page parse path plugin production project property properties read reading render request required resolve resolving response returned route running server should source start static stopped supported syntax target than the then this timed timeout to tool transpile turbopack type types typescript unable unexpected undefined unknown unreadable unsupported use used using validation value verify version was when where with without worker workers wrong write'
+).split(' ').map(word=>[word,word]));
+const excerptMask='[redacted]',excerptRule='PUBLIC_DIAGNOSTIC_WORDS_V1';
+const excerptFrameLimit=512,excerptInputLimit=2048,excerptFieldLimit=12,excerptLineLimit=96;
+const excerptStreamLimits={stderr:2,stdout:1};
+const excerptDotenv=['.env','.env.local','.env.production','.env.production.local','.env.test','.env.test.local'];
+const unusualControls=/[\p{C}\p{Zl}\p{Zp}]/u;
+const bodyWord=/^([A-Za-z]+)[.,:;!?]?$/;
+const privateField=/\b(?:authorization|bearer|basic|set[ _-]?cookie)\b|\b(?:password|passphrase|secret|token|key|api[ _-]?key|credential|credentials|cookie|session|signature|nonce|hmac|private[ _-]?key|access[ _-]?token|refresh[ _-]?token)\s*[:=]/i;
+const excerptWhy=['UNSETTLED','INPUT_PROVENANCE'];
+const streamLimits=['NONE','UNSAFE_FRAMING','INPUT_LINE_CAP'];
+const streamBox=()=>({seen:0,withheld:0,omitted:0,limit:'NONE',head:[],tail:[]});
+const unavailableExcerpts=reason=>({policy:excerptRule,status:'UNAVAILABLE',reason,inputLimited:false,stderr:streamBox(),stdout:streamBox()});
+
+function verifiedDotenvLoader(workspace,buildRequire){
+ try{
+  const next=buildRequire.resolve('next/dist/build/index.js'),envRequire=createRequire(next),file=envRequire.resolve('@next/env');
+  need(file.startsWith(workspace+'/node_modules/.pnpm/')&&realpathSync(file)===file);
+  const bytes=exactBytes(file,16384);
+  try{return sha(bytes)==='c3100f65b6072118fb1bc458c8cdcb9c5dc9d7c6f07128a91e7baa61423ec2c4'&&envRequire.resolve('@next/env')===file;}
+  finally{bytes.fill(0);}
+ }catch{return false;}
+}
+
+function dotenvAbsent(workspace,stat=lstatSync){
+ // Presence alone disables excerpts; never read a dotenv file.
+ return excerptDotenv.every(name=>{
+  try{stat(join(workspace,name));return false;}catch(error){return error?.code==='ENOENT';}
+ });
+}
+
+/** Subtract public vocabulary intersecting the effective launch environment.
+ * Only closed words survive. No copy of environment values lives in this observer. */
+function protectedWords(env,privateCoordinates){
+ const entries=Object.entries(env);
+ if(entries.length>512||['BASH_ENV','ENV','NODE_OPTIONS','NODE_PATH','LD_PRELOAD','LD_AUDIT','DYLD_INSERT_LIBRARIES'].some(key=>env[key]))return null;
+ let bytes=0;
+ const excluded=new Set();
+ const sources=[...privateCoordinates,...entries.flat()];
+ for(const value of sources){
+  if(typeof value!=='string')return null;
+  const length=Buffer.byteLength(value);
+  bytes+=length;
+  if(length>16384||bytes>131072)return null;
+  if(!length)continue;
+  const normalized=value.normalize('NFKC');
+  const raw=Buffer.from(value);
+  let alternatives;
+  try{
+   alternatives=[value,normalized,JSON.stringify(value),encodeURIComponent(normalized),raw.toString('base64'),raw.toString('base64url'),raw.toString('hex')];
+  }catch{return null;}finally{raw.fill(0);}
+  for(const candidate of alternatives){
+   const lower=candidate.toLowerCase();
+   for(const word of excerptWords.keys())if(!excluded.has(word)&&lower.includes(word))excluded.add(word);
+  }
+ }
+ return excluded;
+}
+
+function excerptLine(text,excluded,ordinal){
+ // Complete basic SGR is a separator, never removed by concatenating partial words.
+ const plain=text.replace(/\x1b\[[0-9;]{0,40}m/g,' ').replace(/\t/g,' ');
+ if(unusualControls.test(plain)||privateField.test(plain))return {unsafe:true};
+ const slots=plain.trim().split(/ +/);
+ const kept=[];
+ let quote='',clipped=false,masked=0,bytes=0;
+ for(const slot of slots){
+  if(!slot)continue;
+  let quoted=Boolean(quote);
+  for(let i=0;i<slot.length;i++){
+   const ch=slot[i];
+   if(quote&&ch==='\\'){i++;continue;}
+   if(ch==='"'||ch==="'"||ch==='\x60'){
+    const apostrophe=ch==="'"&&/[A-Za-z]/.test(slot[i-1]??'')&&/[A-Za-z]/.test(slot[i+1]??'');
+    if(!quote&&apostrophe)continue;
+    quoted=true;
+    if(!quote)quote=ch;
+    else if(quote===ch)quote='';
+   }
+  }
+  if(clipped)continue;
+  const word=quoted?null:bodyWord.exec(slot)?.[1]?.toLowerCase();
+  const safe=word&&!excluded.has(word)&&excerptWords.get(word);
+  const output=safe||excerptMask,added=output.length+(kept.length?1:0);
+  if(kept.length===excerptFieldLimit||bytes+added>excerptLineLimit){clipped=true;continue;}
+  kept.push(output);bytes+=added;if(!safe)masked++;
+ }
+ // An unclosed quoted field could continue in a later readline record.
+ if(quote||/[\\:=] *$/.test(plain)&&!/\b(?:error|errors|warning|warnings|failed|failure): *$/i.test(plain))return {unsafe:true};
+ if(!kept.length||masked===kept.length)return {};
+ return{line:{ordinal,text:kept.join(' '),masked,clipped}};
+}
+
+function createBuildExcerptObserver(excluded){
+ const stderr=streamBox(),stdout=streamBox(),streams={stderr,stdout};
+ let ordinal=0,inputLimited=false;
+ return {
+  observe(frame){
+   if(!excluded||typeof frame!=='string')return;
+   const prefix=framePrefix.exec(frame);
+   if(!prefix)return;
+   if(ordinal===excerptFrameLimit){inputLimited=true;return;}
+   ordinal++;
+   const name=prefix[1]==='err'?'stderr':'stdout',s=streams[name],keep=excerptStreamLimits[name];
+   s.seen++;
+   if(s.limit!=='NONE'){s.withheld++;return;}
+   // Freeze this pipe at its first uncertain line. Earlier closed lines and the other pipe keep their own evidence.
+   if(frame.length>excerptInputLimit){s.limit='INPUT_LINE_CAP';s.withheld++;return;}
+   const judged=excerptLine(frame.slice(prefix[0].length),excluded,ordinal);
+   if(judged.unsafe){s.limit='UNSAFE_FRAMING';s.withheld++;return;}
+   if(!judged.line){s.withheld++;return;}
+   if(s.head.length<keep)s.head.push(judged.line);
+   else{
+    if(s.tail.length===keep){s.tail.shift();s.omitted++;}
+    s.tail.push(judged.line);
+   }
+  },
+  closed(provenance,settled){
+   if(!settled)return unavailableExcerpts('UNSETTLED');
+   if(!excluded||!provenance)return unavailableExcerpts('INPUT_PROVENANCE');
+   return{policy:excerptRule,status:'OBSERVED',reason:'NONE',inputLimited,stderr,stdout};
+  }
+ };
+}
+
+function validExcerpts(value){
+ need(value&&Object.keys(value).sort().join(',')==='inputLimited,policy,reason,status,stderr,stdout'&&value.policy===excerptRule&&typeof value.inputLimited==='boolean');
+ if(value.status==='UNAVAILABLE'){
+  need(excerptWhy.includes(value.reason)&&JSON.stringify(value)===JSON.stringify(unavailableExcerpts(value.reason)));
+  return;
+ }
+ need(value.status==='OBSERVED'&&value.reason==='NONE');
+ const ordinals=new Set(),sealedAfter=[];
+ let total=0;
+ for(const name of ['stderr','stdout']){
+  const s=value[name],limit=excerptStreamLimits[name];
+  need(s&&Object.keys(s).sort().join(',')==='head,limit,omitted,seen,tail,withheld'&&streamLimits.includes(s.limit)&&(s.limit==='NONE'||s.withheld>0)&&[s.seen,s.withheld,s.omitted].every(n=>Number.isInteger(n)&&n>=0&&n<=excerptFrameLimit));
+  need(Array.isArray(s.head)&&Array.isArray(s.tail)&&s.head.length<=limit&&s.tail.length<=limit&&(!s.tail.length||s.head.length===limit)&&(!s.omitted||s.tail.length===limit)
+   &&s.seen===s.withheld+s.omitted+s.head.length+s.tail.length);
+  total+=s.seen;
+  let previous=0;
+  for(const r of [...s.head,...s.tail]){
+   need(r&&Object.keys(r).sort().join(',')==='clipped,masked,ordinal,text'&&Number.isInteger(r.ordinal)&&r.ordinal>previous&&r.ordinal<=excerptFrameLimit&&!ordinals.has(r.ordinal)
+    &&typeof r.clipped==='boolean'&&typeof r.text==='string'&&r.text.length>0&&r.text.length<=excerptLineLimit);
+   const fields=r.text.split(' ');
+   need(fields.length<=excerptFieldLimit&&fields.every(w=>w===excerptMask||excerptWords.has(w))&&fields.filter(w=>w===excerptMask).length===r.masked&&r.masked<fields.length);
+   ordinals.add(r.ordinal);previous=r.ordinal;
+  }
+  if(s.limit!=='NONE')sealedAfter.push(previous);
+ }
+ need(total<=excerptFrameLimit&&(!value.inputLimited||total===excerptFrameLimit)&&[...ordinals].every(n=>n<=total));
+ // A limit is triggered by its own withheld frame after all this pipe's retained frames.
+ // Assign distinct free ordinals to the most constrained pipe first.
+ let free=total;
+ for(const last of sealedAfter.sort((a,b)=>b-a)){
+  while(ordinals.has(free))free--;
+  need(free>last);
+  free--;
+ }
+}
+
 export function projectStartup(value){
  need(value&&Object.keys(value).sort().join(',')===['schema','kind','scope','caseExecution','rows','startupStop','completion','buildEvidence','physicalCleanup','acceptance'].sort().join(','));
- need(value.schema===2&&value.kind==='P6_BUILD_ONLY_CLOSED'&&value.scope==='FIXED_OWNED_BUILD_COMMAND'&&value.caseExecution==='NOT_RUN'&&value.physicalCleanup==='UNVERIFIED_BY_COMPONENT'&&value.acceptance===0);
+ need(value.schema===4&&value.kind==='P6_BUILD_ONLY_CLOSED'&&value.scope==='FIXED_OWNED_BUILD_COMMAND'&&value.caseExecution==='NOT_RUN'&&value.physicalCleanup==='UNVERIFIED_BY_COMPONENT'&&value.acceptance===0);
  need(Array.isArray(value.rows)&&value.rows.length===3&&value.startupStop==='NOT_STARTED');
  const rows=value.rows.map((r,i)=>{need(r&&Object.keys(r).sort().join(',')==='outcome,phase'&&r.phase===['BUILD','OVERLAY_PREPARE','PRELOADED_START'][i]&&(i===0?natural.includes(r.outcome):r.outcome==='NOT_RUN'));return{phase:r.phase,outcome:r.outcome};});
- const e=value.buildEvidence;need(e&&Object.keys(e).sort().join(',')==='exitCode,markers,stream'&&(e.exitCode===null||Number.isInteger(e.exitCode)&&e.exitCode>=0&&e.exitCode<=255)
+ const e=value.buildEvidence;need(e&&Object.keys(e).sort().join(',')==='excerpts,exitCode,failureFamily,lastPhase,markers,stream'&&(e.exitCode===null||Number.isInteger(e.exitCode)&&e.exitCode>=0&&e.exitCode<=255)
   &&Array.isArray(e.markers)&&e.markers.length<=3&&e.markers.every((x,i)=>markerNames.includes(x)&&(i===0||markerNames.indexOf(e.markers[i-1])<markerNames.indexOf(x)))&&['NOT_CAPTURED','OBSERVED_ONLY','PARTIAL'].includes(e.stream));
  const b=rows[0].outcome;
+ validExcerpts(e.excerpts);
+ need(phaseNames.includes(e.lastPhase)&&failureFamilies.includes(e.failureFamily));
+ if(e.stream!=='OBSERVED_ONLY'||!['EXIT_ZERO','EXIT_NONZERO'].includes(b))need(e.lastPhase==='UNKNOWN'&&e.failureFamily==='UNKNOWN'&&e.excerpts.status==='UNAVAILABLE'&&e.excerpts.reason==='UNSETTLED');
+ if(e.stream==='OBSERVED_ONLY'&&['EXIT_ZERO','EXIT_NONZERO'].includes(b))need(e.excerpts.reason!=='UNSETTLED');
+ if(e.failureFamily!=='UNKNOWN')need(b==='EXIT_NONZERO'&&
+  (e.failureFamily==='NEXT_CONFIG_LOAD_ERROR'?e.lastPhase==='UNKNOWN':e.lastPhase==='PAGE_DATA_STARTED'));
  if(['NOT_RUN','LAUNCH_REFUSED'].includes(b))need(e.exitCode===null&&e.markers.length===0&&e.stream==='NOT_CAPTURED');
  if(e.stream==='NOT_CAPTURED')need(e.exitCode===null&&e.markers.length===0);
  if(e.exitCode!==null)need(e.stream!=='NOT_CAPTURED');
@@ -126,8 +365,8 @@ export function projectStartup(value){
  if(b==='TIMED_OUT')need(e.stream!=='OBSERVED_ONLY');
  if(b==='STDIO_LIMIT')need(e.stream==='PARTIAL');
  need(value.completion===(b==='EXIT_ZERO'?'BUILD_EXIT_ZERO':'REFUSED'));
- return{schema:2,kind:value.kind,scope:value.scope,caseExecution:'NOT_RUN',rows,startupStop:'NOT_STARTED',completion:value.completion,
-  buildEvidence:{exitCode:e.exitCode,markers:e.markers.slice(),stream:e.stream},physicalCleanup:value.physicalCleanup,acceptance:0};
+ return{schema:4,kind:value.kind,scope:value.scope,caseExecution:'NOT_RUN',rows,startupStop:'NOT_STARTED',completion:value.completion,
+  buildEvidence:{exitCode:e.exitCode,markers:e.markers.slice(),stream:e.stream,lastPhase:e.lastPhase,failureFamily:e.failureFamily,excerpts:e.excerpts},physicalCleanup:value.physicalCleanup,acceptance:0};
 }
 export function encodeStartup(value){const raw=Buffer.from(JSON.stringify(projectStartup(value)));need(raw.length<=OUTPUT_CAP);return raw;}
 export function decodeStartup(raw){need(Buffer.isBuffer(raw)&&raw.length>0&&raw.length<=OUTPUT_CAP);const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));const out=projectStartup(value);need(encodeStartup(out).equals(raw));return out;}
@@ -141,18 +380,34 @@ async function beforeDeadline(promise,deadline,d){
 }
 async function naturalPhase(command,p,deadline,d){
  let handle,overflow=false,counts=[0,0],settle,outcome='LAUNCH_REFUSED',exitCode=null,terminal=false,collector,sealed=false;
+ const phaseObserver=createBuildPhaseObserver();
+ let excerptObserver,excerptProvenance=false;
  const finish=outcome=>{
   sealed=true;
   const flushTail=!!(terminal&&!overflow&&collector&&!collector.truncated());
-  return{outcome,evidence:{exitCode,markers:collector?.finish(flushTail)??[],stream:collector?(terminal&&!overflow&&!collector.truncated()?'OBSERVED_ONLY':'PARTIAL'):'NOT_CAPTURED'}};
+  const markers=collector?.finish(flushTail)??[];
+  const stream=collector?(terminal&&!overflow&&!collector.truncated()?'OBSERVED_ONLY':'PARTIAL'):'NOT_CAPTURED';
+  const progress=stream==='OBSERVED_ONLY'?phaseObserver.closed(outcome):unobservedPhase();
+  const settled=stream==='OBSERVED_ONLY'&&['EXIT_ZERO','EXIT_NONZERO'].includes(outcome);
+  const excerpts=excerptObserver?.closed(excerptProvenance&&settled&&dotenvAbsent(p.workspace),settled)??unavailableExcerpts(settled?'INPUT_PROVENANCE':'UNSETTLED');
+  return{outcome,evidence:{exitCode,markers,stream,...progress,excerpts}};
  };
  const finished=new Promise(resolve=>{settle=resolve;});
  try{
   const owner=await beforeDeadline(Promise.resolve().then(()=>d.assertOwner()),deadline,d);
   if(owner.timedOut)return finish('TIMED_OUT');if(owner.rejected)return finish('LAUNCH_REFUSED');
   if(d.clock()>=deadline)return finish('TIMED_OUT');
-  const acquisition=Promise.resolve().then(()=>{need(d.clock()<deadline);return d.launchProcess({command,env:{...defaults,...p.env,...p.options.env},cwd:p.workspace,stdio:'stdin',shell:true,
-   attemptToGracefullyClose:async()=>{throw Error('skip graceful shutdown');},log:()=>{},onExit:(code,signal)=>settle({code,signal}),tempDirectories:[]});});
+  const acquisition=Promise.resolve().then(()=>{
+   need(d.clock()<deadline);
+   const env={...defaults,...p.env,...p.options.env};
+   excerptProvenance=p.dotenvLoaderVerified===true&&dotenvAbsent(p.workspace);
+   let excluded=null;
+   if(excerptProvenance){try{excluded=protectedWords(env,[p.workspace,p.options.cwd??p.workspace]);}catch{}}
+   excerptObserver=createBuildExcerptObserver(excluded);
+   need(d.clock()<deadline);
+   return d.launchProcess({command,env,cwd:p.workspace,stdio:'stdin',shell:true,
+    attemptToGracefullyClose:async()=>{throw Error('skip graceful shutdown');},log:frame=>{if(!sealed){phaseObserver.observe(frame);excerptObserver.observe(frame);}},onExit:(code,signal)=>settle({code,signal}),tempDirectories:[]});
+  });
   const acquired=await beforeDeadline(acquisition,deadline,d);
   if(acquired.timedOut||acquired.rejected){
    // Only the handle returned by this exact already-owned launch may settle late.

@@ -2698,13 +2698,13 @@ export function emitP6MediaNotice(env) {
 
 // END inactive paired original-request media.
 const STARTUP_COMPONENT_PATH = "scripts/diagnostics/p6-startup-phases.mjs";
-const STARTUP_COMPONENT_SHA = "ca5910fca973d2034996c90448493e464ae53bb0c3f7f181c59c04529b123eff";
+const STARTUP_COMPONENT_SHA = "81f326a9ab7c8828969eed542e86daf4efea79a070a1f1d15130130510d16a85";
 const STARTUP_ENTRY = "import {pathToFileURL} from 'node:url';\nimport {join} from 'node:path';\nlet code=1;\ntry{const driver=await import(pathToFileURL(join(process.env.GITHUB_WORKSPACE,'scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs')).href);code=await driver.runStartupChild(process.env);}catch{}\nprocess.exit(code===0?0:1);\n";
 function startupMode(env) { runtimeNeed(env.P6_STARTUP_PHASES_ONLY === "1", "CONTEXT"); }
 function startupUnavailable() {
-  return {schema:2,kind:"P6_BUILD_ONLY_CLOSED",scope:"FIXED_OWNED_BUILD_COMMAND",caseExecution:"NOT_RUN",
+  return {schema:4,kind:"P6_BUILD_ONLY_CLOSED",scope:"FIXED_OWNED_BUILD_COMMAND",caseExecution:"NOT_RUN",
     rows:["BUILD","OVERLAY_PREPARE","PRELOADED_START"].map(phase=>({phase,outcome:"NOT_RUN"})),startupStop:"NOT_STARTED",
-    completion:"REFUSED",buildEvidence:{exitCode:null,markers:[],stream:"NOT_CAPTURED"},physicalCleanup:"UNVERIFIED_BY_COMPONENT",acceptance:0};
+    completion:"REFUSED",buildEvidence:{exitCode:null,markers:[],stream:"NOT_CAPTURED",lastPhase:"UNKNOWN",failureFamily:"UNKNOWN",excerpts:{policy:"PUBLIC_DIAGNOSTIC_WORDS_V1",status:"UNAVAILABLE",reason:"UNSETTLED",inputLimited:false,stderr:{seen:0,withheld:0,omitted:0,limit:"NONE",head:[],tail:[]},stdout:{seen:0,withheld:0,omitted:0,limit:"NONE",head:[],tail:[]}}},physicalCleanup:"UNVERIFIED_BY_COMPONENT",acceptance:0};
 }
 async function startupModule(env) {
   startupMode(env);
