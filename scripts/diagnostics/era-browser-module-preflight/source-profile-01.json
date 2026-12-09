@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "kind": "PRIVATE_EXACT_ONE_NODE_IMAGE_PREFLIGHT",
-  "parent": "36bb0455c37f034beed084f6df0720f6a05dd36b",
-  "parentTree": "0fefc62a56be384a461e3fb135f57cd1f2220bd6",
-  "ref": "refs/heads/codex/diagnostic-era-browser-module-host-refusal-20261209",
+  "parent": "326506d45892655b730c9d778de23836fda67f56",
+  "parentTree": "2127c36868bb4e95b790fb890e1a19c9a4a72cf4",
+  "ref": "refs/heads/codex/diagnostic-era-browser-module-copy-import-20261209",
   "head": null,
   "tree": null,
   "runId": null,
@@ -13,8 +13,8 @@
   "image": "mcr.microsoft.com/playwright:v1.61.1-noble@sha256:5b8f294aff9041b7191c34a4bab3ac270157a28774d4b0660e9743297b697e48",
   "entry": {
     "file": "image-probe-entry.mjs.txt",
-    "bytes": 29111,
-    "sha256": "d3045396464a24e9c3350c72247a7bf427732c95c8d491e41bb881ee5b90994c"
+    "bytes": 29110,
+    "sha256": "62cb2e2a2e384b3a3a0723de2bc316d49e2581b73651c96464f7361d5437df9f"
   },
   "sourceCapsuleSHA256": "058ff77aef04cdbbb9f56fffdddceb20c22188a3f1c11cd31dbe57073e4a5795",
   "files": [

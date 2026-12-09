@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 const need=v=>{if(!v)throw Error('EXACT_MODULE_PROBE_PLAN_REFUSED');};
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-export const PROFILE_STATIC_SHA256='d8a87af57febfae1a4495c68eb82647b2ef3c6e2d7966e03894ec59b699e5cb9';
+export const PROFILE_STATIC_SHA256='a6f39b1acb019b3847ff69f4d78b097b47f42205154d759819d8538c5a233485';
 const repoDigest=image=>image.replace(/:[^/:@]+(?=@sha256:)/,'');
 const captureRefusals=new WeakMap();
 const captureNeed=(v,code)=>{if(!v){const e=Error('HOST_SOURCE_CAPTURE_REFUSED');captureRefusals.set(e,code);throw e;}};

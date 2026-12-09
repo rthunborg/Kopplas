@@ -2,7 +2,7 @@ name: Era exact no-browser image module preflight
 run-name: era-browser-module-preflight:${{ github.sha }}
 on:
   push:
-    branches: [codex/diagnostic-era-browser-module-host-refusal-20261209]
+    branches: [codex/diagnostic-era-browser-module-copy-import-20261209]
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   recipient:
-    if: ${{ true && github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-browser-module-host-refusal-20261209' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
+    if: ${{ true && github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-browser-module-copy-import-20261209' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -38,9 +38,32 @@ jobs:
           node-version-file: app/.nvmrc
           cache: pnpm
           cache-dependency-path: app/pnpm-lock.yaml
+      - name: Require fresh isolated dependency destination
+        working-directory: app
+        run: |
+          node --input-type=module <<'ERA_FRESH_COPY_DESTINATION'
+          import fs from 'node:fs';
+          import {resolve} from 'node:path';
+          try {
+            if (process.platform !== 'linux' || fs.realpathSync(process.cwd()) !== resolve(process.env.GITHUB_WORKSPACE, 'app')) throw Error('FIXED_DESTINATION_REFUSED');
+            let absent = false;
+            try { fs.lstatSync('node_modules'); } catch (error) { if (error.code !== 'ENOENT') throw error; absent = true; }
+            if (!absent) throw Error('FIXED_EXISTING_DESTINATION_REFUSED');
+          } catch { process.exitCode = 1; }
+          ERA_FRESH_COPY_DESTINATION
+      - name: Require actual pinned pnpm CLI
+        working-directory: app
+        run: |
+          node --input-type=module <<'ERA_EXACT_PNPM_VERSION'
+          import {spawnSync} from 'node:child_process';
+          try {
+            const actual = spawnSync('pnpm', ['--version'], {encoding: 'utf8', timeout: 10000, maxBuffer: 4096, stdio: ['ignore', 'pipe', 'pipe']});
+            if (actual.error || actual.status !== 0 || !/^10\.24\.0\r?\n?$/.test(actual.stdout)) throw Error('FIXED_PNPM_VERSION_REFUSED');
+          } catch { process.exitCode = 1; }
+          ERA_EXACT_PNPM_VERSION
       - name: Retrieve unchanged exact frozen dependency graph
         working-directory: app
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --package-import-method=copy
       - name: Exact source and scope preflight
         id: prepare
         run: |

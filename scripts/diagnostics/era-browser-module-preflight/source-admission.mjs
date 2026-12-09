@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {resolve,join} from 'node:path';
 const need=v=>{if(!v)throw Error('MODULE_PREFLIGHT_SOURCE_ADMISSION_REFUSED');};
-export const BASE="36bb0455c37f034beed084f6df0720f6a05dd36b",BASE_TREE="0fefc62a56be384a461e3fb135f57cd1f2220bd6",APP="0735b1da7fc2dfbfc194f1c2c855a720fb918f8a",REF="refs/heads/codex/diagnostic-era-browser-module-host-refusal-20261209";
-export const EXACT_CHANGES="M\t.github/workflows/era-browser-module-preflight.yml\nM\tscripts/diagnostics/era-browser-module-preflight/closed-reader.mjs\nM\tscripts/diagnostics/era-browser-module-preflight/host-plan.mjs\nM\tscripts/diagnostics/era-browser-module-preflight/host-preflight-entry.mjs\nM\tscripts/diagnostics/era-browser-module-preflight/image-probe-entry.mjs.txt\nM\tscripts/diagnostics/era-browser-module-preflight/source-admission.mjs\nM\tscripts/diagnostics/era-browser-module-preflight/source-profile-01.json";
+export const BASE="326506d45892655b730c9d778de23836fda67f56",BASE_TREE="2127c36868bb4e95b790fb890e1a19c9a4a72cf4",APP="0735b1da7fc2dfbfc194f1c2c855a720fb918f8a",REF="refs/heads/codex/diagnostic-era-browser-module-copy-import-20261209";
+export const EXACT_CHANGES="M\t.github/workflows/era-browser-module-preflight.yml\nM\tscripts/diagnostics/era-browser-module-preflight/host-plan.mjs\nM\tscripts/diagnostics/era-browser-module-preflight/image-probe-entry.mjs.txt\nM\tscripts/diagnostics/era-browser-module-preflight/source-admission.mjs\nM\tscripts/diagnostics/era-browser-module-preflight/source-profile-01.json";
 export function check(input){
  const {env,event,head,tree,parent,changes,status,appHead,appStatus,root,expectedRoot}=input;
  need(env.CI==='true'&&env.GITHUB_ACTIONS==='true'&&env.RUNNER_ENVIRONMENT==='github-hosted'&&env.GITHUB_REPOSITORY==='rthunborg/Kopplas'

@@ -6,7 +6,7 @@ import {createRequire,builtinModules} from 'node:module';
 import * as nodeModule from 'node:module';
 import {join,resolve,dirname} from 'node:path';
 import {pathToFileURL} from 'node:url';
-const PREFLIGHT_REF='refs/heads/codex/diagnostic-era-browser-module-host-refusal-20261209';
+const PREFLIGHT_REF='refs/heads/codex/diagnostic-era-browser-module-copy-import-20261209';
 const FILE_PINS=[{"name":"index.js","bytes":697,"sha256":"a58fb2cec4293e7dcf73c58a179898a4f3986666451a19da4e731fa3af63265b"},{"name":"lib/bootstrap.js","bytes":3481,"sha256":"97ffe165e8e45f1b51a713b3f380d383e4e183727135fe9a5e045ec62e9310ab"},{"name":"lib/coreBundle.js","bytes":3352341,"sha256":"6be5c2ea035554e9b184b1dbc7aa5e7f1fb428dd1b5c202022858dcfae9bee27"},{"name":"lib/utilsBundle.js","bytes":3143574,"sha256":"1295945f0054d2504c9b751945b15aa3c672530ad5a340f3f9636e5e238f304a"},{"name":"package.json","bytes":876,"sha256":"759e376f995bf39edd4810d699b99469bab1d7428b6fbc78d41912f367df7ba9"},{"name":"browsers.json","bytes":1939,"sha256":"ee39bc924bc3d1bd895626c2910f1292d109bbfeeb5abd113acb45e1951cc942"}];
 const CAPSULE_SHA="058ff77aef04cdbbb9f56fffdddceb20c22188a3f1c11cd31dbe57073e4a5795";
 const EMPTY_SHA="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
