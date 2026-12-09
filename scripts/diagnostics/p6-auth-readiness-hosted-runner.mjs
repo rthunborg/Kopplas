@@ -1,5 +1,6 @@
 /** Exact create-only P-6 diagnostic. Module imports have no runtime side effects. */
 import assert from "node:assert/strict";
+import { performance } from "node:perf_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { closeSync, constants, fsyncSync, openSync, readFileSync, writeFileSync, realpathSync, statSync, fstatSync, readSync } from "node:fs";
@@ -7,7 +8,7 @@ import { lstat, mkdir, mkdtemp, open, readlink, realpath, rm, stat, writeFile, l
 import { createRequire } from "node:module";
 import { basename, dirname, isAbsolute, join, relative, resolve, posix } from "node:path";
 import { pipeline } from "node:stream/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import optionalLoadIdentity from "../../tests/support/p6-emitted-load-identity-reader.cjs";
 import p6ResponseOrder from "../../tests/support/p6-response-order.cjs";
 import p6ResponseOverlay from "../../tests/support/p6-response-overlay.cjs";
@@ -1433,13 +1434,18 @@ async function runtimeSource(env) {
     workflow: sha(await runtimeBytes(join(env.GITHUB_WORKSPACE,".github/workflows/story-35-8-p6-diagnostic.yml"),32768)),
     nvmrc: sha(nvmrc), launchMap: sha(Buffer.from(JSON.stringify(map))) };
 }
-export function runtimeSupervisorSource() {
+export function runtimeSupervisorSource(env = {}) {
   const before = '    command = ["pnpm", "exec", "playwright", "test",';
   const after = '    command = [env["P6_DRIVER_NODE"], env["P6_DRIVER_PLAYWRIGHT"], "test",';
   const begin = "        return subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,";
   const child = "        return subprocess.Popen(command, env={**env, \"PATH\": env[\"P6_DRIVER_WORKER_PATH\"]}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,";
   runtimeNeed(SUPERVISOR_PY.split(before).length === 2 && SUPERVISOR_PY.split(begin).length === 2, "SOURCE");
-  return SUPERVISOR_PY.replace(before,after).replace(begin,child);
+  const selected=SUPERVISOR_PY.replace(begin,child);
+  if(env.P6_STARTUP_PHASES_ONLY===undefined)return selected.replace(before,after);
+  runtimeNeed(env.P6_STARTUP_PHASES_ONLY==="1","CONTEXT");
+  const nativeCommand="    command = [\"pnpm\", \"exec\", \"playwright\", \"test\", \"tests/e2e/calculations/calculation-mutation-safety.e2e.spec.ts\",\n               \"--project=chromium\", \"--grep\", \"P6-UNRESOLVED-SCOPE-DIAG-001\", \"--retries=0\", \"--workers=1\", \"--reporter=json\",\n               \"--config\", os.path.join(folder, \"p6.config.ts\")]";
+  runtimeNeed(selected.split(nativeCommand).length===2,"SOURCE");
+  return selected.replace(nativeCommand,'    command = [env["P6_DRIVER_NODE"], os.path.join(folder, "startup-entry.mjs")]');
 }
 export function runtimeRecordBytes(record) {
   runtimeNeed(runtimeExact(record,RUNTIME_KEYS) && record.schema === 3 && record.evidence === "ordinary-ci-direct-playwright-runtime"
@@ -1598,11 +1604,11 @@ async function runtimeBind(env) {
     runtimePathParts(env.PATH);
     record.path = {base:sha(Buffer.from(env.PATH)),worker:sha(Buffer.from(workerPath))};
     phase = "HELPER_SOURCE";
-    record.helpers = {archive:sha(Buffer.from(STAGE_PY)),supervisor:sha(Buffer.from(runtimeSupervisorSource()))};
+    record.helpers = {archive:sha(Buffer.from(STAGE_PY)),supervisor:sha(Buffer.from(runtimeSupervisorSource(env)))};
     record.caps = {archive:false,supervisor:false};
     for (const role of ["archive","supervisor"]) {
       phase = role === "archive" ? "PYTHON_ARCHIVE" : "PYTHON_SUPERVISOR";
-      const source = role === "archive" ? STAGE_PY : runtimeSupervisorSource();
+      const source = role === "archive" ? STAGE_PY : runtimeSupervisorSource(env);
       const result = JSON.parse(runtimeCapture(record.python.path,["-c",RUNTIME_PYTHON_PROBE,role,source],2048,env).toString("utf8"));
       runtimeNeed(runtimeExact(result,["path","version","identity","sha256","helper","capability"])
         && result.path === record.python.path && result.sha256 === record.python.sha256
@@ -1652,13 +1658,17 @@ async function runtimeClose(env) {
   runtimeNeed(record.outcome === "ACTUAL_DRIVER_BOUND","IDENTITY");
   return record;
 }
-export async function dispatchP6Action(action, env, deps = {runtimeBind,readRuntime,stage,stackIntent,run,stopStack}) {
+export async function dispatchP6Action(action, env, deps = {runtimeBind,readRuntime,stage,stackIntent,run,stopStack,runStartup}) {
   // Cleanup is intentionally dispatched before every new readiness/proof gate.
   if (action === "--stop-stack") return deps.stopStack(env);
   if (action === "--runtime-bind") return deps.runtimeBind(env);
-  runtimeNeed(action === undefined || action === "--stage" || action === "--stack-intent","CONTEXT");
+  runtimeNeed(action === undefined || action === "--stage" || action === "--stack-intent" || action === "--startup-phases","CONTEXT");
+  runtimeNeed(action === "--startup-phases" ? env.P6_STARTUP_PHASES_ONLY === "1"
+    : action === undefined ? env.P6_STARTUP_PHASES_ONLY === undefined
+    : env.P6_STARTUP_PHASES_ONLY === undefined || env.P6_STARTUP_PHASES_ONLY === "1","CONTEXT");
   const runtime = await deps.readRuntime(env,"base");
-  return action === "--stage" ? deps.stage(env,runtime) : action === "--stack-intent" ? deps.stackIntent(env,runtime) : deps.run(env,runtime);
+  return action === "--stage" ? deps.stage(env,runtime) : action === "--stack-intent" ? deps.stackIntent(env,runtime)
+    : action === "--startup-phases" ? deps.runStartup(env,runtime) : deps.run(env,runtime);
 }
 
 function acceptPath(parent, child) {
@@ -2260,7 +2270,7 @@ async function run(env, runtime) {
   try {
     loadLaunch = await optionalLoadLaunch(env, cwd, folder);
     await writeFile(config, configSource(cwd, folder, runtime.node.path, loadLaunch), { flag: "wx", mode: 0o600 });
-    await writeFile(script, runtimeSupervisorSource(), { flag: "wx", mode: 0o600 });
+    await writeFile(script, runtimeSupervisorSource(env), { flag: "wx", mode: 0o600 });
     const childEnv = { ...env, P6_RESPONSE_ORDER_ENABLED: "1", P6_ORDER_DIRECTORY: folder, PLAYWRIGHT_BROWSERS_PATH: receipt.tree, P6_COLL_OUTPUT_SCOPE: folder,
       PLAYWRIGHT_JSON_OUTPUT_NAME: nativePath };
     const { runCalendarFeedRuntime, launchOwned, BROWSER_ARGS } = await import("../ci/with-calendar-feed-runtime.mjs");
@@ -2687,6 +2697,168 @@ export function emitP6MediaNotice(env) {
 }
 
 // END inactive paired original-request media.
+const STARTUP_COMPONENT_PATH = "scripts/diagnostics/p6-startup-phases.mjs";
+const STARTUP_COMPONENT_SHA = "93b5c7bc868c2ebc72b7d715efaaf65066bf76c1eb5196441d5020168ef4a96f";
+const STARTUP_ENTRY = "import {pathToFileURL} from 'node:url';\nimport {join} from 'node:path';\nlet code=1;\ntry{const driver=await import(pathToFileURL(join(process.env.GITHUB_WORKSPACE,'scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs')).href);code=await driver.runStartupChild(process.env);}catch{}\nprocess.exit(code===0?0:1);\n";
+function startupMode(env) { runtimeNeed(env.P6_STARTUP_PHASES_ONLY === "1", "CONTEXT"); }
+function startupUnavailable() {
+  return {schema:1,kind:"P6_STARTUP_PHASES_CLOSED",scope:"FIXED_OWNED_WEBSERVER_CHAIN",caseExecution:"NOT_RUN",
+    rows:["BUILD","OVERLAY_PREPARE","PRELOADED_START"].map(phase=>({phase,outcome:"NOT_RUN"})),startupStop:"NOT_STARTED",
+    completion:"REFUSED",physicalCleanup:"UNVERIFIED_BY_COMPONENT",acceptance:0};
+}
+async function startupModule(env) {
+  startupMode(env);
+  const path=join(env.GITHUB_WORKSPACE,STARTUP_COMPONENT_PATH);
+  runtimeNeed(await realpath(path)===path && sha(await runtimeBytes(path,32768))===STARTUP_COMPONENT_SHA,"SOURCE");
+  const module=await import(pathToFileURL(path).href);
+  runtimeNeed(sha(await runtimeBytes(path,32768))===STARTUP_COMPONENT_SHA,"SOURCE");
+  return module;
+}
+export async function inspectStartupStage(env,receipt,deadline,deps={spawn,clock:()=>performance.now(),setTimer:setTimeout,clearTimer:clearTimeout}) {
+  runtimeNeed(digest(receipt.id)&&Number.isFinite(deadline),"SOURCE");
+  const began=deps.clock(),timeout=Math.floor(Math.min(3000,deadline-began));runtimeNeed(timeout>0,"CONTEXT");
+  const expiresAt=began+timeout;
+  return new Promise((resolve,reject)=>{
+    let child,timer,refused=false,total=0;const chunks=[];
+    const kill=()=>{refused=true;try{child?.kill("SIGKILL");}catch{}};
+    const finish=(code,signal)=>{
+      deps.clearTimer(timer);let raw;
+      try{
+        runtimeNeed(!refused&&deps.clock()<expiresAt&&code===0&&signal===null&&total>0,"IDENTITY");raw=Buffer.concat(chunks,total);
+        const data=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw));
+        runtimeNeed(Array.isArray(data)&&data.length===1&&exactStageContainer(data[0],{id:receipt.id,imageRef:receipt.imageRef,imageId:receipt.imageId,runOwner:receipt.runOwner}),"IDENTITY");
+        resolve(true);
+      }catch{reject(Error("P6_STARTUP_OWNERSHIP_REFUSED"));}
+      finally{raw?.fill(0);for(const chunk of chunks)chunk.fill(0);}
+    };
+    try{
+      child=deps.spawn("docker",["inspect",receipt.id],{env,cwd:env.GITHUB_WORKSPACE,stdio:["ignore","pipe","ignore"],shell:false});
+      child.stdout.on("data",chunk=>{if(refused)return;total+=chunk.length;if(total>1000000){kill();return;}chunks.push(Buffer.from(chunk));});
+      child.once("error",()=>{refused=true;});child.once("close",finish);
+      timer=deps.setTimer(kill,Math.max(0,expiresAt-deps.clock()));
+    }catch{for(const chunk of chunks)chunk.fill(0);reject(Error("P6_STARTUP_OWNERSHIP_REFUSED"));}
+  });
+}
+export async function assertStartupChildOwner(env,scope,deadline=performance.now()+3000) {
+  acceptHosted(env); startupMode(env);
+  const runtime=await readRuntime(env,"worker");
+  await matchScope(env,scope);
+  runtimeNeed(env.P6_COLL_OUTPUT_SCOPE===scope && process.argv[1]===join(scope,"startup-entry.mjs")
+    && await realpath(process.argv[1])===process.argv[1],"CONTEXT");
+  const witness=await readFixedObject(join(scope,"supervisor-owner.json"),512);
+  runtimeNeed(exact(witness,["pid","birth","runOwner"]) && witness.runOwner===owner(env)
+    && Number.isSafeInteger(witness.pid)&&witness.pid>1&&Number.isSafeInteger(witness.birth)&&witness.birth>0,"SOURCE");
+  const self=await proc(process.pid),supervisor=await proc(witness.pid);
+  runtimeNeed(self.parent===witness.pid&&self.group===process.pid&&self.session===process.pid&&self.state!=="Z"
+    &&supervisor.birth===witness.birth&&supervisor.state!=="Z","IDENTITY");
+  const input=await readFixedObject(join(scope,"startup-input.json"),4096);
+  runtimeNeed(exact(input,["binding","optionalLoad","configSHA256","entrySHA256"])
+    &&equalBinding(input.binding,operationBinding(env))&&digest(input.configSHA256)
+    &&input.entrySHA256===sha(Buffer.from(STARTUP_ENTRY))
+    &&sha(await runtimeBytes(join(scope,"startup-entry.mjs"),4096))===input.entrySHA256,"SOURCE");
+  const optionalLoad=input.optionalLoad===null?undefined:input.optionalLoad;
+  runtimeNeed(optionalLoad===undefined||(exact(optionalLoad,["directory","nonce"])&&optionalLoad.directory===scope&&/^[a-f0-9]{32}$/.test(optionalLoad.nonce)),"SOURCE");
+  const expectedConfig=configSource(env.GITHUB_WORKSPACE,scope,runtime.node.path,optionalLoad);
+  runtimeNeed(sha(Buffer.from(expectedConfig))===input.configSHA256,"SOURCE");
+  const {receipt}=await readStage(env);
+  runtimeNeed(await inspectStartupStage(env,receipt,deadline),"SOURCE");
+  runtimeNeed(equalBinding(await readFixedObject(join(scopePath(env),"stack-intent.json"),4096),operationBinding(env)),"SOURCE");
+  return {runtime,optionalLoad,expectedConfig};
+}
+export async function runStartupChild(env) {
+  let admitted=false,result,component;
+  const scope=env.P6_COLL_OUTPUT_SCOPE;
+  try {
+    const owner=await assertStartupChildOwner(env,scope);admitted=true;
+    component=await startupModule(env);
+    const apis=component.loadPinnedPlaywright(env.GITHUB_WORKSPACE);
+    const loaded=await component.loadOwnedConfig({apis,configPath:join(scope,"p6.config.ts"),folder:scope,expectedConfigSource:owner.expectedConfig});
+    // Stock runAllTestsWithConfig sets this only after config load. This code
+    // runs only in the exact fresh startup child; the parent env is untouched.
+    process.env.PLAYWRIGHT_TEST="1";
+    const childEnv={...process.env};
+    const plan=component.makeStartupPlan({workspace:env.GITHUB_WORKSPACE,folder:scope,node:owner.runtime.node.path,env:childEnv,loaded,optionalLoad:owner.optionalLoad});
+    // Conservative fixed owner cutoff precedes the component's monotonic clock.
+    // It is captured once, never renewed per assertion or inspection.
+    const ownerDeadline=performance.now()+240000;
+    const adapter=component.ownedApiAdapter(apis,childEnv,()=>assertStartupChildOwner(process.env,scope,ownerDeadline));
+    result=await component.runStartupPhases(plan,adapter);
+  } catch { result=startupUnavailable(); }
+  if(!admitted)return 1;
+  try {
+    component??=await startupModule(env);
+    const bytes=component.encodeStartup(result);
+    await writeFile(join(scope,"p6-startup-phases-closed.json"),bytes,{flag:"wx",mode:0o600});
+    bytes.fill(0);
+    return result.completion==="READY_STOP_RETURNED"?0:1;
+  } catch { return 1; }
+}
+async function closeStartupRuntime(env) {
+  const initial=await runtimeReadOwned(env);
+  try { await runtimeClose(env); } catch { /* No ARM marker is manufactured. */ }
+  const final=decodeRuntimeRecord(await runtimeBytes(join(env.RUNNER_TEMP,"p6-driver-runtime-final.json"),4096));
+  for(const key of Object.keys(initial))if(!["use","outcome","failure"].includes(key))runtimeNeed(JSON.stringify(initial[key])===JSON.stringify(final[key]),"IDENTITY");
+  runtimeNeed(final.outcome==="REFUSED"&&final.failure==="IDENTITY"&&final.use.archive===true&&final.use.supervisor===true&&final.use.worker==="UNKNOWN","IDENTITY");
+  return "ARCHIVE_SUPERVISOR_BOUND_WORKER_NOT_ESTABLISHED";
+}
+export function startupChainQualified(startup,lifecycle,restored,removed,runtimeUse) {
+  return startup?.completion==="READY_STOP_RETURNED"&&lifecycle.runnerExit===0&&lifecycle.launches===1
+    &&lifecycle.keyOutcome==="deleted-confirmed"&&lifecycle.keyDeleted===true&&lifecycle.dbClosed===true
+    &&lifecycle.custodyRetained===false&&lifecycle.nativeExit===0&&lifecycle.failureCount===0&&lifecycle.nativeScope==="SETTLED"
+    &&restored===true&&removed===true&&runtimeUse==="ARCHIVE_SUPERVISOR_BOUND_WORKER_NOT_ESTABLISHED";
+}
+async function runStartup(env,runtime) {
+  acceptHosted(env);startupMode(env);
+  if(Object.hasOwn(env,"PLAYWRIGHT_BROWSERS_PATH")||Object.hasOwn(env,"P6_COLL_OUTPUT_SCOPE"))negate();
+  const {receipt}=await readStage(env);
+  if(!exactStageContainer(inspectSingle(["inspect",receipt.id]),{id:receipt.id,imageRef:receipt.imageRef,imageId:receipt.imageId,runOwner:receipt.runOwner}))negate();
+  const ownScope=scopePath(env),binding=operationBinding(env),cwd=process.cwd();
+  if(!equalBinding(await readFixedObject(join(ownScope,"stack-intent.json"),4096),binding))negate();
+  const folder=await mkdtemp(join(env.RUNNER_TEMP,"p6-auth-private-"));await matchScope(env,folder);
+  const component=await startupModule(env);
+  let startup=startupUnavailable(),startupRead="NOT_SETTLED",restored=false,removed=false,launches=0,outcome="UNKNOWN",settledOuter=false;
+  let lifecycle=projectRuntime(undefined,undefined,0,"UNKNOWN"),runtimeUse="UNVERIFIED";
+  try {
+    const load=await optionalLoadLaunch(env,cwd,folder);
+    const config=configSource(cwd,folder,runtime.node.path,load);
+    await writeFile(join(folder,"p6.config.ts"),config,{flag:"wx",mode:0o600});
+    await writeFile(join(folder,"startup-entry.mjs"),STARTUP_ENTRY,{flag:"wx",mode:0o600});
+    await writeFile(join(folder,"startup-input.json"),JSON.stringify({binding,optionalLoad:load??null,configSHA256:sha(Buffer.from(config)),entrySHA256:sha(Buffer.from(STARTUP_ENTRY))}),{flag:"wx",mode:0o600});
+    const script=join(folder,"supervisor.py"),supervision=join(folder,"supervision.json");
+    await writeFile(script,runtimeSupervisorSource(env),{flag:"wx",mode:0o600});
+    const childEnv={...env,P6_COLL_OUTPUT_SCOPE:folder,P6_RESPONSE_ORDER_ENABLED:"1",P6_ORDER_DIRECTORY:folder};
+    const {runCalendarFeedRuntime,launchOwned,BROWSER_ARGS}=await import("../ci/with-calendar-feed-runtime.mjs");
+    const result=await runCalendarFeedRuntime({mode:"browser",env:childEnv,cwd},{
+      launch(command,args,currentEnv,observe){
+        assert.equal(launches,0);assert.equal(command,"pnpm");assert.deepEqual(args,BROWSER_ARGS);
+        exclusiveReceipt(join(ownScope,"probe-native-intent.json"),binding);launches=1;
+        const handle=launchOwned(runtime.python.path,["-c",RUNTIME_PYTHON_ENTRY,"supervisor",runtimePath(env),script],currentEnv,cwd,observe);
+        return bindOwnedScope(handle,()=>readFixedObject(supervision,4096),value=>{outcome=value;},()=>{
+          exclusiveReceipt(join(ownScope,"probe-disposal.json"),{...binding,scope:outcome,outerSettled:true});settledOuter=true;
+        });
+      },
+    });
+    lifecycle=projectRuntime(result.receipt,result.exitCode,launches,outcome);
+    if(settledOuter){let raw;try{raw=await readBounded(join(folder,"p6-startup-phases-closed.json"),2048);startup=component.decodeStartup(raw);startupRead="OBSERVED";}
+      catch(error){startupRead=error?.code==="ENOENT"?"ABSENT":"REFUSED";}finally{raw?.fill(0);}}
+  } catch { lifecycle=projectRuntime(undefined,undefined,launches>0?1:0,outcome); }
+  finally {
+    if(launches===0||settledOuter){
+      try{restored=p6ResponseOverlay.restore({...env,P6_RESPONSE_ORDER_ENABLED:"1",P6_ORDER_DIRECTORY:folder});}catch{}
+      try{if(restored){await rm(folder,{recursive:true,force:false});removed=true;}}catch{}
+    }
+  }
+  try{runtimeUse=await closeStartupRuntime(env);}catch{}
+  const qualified=startupRead==="OBSERVED"&&startupChainQualified(startup,lifecycle,restored,removed,runtimeUse);
+  const outer={schema:1,kind:"P6_STARTUP_ONLY_OUTER",head:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,startupRead,startup,
+    lifecycle,restored,ephemeralRemoved:removed,runtimeUse,phaseChainQualified:qualified,requiredExternalStop:"NOT_OBSERVED_AT_PRODUCER",caseExecution:"NOT_RUN",acceptance:0};
+  const bytes=Buffer.from(JSON.stringify(outer));runtimeNeed(bytes.length<=8192,"RECEIPT");
+  await writeFile(join(env.RUNNER_TEMP,"p6-request-local-order-closed.json"),bytes,{flag:"wx",mode:0o600});bytes.fill(0);
+  const functional=encodeClosed(unavailable(),lifecycle,removed);
+  await writeFile(join(env.RUNNER_TEMP,WITNESS),functional,{flag:"wx",mode:0o600});functional.fill(0);
+  if(!qualified)process.exitCode=1;
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const action = process.argv[2];
   const noExtras = process.argv.length <= 3;
