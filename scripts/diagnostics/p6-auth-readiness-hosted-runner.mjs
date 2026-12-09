@@ -1962,6 +1962,7 @@ function projectP6OwnedCommandReport(report) {
   return ownedCommandResult.read(pair.selected.annotations);
 }
 
+/** @param {ReturnType<typeof projectExecution>} [execution] */
 export function encodeP6TestWitness(outcome, execution = emptyExecution(), browserEnforcement) {
   const projection = outcome === undefined || outcome === null ? null : projectProof(outcome);
   const value = { schema: ARTIFACT_SCHEMA, case: TITLE, projection, execution: projectExecution(execution) };
@@ -2702,8 +2703,8 @@ export function emitP6MediaNotice(env) {
 
 const p6TypeScriptHeader=(()=>{
 const codec=(()=>{
-const INDEX_SHA="cc5b1ea959e6d6c8705ed5db54f71fa1e276ccc9aaa0488f7ef9be664743b36d";
-const HEAD="453bf489b6027eb3bb4260b5dc09f54a696c5efe",TREE="02bd321aac50fe0131acafbf3b7b34bc9a161f84";
+const INDEX_SHA="b4cb4b87f6a1ce14a6854c02d1140e4e07f29836330124e80d1dfdd533ea520e";
+const HEAD="fb7f0877c63d35007e7a856ad67bb49229bb9c9e",TREE="79ef9a6b9951f49d46e6e6a7c590ba7ab48ab205";
 const MAX_FRAMES=512,MAX_PREFIX=2048,MAX_SOURCE=8388608;
 const generatedNames=[".next/types/routes.d.ts",".next/types/validator.ts",".next/types/cache-life.d.ts",".next/types/root-params.d.ts"];
 const sha=raw=>createHash("sha256").update(raw).digest("hex");
@@ -2782,7 +2783,7 @@ function createTypeScriptHeaderObserver(options={}){
 
 return{createTypeScriptHeaderObserver};})();
 const resolver=(()=>{
-const INDEX_SHA="cc5b1ea959e6d6c8705ed5db54f71fa1e276ccc9aaa0488f7ef9be664743b36d";
+const INDEX_SHA="b4cb4b87f6a1ce14a6854c02d1140e4e07f29836330124e80d1dfdd533ea520e";
 const CAP=8388608;
 const need=v=>{if(!v)throw Error("P6_TS_SOURCE_REFUSED")};
 const sha=b=>createHash("sha256").update(b).digest("hex");
@@ -2837,9 +2838,9 @@ function bindHeaderToOwnedBuild({createObserver,sourceResolver,sourceIndexRaw,ru
 return{bindHeaderToOwnedBuild};})();
 const source=(()=>{
 // Fixed source provenance only; failures disable metadata and never alter the build.
-const HEADER_BASE='453bf489b6027eb3bb4260b5dc09f54a696c5efe';
-const HEADER_TREE='02bd321aac50fe0131acafbf3b7b34bc9a161f84';
-const HEADER_INDEX_SHA='cc5b1ea959e6d6c8705ed5db54f71fa1e276ccc9aaa0488f7ef9be664743b36d';
+const HEADER_BASE='fb7f0877c63d35007e7a856ad67bb49229bb9c9e';
+const HEADER_TREE='79ef9a6b9951f49d46e6e6a7c590ba7ab48ab205';
+const HEADER_INDEX_SHA='b4cb4b87f6a1ce14a6854c02d1140e4e07f29836330124e80d1dfdd533ea520e';
 const HEADER_GENERATED=['.next/types/routes.d.ts','.next/types/validator.ts','.next/types/cache-life.d.ts','.next/types/root-params.d.ts'];
 const HEADER_DOTENV=['.env','.env.local','.env.production','.env.production.local','.env.test','.env.test.local'];
 const HEADER_PINS=[{"name":"next/dist/server/config.js","bytes":95699,"sha256":"7824da4f810a6912a85f922ef572d1881f90693413ce6eb6ea69aaabb9fa240a","cap":131072},{"name":"next/dist/server/config-shared.js","bytes":14739,"sha256":"cc8b6197fd97a12b0d9257c9d7d4288347053fc8712b021d03c3bfad7a19cdd3","cap":32768},{"name":"next/dist/build/type-check.js","bytes":7456,"sha256":"09ccafabe63cde0bed5c9a4233efb0f055984ab9244e65449d5c3e59bbee0743","cap":32768},{"name":"next/dist/build/spinner.js","bytes":5134,"sha256":"be1c8c897dee1b0ee241eb8b8797440c7e80467ffd218475b6e3a3bd5d2faade","cap":32768},{"name":"next/dist/lib/verify-typescript-setup.js","bytes":13141,"sha256":"5b5dd09d64ceb9fdab76d75d99fc9646341cdd07290ac88756103e7b9fce3db9","cap":32768},{"name":"next/dist/lib/typescript/runTypeCheckCli.js","bytes":1521,"sha256":"ebec45a6082332d8bb4938ee2d382c63eeee46f95323e6d7e8d2d41d60252682","cap":32768},{"name":"next/dist/lib/typescript/runTypeScriptCli.js","bytes":9295,"sha256":"9462f0a83eb0c24e7cd1c33d22abade44e63664ff2897a74ddb88b70abe3c16a","cap":32768},{"name":"next/dist/build/index.js","bytes":192584,"sha256":"2799d2454917571699b37390caf74242ff0ba41ec696a5480b3d392916530ce8","cap":262144},{"name":"next/package.json","bytes":3188,"sha256":"546222266ef4402af870e96f03964570038e8498f4a4f7cb6dcf591f08cb07ec","cap":32768},{"name":"typescript/package.json","bytes":3620,"sha256":"822ef7ca6452205657b6288b066481ecf508bfbf43455d715cf7d3ec457561e6","cap":32768},{"name":"typescript/bin/tsc","bytes":45,"sha256":"8d5fa5bd883fec0979fc2004f1fe1d99aef40570155d550eadc0b03b55513bf0","cap":32768},{"name":"typescript/lib/tsc.js","bytes":267,"sha256":"2cffde0b8c6760dfb0b5b0382bbb7e00ba6a8b2d981b9205b256a700a481d983","cap":32768},{"name":"typescript/lib/_tsc.js","bytes":6213092,"sha256":"e8f349eabd48486bdb2bf9dc1a00c89d58297270c54b745838879e2859194419","cap":8388608},{"name":"typescript/lib/typescript.js","bytes":9112572,"sha256":"3ae902c92cc44dace175c0e69e13a4b0899f6983c6121d76b9ab8dd5795e7675","cap":16777216}];
@@ -2877,7 +2878,7 @@ async function bindHeaderSources({workspace,env,req,bytes,canonical,ops,treeByte
 return{bindHeaderSources,sourceIndexFromTree,headerInputsAbsent};})();
 
 const fallback=()=>codec.createTypeScriptHeaderObserver({}).finish({});
-function treeBytes(env){return execFileSync('git',['ls-tree','-r','-z','453bf489b6027eb3bb4260b5dc09f54a696c5efe'],{cwd:env.GITHUB_WORKSPACE,env,stdio:['ignore','pipe','ignore'],timeout:5000,maxBuffer:4194304});}
+function treeBytes(env){return execFileSync('git',['ls-tree','-r','-z','fb7f0877c63d35007e7a856ad67bb49229bb9c9e'],{cwd:env.GITHUB_WORKSPACE,env,stdio:['ignore','pipe','ignore'],timeout:5000,maxBuffer:4194304});}
 async function prepare(env){
  let rawTree,pre,bridge,sourceResolver;
  try{
