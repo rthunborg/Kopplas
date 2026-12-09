@@ -107,6 +107,26 @@ export function classifyFirstAdminRecoveryPredicate(facts) {
   } catch { return "UNAVAILABLE"; }
 }
 
+// Fixed first-invalid metadata only; no request decision, network command or raw value escapes.
+export const firstAdminRenderInvalidReasons = Object.freeze(["EVENT_BUDGET", "UNEXPECTED_CONTEXT_CLOSE", "UNEXPECTED_CDP_CLOSE", "NETWORK_ID_REJECTED", "FETCH_ID_REJECTED", "FETCH_ENTRY_LIFECYCLE", "FETCH_WRONG_FRAME", "FETCH_RESPONSE_STAGE", "FETCH_INVALID_URL", "FETCH_APP_STATIC_EMPTY", "FETCH_APP_STATIC_QUERY", "FETCH_APP_INVITE_ACCEPT", "FETCH_APP_LOGIN", "FETCH_APP_FIXED_AUTH_ROUTE", "FETCH_APP_MEMBER_DETAIL", "FETCH_APP_OTHER_PATH", "FETCH_AUTH_ORIGIN", "FETCH_OTHER_ORIGIN", "FETCH_UNAVAILABLE", "CONTINUE_COMMAND_REJECTED", "FAIL_COMMAND_REJECTED", "FETCH_TASK_FAILURE"]);
+export function classifyFirstAdminRenderFetchRefusal(event, url, facts) {
+  try {
+    if (facts.closing || !facts.armed) return "FETCH_ENTRY_LIFECYCLE";
+    if (event.frameId !== facts.frameId) return "FETCH_WRONG_FRAME";
+    if (event.responseStatusCode !== undefined || event.responseErrorReason !== undefined) return "FETCH_RESPONSE_STAGE";
+    if (!url) return "FETCH_INVALID_URL";
+    if (url.origin === APP) {
+      if (url.pathname.startsWith("/_next/static/")) return url.search ? "FETCH_APP_STATIC_QUERY" : "FETCH_APP_STATIC_EMPTY";
+      if (url.pathname === "/invite/accept") return "FETCH_APP_INVITE_ACCEPT";
+      if (url.pathname === "/login") return "FETCH_APP_LOGIN";
+      if (["/password/reset", "/password/update", "/auth/invite/confirm", "/auth/invite/complete", "/auth/admin-recovery", "/auth/admin-recovery/confirm", "/password/admin-recovery"].includes(url.pathname)) return "FETCH_APP_FIXED_AUTH_ROUTE";
+      if (typeof facts.memberPath === "string" && url.pathname === facts.memberPath) return "FETCH_APP_MEMBER_DETAIL";
+      return "FETCH_APP_OTHER_PATH";
+    }
+    return url.origin === AUTH ? "FETCH_AUTH_ORIGIN" : "FETCH_OTHER_ORIGIN";
+  } catch { return "FETCH_UNAVAILABLE"; }
+}
+
 export function bindOnboardingPageGate({ context, page, mode, expectedEmail, memberPath }) {
   requireOnboardingDefaultDenial();
   const policy = loadOnboardingBuildPolicy();
@@ -117,10 +137,16 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
     let events = 0, authPost = 0, authPreflight = 0, verifyHref = null, verifyUsed = false, initialVerify = null, callbackReached = false;
     let acceptanceCloseOutcome = "UNAVAILABLE";
     let firstInvalidWasAppFavicon = false;
+    let firstInvalidReason = "UNAVAILABLE";
+    const observeFirstInvalid = mode === "app" && expectedEmail === "era-seven-day-capture-20261204@example.test";
+    const latchInvalid = reason => {
+      if (!invalid && observeFirstInvalid) firstInvalidReason = firstAdminRenderInvalidReasons.includes(reason) ? reason : "UNAVAILABLE";
+      invalid = true;
+    };
     const pending = new Set(), fetchIds = new Set(), network = new Map();
     let recoveryDecision = "NO_RECOVER_CANDIDATE", recoveryPauses = 0;
     let recoveryPredicate = { method: "UNAVAILABLE", reason: "NO_RECOVER_CANDIDATE" };
-    const count = () => { if (++events > 8192) { invalid = true; return false; } return true; };
+    const count = () => { if (++events > 8192) { latchInvalid("EVENT_BUDGET"); return false; } return true; };
     const waitFor = async predicate => {
       const by = performance.now() + 1200;
       while (!predicate() && performance.now() < by) await delay(10);
@@ -131,10 +157,10 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
       return Promise.race([promise, new Promise((_, reject) => { timeout = setTimeout(() => reject(guardError()), 1200); })])
         .finally(() => clearTimeout(timeout));
     };
-    context.on("close", () => { contextClosed = true; if (!closing) invalid = true; });
+    context.on("close", () => { contextClosed = true; if (!closing) latchInvalid("UNEXPECTED_CONTEXT_CLOSE"); });
     try {
       cdp = await within(context.newCDPSession(page));
-      cdp.on("close", () => { cdpClosed = true; if (!closing) invalid = true; });
+      cdp.on("close", () => { cdpClosed = true; if (!closing) latchInvalid("UNEXPECTED_CDP_CLOSE"); });
       frameId = (await within(cdp.send("Page.getFrameTree")))?.frameTree?.frame?.id;
       need(typeof frameId === "string" && frameId.length > 0);
       cdp.on("Network.requestWillBeSent", event => {
@@ -145,7 +171,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
         const fixedPreflight = mode === "recovery" && isFirstAdminRecoveryPreflightRecord(event, expectedEmail)
           || mode === "login" && isFirstAdminLoginPreflightRecord(event, expectedEmail);
         if ((event.frameId !== frameId && !fixedPreflight) || (url?.origin !== AUTH && !isRecoveryCallback(url) && !fromOwnedVerify)) return;
-        if (typeof event.requestId !== "string") { invalid = true; return; }
+        if (typeof event.requestId !== "string") { latchInvalid("NETWORK_ID_REJECTED"); return; }
         network.set(event.requestId, { requestId: event.requestId, loaderId: event.loaderId,
           method: event.request.method, url: event.request.url, redirected: event.redirectResponse !== undefined,
           fromOwnedVerify });
@@ -158,9 +184,10 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
         return record?.url === event.request.url && record.method === event.request.method ? record : null;
       };
       cdp.on("Fetch.requestPaused", event => {
+        let taskCommand = "UNAVAILABLE";
         const task = (async () => {
           const id = event.requestId;
-          if (typeof id !== "string" || fetchIds.has(id)) { invalid = true; return; }
+          if (typeof id !== "string" || fetchIds.has(id)) { latchInvalid("FETCH_ID_REJECTED"); return; }
           fetchIds.add(id);
           const url = parsed(event.request?.url);
           const recoveryInvalidAtEntry = invalid;
@@ -219,14 +246,20 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
               };
             }
           } catch { recoveryDecision = "UNAVAILABLE"; }
-          if (allow && !invalid && !closing) await within(cdp.send("Fetch.continueRequest", { requestId: id }));
+          if (allow && !invalid && !closing) {
+            taskCommand = "CONTINUE";
+            await within(cdp.send("Fetch.continueRequest", { requestId: id }));
+          }
           else {
             if (mode === "app" && expectedEmail === "era-seven-day-capture-20261204@example.test"
                 && appFaviconPolicyRefused && !invalid && !closing) firstInvalidWasAppFavicon = true;
-            invalid = true;
+            const firstRefusal = !invalid && observeFirstInvalid
+              ? classifyFirstAdminRenderFetchRefusal(event, url, {closing, armed, frameId, memberPath}) : "UNAVAILABLE";
+            latchInvalid(firstRefusal);
+            taskCommand = "FAIL";
             await within(cdp.send("Fetch.failRequest", { requestId: id, errorReason: "BlockedByClient" }));
           }
-        })().catch(() => { invalid = true; });
+        })().catch(() => { latchInvalid(taskCommand === "CONTINUE" ? "CONTINUE_COMMAND_REJECTED" : taskCommand === "FAIL" ? "FAIL_COMMAND_REJECTED" : "FETCH_TASK_FAILURE"); });
         pending.add(task);
         task.then(() => pending.delete(task));
       });
@@ -257,7 +290,7 @@ export function bindOnboardingPageGate({ context, page, mode, expectedEmail, mem
           const nativeAuth = mode === "app" || authPost === 1 && authPreflight === 1;
           const valid = settled && !invalid && nativeAuth && (verifyHref === null || (verifyUsed && callbackReached));
           if (observeAcceptance) acceptanceCloseOutcome = valid ? "VALID" : !settled ? "SETTLEMENT_REFUSED"
-            : invalid ? (firstInvalidWasAppFavicon ? "INVALID_APP_FAVICON_POLICY_REFUSED" : "INVALID_REFUSED")
+            : invalid ? (firstInvalidWasAppFavicon ? "INVALID_APP_FAVICON_POLICY_REFUSED" : firstAdminRenderInvalidReasons.includes(firstInvalidReason) ? `INVALID_${firstInvalidReason}` : "INVALID_REFUSED")
             : "OTHER_REFUSED";
           if (!valid) invalid = true;
           verifyHref = null;
