@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   p6-auth-readiness:
-    if: true && github.repository == 'rthunborg/Kopplas' && github.repository_id == '1269069679' && github.actor == 'rthunborg' && github.actor_id == '53317458' && github.triggering_actor == 'rthunborg' && !github.event.created && !github.event.forced && !github.event.deleted && github.event.before == 'c21cf660fc45be0b6d5a20b4cb0e857833de4a58' && github.run_attempt == '1' && github.event.after == github.sha
+    if: true && github.repository == 'rthunborg/Kopplas' && github.repository_id == '1269069679' && github.actor == 'rthunborg' && github.actor_id == '53317458' && github.triggering_actor == 'rthunborg' && !github.event.created && !github.event.forced && !github.event.deleted && github.event.before == '5d1023814d34c503f429ae9eb6590ae8ec7e4159' && github.run_attempt == '1' && github.event.after == github.sha
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -30,7 +30,7 @@ jobs:
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA c21cf660fc45be0b6d5a20b4cb0e857833de4a58"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 5d1023814d34c503f429ae9eb6590ae8ec7e4159"
           git diff-tree --no-commit-id --name-only -r HEAD | diff -u <(printf '%s\n' \
             .github/workflows/story-35-8-p6-diagnostic.yml \
             scripts/diagnostics/p6-auth-readiness-hosted-runner.mjs) - >/dev/null

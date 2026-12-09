@@ -120,6 +120,48 @@ export function p6FailureEventObservation(canceled,navigation) {
 
 
 // Diagnostic event-delivery ordering only. No cancellation command or actor claim.
+// Optional same-callback close initiation; fixed facts, never an actuator claim.
+const p6CloseUnavailable = () => ({capture:'UNAVAILABLE',page:'UNAVAILABLE',context:'UNAVAILABLE',browser:'UNAVAILABLE'});
+function p6CloseOwn(value,key) {
+  if (!value || typeof value !== 'object' || headerTypes.isProxy(value)) return undefined;
+  const d=Object.getOwnPropertyDescriptor(value,key);
+  return d && Object.hasOwn(d,'value') ? d.value : undefined;
+}
+export function projectP6CloseInitiation(value) {
+  if (!value || typeof value !== 'object' || headerTypes.isProxy(value)
+      || Object.getPrototypeOf(value)!==Object.prototype
+      || Reflect.ownKeys(value).length!==4) invalid();
+  const capture=p6CloseOwn(value,'capture'),page=p6CloseOwn(value,'page'),context=p6CloseOwn(value,'context'),browser=p6CloseOwn(value,'browser');
+  if (capture==='UNAVAILABLE') {
+    if (page!=='UNAVAILABLE'||context!=='UNAVAILABLE'||browser!=='UNAVAILABLE') invalid();
+    return p6CloseUnavailable();
+  }
+  if (capture!=='CAPTURED'||!['OPEN','CLOSING'].includes(page)||!['OPEN','CLOSING'].includes(context)
+      ||!['NOT_STARTED','STARTED'].includes(browser)) invalid();
+  return {capture,page,context,browser};
+}
+export function captureP6CloseInitiation(page,context,browser) {
+  try {
+    if (!page || !context || !browser || [page,context,browser].some(v=>typeof v!=='object'||headerTypes.isProxy(v))
+        || p6CloseOwn(page,'browserContext')!==context || p6CloseOwn(context,'_browser')!==browser) return p6CloseUnavailable();
+    const p=p6CloseOwn(page,'_closedState'),c=p6CloseOwn(context,'_closedStatus'),b=p6CloseOwn(browser,'_startedClosing');
+    if (!['open','closing'].includes(p)||!['open','closing'].includes(c)||typeof b!=='boolean') return p6CloseUnavailable();
+    return {capture:'CAPTURED',page:p.toUpperCase(),context:c.toUpperCase(),browser:b?'STARTED':'NOT_STARTED'};
+  } catch { return p6CloseUnavailable(); }
+}
+function p6CloseInitiationFitsExecution(execution) {
+  const first=execution?.cancellationOrder?.first;
+  if (!first || first.closeInitiation===undefined) return false;
+  if (execution.bodyOutcome!=='FAILED'||execution.baselineComplete!==false||execution.route!=='NOT_INSTALLED'
+      ||!execution.firstBodyFailure?.point?.startsWith('BASELINE_')) return false;
+  const key=first.role==='TITLE'?'title':first.role==='TAX'?'tax':undefined;
+  return !!key && [execution.terminalAtFailure,execution.terminalAfterDrain].some(snapshot=>{
+    const row=snapshot?.[key];return snapshot?.capture==='CAPTURED'&&snapshot.phase==='BASELINE'
+      &&row?.cardinality==='SINGLE'&&row.calls===1&&row.nativeTerminal==='FAILED'&&row.nativeFailure==='ABORTED'
+      &&row.abortObservation?.canceled==='TRUE';
+  });
+}
+
 const P6_ORDER_KEYS = ['capture','scope','first','catchOrder','finallyOrder','pageCloseOrder','contextCloseOrder','browserDisconnectOrder','unavailableReason'];
 const P6_ORDER_FIRST_KEYS = ['role','order','testStatus','catchEntered','finallyEntered','pageClosed','contextCloseObserved','browserConnected'];
 const P6_ORDER_STATUSES = ['passed','failed','timedOut','skipped','interrupted','UNAVAILABLE'];
@@ -146,7 +188,8 @@ export function projectP6CancellationOrder(value) {
   let first = null;
   if (value.first !== null) {
     const item = value.first;
-    if (!p6OrderExact(item,P6_ORDER_FIRST_KEYS) || !['TITLE','TAX'].includes(item.role)
+    const hasCloseInitiation=Object.hasOwn(item,'closeInitiation');
+    if (!p6OrderExact(item,[...P6_ORDER_FIRST_KEYS,...(hasCloseInitiation?['closeInitiation']:[])]) || !['TITLE','TAX'].includes(item.role)
         || !Number.isInteger(item.order) || item.order < 1 || item.order > 32
         || !P6_ORDER_STATUSES.includes(item.testStatus)
         || !['catchEntered','finallyEntered','pageClosed','contextCloseObserved','browserConnected'].every(key => typeof item[key] === 'boolean')) invalid();
@@ -156,6 +199,12 @@ export function projectP6CancellationOrder(value) {
     if ((value.pageCloseOrder !== null && value.pageCloseOrder < item.order && !item.pageClosed)
         || (value.browserDisconnectOrder !== null && value.browserDisconnectOrder < item.order && item.browserConnected)) invalid();
     first = Object.fromEntries(P6_ORDER_FIRST_KEYS.map(key => [key,item[key]]));
+    if (hasCloseInitiation) {
+      if (item.pageClosed || item.contextCloseObserved || !item.browserConnected) invalid();
+      const d=Object.getOwnPropertyDescriptor(item,'closeInitiation');
+      if (!d || !Object.hasOwn(d,'value')) invalid();
+      first.closeInitiation=projectP6CloseInitiation(d.value);
+    }
     orders.push(item.order);
   }
   if (new Set(orders).size !== orders.length) invalid();
@@ -174,13 +223,16 @@ export function createP6CancellationOrder() {
         state[name] = next();
       } catch { valid = false; }
     },
-    cancel(testStatus,pageClosed,browserConnected) {
+    cancel(testStatus,pageClosed,browserConnected,closeInitiation) {
       try {
         if (!P6_ORDER_STATUSES.includes(testStatus) || typeof pageClosed !== 'boolean' || typeof browserConnected !== 'boolean') { valid = false; return null; }
         const order = next();
         if (!valid) return null;
-        const observation = Object.freeze({order,testStatus,catchEntered:state.catchOrder !== null,finallyEntered:state.finallyOrder !== null,
-          pageClosed,contextCloseObserved:state.contextCloseOrder !== null,browserConnected});
+        const observation = {order,testStatus,catchEntered:state.catchOrder !== null,finallyEntered:state.finallyOrder !== null,
+          pageClosed,contextCloseObserved:state.contextCloseOrder !== null,browserConnected};
+        // Optional invalid/unavailable inputs never change original chronology.
+        if (closeInitiation!==undefined) { try { observation.closeInitiation=projectP6CloseInitiation(closeInitiation); } catch {} }
+        Object.freeze(observation);
         owned.add(observation);
         return observation;
       } catch { valid = false; return null; }
@@ -430,6 +482,18 @@ function createBridge({ api, page, server, target, testInfo, admittedBrowser }) 
     capture(row);
   }
 
+  let firstSelectedCloseInitiationTaken=false;
+  function readSelectedCloseInitiation(row) {
+    try {
+      if (firstSelectedCloseInitiationTaken || row.cancellationAdmissions!==1 || !['TITLE','TAX'].includes(row.cancellationRole)) return undefined;
+      firstSelectedCloseInitiationTaken=true;
+      if (row.cancellationResponse?.request()!==row.link?.request || row.link.request._existingResponse()!==row.cancellationResponse
+          || map.get(page,'Page',server.Page)!==implementation || map.get(page.context(),'BrowserContext')!==context) return p6CloseUnavailable();
+      const browser=map.get(admittedBrowser,'Browser',server.Browser);
+      return captureP6CloseInitiation(implementation,context,browser);
+    } catch { return p6CloseUnavailable(); }
+  }
+
   function onTerminal(event, terminal) {
     const row = rows.get(event.requestId);
     if (!row) return;
@@ -442,7 +506,7 @@ function createBridge({ api, page, server, target, testInfo, admittedBrowser }) 
       if (active?.phase === 'BASELINE' && active.commit && row.phase === active && !row.isDocument
           && row.loader === active.commit.loader && event.canceled === true) {
         try {
-          if (optionalCancellation.available()) row.cancellationOrder = cancellationOrder.cancel(testInfo?.status ?? 'UNAVAILABLE',page.isClosed(),admittedBrowser.isConnected());
+          if (optionalCancellation.available()) row.cancellationOrder = cancellationOrder.cancel(testInfo?.status ?? 'UNAVAILABLE',page.isClosed(),admittedBrowser.isConnected(),readSelectedCloseInitiation(row));
           else cancellationOrder.unavailable('REGISTRY');
         } catch { cancellationOrder.unavailable(); }
       }
@@ -2130,6 +2194,13 @@ function projectFinal(native, runtime, ephemeralRemoved) {
         && runtime.nativeExit === 1 && runtime.launches === 1 && runtime.nativeScope === 'SETTLED_WITH_FAILURE')) {
     const {bridgeRow, ...legacyFailure} = execution.firstBodyFailure;
     execution = {...execution,firstBodyFailure:legacyFailure};
+  }
+  // Keep old outer bytes for every unsupported final native/runtime join.
+  if (execution?.cancellationOrder?.first?.closeInitiation!==undefined
+      && !(native.status==='available'&&native.case==='failed'&&runtime.runnerExit===1&&runtime.nativeExit===1
+        &&runtime.launches===1&&runtime.nativeScope==='SETTLED_WITH_FAILURE'&&p6CloseInitiationFitsExecution(execution))) {
+    const {closeInitiation,...legacyFirst}=execution.cancellationOrder.first;
+    execution={...execution,cancellationOrder:{...execution.cancellationOrder,first:legacyFirst}};
   }
   const diagnosticQualified = native.status === "available" && native.case === "passed" && native.attachmentCount === 1
       && witness?.refusal === "NONE" && runtime.runnerExit === 0 && runtime.launches === 1
