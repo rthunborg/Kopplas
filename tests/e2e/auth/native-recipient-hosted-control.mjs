@@ -7,17 +7,17 @@ import { request as httpRequest } from "node:http";
 import { assertHosted, requireNativeBrowserEndpoint, runtimeRoot, ORIGIN, REF } from "./native-recipient-runtime-metadata.mjs";
 import { appLocations, exactAppBinding, bindToolingDependencies, requireSingleDependencyGraph } from "./native-recipient-exact-app.mjs";
 import { deriveOnboardingProfile, mailpitRecipientPattern, recoverySubject } from "./onboarding-local-profile.mjs";
-import { onboardingCases, requireOnboardingCaseListing, requireOnboardingCaseSources } from "./onboarding-old-password-audit-cases.mjs";
+import { onboardingCases, requireOnboardingCaseListing, requireOnboardingCaseSources } from "./onboarding-isolated-old-password-cases.mjs";
 import { requireOnboardingGuardAdmission } from "./onboarding-native-admission.mjs";
 import { writeOnboardingBuildPolicy, loadOnboardingBuildPolicy } from "./onboarding-build-policy.mjs";
 export { assertHosted, runtimeRoot, ORIGIN, REF };
-export const BASE = "73139fe8dff2ce9fd4abc9729b2f48e0f9025146";
+export const BASE = "e4c994e846b6495c43a2c86f3b31873fb114bdac";
 export const PROJECT = "era_native_recipient_20261204";
 export const MAIL_IMAGE = "axllent/mailpit:v1.22.2@sha256:a7184b09650aa5e6e8c549f127373711dc121b070c0690e61593c87f8288221f";
 const recoverySHA = "630a7d956d45573b98ce181b5f85aab58447b5a6d35f33e7a2c36cfc2fecef96";
 const isolatedProfileSHA = "d152de3879336e4235991b306ae8ac1ad43a27d6e3ddaf37bc23dd3a663655a4";
 const recoveryName = "onboarding-local-recovery.html";
-const exactChanges = "M\t.github/workflows/era-native-recipient-https.yml\nM\ttests/e2e/auth/native-recipient-exact-app.mjs\nM\ttests/e2e/auth/native-recipient-hosted-control.mjs\nM\ttests/e2e/auth/native-recipient-runtime-metadata.mjs\nM\ttests/e2e/auth/onboarding-old-password-audit-cases.mjs\nM\ttests/e2e/auth/onboarding-old-password-audit-closed-reporter.ts\nM\ttests/e2e/auth/receiver-boundary-preflight.ts";
+const exactChanges = "M\t.github/workflows/era-native-recipient-https.yml\nM\ttests/e2e/auth/native-recipient-exact-app.mjs\nM\ttests/e2e/auth/native-recipient-hosted-control.mjs\nM\ttests/e2e/auth/native-recipient-runtime-metadata.mjs\nA\ttests/e2e/auth/onboarding-isolated-old-password-cases.mjs\nA\ttests/e2e/auth/onboarding-isolated-old-password-closed-reporter.ts\nA\ttests/e2e/auth/onboarding-isolated-old-password-native.e2e.spec.ts\nM\ttests/e2e/auth/playwright.native-recipient-https.config.ts";
 export const sha = b => createHash("sha256").update(b).digest("hex");
 const save = (f, value) => {
   const fd = openSync(f, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
@@ -125,10 +125,29 @@ function exactRecoveryBody(address, host) {
     request.end();
   });
 }
+function requireIsolatedAuthPasswordCapability(auth) {
+  // The pinned admin handler cannot send the password-change notification. These
+  // checks bind that source and reject optional external HIBP and encrypted hashes.
+  const allowedCommand = ["auth", "/usr/local/bin/auth", "gotrue", "/usr/local/bin/gotrue"];
+  const env = auth.Config.Env;
+  if (auth.Image !== "sha256:7a35ead3d6be1049c2bb37f28420a05d20550e128c2144c3a27b81ea40842873"
+      || !allowedCommand.includes(auth.Path) || !Array.isArray(auth.Args) || auth.Args.length !== 0
+      || !["", "/"].includes(auth.Config.WorkingDir)
+      || !Array.isArray(auth.Mounts) || auth.Mounts.length !== 0
+      || !Array.isArray(env)) throw new Error("ISOLATED_AUTH_PASSWORD_IMAGE_OR_CONFIG_REFUSED");
+  for (const key of ["GOTRUE_PASSWORD_HIBP_ENABLED", "GOTRUE_SECURITY_DB_ENCRYPTION_ENCRYPT"]) {
+    const matches = env.filter(item => typeof item === "string" && item.startsWith(key + "="));
+    if (matches.length > 1 || (matches.length === 1 && matches[0] !== key + "=false")) {
+      throw new Error("ISOLATED_AUTH_PASSWORD_FEATURE_REFUSED");
+    }
+  }
+}
+
 async function ready() {
   requireOnboardingGuardAdmission();
   const auth = JSON.parse(cmd("docker", ["inspect", `supabase_auth_${PROJECT}`]));
   if (auth.length !== 1 || !auth[0].State.Running) throw new Error("AUTH_CONTAINER_REQUIRED");
+  requireIsolatedAuthPasswordCapability(auth[0]);
   const env = containerEnv(auth[0]);
   for (const [k, v] of Object.entries({ GOTRUE_SITE_URL: ORIGIN + "/", GOTRUE_MAILER_AUTOCONFIRM: "false", GOTRUE_MAILER_OTP_LENGTH: "8", GOTRUE_MAILER_OTP_EXP: "3600", GOTRUE_SMTP_HOST: "era-native-mailpit", GOTRUE_SMTP_PORT: "1025", GOTRUE_SMTP_USER: "fixture-no-auth-user", GOTRUE_SMTP_PASS: "fixture-no-auth-password", GOTRUE_RATE_LIMIT_EMAIL_SENT: "12" })) if (env[k] !== v) throw new Error("AUTH_EFFECTIVE_PROFILE_REFUSED");
   if (!["60s", "1m0s"].includes(env.GOTRUE_SMTP_MAX_FREQUENCY)) throw new Error("NATIVE_SEND_SPACING_REQUIRED");
@@ -294,12 +313,12 @@ async function run() {
     if (code !== 0) throw new Error("NATIVE_RECIPIENT_ATTEMPT_FAILED");
     stages.pass("NATIVE");
     stages.enter("NATIVE_REPORT", "REPORT_READ");
-    const outputText = readFileSync(join(root, "renewal-old-password-audit-result.json"), "utf8");
+    const outputText = readFileSync(join(root, "isolated-rotated-old-password-result.json"), "utf8");
     if (Buffer.byteLength(outputText) > 4096) throw new Error("ONBOARDING_CLOSED_RESULT_CAP");
     stages.point("NATIVE_REPORT", "REPORT_PARSE");
     const output = JSON.parse(outputText);
     stages.point("NATIVE_REPORT", "REPORT_GUARD");
-    if (output.kind !== "ERA_RENEWAL_OLD_PASSWORD_AUDIT_RESULT" || output.status !== "passed" || output.nativeRunStatus !== "passed"
+    if (output.kind !== "ERA_ISOLATED_ROTATED_OLD_PASSWORD_RESULT" || output.status !== "passed" || output.nativeRunStatus !== "passed"
         || output.sourceBindingVerified !== true || output.buildIdSHA256 !== buildIdSHA256 || output.globalErrors !== 0 || output.unexpectedOutput !== false
         || output.physicalOrReleaseCredit !== false || !Array.isArray(output.cases) || output.cases.length !== onboardingCases.length || onboardingCases.some((item, index) => {
           const row = output.cases[index];

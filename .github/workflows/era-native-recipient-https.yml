@@ -1,8 +1,8 @@
-name: Era renewal old password and same-fixture audit
-run-name: era-renewal-old-password-audit:${{ github.sha }}
+name: Era isolated rotated recipient old-password denial
+run-name: era-isolated-old-password-rotation:${{ github.sha }}
 on:
   push:
-    branches: [codex/diagnostic-era-renewal-old-password-audit-last-safe-cut-20261209]
+    branches: [codex/diagnostic-era-isolated-old-password-rotation-20261209]
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   recipient:
-    if: ${{ true && github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-renewal-old-password-audit-last-safe-cut-20261209' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
+    if: ${{ true && github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' && github.ref == 'refs/heads/codex/diagnostic-era-isolated-old-password-rotation-20261209' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -65,7 +65,7 @@ jobs:
           const input = ts.readConfigFile(path.join(app, 'tsconfig.json'), ts.sys.readFile);
           if (input.error) throw new Error('EXACT_CARRIER_TSCONFIG_REFUSED');
           const cfg = ts.parseJsonConfigFileContent(input.config, ts.sys, app);
-          const roots = ['tests/e2e/auth/onboarding-old-password-audit-native.e2e.spec.ts', 'tests/e2e/auth/playwright.native-recipient-https.config.ts', 'tests/e2e/auth/onboarding-old-password-audit-closed-reporter.ts', 'tests/factories/platform-operators.ts'].map(p => path.join(tooling, p));
+          const roots = ['tests/e2e/auth/onboarding-isolated-old-password-native.e2e.spec.ts', 'tests/e2e/auth/playwright.native-recipient-https.config.ts', 'tests/e2e/auth/onboarding-isolated-old-password-closed-reporter.ts', 'tests/factories/platform-operators.ts'].map(p => path.join(tooling, p));
           const program = ts.createProgram(roots, { ...cfg.options, baseUrl: app, noEmit: true, incremental: false });
           if (cfg.errors.length || ts.getPreEmitDiagnostics(program).length) throw new Error('EXACT_CARRIER_TYPECHECK_REFUSED');
           ERA_CARRIER_TYPES
@@ -95,18 +95,17 @@ jobs:
           node "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" ready
       - name: Start pinned host-network Playwright protocol service
         run: node "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-fixed-tls-browser.mjs" start
-      - name: Exact one native old-password and audit case once
+      - name: Exact one native isolated rotated old-password case once
         timeout-minutes: 20
         run: node --experimental-strip-types "$GITHUB_WORKSPACE/tooling/tests/e2e/auth/native-recipient-hosted-control.mjs" run
-      - name: Closed old-password audit result and runtime metadata
+      - name: Closed isolated rotated old-password result and runtime metadata
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
-          name: era-renewal-old-password-audit-closed
+          name: era-isolated-rotated-old-password-closed
           path: |
-            ${{ runner.temp }}/era-native-recipient-20261204/renewal-old-password-audit-result.json
+            ${{ runner.temp }}/era-native-recipient-20261204/isolated-rotated-old-password-result.json
             ${{ runner.temp }}/era-native-recipient-20261204/native-recipient-runtime.json
-            ${{ runner.temp }}/era-native-recipient-20261204/renewal-runtime-binding.json
           if-no-files-found: error
           retention-days: 7
       - name: Stop exact owned browser service
