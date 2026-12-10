@@ -126,7 +126,69 @@ class PilotFixture:
     def verify(self,id):
         head=engine.sha(self.repo,'HEAD'); return self.call('verify',story=id,evidence=self.file('combined-'+id,self.combined(head)))
 
+    def assert_worker_limit_plan_bounds(self):
+        for limit in (1, 20):
+            with self.subTest(limit=limit):
+                self.plan['max_workers'] = limit
+                self.assertEqual(engine.validate_plan(self.repo, self.plan)['max_workers'], limit)
+        for limit in (0, 21, True):
+            with self.subTest(limit=limit), self.assertRaisesRegex(engine.Refusal, 'max_workers'):
+                self.plan['max_workers'] = limit
+                engine.validate_plan(self.repo, self.plan)
+
+    def assert_repository_worker_boundary(self):
+        self.init()
+        # Seed prior claims only in this test's disposable store. The claims under
+        # test still pass through the normal dispatcher and admission transaction.
+        prior = copy.deepcopy(self.plan)
+        prior.update(schema_version=1, run_id='prior-pilot', epic='100', max_workers=1)
+        prior['stories'] = [self.story(f'prior-{number}') for number in range(20)]
+        states = ('claimed', 'running', 'blocked', 'ready-for-integration', 'awaiting-verification')
+        rows = [
+            (prior['run_id'], item['id'], item['id'], 1, 'codex/' + item['id'],
+             str(self.root / item['id']), self.base, 0,
+             states[number % len(states)] if number < 19 else 'integrated')
+            for number, item in enumerate(prior['stories'])
+        ]
+        with engine.database(self.repo) as db:
+            db.execute('INSERT INTO runs VALUES(?,?,?,?,?,?,NULL)',
+                       (prior['run_id'], prior['epic'], prior['coordinator'],
+                        engine.canonical(prior), engine.digest(prior), 'active'))
+            db.executemany('INSERT INTO claims VALUES(?,?,?,?,?,?,?,?,?,NULL,NULL,NULL,NULL)', rows)
+        self.assertEqual(self.claim('a')['state'], 'claimed')
+        with self.assertRaisesRegex(engine.Refusal, 'capacity'):
+            self.claim('b')
+        with engine.database(self.repo) as db:
+            active = db.execute("SELECT COUNT(*) FROM claims WHERE state!='integrated'").fetchone()[0]
+            kept = [tuple(row) for row in db.execute(
+                'SELECT run,story,worker,generation,branch,worktree,base_sha,heartbeat,state '
+                'FROM claims WHERE run=? ORDER BY rowid', (prior['run_id'],))]
+        self.assertEqual(active, 20)
+        self.assertEqual(kept, rows)
+
+    def assert_blocked_claim_retains_plan_slot(self):
+        self.plan['max_workers'] = 1
+        self.init()
+        claimed = self.claim('a')
+        self.call('block', story=claimed['story']['id'], worker='worker-a',
+                  generation=1, reason='Stopped pending approved input')
+        with self.assertRaisesRegex(engine.Refusal, 'capacity'):
+            self.claim('b')
+        claims = self.call('status')['claims']
+        self.assertEqual([(claim['worker'], claim['state']) for claim in claims],
+                         [('worker-a', 'blocked')])
+
 class Pilot(PilotFixture,unittest.TestCase):
+
+    def test_worker_limit_plan_bounds(self):
+        self.assert_worker_limit_plan_bounds()
+
+    def test_repository_allows_twentieth_claim_and_refuses_twenty_first(self):
+        self.assert_repository_worker_boundary()
+
+    def test_blocked_claim_retains_smaller_plan_limit(self):
+        self.assert_blocked_claim_retains_plan_slot()
+
     def test_plan_read_only_ready_pair_and_version(self):
         before=self.git(self.repo,'status','--porcelain')
         result=self.call('plan')
@@ -706,6 +768,16 @@ class StoriesPrFixture(PilotFixture):
 
 
 class StoriesPrAdmission(StoriesPrFixture, unittest.TestCase):
+
+    def test_worker_limit_plan_bounds(self):
+        self.assert_worker_limit_plan_bounds()
+
+    def test_repository_allows_twentieth_claim_and_refuses_twenty_first(self):
+        self.assert_repository_worker_boundary()
+
+    def test_blocked_claim_retains_smaller_plan_limit(self):
+        self.assert_blocked_claim_retains_plan_slot()
+
     def test_two_folders_keep_full_namespace_original_id_and_key_read_only(self):
         before = self.git(self.repo, 'rev-parse', 'HEAD')
         report = self.call('plan')
@@ -804,7 +876,7 @@ class StoriesPrAdmission(StoriesPrFixture, unittest.TestCase):
         self.assertEqual(self.claim('a')['base_sha'], self.base)
         self.assertEqual(engine.sha(self.a, 'HEAD'), self.base)
 
-    def test_blocked_v2_and_active_v1_share_the_same_repository_cap(self):
+    def test_new_v2_claim_keeps_blocked_v2_and_active_v1_reservations(self):
         self.init(); self.claim('a')
         self.call('block', story=self.item('a')['id'], worker='worker-a',
                   generation=1, reason='Stopped pending approved input')
@@ -818,10 +890,12 @@ class StoriesPrAdmission(StoriesPrFixture, unittest.TestCase):
         self.git(self.repo, 'worktree', 'add', '-b', 'codex/legacy-worker', str(worker), self.base)
         self.call('claim', run='legacy-pilot', story='b', worker='legacy-worker',
                   branch='codex/legacy-worker', worktree=worker)
-        with self.assertRaisesRegex(engine.Refusal, 'capacity'): self.claim('b')
+        self.assertEqual(self.claim('b')['state'], 'claimed')
         with engine.database(self.repo) as db:
-            active = db.execute("SELECT COUNT(*) FROM claims WHERE state!='integrated'").fetchone()[0]
-        self.assertEqual(active, 2)
+            active = {row['worker']: row['state'] for row in db.execute(
+                "SELECT worker,state FROM claims WHERE state!='integrated'")}
+        self.assertEqual(active, {'worker-a': 'blocked', 'legacy-worker': 'claimed',
+                                 'worker-b': 'claimed'})
 
     def test_unregistered_legacy_spec_anchor_blocks_related_source(self):
         anchor = '_bmad-output/auto-bmad/state/epic/spec-alpha.yaml'

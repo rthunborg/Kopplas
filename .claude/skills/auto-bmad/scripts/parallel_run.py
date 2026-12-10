@@ -14,6 +14,7 @@ import sys
 import time
 
 VERSION = 1
+REPOSITORY_WORKER_LIMIT = 20
 MODEL = 'gpt-6.1-sol'  # Retained assignment compatibility seed; resolve before future dispatch.
 
 # Bind the dependency to the loaded checkout. Maintenance identity validates
@@ -209,7 +210,8 @@ def validate_plan(repo,p):
     require(p['story_source']=='sprint','Only explicit sprint story plans are supported; stories/cross-host/clones are unsupported')
     for field in ['run_id','epic','coordinator','integration_branch','integration_worktree','base_sha','workflow_version']:
         require(isinstance(p[field],str) and p[field].strip(),field+' must be a nonempty string')
-    require(type(p['max_workers']) is int and 1 <= p['max_workers'] <= 2,'max_workers must be 1 or 2')
+    require(type(p['max_workers']) is int and 1 <= p['max_workers'] <= REPOSITORY_WORKER_LIMIT,
+            f'max_workers must be an integer from 1 to {REPOSITORY_WORKER_LIMIT}')
     require(p['integration_branch'].startswith('codex/'),'Integration branch must use codex/')
     require(isinstance(p['stories'],list) and p['stories'],'stories must be nonempty')
     require(isinstance(p['integrated_prerequisites'],list) and isinstance(p['legacy_reservations'],list),'Prerequisites and reservations must be arrays')
@@ -1111,7 +1113,7 @@ def execute_story_pr(a):
             s=story(p,a.story); admission=stories_pr_report(a.repo,p,claims)
             require(a.story in admission['ready'],'Story not ready: '+canonical(admission['blocked'].get(a.story,[])))
             active=[dict(r) for r in db.execute("SELECT c.*,r.plan FROM claims c JOIN runs r ON c.run=r.run WHERE c.state!='integrated'")]
-            require(sum(c['run']==a.run for c in active)<p['max_workers'] and len(active)<2,'Worker capacity reached; pending and blocked claims retain ownership')
+            require(sum(c['run']==a.run for c in active)<p['max_workers'] and len(active)<REPOSITORY_WORKER_LIMIT,'Worker capacity reached; pending and blocked claims retain ownership')
             for other in active:
                 op=json.loads(other['plan']); os=story(op,other['story'])
                 require(not conflicts(s,os),'Ownership path or semantic conflict')
@@ -1258,7 +1260,7 @@ def execute(a):
             admission=report(a.repo,p,claims); require(a.story in admission['ready'],'Story not ready: '+canonical(admission['blocked'].get(a.story,[])))
             all_claims=[dict(x) for x in db.execute("SELECT c.*, r.plan FROM claims c JOIN runs r ON c.run=r.run WHERE c.state!='integrated'")]
             require(sum(x['run']==a.run for x in all_claims)<p['max_workers'],'Worker capacity reached; blocked claims retain ownership')
-            require(len(all_claims)<2,'Repository worker capacity reached')
+            require(len(all_claims)<REPOSITORY_WORKER_LIMIT,'Repository worker capacity reached')
             for other in all_claims:
                 require(other['story']!=a.story,'Story already owned across repository')
                 require(not conflicts(s,story(json.loads(other['plan']),other['story'])),'Ownership path or semantic conflict')

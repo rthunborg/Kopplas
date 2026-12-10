@@ -46,7 +46,7 @@ The helper normalizes CRLF to LF so Windows checkout conversion cannot change id
 | run_id / epic / coordinator | Nonempty string identities; each epic has one active coordinator. |
 | integration_branch / integration_worktree | Dedicated codex/ branch and registered absolute checkout. |
 | base_sha / workflow_version | Exact approved base commit and helper-computed workflow digest. |
-| max_workers | 1 or 2; repository-wide cap also applies. |
+| max_workers | Integer from 1 to 20. The repository-wide cap of 20 also applies. |
 | stories | The complete set of required assignments for this run. |
 | integrated_prerequisites | External prerequisites with exact commit, passing gates and provided contracts. |
 | legacy_reservations | Ongoing work outside this protocol, including active maintenance sessions. |
@@ -1030,7 +1030,7 @@ JSON response. Do not treat this assembly example as a check execution or approv
 This section overrides only schema-1 source/publication/base/integration behavior
 for an explicit reviewed schema-2 plan. All existing owner/generation checks,
 common-Git SQLite authority, legacy reservations, declared paths/domains, evidence
-integrity and the repository-wide cap of two remain. Pending PR-ready, blocked and
+integrity and the repository-wide cap of 20 apply to both schemas. Pending PR-ready, blocked and
 merge-verification claims retain reservations. Existing schema-1 APIs and pinned
 fixtures remain supported; no active-run conversion or new scheduler/fixer machine.
 See [the reviewed adapter plan](spec-parallel-pr-plan-2026-11-02.md) for the source
