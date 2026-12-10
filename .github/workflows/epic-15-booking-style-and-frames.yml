@@ -9,7 +9,7 @@ permissions:
 jobs:
   booking-style-and-frames:
     if: >-
-      false && github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' &&
+      github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' &&
       github.ref == 'refs/heads/codex/e15-booking-style-and-frames-20261210' &&
       github.event.created && !github.event.deleted && !github.event.forced &&
       github.event.before == '0000000000000000000000000000000000000000' &&
