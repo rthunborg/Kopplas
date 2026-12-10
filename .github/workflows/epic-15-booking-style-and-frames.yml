@@ -1,0 +1,106 @@
+# PRIVATE SOURCE-BOUND REVIEW VARIANT: job activation and Root admission remain separate.
+name: Epic 15 BookingEditor scoped style and context frames
+on:
+  push:
+    branches: [codex/e15-booking-reporting-locations-20261210]
+    paths: [.github/workflows/epic-15-booking-style-and-frames.yml]
+permissions:
+  contents: read
+jobs:
+  booking-style-and-frames:
+    if: >-
+      github.repository == 'rthunborg/Kopplas' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/codex/e15-booking-reporting-locations-20261210' &&
+      github.event.created && !github.event.deleted && !github.event.forced &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha && github.run_attempt == '1' &&
+      github.actor == 'rthunborg' && github.actor_id == '53317458' && github.triggering_actor == 'rthunborg'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SUPABASE_TEST_REQUIRED: '1'
+      BOOKING_CONFLICT_ATTESTATION_KEY_ID: 'test_v1'
+      BOOKING_CONFLICT_ATTESTATION_HMAC_SECRET: 'local-test-only-booking-conflict-attestation-secret-v1'
+      CALENDAR_FEED_CI_DISPOSABLE_STACK: ${{ github.run_id }}:${{ github.run_attempt }}:${{ github.job }}
+    steps:
+      - name: Checkout exact branch creation head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact source and actor admission
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/codex/e15-booking-reporting-locations-20261210
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA a41264e0bff646a161e2ee989578e7e2ef9b661a"
+          echo 'd66e8a671368451995562bc0fde353eb41d211ca073b9476ddc8812d25fedcd7  scripts/diagnostics/e15-booking-style-and-frames.mjs' | sha256sum --status -c -
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.2'
+          cache: pnpm
+      - name: Complete source event actor and exact tool admission
+        id: admission
+        run: node scripts/diagnostics/e15-booking-style-and-frames.mjs --preflight >/dev/null 2>&1
+      - name: Install exact repository dependencies
+        run: pnpm install --frozen-lockfile >/dev/null 2>&1
+      - name: Start pinned owned browser
+        id: browser
+        timeout-minutes: 6
+        run: node scripts/ci/browser-runtime.mjs start >/dev/null 2>&1
+      - name: Install exact Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.115.0
+      - name: Read-only exact CLI contract before service launch
+        id: cli_contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(supabase --version 2>/dev/null)" = 2.115.0
+          supabase start --help >/dev/null 2>&1
+          supabase db reset --help >/dev/null 2>&1
+          supabase stop --help >/dev/null 2>&1
+      - name: Start owned local stack
+        id: stack
+        run: supabase start >/dev/null 2>&1
+      - name: Exact migrate seed and readiness
+        id: reset
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if supabase db reset >/dev/null 2>&1; then exit 0; fi
+            if node scripts/verify/check-local-supabase-reset.mjs >/dev/null 2>&1; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then sleep 15; fi
+          done
+          exit 1
+      - name: Strict exact ledger seed and Auth verification
+        run: node scripts/verify/check-local-supabase-reset.mjs >/dev/null 2>&1
+      - name: Exact list and focused production journeys inside original custody
+        id: focused
+        timeout-minutes: 32
+        run: node scripts/diagnostics/e15-booking-style-and-frames.mjs --run >/dev/null 2>&1
+      - name: Stop owned browser
+        id: browser_stop
+        if: ${{ always() && (steps.browser.outcome == 'success' || steps.browser.outcome == 'failure' || steps.browser.outcome == 'cancelled') }}
+        timeout-minutes: 1
+        run: node scripts/ci/browser-runtime.mjs stop >/dev/null 2>&1
+      - name: Stop owned local stack
+        id: stack_stop
+        if: ${{ always() && (steps.stack.outcome == 'success' || steps.stack.outcome == 'failure' || steps.stack.outcome == 'cancelled') }}
+        timeout-minutes: 2
+        run: supabase stop >/dev/null 2>&1
+      - name: Upload only closed evidence and enumerated originals
+        if: ${{ always() && !cancelled() && steps.scope.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: e15-booking-style-and-frames-closed
+          path: test-results/booking-style-and-frames/
+          retention-days: 7
+          if-no-files-found: error
