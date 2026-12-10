@@ -2,7 +2,9 @@
 title: 'Standalone notification preferences handoff'
 type: 'bugfix'
 created: '2026-12-10'
-status: 'draft'
+status: 'in-progress'
+baseline_commit: '1d8dc53544cd14477a901201a37a317a7448a71d'
+protected_source_base: '7fd8808842f6bfd5cd2ad56f5f3f72d282484e40'
 review_loop_iteration: 0
 context:
   - '{project-root}/docs/process/review-order.md'
@@ -45,8 +47,8 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `src/components/notifications/NotificationPreferences.tsx` — after allocation/ACK/activation, copy exact7232-byte LF donor blob above; validate raw/LF/Git against frozen manifest.
-- [ ] `tests/e2e/notifications/notifications.atdd.e2e.spec.ts` — copy exact25357-byte LF donor blob above; validate frozen raw/LF/Git and two-file diff. Current preimages are CRLF; no silent normalization.
+- [x] `src/components/notifications/NotificationPreferences.tsx` — after allocation/ACK/activation, copy exact7232-byte LF donor blob above; validate raw/LF/Git against frozen manifest.
+- [x] `tests/e2e/notifications/notifications.atdd.e2e.spec.ts` — copy exact25357-byte LF donor blob above; validate frozen raw/LF/Git and two-file diff. Current preimages are CRLF; no silent normalization.
 - [ ] This spec — record actual source, static/runtime/visual results and refresh review stops after implementation; retain all open gates.
 
 **Acceptance Criteria:**
@@ -73,16 +75,16 @@ Historical runs48092616808/4bc7ad84 and48144994866/61c34d51 passed19 first attem
 
 ### Preserve the existing save boundary while grouping
 
-Baseline stops; refresh after source activation.
-- `src/components/notifications/NotificationPreferences.tsx:8` — `NotificationPreferences`: owns rendered preferences.
-- `src/components/notifications/NotificationPreferences.tsx:14` — `loadPreferences`: preserves persisted-state recovery.
+Exact donor carry preserves save/load handlers; grouping follows active manifest order. No runtime qualification yet.
+- `src/components/notifications/NotificationPreferences.tsx:13` — `NotificationPreferences`: owns rendered preferences.
+- `src/components/notifications/NotificationPreferences.tsx:19` — `loadPreferences`: preserves persisted-state recovery.
 
 ### Verify owned interaction and cleanup evidence
 
-Inspect donor expansion and later candidate results.
+The exact donor profile case asserts grouping, persistence and controlled error recovery; actual new-head execution is pending.
 - `tests/e2e/notifications/notifications.atdd.e2e.spec.ts:183` — `Profile preferences group`: starts the affected journey.
 - `playwright.config.ts:65` — `command`: retains configured production build/start.
 
 ## Execution Status
 
-Metadata only; wrapper once. No source/test/index/Git/install/check/runtime/provider action or acceptance. Source/runtime STOP. Checkpoint1 draft awaits metadata review and Root checkpoint.
+Exact two-file LF carry completed under Root finite activation; raw/LF/Git payloads matched. Step03 actual baseline is `1d8dc53544cd14477a901201a37a317a7448a71d`; original protected source base remains7fd. Frozen intent unchanged. Freeform story_key is unset, so resolved sprint sync is skipped. Index/HEAD remain unchanged; Root alone checkpoints. No install/static/build/runtime/provider action or completion/acceptance claim. Source author STOP after this handback; verification and visual gates remain pending.
