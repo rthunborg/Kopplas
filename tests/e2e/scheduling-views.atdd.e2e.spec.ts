@@ -252,6 +252,408 @@ async function attachVisual(page: Page, testInfo: TestInfo, name: string) {
     contentType: "image/png",
   });
 }
+// CONTEXT-FRAMING-V4-BEGIN: additive evidence only; original captures remain below unchanged.
+type ContextFrameView = "Schema" | "Resurser" | "Min kalender";
+type ContextPosition = { x: number; y: number };
+type ContextAnchor = { alias: string; rect: { x: number; y: number; width: number; height: number } | null; visible: boolean | null; insideViewport: boolean | null; unobstructed: boolean | null };
+type ContextScroll = { alias: string; before: ContextPosition | null; capture: ContextPosition | null; restored: ContextPosition | null; restorationVerified: boolean | null };
+type ContextSynthetic = { tenantMatchesOwnedFixture: boolean | null; managerMatchesOwnedFixture: boolean | null; closedHeaderMenus: boolean | null; bookingMatchesSeededRole: boolean | null };
+const contextFrameMappings = {
+  Schema: { attachment: "desktop-schema-week-context", originalAttachment: "desktop-schema-week", tab: "schema", region: "view-region" },
+  Resurser: { attachment: "desktop-resources-week-context", originalAttachment: "desktop-resources-week", tab: "resources", region: "seeded-resource-row" },
+  "Min kalender": { attachment: "desktop-personal-calendar-week-context", originalAttachment: "desktop-personal-calendar-week", tab: "personal", region: "own-week-region" },
+} as const;
+const contextFrameAttempts = new WeakMap<TestInfo, Set<ContextFrameView>>();
+const contextPositionValid = (p: ContextPosition | null): p is ContextPosition => p !== null && [p.x, p.y].every(n => Number.isFinite(n) && Math.abs(n) <= 1_000_000);
+type ContextProof = { semanticRegionAlias: string; visibleWitnessAlias: "scheduling-heading"; bookingWithinOwnedContext: boolean | null; selectedViewMatches: boolean | null; weekModeMatches: boolean | null; visibleWitnessMatchesWorkspace: boolean | null };
+function contextFrameDecision(synthetic: ContextSynthetic, anchors: ContextAnchor[], scroll: ContextScroll[], context: ContextProof) {
+  // Inputs are assembled only from closed browser projections below. Never include a caught error.
+  const reasons: string[] = [];
+  const add = (reason: string) => { if (!reasons.includes(reason) && reasons.length < 4) reasons.push(reason); };
+  if (Object.values(synthetic).some(value => value !== true)) {
+    add("synthetic-unverified");
+    if (synthetic.closedHeaderMenus === false) add("header-menu-open");
+    return { outcome: "privacy-refused" as const, reasons };
+  }
+  for (const anchor of anchors) {
+    if (!anchor.rect || anchor.visible !== true || anchor.rect.width <= 0 || anchor.rect.height <= 0) add("anchor-unavailable");
+    if (anchor.alias !== context.semanticRegionAlias && anchor.insideViewport !== true) add("outside-viewport");
+    if (anchor.alias !== context.semanticRegionAlias && anchor.unobstructed !== true) add("obstructed");
+  }
+  if ([context.bookingWithinOwnedContext, context.selectedViewMatches, context.weekModeMatches, context.visibleWitnessMatchesWorkspace].some(value => value !== true)) add("coexistence-unavailable");
+  if (reasons.length) add("coexistence-unavailable");
+  if (!scroll.length || scroll.some(row => !contextPositionValid(row.before) || !contextPositionValid(row.capture))) add("scroll-unavailable");
+  if (scroll.some(row => row.restorationVerified !== true || !contextPositionValid(row.restored)
+    || !contextPositionValid(row.before) || row.before.x !== row.restored.x || row.before.y !== row.restored.y)) {
+    // Restoration is operational, including when a prior quality/privacy check refused.
+    return { outcome: "operational-failed" as const, reasons: ["restoration-unverified"] };
+  }
+  return { outcome: reasons.length ? "framing-unavailable" as const : "captured" as const, reasons };
+}
+async function attachWeekContext(h: SchedulingViewsHarness, testInfo: TestInfo, view: ContextFrameView) {
+  const unavailable = () => new Error("Required scheduling context framing unavailable.");
+  const seen = contextFrameAttempts.get(testInfo) ?? new Set<ContextFrameView>();
+  if (seen.has(view) || seen.size >= 3) throw unavailable();
+  seen.add(view); contextFrameAttempts.set(testInfo, seen);
+  const mapping = contextFrameMappings[view], page = h.page;
+  const viewport = page.viewportSize();
+  if (!viewport || viewport.width !== 1440 || viewport.height !== 1000) throw unavailable();
+  let synthetic: ContextSynthetic = { tenantMatchesOwnedFixture: null, managerMatchesOwnedFixture: null, closedHeaderMenus: null, bookingMatchesSeededRole: null };
+  const anchors: ContextAnchor[] = [], scroll: ContextScroll[] = [];
+  const context: ContextProof = { semanticRegionAlias: mapping.region, visibleWitnessAlias: "scheduling-heading", bookingWithinOwnedContext: null, selectedViewMatches: null, weekModeMatches: null, visibleWitnessMatchesWorkspace: null };
+  const viewportRestoration: { before: { width: number; height: number }; restored: { width: number; height: number } | null; restorationVerified: boolean | null } = { before: { ...viewport }, restored: null, restorationVerified: null };
+  let png: Buffer | undefined, operational = false;
+  let captureReason: "capture-unavailable" | "capture-oversized" | undefined;
+  type Owner = { row: ContextScroll; handle: NonNullable<Awaited<ReturnType<Locator["elementHandle"]>>> | null };
+  const owners: Owner[] = [];
+  // Expectations stay in RAM and are never used as assertion operands, messages or attachment data.
+  let expectedTenant = "", expectedManager = "";
+  const identity = async (): Promise<ContextSynthetic> => page.evaluate(({ tenant, manager, bookingId, personId, view }) => {
+    const header = document.querySelectorAll("header"), tenantNodes = document.querySelectorAll('[data-testid="tenant-context"]');
+    const users = document.querySelectorAll('[data-testid="current-user"]');
+    const shown = (node: Element) => { const r = node.getBoundingClientRect(), s = getComputedStyle(node); return r.width > 0 && r.height > 0 && s.visibility === "visible" && s.display !== "none"; };
+    const region = view === "Resurser" ? document.querySelector(`[data-testid="resource-row-${personId}"]`)
+      : view === "Min kalender" ? document.querySelector('[aria-label="Egen veckokalender"]') : document.querySelector('section[aria-label="Schema"]');
+    const bookings = region ? [...region.querySelectorAll(`[data-testid="scheduling-booking-${bookingId}"]`)].filter(shown) : [];
+    return {
+      tenantMatchesOwnedFixture: tenant.length > 0 && tenantNodes.length === 1 && header.length === 1 && header[0]!.contains(tenantNodes[0]!) && shown(tenantNodes[0]!) && tenantNodes[0]!.textContent?.trim() === tenant,
+      managerMatchesOwnedFixture: manager.length > 0 && users.length === 1 && header.length === 1 && header[0]!.contains(users[0]!) && shown(users[0]!) && users[0]!.textContent?.trim() === manager,
+      closedHeaderMenus: header.length === 1 && !header[0]!.querySelector('[aria-expanded="true"]') && ![...document.querySelectorAll('[role="menu"], #mobile-drawer')].some(shown),
+      bookingMatchesSeededRole: bookings.length === 1,
+    };
+  }, { tenant: expectedTenant, manager: expectedManager, bookingId: h.ids.role, personId: h.people[0]!, view });
+  const readOwner = async (owner: Owner) => owner.handle
+    ? owner.handle.evaluate(node => ({ x: node.scrollLeft, y: node.scrollTop }))
+    : page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
+  try {
+    const fixture = JSON.parse(readFileSync(path.join(process.cwd(), "tests/e2e/.auth/fixture.json"), "utf8")) as { tenantA?: { id?: unknown; name?: unknown } };
+    if (fixture.tenantA?.id === h.scenario.tenantId && typeof fixture.tenantA.name === "string" && typeof h.users[0]?.email === "string") {
+      expectedTenant = fixture.tenantA.name; expectedManager = h.users[0].email;
+    }
+    synthetic = await identity();
+    if (Object.values(synthetic).every(value => value === true)) {
+      const region = view === "Resurser" ? h.row() : view === "Min kalender" ? page.locator('[aria-label="Egen veckokalender"]:visible') : page.locator('section[aria-label="Schema"]:visible');
+      const booking = region.locator(`[data-testid="scheduling-booking-${h.ids.role}"]:visible`);
+      const port = view === "Resurser" ? region.locator(":scope > div.overflow-x-auto") : region.locator('section[aria-label="Schema"] > div.overflow-x-auto, :scope > div.overflow-x-auto');
+      // Snapshot every owner normal scrolling below may move, retaining actual DOM identity.
+      for (const [alias, locator] of [["window", null], ["app-main", page.locator("main#main-content")], [view === "Resurser" ? "resource-row-scrollport" : "view-scrollport", port]] as const) {
+        if (locator && await locator.count() !== 1) throw unavailable();
+        const handle = locator ? await locator.elementHandle() : null;
+        if (locator && !handle) throw unavailable();
+        const owner: Owner = { row: { alias, before: null, capture: null, restored: null, restorationVerified: null }, handle };
+        owners.push(owner); scroll.push(owner.row);
+        owner.row.before = await readOwner(owner);
+        if (!contextPositionValid(owner.row.before)) throw unavailable();
+      }
+      await page.setViewportSize({ width: 1440, height: 1600 });
+      await booking.scrollIntoViewIfNeeded({ timeout: 5000 });
+      // Ordinary scrolling only. Prefer header/toolbar context; never move pixels or force visibility.
+      await page.locator("main#main-content").evaluate(node => node.scrollTo({ left: node.scrollLeft, top: 0, behavior: "instant" }));
+      for (const owner of owners) owner.row.capture = await readOwner(owner);
+      const probes: [string, Locator][] = [
+        ["header", page.locator("header")], ["selected-view-tab", page.getByTestId(`scheduling-view-${mapping.tab}`)],
+        ["week-toolbar", page.getByLabel("Period", { exact: true }).locator("../..")], ["scheduling-heading", page.getByTestId("scheduling-workspace").locator(":scope > h1")], [mapping.region, region], ["booking", booking],
+      ];
+      for (const [alias, locator] of probes) {
+        const row: ContextAnchor = { alias, rect: null, visible: null, insideViewport: null, unobstructed: null }; anchors.push(row);
+        if (await locator.count() !== 1) continue;
+        Object.assign(row, await locator.evaluate(node => {
+          const r = node.getBoundingClientRect(), s = getComputedStyle(node), values = [r.x, r.y, r.width, r.height];
+          if (!values.every(Number.isFinite) || Math.abs(r.x) > 1_000_000 || Math.abs(r.y) > 1_000_000 || r.width < 0 || r.height < 0 || r.width > 1_000_000 || r.height > 1_000_000) return { rect: null, visible: false, insideViewport: false, unobstructed: false };
+          const visible = r.width > 0 && r.height > 0 && s.visibility === "visible" && s.display !== "none" && Number(s.opacity) > 0;
+          const insideViewport = r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+          let unclipped = true;
+          for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+            const ps = getComputedStyle(parent), b = parent.getBoundingClientRect();
+            if (ps.visibility !== "visible" || ps.display === "none" || Number(ps.opacity) === 0) unclipped = false;
+            if (/(auto|scroll|hidden|clip)/.test(ps.overflowX) && (r.left < b.left + parent.clientLeft || r.right > b.left + parent.clientLeft + parent.clientWidth)) unclipped = false;
+            if (/(auto|scroll|hidden|clip)/.test(ps.overflowY) && (r.top < b.top + parent.clientTop || r.bottom > b.top + parent.clientTop + parent.clientHeight)) unclipped = false;
+          }
+          // Measure the full box above, but probe actual painted interior rather than rounded cutouts.
+          // Unsupported shapes cannot earn hit credit; no drawing or DOM/style mutation is used.
+          const radius = (value: string, extent: number): number | null => {
+            const match = /^(\d+(?:\.\d+)?)(px|%)$/.exec(value);
+            if (!match) return null;
+            const n = Number(match[1]) * (match[2] === "%" ? extent / 100 : 1);
+            return Number.isFinite(n) && n >= 0 && n <= 1_000_000 ? n : null;
+          };
+          const radii = [s.borderTopLeftRadius, s.borderTopRightRadius, s.borderBottomRightRadius, s.borderBottomLeftRadius].map(value => {
+            const pair = value.trim().split(/\s+/);
+            return pair.length === 1 || pair.length === 2 ? [radius(pair[0]!, r.width), radius(pair[1] ?? pair[0]!, r.height)] : [null, null];
+          });
+          const supported = r.width >= 2 && r.height >= 2 && s.clipPath === "none" && s.getPropertyValue("mask-image") === "none" && s.transform === "none"
+            && (!s.translate || s.translate === "none") && (!s.rotate || s.rotate === "none") && (!s.scale || s.scale === "none") && (!s.clip || s.clip === "auto")
+            && radii.every(pair => pair.every(value => value !== null));
+          const points: [number, number][] = [];
+          let paintedInterior = false;
+          if (supported) {
+            const corners = radii as [number, number][];
+            // CSS overlapping radii are reduced proportionally; do not assume circular or6px corners.
+            const scale = Math.min(1, r.width / (corners[0]![0] + corners[1]![0] || 1), r.width / (corners[3]![0] + corners[2]![0] || 1),
+              r.height / (corners[0]![1] + corners[3]![1] || 1), r.height / (corners[1]![1] + corners[2]![1] || 1));
+            const normalized = corners.map(([rx, ry]) => [rx * scale, ry * scale] as const);
+            const inside = (x: number, y: number) => x > r.left && x < r.right && y > r.top && y < r.bottom && normalized.every(([rx, ry], corner) => {
+              if (rx === 0 || ry === 0) return true;
+              const east = corner === 1 || corner === 2, south = corner >= 2;
+              const cx = east ? r.right - rx : r.left + rx, cy = south ? r.bottom - ry : r.top + ry;
+              if ((east ? x <= cx : x >= cx) || (south ? y <= cy : y >= cy)) return true;
+              return ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 < 1;
+            });
+            for (const [[rx, ry], corner] of normalized.map((pair, corner) => [pair, corner] as const)) {
+              const east = corner === 1 || corner === 2, south = corner >= 2;
+              const dx = Math.min(r.width / 2, Math.max(1, rx / 2)), dy = Math.min(r.height / 2, Math.max(1, ry / 2));
+              points.push([east ? r.right - dx : r.left + dx, south ? r.bottom - dy : r.top + dy]);
+            }
+            points.push([r.left + r.width / 2, r.top + r.height / 2]);
+            // Preserve a bounded multi-point test, never a center-only substitute.
+            paintedInterior = points.length === 5 && new Set(points.map(([x, y]) => `${x},${y}`)).size === 5 && points.every(([x, y]) => inside(x, y));
+          }
+          const unobstructed = visible && insideViewport && unclipped && paintedInterior && points.every(([x, y]) => { const hit = document.elementFromPoint(x, y); return hit !== null && (hit === node || node.contains(hit)); });
+          return { rect: { x: r.x, y: r.y, width: r.width, height: r.height }, visible, insideViewport, unobstructed };
+        }));
+      }
+      Object.assign(context, await page.evaluate(({ view, tab, bookingId, personId }) => {
+        const workspaceNodes=document.querySelectorAll('[data-testid="scheduling-workspace"]'),workspace=workspaceNodes.length===1?workspaceNodes[0]:null;
+        const shown=(node:Element)=>{const r=node.getBoundingClientRect(),s=getComputedStyle(node);return r.width>0&&r.height>0&&s.visibility==="visible"&&s.display!=="none";};
+        const regions=workspace?[...workspace.querySelectorAll(view==="Resurser"?`[data-testid="resource-row-${personId}"]`:view==="Min kalender"?'[aria-label="Egen veckokalender"]':'section[aria-label="Schema"]')].filter(shown):[];
+        const region=regions.length===1?regions[0]:null,bookings=region?[...region.querySelectorAll(`[data-testid="scheduling-booking-${bookingId}"]`)].filter(shown):[];
+        const tabs=workspace?.querySelectorAll(`[data-testid="scheduling-view-${tab}"]`),periods=workspace?.querySelectorAll('select[aria-label="Period"]'),headings=workspace?.querySelectorAll(":scope > h1");
+        return {bookingWithinOwnedContext:Boolean(workspace&&region&&bookings.length===1&&workspace.contains(region)&&region.contains(bookings[0]!)),selectedViewMatches:Boolean(tabs?.length===1&&shown(tabs[0]!)&&tabs[0]!.getAttribute("role")==="tab"&&tabs[0]!.getAttribute("aria-selected")==="true"),weekModeMatches:Boolean(periods?.length===1&&periods[0] instanceof HTMLSelectElement&&periods[0].value==="week"),visibleWitnessMatchesWorkspace:Boolean(workspace&&region&&bookings.length===1&&headings?.length===1&&shown(headings[0]!)&&headings[0]!.textContent?.trim()==="Planering"&&workspace.contains(headings[0]!)&&workspace.contains(bookings[0]!))};
+      }, {view,tab:mapping.tab,bookingId:h.ids.role,personId:h.people[0]!}));
+      synthetic = await identity(); // Recheck identity/menus after framing, immediately before PNG.
+      if (Object.values(synthetic).every(value => value === true) && [context.bookingWithinOwnedContext, context.selectedViewMatches, context.weekModeMatches, context.visibleWitnessMatchesWorkspace].every(value=>value===true) && anchors.every(row => row.rect && row.visible && (row.alias === context.semanticRegionAlias || row.insideViewport && row.unobstructed))) {
+        try {
+          png = await page.screenshot({ fullPage: false, scale: "css", timeout: 5000 });
+          if (png.length > 8_388_608) { png = undefined; captureReason = "capture-oversized"; }
+          else if (png.length < 24 || png.readUInt32BE(16) !== 1440 || png.readUInt32BE(20) !== 1600 || png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") { png = undefined; captureReason = "capture-unavailable"; }
+        } catch { png = undefined; captureReason = "capture-unavailable"; operational = true; }
+      }
+    }
+  } catch { operational = true; }
+  finally {
+    // Viewport restoration precedes original scroll offsets; never attach retained PNG first.
+    try { await page.setViewportSize(viewportRestoration.before); viewportRestoration.restored = page.viewportSize(); viewportRestoration.restorationVerified = viewportRestoration.restored?.width === 1440 && viewportRestoration.restored?.height === 1000; if (!viewportRestoration.restorationVerified) operational = true; } catch { viewportRestoration.restored = page.viewportSize(); viewportRestoration.restorationVerified = false; operational = true; }
+    // Restore in reverse order even after refusal/throw. Do not serialize element handles or errors.
+    for (const owner of [...owners].reverse()) {
+      try {
+        if (!contextPositionValid(owner.row.before)) throw unavailable();
+        const p = owner.row.before;
+        if (owner.handle) await owner.handle.evaluate((node, p) => { if (!node.isConnected) throw new Error("Required scheduling context framing unavailable."); node.scrollTo({ left: p.x, top: p.y, behavior: "instant" }); }, p);
+        else await page.evaluate(p => window.scrollTo({ left: p.x, top: p.y, behavior: "instant" }), p);
+        owner.row.restored = await readOwner(owner);
+        owner.row.restorationVerified = contextPositionValid(owner.row.restored) && owner.row.restored.x === p.x && owner.row.restored.y === p.y;
+        if (!owner.row.restorationVerified) operational = true;
+      } catch { owner.row.restorationVerified = false; operational = true; }
+    }
+    // A later ancestor restore can move a descendant: verify all retained owners once more.
+    for (const owner of owners) {
+      try {
+        owner.row.restored = await readOwner(owner);
+        owner.row.restorationVerified = contextPositionValid(owner.row.before) && contextPositionValid(owner.row.restored) && owner.row.before.x === owner.row.restored.x && owner.row.before.y === owner.row.restored.y;
+        if (!owner.row.restorationVerified) operational = true;
+      } catch { owner.row.restorationVerified = false; operational = true; }
+      try { await owner.handle?.dispose(); } catch { operational = true; }
+    }
+    viewportRestoration.restored = page.viewportSize();
+    viewportRestoration.restorationVerified = viewportRestoration.restorationVerified === true && viewportRestoration.restored?.width === 1440 && viewportRestoration.restored?.height === 1000;
+    if (!viewportRestoration.restorationVerified) operational = true;
+    expectedTenant = ""; expectedManager = "";
+  }
+  const restoredViewport = viewportRestoration.restored;
+  if (restoredViewport !== null && !(restoredViewport.width === 1440 && (restoredViewport.height === 1000 || restoredViewport.height === 1600))) throw unavailable(); // Unsupported observation is not coerced to null.
+  let decision = contextFrameDecision(synthetic, anchors, scroll, context);
+  if (operational) decision = { outcome: "operational-failed", reasons: [viewportRestoration.restorationVerified !== true || scroll.some(row => row.restorationVerified !== true) ? "restoration-unverified" : "capture-unavailable"] };
+  else if (captureReason) decision = { outcome: "operational-failed", reasons: [captureReason] };
+  if (decision.outcome === "captured" && !png) decision = { outcome: "operational-failed", reasons: ["capture-unavailable"] };
+  const sidecar = { schemaVersion: 3, evidence: "scheduling-context-framing", frameRole: "header-plus-booking", view, mode: "week", role: "manager",
+    attachment: mapping.attachment, originalAttachment: mapping.originalAttachment, viewport: { width: 1440, height: 1600 }, coordinateSpace: "viewport-css-px", synthetic, anchors, scroll, context, viewportRestoration, ...decision };
+  const body = Buffer.from(JSON.stringify(sidecar), "utf8");
+  if (body.length > 16_384) throw unavailable();
+  try {
+    if (decision.outcome === "captured") await testInfo.attach(mapping.attachment, { body: png!, contentType: "image/png" });
+    await testInfo.attach(`${mapping.attachment}-framing`, { body, contentType: "application/json" });
+  } catch { throw unavailable(); }
+  if (decision.outcome === "operational-failed") throw unavailable();
+}
+// CONTEXT-FRAMING-V4-END
+
+// BOOKING-KEYBOARD-V3-BEGIN — PRIVATE SNAPSHOT ONLY; exact source activation required.
+type BookingKeyPhase = "phone-draft" | "desktop-draft" | "phone-retry" | "desktop-retry";
+type BookingKeyAlias = "description" | "status" | "close" | "primary";
+type BookingKeySample = { alias: BookingKeyAlias; arrivalKey: "Tab" | "Shift+Tab"; enabled: boolean | null; focused: boolean | null; focusVisible: boolean | null; inkFocus: boolean | null; primaryInk: boolean | null; primaryWhite: boolean | null; viewportContained: boolean | null; paneContained: boolean | null; footerClear: boolean | null; interiorHit: boolean | null; rect: { x: number; y: number; width: number; height: number } | null };
+type BookingDisabledSample = { alias: "description" | "status" | "close"; inheritedDisabled: boolean | null; active: boolean | null; forwardBypass: boolean | null; reverseBypass: boolean | null };
+type BookingKeyRow = { phase: BookingKeyPhase; viewport: { width: number; height: number }; entered: boolean; completed: boolean; outcome: "passed" | "failed" | "unavailable"; state: { readyConflictFree: boolean | null; unresolvedSave: boolean | null; busyFalse: boolean | null; expectedTargets: boolean | null; expectedDisabled: boolean | null; retryTabPopulation: boolean | null; initialFocusAllowed: boolean | null }; keys: { Tab: number; "Shift+Tab": number; total: number }; samples: BookingKeySample[]; disabled: BookingDisabledSample[]; disabledSkipped: boolean | null; transit: { headerReached: boolean | null; forwardToPrimary: boolean | null; reverseToHeader: boolean | null; reverseWrapToPrimary: boolean | null }; inputUnchanged: boolean | null; restoration: { originalLive: boolean | null; focusRestored: boolean | null; scrollRestored: boolean | null; handlesDisposed: boolean | null }; reasons: string[] };
+const bookingKeyRows = new WeakMap<TestInfo, { rows: BookingKeyRow[]; overflow: boolean; finalized: boolean }>();
+const bookingKeyOrder = ["phone-draft", "desktop-draft", "phone-retry", "desktop-retry"] as const;
+function bookingInkInset(value: string) {
+  if (value.length > 4096) return false;
+  const layers: string[] = []; let depth = 0, start = 0;
+  for (let i=0;i<value.length;i++) { const c=value[i];if(c==="(")depth++;else if(c===")"){if(--depth<0)return false;}else if(c===","&&depth===0){layers.push(value.slice(start,i));start=i+1;} }
+  if(depth!==0)return false;layers.push(value.slice(start));if(layers.length>8)return false;
+  let ink=0;
+  for(const raw of layers){let layer=raw.replace(/\s/g,"");const inset=layer.startsWith("inset")||layer.endsWith("inset");if(layer.startsWith("inset"))layer=layer.slice(5);else if(layer.endsWith("inset"))layer=layer.slice(0,-5);
+    if(inset&&layer==="rgb(13,13,15)0px0px0px1px")ink++;
+    else if(!/^(?:rgba\(0,0,0,0\)|transparent)0px0px0px0px$/.test(layer))return false;
+  }
+  return ink===1;
+}
+async function observeBookingKeyboard(h: SchedulingViewsHarness, testInfo: TestInfo, phase: BookingKeyPhase) {
+  const unavailable = () => new Error("Required booking keyboard observation unavailable.");
+  const state = bookingKeyRows.get(testInfo) ?? { rows: [], overflow: false, finalized: false };
+  bookingKeyRows.set(testInfo, state);
+  if (state.finalized || state.rows.length >= 4 || phase !== bookingKeyOrder[state.rows.length]) { state.overflow = true; throw unavailable(); }
+  const retry = phase.endsWith("retry"), phone = phase.startsWith("phone"), page = h.page, editor = h.editor;
+  const row: BookingKeyRow = { phase, viewport: { width: phone ? 360 : 1440, height: phone ? 640 : 1000 }, entered: true, completed: false, outcome: "unavailable", state: { readyConflictFree: null, unresolvedSave: null, busyFalse: null, expectedTargets: null, expectedDisabled: null, retryTabPopulation: null, initialFocusAllowed: null }, keys: { Tab: 0, "Shift+Tab": 0, total: 0 }, samples: [], disabled: [], disabledSkipped: null, transit: { headerReached: null, forwardToPrimary: null, reverseToHeader: null, reverseWrapToPrimary: null }, inputUnchanged: null, restoration: { originalLive: null, focusRestored: null, scrollRestored: null, handlesDisposed: null }, reasons: [] };
+  state.rows.push(row);
+  const fail = (reason: string): never => { if (!row.reasons.includes(reason) && row.reasons.length < 4) row.reasons.push(reason); throw unavailable(); };
+  const targets = { description: editor.getByTestId("booking-description"), status: editor.getByTestId("booking-status"), close: editor.getByTestId("booking-close"), primary: editor.getByTestId(retry ? "booking-retry" : "booking-save") };
+  const header = editor.getByRole("button", { name: "Stäng", exact: true });
+  let owned: import("@playwright/test").JSHandle<{
+    dialog: Element; form: Element; pane: HTMLElement; main: HTMLElement; original: HTMLElement;
+    values: { element: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement; value: string; checked: boolean | null; disabled: boolean }[];
+    windowBefore: { x: number; y: number }; mainBefore: { x: number; y: number }; paneBefore: { x: number; y: number };
+  }> | undefined;
+  const unchanged = async () => {
+    if (!owned) return false;
+    return owned.evaluate(s => s.dialog.isConnected && s.form.isConnected && s.values.every(v => v.element.isConnected && s.form.contains(v.element) && v.element.value === v.value && (!(v.element instanceof HTMLInputElement) || v.element.checked === v.checked) && v.element.matches(":disabled") === v.disabled)
+      && s.form.querySelectorAll("input,select,textarea").length === s.values.length);
+  };
+  const focused = async (target: Locator) => target.evaluate(node => document.activeElement === node);
+  const press = async (key: "Tab" | "Shift+Tab", expected?: Locator) => {
+    const total = state.rows.reduce((sum, item) => sum + item.keys.total, 0);
+    if (row.keys.total >= (retry ? 5 : 72) || total >= 154) { state.overflow = true; fail("traversal-failed"); }
+    await page.keyboard.press(key); row.keys[key]++; row.keys.total++;
+    if (expected && !await focused(expected)) fail("traversal-failed");
+    row.inputUnchanged = await unchanged(); if (!row.inputUnchanged) fail("input-changed");
+  };
+  const sample = async (alias: BookingKeyAlias, arrivalKey: "Tab" | "Shift+Tab") => {
+    const target = targets[alias];
+    // Native key focus is already proven. This is ordinary scroll, never a proof .focus().
+    await target.scrollIntoViewIfNeeded({ timeout: 5000 });
+    await target.evaluate((node, alias) => {
+      const dialog=node.closest('[role="dialog"]'),pane=dialog?.querySelector<HTMLElement>(".overflow-y-auto"),form=node.closest('form[data-testid="booking-editor"]');
+      const footer=form?.querySelector('[data-testid="booking-save"], [data-testid="booking-retry"]')?.parentElement;
+      if(!pane||!footer||footer.contains(node))return;
+      const r=node.getBoundingClientRect(),p=pane.getBoundingClientRect(),f=footer.getBoundingClientRect(),expand=alias==="description"||alias==="status"?0:4;
+      const top=Math.max(0,p.top),bottom=Math.min(innerHeight,p.bottom,f.top),delta=r.bottom+expand>bottom?r.bottom+expand-bottom:r.top-expand<top?r.top-expand-top:0;
+      if(!Number.isFinite(delta)||Math.abs(delta)>1_000_000)throw new Error("Required booking keyboard observation unavailable.");
+      pane.scrollBy({top:delta,left:0,behavior:"instant"});
+    },alias);
+    const rawShadow = await target.evaluate(node => getComputedStyle(node).boxShadow);
+    const observed = await target.evaluate((node, { alias, insetInk, rawShadow }) => {
+      const e = node as HTMLElement, s = getComputedStyle(e), r = e.getBoundingClientRect();
+      const dialog = e.closest('[role="dialog"]'), pane = dialog?.querySelector<HTMLElement>(".overflow-y-auto"), form = e.closest('form[data-testid="booking-editor"]');
+      const primary = form?.querySelector('[data-testid="booking-save"], [data-testid="booking-retry"]'), footer = primary?.parentElement;
+      const finite = [r.x, r.y, r.width, r.height].every(Number.isFinite) && Math.abs(r.x) <= 1_000_000 && Math.abs(r.y) <= 1_000_000 && r.width > 0 && r.width <= 1_000_000 && r.height > 0 && r.height <= 1_000_000;
+      // Method-v3 locked Field classification: TEXTAREA and native SELECT use1px inset.
+      const inset = alias === "description" || alias === "status", expand = inset ? 0 : 4;
+      const ink = (v: string) => v.replace(/\s/g, "") === "rgb(13,13,15)";
+      const outlineInk = s.outlineWidth === "2px" && s.outlineStyle === "solid" && s.outlineOffset === "2px" && ink(s.outlineColor);
+      const bounds = { left: r.left - expand, right: r.right + expand, top: r.top - expand, bottom: r.bottom + expand };
+      const viewportContained = finite && bounds.left >= 0 && bounds.top >= 0 && bounds.right <= innerWidth && bounds.bottom <= innerHeight;
+      let paneContained = Boolean(pane), footerClear = Boolean(footer);
+      for (let ancestor = e.parentElement; ancestor; ancestor = ancestor.parentElement) {
+        const style = getComputedStyle(ancestor), a = ancestor.getBoundingClientRect();
+        if (style.visibility !== "visible" || style.display === "none" || Number(style.opacity) === 0) paneContained = false;
+        if (/(auto|scroll|hidden|clip)/.test(style.overflowX) && (bounds.left < a.left + ancestor.clientLeft || bounds.right > a.left + ancestor.clientLeft + ancestor.clientWidth)) paneContained = false;
+        if (/(auto|scroll|hidden|clip)/.test(style.overflowY) && (bounds.top < a.top + ancestor.clientTop || bounds.bottom > a.top + ancestor.clientTop + ancestor.clientHeight)) paneContained = false;
+      }
+      if (pane) { const p = pane.getBoundingClientRect(); paneContained = paneContained && bounds.left >= p.left && bounds.right <= p.right && bounds.top >= p.top && bounds.bottom <= p.bottom; }
+      if (footer) { const f = footer.getBoundingClientRect(); footerClear = footer.contains(e) ? bounds.left >= f.left && bounds.right <= f.right && bounds.top >= f.top && bounds.bottom <= f.bottom : bounds.bottom <= f.top; }
+      const points = [[r.left+r.width/2,r.top+r.height/2],[r.left+r.width/5,r.top+r.height/2],[r.right-r.width/5,r.top+r.height/2],[r.left+r.width/2,r.top+r.height/5],[r.left+r.width/2,r.bottom-r.height/5]];
+      const interiorHit = finite && s.visibility === "visible" && s.display !== "none" && Number(s.opacity) > 0 && points.every(([x,y])=>{const hit=document.elementFromPoint(x!,y!);return hit!==null&&(hit===e||e.contains(hit));});
+      return { enabled: !e.matches(":disabled"), focused: document.activeElement === e, focusVisible: e.matches(":focus-visible"), inkFocus: inset ? insetInk && s.boxShadow === rawShadow && s.outlineStyle === "none" : outlineInk,
+        primaryInk: alias === "primary" ? ink(s.backgroundColor) : null, primaryWhite: alias === "primary" ? s.color.replace(/\s/g, "") === "rgb(255,255,255)" : null,
+        viewportContained, paneContained, footerClear, interiorHit, rect: finite ? { x:r.x,y:r.y,width:r.width,height:r.height } : null };
+    }, { alias, insetInk: bookingInkInset(rawShadow), rawShadow });
+    const value: BookingKeySample = { alias, arrivalKey, ...observed }; row.samples.push(value);
+    if (!value.enabled || !value.focused || !value.focusVisible || !value.inkFocus || alias === "primary" && (!value.primaryInk || !value.primaryWhite)) fail("style-refused");
+    if (!value.rect || !value.viewportContained || !value.paneContained || !value.footerClear || !value.interiorHit) fail("geometry-refused");
+    row.inputUnchanged = await unchanged(); if (!row.inputUnchanged) fail("input-changed");
+  };
+  let failed = false;
+  try {
+    const viewport = page.viewportSize(); if (!viewport || viewport.width !== row.viewport.width || viewport.height !== row.viewport.height) fail("viewport-unavailable");
+    // Reuse the original conflict-free state; no extra click, fixture or save.
+    await expect(editor.getByTestId("booking-conflict-free")).toBeVisible();
+    await expect(targets.primary).toBeEnabled();
+    for (const [alias, target] of Object.entries(targets)) {
+      if (await target.count() !== 1) fail("target-unavailable");
+      const correct = await target.evaluate((node, alias) => node.tagName === (alias === "description" ? "TEXTAREA" : alias === "status" ? "SELECT" : "BUTTON") && (!(node instanceof HTMLButtonElement) || node.type === (alias === "primary" ? "submit" : "button")), alias);
+      if (!correct) fail("target-unavailable");
+    }
+    if (await header.count() !== 1 || !await header.evaluate(node => node instanceof HTMLButtonElement && node.type === "button" && !node.matches(":disabled")) || await editor.locator(".overflow-y-auto").count() !== 1 || await page.locator("main#main-content").count() !== 1) fail("target-unavailable");
+    owned = await editor.evaluateHandle(dialog => {
+      const form = dialog.querySelector('form[data-testid="booking-editor"]'), pane = dialog.querySelector<HTMLElement>(".overflow-y-auto"), main = document.querySelector<HTMLElement>("main#main-content"), original = document.activeElement;
+      if (!form || !pane || !main || !(original instanceof HTMLElement)) throw new Error("Required booking keyboard observation unavailable.");
+      return { dialog, form, pane, main, original,
+        values: [...form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input,select,textarea")].map(element => ({ element, value: element.value, checked: element instanceof HTMLInputElement ? element.checked : null, disabled: element.matches(":disabled") })),
+        windowBefore: { x: scrollX, y: scrollY }, mainBefore: { x: main.scrollLeft, y: main.scrollTop }, paneBefore: { x: pane.scrollLeft, y: pane.scrollTop } };
+    });
+    row.state = await editor.evaluate((dialog, retry) => {
+      const form=dialog.querySelector('[data-testid="booking-editor"]'),description=dialog.querySelector('[data-testid="booking-description"]'),status=dialog.querySelector('[data-testid="booking-status"]'),close=dialog.querySelector('[data-testid="booking-close"]');
+      const primary=dialog.querySelector(retry?'[data-testid="booking-retry"]':'[data-testid="booking-save"]');
+      const header=[...dialog.querySelectorAll('button[aria-label="Stäng"]')], disabled=[description,status,close];
+      const focusables=[...dialog.querySelectorAll('a[href], button:not(:disabled), input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"]):not([aria-disabled="true"])')];
+      const order=[header[0],...disabled,primary];
+      const ordered=order.every(Boolean)&&order.slice(0,-1).every((e,i)=>Boolean(e!.compareDocumentPosition(order[i+1]!)&Node.DOCUMENT_POSITION_FOLLOWING));
+      return {readyConflictFree:dialog.querySelectorAll('[data-testid="booking-conflict-free"]').length===1,unresolvedSave:dialog.querySelectorAll('[data-testid="booking-unresolved-save"]').length===1,busyFalse:form?.getAttribute("aria-busy")==="false",
+        expectedTargets:Boolean(description&&status&&close&&primary&&!primary.matches(":disabled")),expectedDisabled:disabled.every(e=>e?.matches(":disabled")),
+        retryTabPopulation:retry?focusables.length===2&&focusables[0]===header[0]&&focusables[1]===primary&&ordered:null,
+        initialFocusAllowed:retry?document.activeElement===dialog||document.activeElement===header[0]||document.activeElement===primary:null};
+    }, retry);
+    if (!row.state.readyConflictFree || row.state.unresolvedSave !== retry || !row.state.busyFalse || !row.state.expectedTargets || row.state.expectedDisabled !== retry || retry && (!row.state.retryTabPopulation || !row.state.initialFocusAllowed)) fail("state-unavailable");
+    if (retry) {
+      for (const alias of ["description","status","close"] as const) row.disabled.push({alias,...await targets[alias].evaluate(node=>({inheritedDisabled:node.matches(":disabled"),active:document.activeElement===node})),forwardBypass:null,reverseBypass:null});
+      if (row.disabled.some(value=>!value.inheritedDisabled||value.active)) fail("state-unavailable");
+      for(let seek=0;!await focused(header)&&seek<2;seek++)await press("Tab");
+      row.transit.headerReached=await focused(header);if(!row.transit.headerReached)fail("traversal-failed");
+      await press("Tab",targets.primary);row.transit.forwardToPrimary=true;
+      for(const value of row.disabled)value.forwardBypass=!await focused(targets[value.alias]);
+      await sample("primary","Tab");
+      await press("Shift+Tab",header);row.transit.reverseToHeader=true;
+      for(const value of row.disabled)value.reverseBypass=!await focused(targets[value.alias]);
+      await press("Shift+Tab",targets.primary);row.transit.reverseWrapToPrimary=true;await sample("primary","Shift+Tab");
+      row.disabledSkipped=row.disabled.every(value=>value.inheritedDisabled===true&&value.active===false&&value.forwardBypass===true&&value.reverseBypass===true);
+      if(!row.disabledSkipped)fail("traversal-failed");
+    } else {
+      if(await targets.description.isDisabled()||await targets.status.isDisabled()||await targets.close.isDisabled())fail("state-unavailable");
+      for(let seek=0;!await focused(targets.description)&&seek<64;seek++)await press("Tab");
+      if(!await focused(targets.description))fail("traversal-failed");
+      await press("Tab",targets.status);await sample("status","Tab");
+      await press("Shift+Tab",targets.description);await sample("description","Shift+Tab");
+      await press("Tab",targets.status);await press("Tab",targets.close);await sample("close","Tab");
+      await press("Tab",targets.primary);await sample("primary","Tab");
+      await press("Shift+Tab",targets.close);await press("Shift+Tab",targets.status);await press("Shift+Tab",targets.description);
+    }
+    row.inputUnchanged=await unchanged();if(!row.inputUnchanged)fail("input-changed");
+  } catch { failed=true;if(!row.reasons.length)row.reasons.push("observation-unavailable"); }
+  finally {
+    if(owned){
+      try { Object.assign(row.restoration,await owned.evaluate(s=>{
+        const originalLive=s.original.isConnected&&s.dialog.isConnected&&s.dialog.contains(s.original)&&!s.original.matches(":disabled");
+        let focusRestored=false,scrollRestored=false;
+        if(originalLive){s.original.focus({preventScroll:true});focusRestored=document.activeElement===s.original;}
+        if(s.main.isConnected&&s.pane.isConnected){s.pane.scrollTo({left:s.paneBefore.x,top:s.paneBefore.y,behavior:"instant"});s.main.scrollTo({left:s.mainBefore.x,top:s.mainBefore.y,behavior:"instant"});window.scrollTo({left:s.windowBefore.x,top:s.windowBefore.y,behavior:"instant"});scrollRestored=s.pane.scrollLeft===s.paneBefore.x&&s.pane.scrollTop===s.paneBefore.y&&s.main.scrollLeft===s.mainBefore.x&&s.main.scrollTop===s.mainBefore.y&&scrollX===s.windowBefore.x&&scrollY===s.windowBefore.y;}
+        return {originalLive,focusRestored:focusRestored&&document.activeElement===s.original,scrollRestored};
+      })); row.inputUnchanged=await unchanged();if(!row.inputUnchanged){failed=true;if(!row.reasons.includes("input-changed")&&row.reasons.length<4)row.reasons.push("input-changed");} }catch{failed=true;}
+      try{await owned.dispose();row.restoration.handlesDisposed=true;}catch{row.restoration.handlesDisposed=false;failed=true;}
+    }
+    if(Object.values(row.restoration).some(value=>value!==true)){failed=true;if(!row.reasons.includes("restoration-unverified")&&row.reasons.length<4)row.reasons.push("restoration-unverified");}
+  }
+  row.completed=!failed;row.outcome=failed?"failed":"passed";
+  if(failed)throw unavailable();
+}
+async function finalizeBookingKeyboard(testInfo: TestInfo) {
+  const state=bookingKeyRows.get(testInfo)??{rows:[],overflow:false,finalized:false};
+  if(state.finalized)throw new Error("Required booking keyboard observation unavailable.");state.finalized=true;bookingKeyRows.set(testInfo,state);
+  const keyTotal=state.rows.reduce((sum,row)=>sum+row.keys.total,0);
+  const complete=!state.overflow&&keyTotal<=154&&state.rows.length===4&&state.rows.every((row,i)=>row.phase===bookingKeyOrder[i]&&row.completed&&row.outcome==="passed"&&row.reasons.length===0);
+  const body=Buffer.from(JSON.stringify({schemaVersion:2,evidence:"booking-editor-keyboard-focus",case:"[P1] 15.1-COMP-003 AC8 360x640 connected agenda/summary and failed save retry preserve unsent input",phases:state.rows,keyTotal,complete,overflow:state.overflow,acceptance:false}),"utf8");
+  if(body.length>16384)throw new Error("Required booking keyboard observation unavailable.");
+  try{await testInfo.attach("booking-editor-keyboard-focus",{body,contentType:"application/json"});}catch{throw new Error("Required booking keyboard observation unavailable.");}
+}
+// BOOKING-KEYBOARD-V3-END
 async function center(locator: Locator) {
   await locator.scrollIntoViewIfNeeded(); await expect(locator).toBeVisible();
   const box = await locator.boundingBox(); if (!box) throw new Error("Actual host has no pointer bounds");
@@ -747,6 +1149,7 @@ test("[P1] 15.1-E2E-006 SCOPE-001 AC1 five projections, periods, filters and too
       }
       if (mode === "week") {
         if (view === "Schema" || view === "Resurser" || view === "Min kalender") {
+          await attachWeekContext(h, testInfo, view);
           await h.block(h.ids.role).scrollIntoViewIfNeeded();
         }
         await attachVisual(h.page, testInfo, ({ Schema: "desktop-schema-week", Resurser: "desktop-resources-week", Team: "desktop-team-week", Beläggning: "desktop-capacity-week", "Min kalender": "desktop-personal-calendar-week" })[view]);
@@ -2027,6 +2430,8 @@ test("[P1] 15.1-COMP-002 AC7 numeric capacity/zero budget/color/full hidden dema
   }
 });
 test("[P1] 15.1-COMP-003 AC8 360x640 connected agenda/summary and failed save retry preserve unsent input", async ({ schedulingViews: h, resourcePage: page }, testInfo) => {
+  let bookingKeyboardPrimary: unknown, bookingKeyboardFailed = false;
+  try {
   await h.seed(); await page.setViewportSize({ width: 360, height: 640 }); await h.open("Schema");
   await expect(page.locator('[aria-label="Agenda"]:visible')).toBeVisible(); await expect(h.block(h.ids.role)).toContainText(h.scenario.assigneeLabels[0]!);
   {
@@ -2082,9 +2487,9 @@ test("[P1] 15.1-COMP-003 AC8 360x640 connected agenda/summary and failed save re
   const dialog = page.getByRole("dialog", { name: "Välj bokningsintervall" });
   await dialog.getByLabel("Intervall start").fill("2026-10-12T14:30"); await dialog.getByLabel("Intervall slut").fill("2026-10-12T15:00"); await dialog.getByLabel("Intervall person").selectOption(h.people[0]!); await dialog.getByRole("button", { name: "Öppna bokningseditor" }).click();
   await h.fillRequired(); const draft = h.scenario.description + " phone unsent input"; await h.editor.getByTestId("booking-description").fill(draft);
-  await attachVisual(page, testInfo, "phone-editor-draft");
+  await attachVisual(page, testInfo, "phone-editor-draft"); await observeBookingKeyboard(h, testInfo, "phone-draft");
   let desktop_dialog_origin_draftError: unknown, desktop_dialog_origin_draftFailed = false;
-  try { await page.setViewportSize({ width: 1440, height: 1000 }); await attachVisual(page, testInfo, "desktop-dialog-origin-draft"); }
+  try { await page.setViewportSize({ width: 1440, height: 1000 }); await attachVisual(page, testInfo, "desktop-dialog-origin-draft"); await observeBookingKeyboard(h, testInfo, "desktop-draft"); }
   catch (error) { desktop_dialog_origin_draftError = error; desktop_dialog_origin_draftFailed = true; }
   finally { try { await page.setViewportSize({ width: 360, height: 640 }); } catch (error) { if (!desktop_dialog_origin_draftFailed) { desktop_dialog_origin_draftError = error; desktop_dialog_origin_draftFailed = true; } } }
   if (desktop_dialog_origin_draftFailed) throw desktop_dialog_origin_draftError;
@@ -2115,7 +2520,7 @@ test("[P1] 15.1-COMP-003 AC8 360x640 connected agenda/summary and failed save re
       expect(phoneSaveFailurePaneBox).not.toBeNull(); expect(phoneSaveFailureFooterBox).not.toBeNull();
       expect(phoneSaveFailureBox!.y).toBeGreaterThanOrEqual(Math.max(0, phoneSaveFailurePaneBox!.y));
       expect(phoneSaveFailureBox!.y + phoneSaveFailureBox!.height).toBeLessThanOrEqual(Math.min(640, phoneSaveFailurePaneBox!.y + phoneSaveFailurePaneBox!.height, phoneSaveFailureFooterBox!.y));
-      await attachVisual(page, testInfo, "phone-editor-save-failure");
+      await attachVisual(page, testInfo, "phone-editor-save-failure"); await observeBookingKeyboard(h, testInfo, "phone-retry");
     } catch (failure) { phoneSaveFailureFailed = true; phoneSaveFailureError = failure; }
     finally {
       try { await phoneSaveFailurePane.evaluate((node, position) => node.scrollTo({ left: position.x, top: position.y, behavior: "instant" }), phoneSaveFailureScroll.pane); expect(await phoneSaveFailurePane.evaluate(node => ({ x: node.scrollLeft, y: node.scrollTop }))).toEqual(phoneSaveFailureScroll.pane); } catch { phoneSaveFailureCleanup.push("dialog-scroll"); }
@@ -2126,7 +2531,7 @@ test("[P1] 15.1-COMP-003 AC8 360x640 connected agenda/summary and failed save re
     if (phoneSaveFailureCleanup.length) throw new Error(`phoneSaveFailure restoration failed: ${phoneSaveFailureCleanup.join(", ")}`);
   }
   let desktop_dialog_origin_save_failureError: unknown, desktop_dialog_origin_save_failureFailed = false;
-  try { await page.setViewportSize({ width: 1440, height: 1000 }); await attachVisual(page, testInfo, "desktop-dialog-origin-save-failure"); }
+  try { await page.setViewportSize({ width: 1440, height: 1000 }); await attachVisual(page, testInfo, "desktop-dialog-origin-save-failure"); await observeBookingKeyboard(h, testInfo, "desktop-retry"); }
   catch (error) { desktop_dialog_origin_save_failureError = error; desktop_dialog_origin_save_failureFailed = true; }
   finally { try { await page.setViewportSize({ width: 360, height: 640 }); } catch (error) { if (!desktop_dialog_origin_save_failureFailed) { desktop_dialog_origin_save_failureError = error; desktop_dialog_origin_save_failureFailed = true; } } }
   if (desktop_dialog_origin_save_failureFailed) throw desktop_dialog_origin_save_failureError;
@@ -2139,6 +2544,11 @@ test("[P1] 15.1-COMP-003 AC8 360x640 connected agenda/summary and failed save re
   catch (error) { desktop_dialog_origin_confirmed_retryError = error; desktop_dialog_origin_confirmed_retryFailed = true; }
   finally { try { await page.setViewportSize({ width: 360, height: 640 }); } catch (error) { if (!desktop_dialog_origin_confirmed_retryFailed) { desktop_dialog_origin_confirmed_retryError = error; desktop_dialog_origin_confirmed_retryFailed = true; } } }
   if (desktop_dialog_origin_confirmed_retryFailed) throw desktop_dialog_origin_confirmed_retryError;
+  } catch (error) { bookingKeyboardPrimary = error; bookingKeyboardFailed = true; }
+  finally {
+    try { await finalizeBookingKeyboard(testInfo); } catch { if (!bookingKeyboardFailed) { bookingKeyboardPrimary = new Error("Required booking keyboard observation unavailable."); bookingKeyboardFailed = true; } }
+  }
+  if (bookingKeyboardFailed) throw bookingKeyboardPrimary;
 });
 test("[P1] 15.1-COMP-003 AC8 month density drilldown and long multi-assignee labels at 360x640", async ({ schedulingViews: h, resourcePage: page }, testInfo) => {
   await h.seed(); await h.open("Schema", "month"); const density = page.locator(`[data-testid="schema-density-day"][data-date="${DATE}"]`); await expect(density).toHaveText("5 bokningar · öppna dag"); await density.click(); await h.settle();

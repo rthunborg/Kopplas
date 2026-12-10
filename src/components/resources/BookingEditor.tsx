@@ -16,8 +16,8 @@ import { RecurrencePreview, type RecurrencePreviewItem } from "./RecurrencePrevi
 import { previewBookingSeriesAction, saveBookingSeriesAction, readBookingSeriesAction } from "@/features/resources/booking-series-actions";
 import { canSaveSeries } from "@/features/resources/booking-series-state";
 
-const fieldClass = "min-h-12 w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600";
-const buttonClass = "min-h-12 rounded-md border border-zinc-300 px-4 py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60";
+const fieldClass = "min-h-12 w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm focus-visible:outline-none focus-visible:inset-ring-1 focus-visible:inset-ring-ink";
+const buttonClass = "min-h-12 rounded-md border border-zinc-300 px-4 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-60";
 export type BookingPrefill = {readonly personId?: string; readonly startsAt?: string; readonly endsAt?: string};
 export function bookingLocalInput(value: string): string {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {timeZone: "Europe/Stockholm", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23"}).formatToParts(new Date(value)).map(p => [p.type,p.value]));
@@ -315,7 +315,7 @@ export function BookingEditor({open, onClose, draft, options: initialOptions, bo
       {discard && <div role="alertdialog" aria-label="Kasta utkast?" data-testid="booking-discard-confirmation" className="space-y-3 rounded-md border border-amber-300 p-3"><p>Kasta osparade ändringar?</p><div className="flex flex-wrap gap-2"><button type="button" data-testid="booking-keep-editing" ref={keepEditing} className={buttonClass} onClick={() => setDiscard(false)}>Fortsätt redigera</button><button type="button" data-testid="booking-discard" className={buttonClass} disabled={pending || unresolved} onClick={() => {if (!pending && !attempted.current) onClose();}}>Kasta utkast</button></div></div>}
       <div className="sticky bottom-0 space-y-5 bg-white">
         {error && <p role="alert" data-testid="booking-save-error" className="rounded-md border border-red-300 bg-red-50 p-3 text-red-800">{error}</p>}
-        <div className="flex flex-wrap justify-end gap-2 border-t border-zinc-200 bg-white py-3"><button type="button" data-testid="booking-close" className={buttonClass} disabled={pending || unresolved} onClick={requestClose}>{success ? "Stäng" : "Avbryt"}</button>{!success && <button type="submit" data-testid={error ? "booking-retry" : "booking-save"} disabled={pending || discard || (!unresolved && preview.status !== "ready") || !!options.error || optionsLoading} className={`${buttonClass} bg-blue-700 text-white`}>{pending ? "Sparar…" : error ? "Försök igen" : preview.warnings.length ? "Boka ändå" : "Spara bokning"}</button>}</div>
+        <div className="flex flex-wrap justify-end gap-2 border-t border-zinc-200 bg-white py-3"><button type="button" data-testid="booking-close" className={buttonClass} disabled={pending || unresolved} onClick={requestClose}>{success ? "Stäng" : "Avbryt"}</button>{!success && <button type="submit" data-testid={error ? "booking-retry" : "booking-save"} disabled={pending || discard || (!unresolved && preview.status !== "ready") || !!options.error || optionsLoading} className={`${buttonClass} bg-ink text-white`}>{pending ? "Sparar…" : error ? "Försök igen" : preview.warnings.length ? "Boka ändå" : "Spara bokning"}</button>}</div>
       </div>
     </form>
   </Dialog>;
