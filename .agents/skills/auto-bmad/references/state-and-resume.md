@@ -357,7 +357,7 @@ publication_operation_json. Workers own only their assigned story's artifacts;
 the coordinator alone owns aggregate state, reports and global ledger.
 
 PR-ready, blocked, pending acceptance and merge verification retain their paths,
-domains, branches, worktrees and slots under the repository-wide cap of two.
+domains, branches, worktrees and slots under the repository-wide cap of 20.
 PR-ready never means integrated or epic done. Resume validates the same run,
 assignment generation, original folder+ID, source/workflow pins and actual PR
 identity; changed candidates invalidate revision-specific evidence. Same-PR fixes

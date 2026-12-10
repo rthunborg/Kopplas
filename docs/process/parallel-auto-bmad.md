@@ -1,7 +1,7 @@
 # Running Auto-BMAD work in parallel
 
 The parallel workflow is opt-in. Ordinary `/auto-bmad epic --epic N` remains sequential.
-Use one coordinator chat and up to two worker chats in separate Git worktrees.
+Use one coordinator chat and up to twenty worker chats in separate Git worktrees.
 Schema 1 supports sprint stories and one epic PR. The restricted
 schema-2 route below supports explicit stories/story-PR plans; synthetic
 qualification is complete; operational/adoption gates remain. Both use one computer and one
@@ -39,7 +39,7 @@ repository-wide claims prevent cross-epic conflicts.
 When the plan is ready:
 
 > /auto-bmad epic --epic 15 --parallel --plan <absolute-path-to-plan.json>
-> Run the approved plan with up to two workers. Give me the assignment artifacts
+> Run the approved plan with up to 20 workers. Give me the assignment artifacts
 > and exact worktree paths for worker chats. Continue integration and epic gates
 > as results become ready; retain existing merge approval rules.
 
@@ -79,7 +79,7 @@ the run ID through the parallel helper, preserving the journal and completed wor
 
 Containers/test data use the resource guard. Workers need separate mutable test
 resources or exclusive test scheduling; worktrees alone do not isolate databases.
-Nested reviewers and tests consume machine capacity, so start with two workers.
+Nested reviewers and tests consume machine capacity, so start with five workers.
 
 ## Limits and adoption
 

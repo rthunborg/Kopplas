@@ -44,7 +44,7 @@ current manifest and dependencies. Resolve each canonical story ID and epic with
 story_plan.py; the planner must not move stories between epics or invent IDs. Do not invent approval or promote pending scope.
 
 The plan records an explicit integration branch/worktree, base commit, workflow
-version, coordinator identity, at most two workers, each story's approved spec path
+version, coordinator identity, a per-plan worker limit from 1 to 20, each story's approved spec path
 and LF-normalized SHA256, required checks, explicit final_required_checks for all epic gates, semantic contracts/dependencies, exact paths or directory
 prefixes and conflict domains. Include per-story bookkeeping paths in write_paths.
 Exclude aggregate sprint status, epic anchors/reports, global deferred ledger and
@@ -246,7 +246,7 @@ Preserve completed work, worktrees, volumes and logs.
 **IN:** explicit reviewed schema-2 plans with `story_source: stories`,
 `publication_strategy: story-pr`, repository identity and `base_branch: main`.
 Reuse this protocol's shared common-Git SQLite authority, explicit owner and claim
-generation, maximum two repository-wide reservations and existing required gates.
+generation, maximum 20 repository-wide worker reservations and existing required gates.
 Schema 1's sprint/integration-branch/epic-PR route above is unchanged.
 **DEFERRED:** cross-host scheduling, automatic fixer lifecycle, automatic claim
 expiry/transfer, active-run upgrades and product enrollment. **SEAM:** future
@@ -287,7 +287,7 @@ worker main merge/deployment is allowed. Do not import whole output directories.
 
 Submit exact-head checks/review and provider-observed immutable publication via
 the existing publish validator. Accepted submission is `pr-ready`, not integrated.
-It retains reservations and counts toward the two-worker cap. The same owner may
+It retains reservations and counts toward the 20-worker repository cap. The same owner may
 resubmit a fixed head on the same PR identity before merge custody, invalidating
 old revision-specific receipts; no replacement PR or new fixer state machine.
 
