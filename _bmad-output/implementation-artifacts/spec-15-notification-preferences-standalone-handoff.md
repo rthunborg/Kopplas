@@ -75,16 +75,30 @@ Historical runs48092616808/4bc7ad84 and48144994866/61c34d51 passed19 first attem
 
 ### Preserve the existing save boundary while grouping
 
-Exact donor carry preserves save/load handlers; grouping follows active manifest order. No runtime qualification yet.
+Exact donor carry preserves save/load handlers; grouping follows active manifest order. Current bounded runtime failed overall; see the qualified N14 result below, which grants no capture or acceptance credit.
 - `src/components/notifications/NotificationPreferences.tsx:13` — `NotificationPreferences`: owns rendered preferences.
 - `src/components/notifications/NotificationPreferences.tsx:19` — `loadPreferences`: preserves persisted-state recovery.
 
 ### Verify owned interaction and cleanup evidence
 
-The exact donor profile case asserts grouping, persistence and controlled error recovery; actual new-head execution is pending.
+The exact donor profile case retains grouping, persistence and controlled error recovery assertions. Current N14 failed both retries with source region and cause UNKNOWN; original assertions and six-role promotion guards remain intact.
 - `tests/e2e/notifications/notifications.atdd.e2e.spec.ts:183` — `Profile preferences group`: starts the affected journey.
 - `playwright.config.ts:65` — `command`: retains configured production build/start.
 
 ## Execution Status
 
 Exact two-file LF carry completed under Root finite activation; raw/LF/Git payloads matched. Step03 actual baseline is `1d8dc53544cd14477a901201a37a317a7448a71d`; original protected source base remains7fd. Frozen intent unchanged. Freeform story_key is unset, so resolved sprint sync is skipped. Index/HEAD remain unchanged; Root alone checkpoints. No install/static/build/runtime/provider action or completion/acceptance claim. Source author STOP after this handback; verification and visual gates remain pending.
+
+## Qualified bounded N14 runtime — 2026-12-11
+
+IN: exact tested head8b9c3d175a76dcbeec8954fc9b10d18225d6546a/tree039b6ca1494b766d89f986c5a4d2322285a0d2cc, workflow449750176/run48802059081/attempt1/job150042440315. Status remains in-progress. Eighteen cases passed first attempt; N14 (ordinal13) failed retries0 and1, both with errorObservedtrue and sourceRegion UNKNOWN. Global errors0, native result NATIVE_REJECTED and privacy CLEAR do not qualify the failed case. Initial eligible overrides and the actual failure cause remain unverified. Qualified captures0; acceptance credit0.
+
+All19 case identities, original assertions, conditional default-pair observation, save/reload/recovery/restore behavior and six-role promotion guards remain preserved. A future method proposal is unimplemented and supplies no new diagnosis or evidence. No 35.15 handoff, integration, visual acceptance or release readiness is established.
+
+Independent High closed-facts review1ae80ede990d8f4f08ed72444cfa4267197a894f32afa2de22c7e9996e9201d1 (freeze72650c8e,71 members) and Root qualified handback12be6136b3637bbc8254188f7c03bd5ded72395a92487d2ddc83584dc7a9402c/freezeb5e97c58 qualify only this bounded failed result and its explicit limits. This notes author reran no reader, tests or runtime. Earlier source/static proofs remain separate from this actual failed execution.
+
+External Stop steps13/14 and upload15 succeeded. CLI process group settled; Playwright teardown was reported and the fixture returned observably. Detached server, Auth, remaining rows and physical shutdown/destruction remain UNKNOWN. Reported teardown/return and external Stop success do not establish physical or Auth absence.
+
+Artifact16530489841 was read exactly once under admission2bcc: same foreground PTY12095, two physical handoffs, reader native0, raw archive/native disk/PNG retention0 and read budget consumed/closed. Prior874 two-GET history is distinct and remains closed. A local pre-GET INPUT_REFUSED from the imported145 versus CLI166 source-bound runtime mismatch was corrected only in private Root data assembly after exact argument-parser declaration-prefix High GO47c8129c; no caller/code/product change followed. The generic exception's internal cause remains unknown and is not attributed to the native N14 failure. No further read or run is implied.
+
+Tested-source Preview pointer only: https://vercel.com/enhancior/kopplas/HpdMGci8XUVd8dnuuuWvTqhnrvSx (metadata receipt5d1f0b286bd9532d1059d306499f1fd5e311690a3ee5a9f33aa1e07b7ede8eab). This is not UI proof. DEFERRED: successful current all19/six-role capture qualification, human/physical/AT/formal25 and release gates. SEAM: any later notes materialization, source correction, integration/handoff or runtime/evidence action requires its own applicable exact allocation; this private postimage activates none. Existing reservations, historical failures and acceptance holds remain intact.
