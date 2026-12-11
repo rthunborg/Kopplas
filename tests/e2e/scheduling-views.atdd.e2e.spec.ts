@@ -510,6 +510,7 @@ async function observeBookingKeyboard(h: SchedulingViewsHarness, testInfo: TestI
   const header = editor.getByRole("button", { name: "Stäng", exact: true });
   let owned: import("@playwright/test").JSHandle<{
     dialog: Element; form: Element; pane: HTMLElement; main: HTMLElement; original: HTMLElement;
+    primary: HTMLButtonElement; close: HTMLButtonElement; actionRow: HTMLElement;
     values: { element: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement; value: string; checked: boolean | null; disabled: boolean }[];
     windowBefore: { x: number; y: number }; mainBefore: { x: number; y: number }; paneBefore: { x: number; y: number };
   }> | undefined;
@@ -539,11 +540,20 @@ async function observeBookingKeyboard(h: SchedulingViewsHarness, testInfo: TestI
       if(!Number.isFinite(delta)||Math.abs(delta)>1_000_000)throw new Error("Required booking keyboard observation unavailable.");
       pane.scrollBy({top:delta,left:0,behavior:"instant"});
     },alias);
+    const retainedOwner = owned; if (!retainedOwner) return fail("target-unavailable");
     const rawShadow = await target.evaluate(node => getComputedStyle(node).boxShadow);
-    const observed = await target.evaluate((node, { alias, insetInk, rawShadow }) => {
+    const observed = await target.evaluate((node, { alias, insetInk, rawShadow, owner, retry }) => {
       const e = node as HTMLElement, s = getComputedStyle(e), r = e.getBoundingClientRect();
-      const dialog = e.closest('[role="dialog"]'), pane = dialog?.querySelector<HTMLElement>(".overflow-y-auto"), form = e.closest('form[data-testid="booking-editor"]');
-      const primary = form?.querySelector('[data-testid="booking-save"], [data-testid="booking-retry"]'), footer = primary?.parentElement;
+      const { dialog, pane, form, primary, close, actionRow: footer } = owner;
+      const primaries = dialog.querySelectorAll('[data-testid="booking-save"], [data-testid="booking-retry"]'), closes = dialog.querySelectorAll('[data-testid="booking-close"]');
+      const forms = dialog.querySelectorAll('form[data-testid="booking-editor"]'), panes = dialog.querySelectorAll(".overflow-y-auto");
+      const ownerValid = dialog.isConnected && form.isConnected && pane.isConnected && primary.isConnected && close.isConnected && footer.isConnected
+        && forms.length === 1 && forms[0] === form && panes.length === 1 && panes[0] === pane && pane.contains(form) && dialog.contains(pane)
+        && e.closest('[role="dialog"]') === dialog && e.closest('form[data-testid="booking-editor"]') === form && pane.contains(e) && e.closest("form") === form
+        && primaries.length === 1 && primaries[0] === primary && closes.length === 1 && closes[0] === close && primary !== close
+        && primary.parentElement === footer && close.parentElement === footer && form.contains(footer) && pane.contains(footer) && primary.type === "submit" && close.type === "button" && primary.form === form && close.form === form
+        && primary.getAttribute("data-testid") === (retry ? "booking-retry" : "booking-save")
+        && (alias === "primary" ? e === primary : alias === "close" ? e === close : e !== primary && e !== close);
       const finite = [r.x, r.y, r.width, r.height].every(Number.isFinite) && Math.abs(r.x) <= 1_000_000 && Math.abs(r.y) <= 1_000_000 && r.width > 0 && r.width <= 1_000_000 && r.height > 0 && r.height <= 1_000_000;
       // Method-v3 locked Field classification: TEXTAREA and native SELECT use1px inset.
       const inset = alias === "description" || alias === "status", expand = inset ? 0 : 4;
@@ -551,7 +561,7 @@ async function observeBookingKeyboard(h: SchedulingViewsHarness, testInfo: TestI
       const outlineInk = s.outlineWidth === "2px" && s.outlineStyle === "solid" && s.outlineOffset === "2px" && ink(s.outlineColor);
       const bounds = { left: r.left - expand, right: r.right + expand, top: r.top - expand, bottom: r.bottom + expand };
       const viewportContained = finite && bounds.left >= 0 && bounds.top >= 0 && bounds.right <= innerWidth && bounds.bottom <= innerHeight;
-      let paneContained = Boolean(pane), footerClear = Boolean(footer);
+      let paneContained = Boolean(pane) && ownerValid, footerClear = false;
       for (let ancestor = e.parentElement; ancestor; ancestor = ancestor.parentElement) {
         const style = getComputedStyle(ancestor), a = ancestor.getBoundingClientRect();
         if (style.visibility !== "visible" || style.display === "none" || Number(style.opacity) === 0) paneContained = false;
@@ -559,13 +569,23 @@ async function observeBookingKeyboard(h: SchedulingViewsHarness, testInfo: TestI
         if (/(auto|scroll|hidden|clip)/.test(style.overflowY) && (bounds.top < a.top + ancestor.clientTop || bounds.bottom > a.top + ancestor.clientTop + ancestor.clientHeight)) paneContained = false;
       }
       if (pane) { const p = pane.getBoundingClientRect(); paneContained = paneContained && bounds.left >= p.left && bounds.right <= p.right && bounds.top >= p.top && bounds.bottom <= p.bottom; }
-      if (footer) { const f = footer.getBoundingClientRect(); footerClear = footer.contains(e) ? bounds.left >= f.left && bounds.right <= f.right && bounds.top >= f.top && bounds.bottom <= f.bottom : bounds.bottom <= f.top; }
+      if (ownerValid) {
+        const f = footer.getBoundingClientRect();
+        if (alias === "primary" || alias === "close") {
+          const fs = getComputedStyle(footer), rowFinite = [f.x,f.y,f.width,f.height,f.left,f.right,f.top,f.bottom].every(Number.isFinite)
+            && Math.abs(f.x) <= 1_000_000 && Math.abs(f.y) <= 1_000_000 && f.width > 0 && f.width <= 1_000_000 && f.height > 0 && f.height <= 1_000_000;
+          const rowVisibleNonclip = fs.visibility === "visible" && fs.display !== "none" && Number.isFinite(Number(fs.opacity)) && Number(fs.opacity) > 0 && fs.overflowX === "visible" && fs.overflowY === "visible";
+          // The owned non-clipping action row contains the control border box, not its outside outline.
+          // Full outline bounds still pass the original viewport/pane/every-real-clip checks above.
+          footerClear = finite && rowFinite && rowVisibleNonclip && r.left >= f.left && r.right <= f.right && r.top >= f.top && r.bottom <= f.bottom;
+        } else footerClear = bounds.bottom <= f.top;
+      }
       const points = [[r.left+r.width/2,r.top+r.height/2],[r.left+r.width/5,r.top+r.height/2],[r.right-r.width/5,r.top+r.height/2],[r.left+r.width/2,r.top+r.height/5],[r.left+r.width/2,r.bottom-r.height/5]];
       const interiorHit = finite && s.visibility === "visible" && s.display !== "none" && Number(s.opacity) > 0 && points.every(([x,y])=>{const hit=document.elementFromPoint(x!,y!);return hit!==null&&(hit===e||e.contains(hit));});
       return { enabled: !e.matches(":disabled"), focused: document.activeElement === e, focusVisible: e.matches(":focus-visible"), inkFocus: inset ? insetInk && s.boxShadow === rawShadow && s.outlineStyle === "none" : outlineInk,
         primaryInk: alias === "primary" ? ink(s.backgroundColor) : null, primaryWhite: alias === "primary" ? s.color.replace(/\s/g, "") === "rgb(255,255,255)" : null,
         viewportContained, paneContained, footerClear, interiorHit, rect: finite ? { x:r.x,y:r.y,width:r.width,height:r.height } : null };
-    }, { alias, insetInk: bookingInkInset(rawShadow), rawShadow });
+    }, { alias, insetInk: bookingInkInset(rawShadow), rawShadow, owner: retainedOwner, retry });
     const value: BookingKeySample = { alias, arrivalKey, ...observed }; row.samples.push(value);
     if (!value.enabled || !value.focused || !value.focusVisible || !value.inkFocus || alias === "primary" && (!value.primaryInk || !value.primaryWhite)) fail("style-refused");
     if (!value.rect || !value.viewportContained || !value.paneContained || !value.footerClear || !value.interiorHit) fail("geometry-refused");
@@ -583,13 +603,21 @@ async function observeBookingKeyboard(h: SchedulingViewsHarness, testInfo: TestI
       if (!correct) fail("target-unavailable");
     }
     if (await header.count() !== 1 || !await header.evaluate(node => node instanceof HTMLButtonElement && node.type === "button" && !node.matches(":disabled")) || await editor.locator(".overflow-y-auto").count() !== 1 || await page.locator("main#main-content").count() !== 1) fail("target-unavailable");
-    owned = await editor.evaluateHandle(dialog => {
-      const form = dialog.querySelector('form[data-testid="booking-editor"]'), pane = dialog.querySelector<HTMLElement>(".overflow-y-auto"), main = document.querySelector<HTMLElement>("main#main-content"), original = document.activeElement;
-      if (!form || !pane || !main || !(original instanceof HTMLElement)) throw new Error("Required booking keyboard observation unavailable.");
-      return { dialog, form, pane, main, original,
+    try { owned = await editor.evaluateHandle((dialog, retry) => {
+      const forms = dialog.querySelectorAll('form[data-testid="booking-editor"]'), panes = dialog.querySelectorAll<HTMLElement>(".overflow-y-auto");
+      const form = forms.length === 1 ? forms[0] : null, pane = panes.length === 1 ? panes[0] : null, main = document.querySelector<HTMLElement>("main#main-content"), original = document.activeElement;
+      const primaries = dialog.querySelectorAll('[data-testid="booking-save"], [data-testid="booking-retry"]'), closes = dialog.querySelectorAll('[data-testid="booking-close"]');
+      const primary = primaries.length === 1 ? primaries[0] : null, close = closes.length === 1 ? closes[0] : null, actionRow = primary?.parentElement;
+      if (!dialog.isConnected || !form || !form.isConnected || !pane || !pane.isConnected || !pane.contains(form) || !dialog.contains(pane) || !main || !(original instanceof HTMLElement)
+        || !(primary instanceof HTMLButtonElement) || primary.type !== "submit" || !(close instanceof HTMLButtonElement) || close.type !== "button" || primary === close
+        || !primary.isConnected || !close.isConnected || !(actionRow instanceof HTMLElement) || !actionRow.isConnected || close.parentElement !== actionRow
+        || !form.contains(actionRow) || !pane.contains(actionRow) || primary.closest('form[data-testid="booking-editor"]') !== form || close.closest('form[data-testid="booking-editor"]') !== form
+        || primary.closest("form") !== form || close.closest("form") !== form || primary.form !== form || close.form !== form
+        || primary.closest('[role="dialog"]') !== dialog || close.closest('[role="dialog"]') !== dialog || primary.getAttribute("data-testid") !== (retry ? "booking-retry" : "booking-save")) throw new Error("Required booking keyboard observation unavailable.");
+      return { dialog, form, pane, main, original, primary, close, actionRow,
         values: [...form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input,select,textarea")].map(element => ({ element, value: element.value, checked: element instanceof HTMLInputElement ? element.checked : null, disabled: element.matches(":disabled") })),
         windowBefore: { x: scrollX, y: scrollY }, mainBefore: { x: main.scrollLeft, y: main.scrollTop }, paneBefore: { x: pane.scrollLeft, y: pane.scrollTop } };
-    });
+    }, retry); } catch { fail("target-unavailable"); }
     row.state = await editor.evaluate((dialog, retry) => {
       const form=dialog.querySelector('[data-testid="booking-editor"]'),description=dialog.querySelector('[data-testid="booking-description"]'),status=dialog.querySelector('[data-testid="booking-status"]'),close=dialog.querySelector('[data-testid="booking-close"]');
       const primary=dialog.querySelector(retry?'[data-testid="booking-retry"]':'[data-testid="booking-save"]');
