@@ -290,6 +290,151 @@ function contextFrameDecision(synthetic: ContextSynthetic, anchors: ContextAncho
   }
   return { outcome: reasons.length ? "framing-unavailable" as const : "captured" as const, reasons };
 }
+// CONDITIONAL-NORMAL-SCROLL-BEGIN: RAM-only model; no emitted fields or alternate owner.
+type ContextAxisModel = { positions: number[]; minimum: number[]; maximum: number[]; edges: number[][] };
+type ContextNormalModel = { ownerProof: boolean[]; x: ContextAxisModel; y: ContextAxisModel; scrollY: boolean[]; portScrollX: boolean };
+type ContextNormalPosition = { x: number[]; y: number[] };
+type ContextElementHandle = NonNullable<Awaited<ReturnType<Locator["elementHandle"]>>>;
+function contextAxisCandidate(model: ContextAxisModel | null): number[] | null {
+  if (!model || ![model.positions, model.minimum, model.maximum].every(a => Array.isArray(a) && a.length === 3)
+    || !Array.isArray(model.edges) || model.edges.length > 384) return null;
+  const finite = (n: unknown, cap: number): n is number => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= cap;
+  if (![...model.positions, ...model.minimum, ...model.maximum].every(n => finite(n, 1_000_000))) return null;
+  if (model.positions.some((p, i) => model.minimum[i]! < 0 || p < model.minimum[i]! || p > model.maximum[i]!)) return null;
+  const edges = model.edges.map(e => [...e]);
+  if (edges.some(e => e.length !== 3 || !Number.isInteger(e[0]) || !Number.isInteger(e[1]) || e[0]! < 0 || e[0]! > 3 || e[1]! < 0 || e[1]! > 3 || !finite(e[2], 2_000_000))) return null;
+  for (let i = 0; i < 3; i++) {
+    edges.push([i, i + 1, model.maximum[i]! - model.positions[i]!]);
+    edges.push([i + 1, i, model.positions[i]! - model.minimum[i]!]);
+  }
+  // Preserve current coordinates whenever they already satisfy every measured constraint.
+  if (edges.every(e => 0 <= e[2]!)) return [...model.positions];
+  const distances = Array.from({ length: 4 }, (_, i) => Array.from({ length: 4 }, (_, j) => i === j ? 0 : Infinity));
+  for (const [from, to, bound] of edges) distances[from!]![to!] = Math.min(distances[from!]![to!]!, bound!);
+  for (let k = 0; k < 4; k++) for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+    distances[i]![j] = Math.min(distances[i]![j]!, distances[i]![k]! + distances[k]![j]!);
+  }
+  if (distances.some((row, i) => row[i]! < 0)) return null;
+  const sums = Array.from({ length: 4 }, (_, j) => Math.min(0, ...distances.map(row => row[j]!)));
+  if (edges.some(([from, to, bound]) => sums[to!]! - sums[from!]! > bound!)) return null;
+  const result = model.positions.map((p, i) => p + sums[i + 1]! - sums[i]!);
+  return result.every((n, i) => finite(n, 1_000_000) && n >= model.minimum[i]! && n <= model.maximum[i]!) ? result : null;
+}
+function contextNormalCandidate(model: ContextNormalModel | null): ContextNormalPosition | null {
+  if (!model || !Array.isArray(model.ownerProof) || model.ownerProof.length !== 7 || model.ownerProof.some(v => v !== true)
+    || !Array.isArray(model.scrollY) || model.scrollY.length !== 3 || model.scrollY.some(v => typeof v !== "boolean")
+    || typeof model.portScrollX !== "boolean") return null;
+  const x = contextAxisCandidate(model.x), y = contextAxisCandidate(model.y);
+  if (!x || !y || x[0] !== model.x.positions[0] || x[1] !== model.x.positions[1]
+    || x[2] !== model.x.positions[2] && !model.portScrollX
+    || y.some((n, i) => n !== model.y.positions[i] && !model.scrollY[i])) return null;
+  return { x, y };
+}
+async function contextNormalScroll(page: Page, app: ContextElementHandle, port: ContextElementHandle,
+  targets: ContextElementHandle[], view: ContextFrameView, tab: string, bookingId: string, personId: string): Promise<boolean> {
+  const state = await page.evaluateHandle(({ app, port, targets, view, tab, bookingId, personId }) => {
+    if (!(app instanceof HTMLElement) || !(port instanceof HTMLElement) || targets.length !== 5 || targets.some(n => !(n instanceof HTMLElement))) return null;
+    const a = app, p = port, nodes = targets as HTMLElement[], root = document.scrollingElement;
+    if (!(root instanceof HTMLElement) || root === a || root === p || innerWidth !== 1440 || innerHeight !== 1600) return null;
+    const single = (selector: string) => { const found = document.querySelectorAll(selector); return found.length === 1 ? found[0] : null; };
+    const region = single(view === "Resurser" ? `[data-testid="resource-row-${personId}"]` : view === "Min kalender" ? '[aria-label="Egen veckokalender"]' : 'section[aria-label="Schema"]');
+    if (!region) return null;
+    const ports = region.querySelectorAll(view === "Resurser" ? ":scope > div.overflow-x-auto" : 'section[aria-label="Schema"] > div.overflow-x-auto, :scope > div.overflow-x-auto');
+    const period = single('select[aria-label="Period"]');
+    const ownerProof = [single("main#main-content") === a, ports.length === 1 && ports[0] === p,
+      a.contains(p), p.contains(nodes[4]!), nodes.slice(0, 4).every(n => !p.contains(n)),
+      single("header") === nodes[0] && single(`[data-testid="scheduling-view-${tab}"]`) === nodes[1]
+        && period?.parentElement?.parentElement === nodes[2] && single('[data-testid="scheduling-workspace"] > h1') === nodes[3],
+      region.contains(nodes[4]!) && nodes[4]!.getAttribute("data-testid") === `scheduling-booking-${bookingId}`];
+    if (ownerProof.some(v => v !== true) || !a.isConnected || !p.isConnected || nodes.some(n => !n.isConnected)) return null;
+    const finite = (n: number) => Number.isFinite(n) && Math.abs(n) <= 1_000_000;
+    const style = (n: HTMLElement) => {
+      const s = getComputedStyle(n);
+      if (s.position === "fixed" || s.position === "sticky" || s.transform !== "none" || s.perspective !== "none"
+        || s.translate && s.translate !== "none" || s.rotate && s.rotate !== "none" || s.scale && s.scale !== "none"
+        || s.zoom && s.zoom !== "1" && s.zoom !== "normal" || s.scrollSnapType !== "none"
+        || s.visibility !== "visible" || s.display === "none" || !(Number(s.opacity) > 0)) return null;
+      return [s.overflowX, s.overflowY, s.height, s.minHeight, s.maxHeight, s.direction, s.position, s.transform, s.perspective, s.translate, s.rotate, s.scale, s.zoom, s.scrollSnapType, s.visibility, s.display, s.opacity];
+    };
+    const prefix = (n: HTMLElement) => {
+      const inApp = n !== a && a.contains(n), inPort = n !== p && p.contains(n);
+      return inPort && !inApp ? null : 1 + Number(inApp) + Number(inPort);
+    };
+    const read = (n: HTMLElement) => {
+      const r = n.getBoundingClientRect(), values = [r.x, r.y, r.width, r.height, n.clientLeft, n.clientTop, n.clientWidth, n.clientHeight];
+      const signature = style(n), depth = prefix(n);
+      return signature && depth !== null && values.every(finite) && r.width > 0 && r.height > 0 && n.clientWidth > 0 && n.clientHeight > 0 ? { node: n, values, signature, depth } : null;
+    };
+    const snapshots = new Map<HTMLElement, NonNullable<ReturnType<typeof read>>>();
+    const remember = (n: HTMLElement) => { const current = snapshots.get(n) ?? read(n); if (current) snapshots.set(n, current); return current; };
+    const positions = () => ({ x: [window.scrollX, a.scrollLeft, p.scrollLeft], y: [window.scrollY, a.scrollTop, p.scrollTop] });
+    const initial = positions();
+    if (![...initial.x, ...initial.y].every(n => finite(n) && n >= 0) || root.scrollTop !== initial.y[0] || root.scrollLeft !== initial.x[0]) return null;
+    const styles = [style(root), style(a), style(p)]; if (styles.some(s => s === null)) return null;
+    const scrollY = [!/(hidden|clip)/.test(styles[0]![1]!), /^(auto|scroll)$/.test(styles[1]![1]!), /^(auto|scroll)$/.test(styles[2]![1]!)];
+    const portScrollX = /^(auto|scroll)$/.test(styles[2]![0]!) && styles[2]![5] === "ltr";
+    const rawMaxY = [root.scrollHeight - root.clientHeight, a.scrollHeight - a.clientHeight, p.scrollHeight - p.clientHeight];
+    const rawMaxX = p.scrollWidth - p.clientWidth;
+    if (![...rawMaxY, rawMaxX].every(n => finite(n) && n >= 0) || rawMaxY.some((m, i) => initial.y[i]! > m) || initial.x[2]! > rawMaxX) return null;
+    const axis = (values: number[], maximum: number[], enabled: boolean[]) => ({ positions: [...values], minimum: values.map((v, i) => enabled[i] ? 0 : v), maximum: maximum.map((v, i) => enabled[i] ? v : values[i]!), edges: [] as number[][] });
+    const x = axis(initial.x, [initial.x[0]!, initial.x[1]!, rawMaxX], [false, false, portScrollX]);
+    const y = axis(initial.y, rawMaxY, scrollY);
+    const addBand = (axis: typeof x, depth: number, lo: number, hi: number, clipDepth: number, clipLo: number, clipHi: number) => {
+      axis.edges.push([clipDepth, depth, lo - clipLo], [depth, clipDepth, clipHi - hi]);
+    };
+    const paths: HTMLElement[][] = [];
+    for (const node of nodes) {
+      const own = remember(node); if (!own) return null;
+      const [left, top, width, height] = own.values;
+      addBand(x, own.depth, left!, left! + width!, 0, 0, 1440); addBand(y, own.depth, top!, top! + height!, 0, 0, 1600);
+      const path: HTMLElement[] = []; let parent = node.parentElement;
+      while (parent) {
+        if (path.length >= 32) return null;
+        path.push(parent); const clip = remember(parent); if (!clip) return null;
+        const [cx, cy, , , borderX, borderY, clientW, clientH] = clip.values;
+        if (/(auto|scroll|hidden|clip)/.test(clip.signature[0]!)) addBand(x, own.depth, left!, left! + width!, clip.depth, cx! + borderX!, cx! + borderX! + clientW!);
+        if (/(auto|scroll|hidden|clip)/.test(clip.signature[1]!)) addBand(y, own.depth, top!, top! + height!, clip.depth, cy! + borderY!, cy! + borderY! + clientH!);
+        parent = parent.parentElement;
+      }
+      paths.push(path);
+    }
+    if (x.edges.length > 384 || y.edges.length > 384 || snapshots.size > 192) return null;
+    const model = { ownerProof, x, y, scrollY, portScrollX }; let attempted = false;
+    return { model, apply(candidate: { x: number[]; y: number[] }) {
+      if (attempted) return false; attempted = true;
+      if (document.scrollingElement !== root || !a.isConnected || !p.isConnected || nodes.some(n => !n.isConnected)) return false;
+      const before = positions(); if (before.x.some((v, i) => v !== initial.x[i]) || before.y.some((v, i) => v !== initial.y[i])) return false;
+      for (const [n, old] of snapshots) { const current = read(n); if (!current || current.values.some((v, i) => v !== old.values[i]) || current.signature.some((v, i) => v !== old.signature[i])) return false; }
+      for (let i = 0; i < nodes.length; i++) { let parent = nodes[i]!.parentElement; for (const old of paths[i]!) { if (parent !== old) return false; parent = parent.parentElement; } if (parent !== null) return false; }
+      a.scrollTo({ left: initial.x[1], top: candidate.y[1], behavior: "instant" });
+      p.scrollTo({ left: candidate.x[2], top: candidate.y[2], behavior: "instant" });
+      window.scrollTo({ left: initial.x[0], top: candidate.y[0], behavior: "instant" });
+      const after = positions(); if (after.x.some((v, i) => v !== candidate.x[i]) || after.y.some((v, i) => v !== candidate.y[i])) return false;
+      const sum = (values: number[], depth: number) => values.slice(0, depth).reduce((a, b) => a + b, 0);
+      const dx = after.x.map((v, i) => v - initial.x[i]!), dy = after.y.map((v, i) => v - initial.y[i]!);
+      for (const [n, old] of snapshots) {
+        const current = read(n); if (!current || current.values[0] !== old.values[0]! - sum(dx, old.depth) || current.values[1] !== old.values[1]! - sum(dy, old.depth)
+          || current.values.slice(2).some((v, i) => v !== old.values[i + 2]) || current.signature.some((v, i) => v !== old.signature[i])) return false;
+      }
+      // Necessary measured geometry is checked again; actual existing painted hit/privacy checks still follow outside.
+      for (const node of nodes) {
+        const r = node.getBoundingClientRect(); if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) return false;
+        for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+          const s = getComputedStyle(parent), b = parent.getBoundingClientRect();
+          if (/(auto|scroll|hidden|clip)/.test(s.overflowX) && (r.left < b.left + parent.clientLeft || r.right > b.left + parent.clientLeft + parent.clientWidth)) return false;
+          if (/(auto|scroll|hidden|clip)/.test(s.overflowY) && (r.top < b.top + parent.clientTop || r.bottom > b.top + parent.clientTop + parent.clientHeight)) return false;
+        }
+      }
+      return true;
+    } };
+  }, { app, port, targets, view, tab, bookingId, personId });
+  try {
+    const model = await state.evaluate(value => value?.model ?? null);
+    const candidate = contextNormalCandidate(model);
+    return candidate !== null && await state.evaluate((value, candidate) => value !== null && value.apply(candidate), candidate);
+  } finally { await state.dispose(); }
+}
+// CONDITIONAL-NORMAL-SCROLL-END
 async function attachWeekContext(h: SchedulingViewsHarness, testInfo: TestInfo, view: ContextFrameView) {
   const unavailable = () => new Error("Required scheduling context framing unavailable.");
   const seen = contextFrameAttempts.get(testInfo) ?? new Set<ContextFrameView>();
@@ -302,7 +447,8 @@ async function attachWeekContext(h: SchedulingViewsHarness, testInfo: TestInfo, 
   const anchors: ContextAnchor[] = [], scroll: ContextScroll[] = [];
   const context: ContextProof = { semanticRegionAlias: mapping.region, visibleWitnessAlias: "scheduling-heading", bookingWithinOwnedContext: null, selectedViewMatches: null, weekModeMatches: null, visibleWitnessMatchesWorkspace: null };
   const viewportRestoration: { before: { width: number; height: number }; restored: { width: number; height: number } | null; restorationVerified: boolean | null } = { before: { ...viewport }, restored: null, restorationVerified: null };
-  let png: Buffer | undefined, operational = false;
+  let png: Buffer | undefined, operational = false, normalSupported = false;
+  const retainedTargets: { alias: string; handle: ContextElementHandle }[] = [];
   let captureReason: "capture-unavailable" | "capture-oversized" | undefined;
   type Owner = { row: ContextScroll; handle: NonNullable<Awaited<ReturnType<Locator["elementHandle"]>>> | null };
   const owners: Owner[] = [];
@@ -346,18 +492,25 @@ async function attachWeekContext(h: SchedulingViewsHarness, testInfo: TestInfo, 
         if (!contextPositionValid(owner.row.before)) throw unavailable();
       }
       await page.setViewportSize({ width: 1440, height: 1600 });
-      await booking.scrollIntoViewIfNeeded({ timeout: 5000 });
-      // Ordinary scrolling only. Prefer header/toolbar context; never move pixels or force visibility.
-      await page.locator("main#main-content").evaluate(node => node.scrollTo({ left: node.scrollLeft, top: 0, behavior: "instant" }));
-      for (const owner of owners) owner.row.capture = await readOwner(owner);
       const probes: [string, Locator][] = [
         ["header", page.locator("header")], ["selected-view-tab", page.getByTestId(`scheduling-view-${mapping.tab}`)],
         ["week-toolbar", page.getByLabel("Period", { exact: true }).locator("../..")], ["scheduling-heading", page.getByTestId("scheduling-workspace").locator(":scope > h1")], [mapping.region, region], ["booking", booking],
       ];
       for (const [alias, locator] of probes) {
+        if (alias === mapping.region || await locator.count() !== 1) continue;
+        const handle = await locator.elementHandle();
+        if (handle) retainedTargets.push({ alias, handle });
+      }
+      if (retainedTargets.length === 5 && owners[1]?.handle && owners[2]?.handle) {
+        normalSupported = await contextNormalScroll(page, owners[1].handle, owners[2].handle,
+          retainedTargets.map(target => target.handle), view, mapping.tab, h.ids.role, h.people[0]!);
+      }
+      for (const owner of owners) owner.row.capture = await readOwner(owner);
+      for (const [alias, locator] of probes) {
         const row: ContextAnchor = { alias, rect: null, visible: null, insideViewport: null, unobstructed: null }; anchors.push(row);
         if (await locator.count() !== 1) continue;
-        Object.assign(row, await locator.evaluate(node => {
+        Object.assign(row, await locator.evaluate((node, expected) => {
+          if (expected !== null && node !== expected) return { rect: null, visible: false, insideViewport: false, unobstructed: false };
           const r = node.getBoundingClientRect(), s = getComputedStyle(node), values = [r.x, r.y, r.width, r.height];
           if (!values.every(Number.isFinite) || Math.abs(r.x) > 1_000_000 || Math.abs(r.y) > 1_000_000 || r.width < 0 || r.height < 0 || r.width > 1_000_000 || r.height > 1_000_000) return { rect: null, visible: false, insideViewport: false, unobstructed: false };
           const visible = r.width > 0 && r.height > 0 && s.visibility === "visible" && s.display !== "none" && Number(s.opacity) > 0;
@@ -410,7 +563,7 @@ async function attachWeekContext(h: SchedulingViewsHarness, testInfo: TestInfo, 
           }
           const unobstructed = visible && insideViewport && unclipped && paintedInterior && points.every(([x, y]) => { const hit = document.elementFromPoint(x, y); return hit !== null && (hit === node || node.contains(hit)); });
           return { rect: { x: r.x, y: r.y, width: r.width, height: r.height }, visible, insideViewport, unobstructed };
-        }));
+        }, retainedTargets.find(target => target.alias === alias)?.handle ?? null));
       }
       Object.assign(context, await page.evaluate(({ view, tab, bookingId, personId }) => {
         const workspaceNodes=document.querySelectorAll('[data-testid="scheduling-workspace"]'),workspace=workspaceNodes.length===1?workspaceNodes[0]:null;
@@ -421,7 +574,7 @@ async function attachWeekContext(h: SchedulingViewsHarness, testInfo: TestInfo, 
         return {bookingWithinOwnedContext:Boolean(workspace&&region&&bookings.length===1&&workspace.contains(region)&&region.contains(bookings[0]!)),selectedViewMatches:Boolean(tabs?.length===1&&shown(tabs[0]!)&&tabs[0]!.getAttribute("role")==="tab"&&tabs[0]!.getAttribute("aria-selected")==="true"),weekModeMatches:Boolean(periods?.length===1&&periods[0] instanceof HTMLSelectElement&&periods[0].value==="week"),visibleWitnessMatchesWorkspace:Boolean(workspace&&region&&bookings.length===1&&headings?.length===1&&shown(headings[0]!)&&headings[0]!.textContent?.trim()==="Planering"&&workspace.contains(headings[0]!)&&workspace.contains(bookings[0]!))};
       }, {view,tab:mapping.tab,bookingId:h.ids.role,personId:h.people[0]!}));
       synthetic = await identity(); // Recheck identity/menus after framing, immediately before PNG.
-      if (Object.values(synthetic).every(value => value === true) && [context.bookingWithinOwnedContext, context.selectedViewMatches, context.weekModeMatches, context.visibleWitnessMatchesWorkspace].every(value=>value===true) && anchors.every(row => row.rect && row.visible && (row.alias === context.semanticRegionAlias || row.insideViewport && row.unobstructed))) {
+      if (normalSupported && Object.values(synthetic).every(value => value === true) && [context.bookingWithinOwnedContext, context.selectedViewMatches, context.weekModeMatches, context.visibleWitnessMatchesWorkspace].every(value=>value===true) && anchors.every(row => row.rect && row.visible && (row.alias === context.semanticRegionAlias || row.insideViewport && row.unobstructed))) {
         try {
           png = await page.screenshot({ fullPage: false, scale: "css", timeout: 5000 });
           if (png.length > 8_388_608) { png = undefined; captureReason = "capture-oversized"; }
@@ -459,9 +612,11 @@ async function attachWeekContext(h: SchedulingViewsHarness, testInfo: TestInfo, 
     if (!viewportRestoration.restorationVerified) operational = true;
     expectedTenant = ""; expectedManager = "";
   }
+  for (const target of retainedTargets) { try { await target.handle.dispose(); } catch { operational = true; } }
   const restoredViewport = viewportRestoration.restored;
   if (restoredViewport !== null && !(restoredViewport.width === 1440 && (restoredViewport.height === 1000 || restoredViewport.height === 1600))) throw unavailable(); // Unsupported observation is not coerced to null.
   let decision = contextFrameDecision(synthetic, anchors, scroll, context);
+  if (!normalSupported && decision.outcome === "captured") decision = { outcome: "framing-unavailable", reasons: ["metadata-unavailable"] };
   if (operational) decision = { outcome: "operational-failed", reasons: [viewportRestoration.restorationVerified !== true || scroll.some(row => row.restorationVerified !== true) ? "restoration-unverified" : "capture-unavailable"] };
   else if (captureReason) decision = { outcome: "operational-failed", reasons: [captureReason] };
   if (decision.outcome === "captured" && !png) decision = { outcome: "operational-failed", reasons: ["capture-unavailable"] };
@@ -510,6 +665,7 @@ async function observeBookingKeyboard(h: SchedulingViewsHarness, testInfo: TestI
   const header = editor.getByRole("button", { name: "Stäng", exact: true });
   let owned: import("@playwright/test").JSHandle<{
     dialog: Element; form: Element; pane: HTMLElement; main: HTMLElement; original: HTMLElement;
+    primary: HTMLButtonElement; close: HTMLButtonElement; actionRow: HTMLElement;
     values: { element: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement; value: string; checked: boolean | null; disabled: boolean }[];
     windowBefore: { x: number; y: number }; mainBefore: { x: number; y: number }; paneBefore: { x: number; y: number };
   }> | undefined;
@@ -539,11 +695,20 @@ async function observeBookingKeyboard(h: SchedulingViewsHarness, testInfo: TestI
       if(!Number.isFinite(delta)||Math.abs(delta)>1_000_000)throw new Error("Required booking keyboard observation unavailable.");
       pane.scrollBy({top:delta,left:0,behavior:"instant"});
     },alias);
+    const retainedOwner = owned; if (!retainedOwner) return fail("target-unavailable");
     const rawShadow = await target.evaluate(node => getComputedStyle(node).boxShadow);
-    const observed = await target.evaluate((node, { alias, insetInk, rawShadow }) => {
+    const observed = await target.evaluate((node, { alias, insetInk, rawShadow, owner, retry }) => {
       const e = node as HTMLElement, s = getComputedStyle(e), r = e.getBoundingClientRect();
-      const dialog = e.closest('[role="dialog"]'), pane = dialog?.querySelector<HTMLElement>(".overflow-y-auto"), form = e.closest('form[data-testid="booking-editor"]');
-      const primary = form?.querySelector('[data-testid="booking-save"], [data-testid="booking-retry"]'), footer = primary?.parentElement;
+      const { dialog, pane, form, primary, close, actionRow: footer } = owner;
+      const primaries = dialog.querySelectorAll('[data-testid="booking-save"], [data-testid="booking-retry"]'), closes = dialog.querySelectorAll('[data-testid="booking-close"]');
+      const forms = dialog.querySelectorAll('form[data-testid="booking-editor"]'), panes = dialog.querySelectorAll(".overflow-y-auto");
+      const ownerValid = dialog.isConnected && form.isConnected && pane.isConnected && primary.isConnected && close.isConnected && footer.isConnected
+        && forms.length === 1 && forms[0] === form && panes.length === 1 && panes[0] === pane && pane.contains(form) && dialog.contains(pane)
+        && e.closest('[role="dialog"]') === dialog && e.closest('form[data-testid="booking-editor"]') === form && pane.contains(e) && e.closest("form") === form
+        && primaries.length === 1 && primaries[0] === primary && closes.length === 1 && closes[0] === close && primary !== close
+        && primary.parentElement === footer && close.parentElement === footer && form.contains(footer) && pane.contains(footer) && primary.type === "submit" && close.type === "button" && primary.form === form && close.form === form
+        && primary.getAttribute("data-testid") === (retry ? "booking-retry" : "booking-save")
+        && (alias === "primary" ? e === primary : alias === "close" ? e === close : e !== primary && e !== close);
       const finite = [r.x, r.y, r.width, r.height].every(Number.isFinite) && Math.abs(r.x) <= 1_000_000 && Math.abs(r.y) <= 1_000_000 && r.width > 0 && r.width <= 1_000_000 && r.height > 0 && r.height <= 1_000_000;
       // Method-v3 locked Field classification: TEXTAREA and native SELECT use1px inset.
       const inset = alias === "description" || alias === "status", expand = inset ? 0 : 4;
@@ -551,7 +716,7 @@ async function observeBookingKeyboard(h: SchedulingViewsHarness, testInfo: TestI
       const outlineInk = s.outlineWidth === "2px" && s.outlineStyle === "solid" && s.outlineOffset === "2px" && ink(s.outlineColor);
       const bounds = { left: r.left - expand, right: r.right + expand, top: r.top - expand, bottom: r.bottom + expand };
       const viewportContained = finite && bounds.left >= 0 && bounds.top >= 0 && bounds.right <= innerWidth && bounds.bottom <= innerHeight;
-      let paneContained = Boolean(pane), footerClear = Boolean(footer);
+      let paneContained = Boolean(pane) && ownerValid, footerClear = false;
       for (let ancestor = e.parentElement; ancestor; ancestor = ancestor.parentElement) {
         const style = getComputedStyle(ancestor), a = ancestor.getBoundingClientRect();
         if (style.visibility !== "visible" || style.display === "none" || Number(style.opacity) === 0) paneContained = false;
@@ -559,13 +724,23 @@ async function observeBookingKeyboard(h: SchedulingViewsHarness, testInfo: TestI
         if (/(auto|scroll|hidden|clip)/.test(style.overflowY) && (bounds.top < a.top + ancestor.clientTop || bounds.bottom > a.top + ancestor.clientTop + ancestor.clientHeight)) paneContained = false;
       }
       if (pane) { const p = pane.getBoundingClientRect(); paneContained = paneContained && bounds.left >= p.left && bounds.right <= p.right && bounds.top >= p.top && bounds.bottom <= p.bottom; }
-      if (footer) { const f = footer.getBoundingClientRect(); footerClear = footer.contains(e) ? bounds.left >= f.left && bounds.right <= f.right && bounds.top >= f.top && bounds.bottom <= f.bottom : bounds.bottom <= f.top; }
+      if (ownerValid) {
+        const f = footer.getBoundingClientRect();
+        if (alias === "primary" || alias === "close") {
+          const fs = getComputedStyle(footer), rowFinite = [f.x,f.y,f.width,f.height,f.left,f.right,f.top,f.bottom].every(Number.isFinite)
+            && Math.abs(f.x) <= 1_000_000 && Math.abs(f.y) <= 1_000_000 && f.width > 0 && f.width <= 1_000_000 && f.height > 0 && f.height <= 1_000_000;
+          const rowVisibleNonclip = fs.visibility === "visible" && fs.display !== "none" && Number.isFinite(Number(fs.opacity)) && Number(fs.opacity) > 0 && fs.overflowX === "visible" && fs.overflowY === "visible";
+          // The owned non-clipping action row contains the control border box, not its outside outline.
+          // Full outline bounds still pass the original viewport/pane/every-real-clip checks above.
+          footerClear = finite && rowFinite && rowVisibleNonclip && r.left >= f.left && r.right <= f.right && r.top >= f.top && r.bottom <= f.bottom;
+        } else footerClear = bounds.bottom <= f.top;
+      }
       const points = [[r.left+r.width/2,r.top+r.height/2],[r.left+r.width/5,r.top+r.height/2],[r.right-r.width/5,r.top+r.height/2],[r.left+r.width/2,r.top+r.height/5],[r.left+r.width/2,r.bottom-r.height/5]];
       const interiorHit = finite && s.visibility === "visible" && s.display !== "none" && Number(s.opacity) > 0 && points.every(([x,y])=>{const hit=document.elementFromPoint(x!,y!);return hit!==null&&(hit===e||e.contains(hit));});
       return { enabled: !e.matches(":disabled"), focused: document.activeElement === e, focusVisible: e.matches(":focus-visible"), inkFocus: inset ? insetInk && s.boxShadow === rawShadow && s.outlineStyle === "none" : outlineInk,
         primaryInk: alias === "primary" ? ink(s.backgroundColor) : null, primaryWhite: alias === "primary" ? s.color.replace(/\s/g, "") === "rgb(255,255,255)" : null,
         viewportContained, paneContained, footerClear, interiorHit, rect: finite ? { x:r.x,y:r.y,width:r.width,height:r.height } : null };
-    }, { alias, insetInk: bookingInkInset(rawShadow), rawShadow });
+    }, { alias, insetInk: bookingInkInset(rawShadow), rawShadow, owner: retainedOwner, retry });
     const value: BookingKeySample = { alias, arrivalKey, ...observed }; row.samples.push(value);
     if (!value.enabled || !value.focused || !value.focusVisible || !value.inkFocus || alias === "primary" && (!value.primaryInk || !value.primaryWhite)) fail("style-refused");
     if (!value.rect || !value.viewportContained || !value.paneContained || !value.footerClear || !value.interiorHit) fail("geometry-refused");
@@ -583,13 +758,21 @@ async function observeBookingKeyboard(h: SchedulingViewsHarness, testInfo: TestI
       if (!correct) fail("target-unavailable");
     }
     if (await header.count() !== 1 || !await header.evaluate(node => node instanceof HTMLButtonElement && node.type === "button" && !node.matches(":disabled")) || await editor.locator(".overflow-y-auto").count() !== 1 || await page.locator("main#main-content").count() !== 1) fail("target-unavailable");
-    owned = await editor.evaluateHandle(dialog => {
-      const form = dialog.querySelector('form[data-testid="booking-editor"]'), pane = dialog.querySelector<HTMLElement>(".overflow-y-auto"), main = document.querySelector<HTMLElement>("main#main-content"), original = document.activeElement;
-      if (!form || !pane || !main || !(original instanceof HTMLElement)) throw new Error("Required booking keyboard observation unavailable.");
-      return { dialog, form, pane, main, original,
+    try { owned = await editor.evaluateHandle((dialog, retry) => {
+      const forms = dialog.querySelectorAll('form[data-testid="booking-editor"]'), panes = dialog.querySelectorAll<HTMLElement>(".overflow-y-auto");
+      const form = forms.length === 1 ? forms[0] : null, pane = panes.length === 1 ? panes[0] : null, main = document.querySelector<HTMLElement>("main#main-content"), original = document.activeElement;
+      const primaries = dialog.querySelectorAll('[data-testid="booking-save"], [data-testid="booking-retry"]'), closes = dialog.querySelectorAll('[data-testid="booking-close"]');
+      const primary = primaries.length === 1 ? primaries[0] : null, close = closes.length === 1 ? closes[0] : null, actionRow = primary?.parentElement;
+      if (!dialog.isConnected || !form || !form.isConnected || !pane || !pane.isConnected || !pane.contains(form) || !dialog.contains(pane) || !main || !(original instanceof HTMLElement)
+        || !(primary instanceof HTMLButtonElement) || primary.type !== "submit" || !(close instanceof HTMLButtonElement) || close.type !== "button" || primary === close
+        || !primary.isConnected || !close.isConnected || !(actionRow instanceof HTMLElement) || !actionRow.isConnected || close.parentElement !== actionRow
+        || !form.contains(actionRow) || !pane.contains(actionRow) || primary.closest('form[data-testid="booking-editor"]') !== form || close.closest('form[data-testid="booking-editor"]') !== form
+        || primary.closest("form") !== form || close.closest("form") !== form || primary.form !== form || close.form !== form
+        || primary.closest('[role="dialog"]') !== dialog || close.closest('[role="dialog"]') !== dialog || primary.getAttribute("data-testid") !== (retry ? "booking-retry" : "booking-save")) throw new Error("Required booking keyboard observation unavailable.");
+      return { dialog, form, pane, main, original, primary, close, actionRow,
         values: [...form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input,select,textarea")].map(element => ({ element, value: element.value, checked: element instanceof HTMLInputElement ? element.checked : null, disabled: element.matches(":disabled") })),
         windowBefore: { x: scrollX, y: scrollY }, mainBefore: { x: main.scrollLeft, y: main.scrollTop }, paneBefore: { x: pane.scrollLeft, y: pane.scrollTop } };
-    });
+    }, retry); } catch { fail("target-unavailable"); }
     row.state = await editor.evaluate((dialog, retry) => {
       const form=dialog.querySelector('[data-testid="booking-editor"]'),description=dialog.querySelector('[data-testid="booking-description"]'),status=dialog.querySelector('[data-testid="booking-status"]'),close=dialog.querySelector('[data-testid="booking-close"]');
       const primary=dialog.querySelector(retry?'[data-testid="booking-retry"]':'[data-testid="booking-save"]');
