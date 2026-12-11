@@ -1,0 +1,96 @@
+name: Notification preferences scoped verification
+on:
+  push:
+    branches: [codex/e15-notification-preferences-handoff-20261210]
+    paths: [.github/workflows/e15-notification-preferences-handoff.yml]
+permissions:
+  contents: read
+jobs:
+  notification-preferences-handoff:
+    if: ${{ github.repository == 'rthunborg/Kopplas' && github.repository_id == '1269069679' && github.event_name == 'push' && github.ref == 'refs/heads/codex/e15-notification-preferences-handoff-20261210' && github.ref_type == 'branch' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.event.before == '0000000000000000000000000000000000000000' && github.event.after == github.sha && github.run_attempt == '1' && github.actor == 'rthunborg' && github.actor_id == '53317458' && github.triggering_actor == 'rthunborg' && github.event.repository.id == 1269069679 && github.event.sender.id == 53317458 && github.event.sender.login == 'rthunborg' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NOTIFICATION_DRIVER_SHA256: "4bfdcdfc2e28b799eb100fabc758ae2fcba3ed4b34968a8ebdc15a913c2ab295"
+      SUPABASE_TEST_REQUIRED: "1"
+      BOOKING_CONFLICT_ATTESTATION_KEY_ID: test_v1
+      BOOKING_CONFLICT_ATTESTATION_HMAC_SECRET: local-test-only-booking-conflict-attestation-secret-v1
+    steps:
+      - name: Checkout exact admitted source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Cheap exact first-create source and driver guard
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { readFile } from 'node:fs/promises';
+          import { createHash } from 'node:crypto';
+          import { pathToFileURL } from 'node:url';
+          import { resolve } from 'node:path';
+          try {
+            const p = resolve('scripts/ci/e15-notification-preferences-handoff.mjs');
+            const b = await readFile(p);
+            if (createHash('sha256').update(b).digest('hex') !== process.env.NOTIFICATION_DRIVER_SHA256) throw Error('SOURCE_REFUSED');
+            const d = await import(pathToFileURL(p).href);
+            await d.sourcePreflight();
+          } catch { process.stderr.write('SOURCE_REFUSED\n'); process.exitCode = 1; }
+          NODE
+      - name: Install pinned pnpm
+        uses: pnpm/action-setup@v4
+      - name: Setup pinned Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.2
+          cache: pnpm
+      - name: Install frozen dependencies
+        run: pnpm install --frozen-lockfile >/dev/null 2>&1
+      - name: Exact source and tool preflight
+        run: node scripts/ci/e15-notification-preferences-handoff.mjs --preflight >/dev/null 2>&1
+      - name: Start exact owned Chromium
+        id: browser
+        timeout-minutes: 6
+        run: node scripts/ci/browser-runtime.mjs start >/dev/null 2>&1
+      - name: Install pinned Supabase
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.115.0
+      - name: Start owned synthetic stack
+        id: stack
+        run: supabase start >/dev/null 2>&1
+      - name: Full exact migration seed and Auth verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(supabase --version 2>/dev/null)" = 2.115.0
+          for attempt in 1 2 3; do
+            if supabase db reset >/dev/null 2>&1; then break; fi
+            if node scripts/verify/check-local-supabase-reset.mjs >/dev/null 2>&1; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 15
+          done
+          node scripts/verify/check-local-supabase-reset.mjs >/dev/null 2>&1
+      - name: Exact19 ordinary production journeys
+        id: focused
+        timeout-minutes: 32
+        run: node scripts/ci/e15-notification-preferences-handoff.mjs --run >/dev/null 2>&1
+      - name: Stop exact owned Chromium
+        if: ${{ always() && (steps.browser.outcome == 'success' || steps.browser.outcome == 'failure' || steps.browser.outcome == 'cancelled') }}
+        timeout-minutes: 1
+        run: node scripts/ci/browser-runtime.mjs stop >/dev/null 2>&1
+      - name: Stop owned synthetic stack
+        if: ${{ always() && (steps.stack.outcome == 'success' || steps.stack.outcome == 'failure' || steps.stack.outcome == 'cancelled') }}
+        timeout-minutes: 2
+        run: supabase stop >/dev/null 2>&1
+      - name: Upload fixed closed evidence only
+        if: ${{ always() && !cancelled() && steps.source.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: e15-notification-preferences-handoff-closed
+          path: test-results/notification-preferences-handoff/
+          retention-days: 7
+          if-no-files-found: error

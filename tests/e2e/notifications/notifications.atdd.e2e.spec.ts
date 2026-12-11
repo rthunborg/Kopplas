@@ -202,6 +202,161 @@ test.describe("Story 13.2 In-app-notiser — bell, center och inställningar (AT
     const bookingPreference = schedulingGroup.getByRole("switch", { name: "Ändringar i planeringen i appen", exact: true });
     const originalEnabled = initialPreferenceRows.find((preference) => preference.category === "booking.changed" && preference.channel === "in_app")?.enabled ?? true;
     await expect(bookingPreference).toBeChecked({ checked: originalEnabled });
+    // NOTIFICATION-INITIAL-DEFAULTS-CAPTURE-V1-BEGIN
+    {
+      const { activeNotificationPreferenceCategories } = await import("../../../src/server/notifications/registry");
+      const { createHash: hashDefaultPNG } = await import("node:crypto");
+      const defaultCategories = activeNotificationPreferenceCategories();
+      const eligibleOverrideRows = initialPreferenceRows.filter((row) => defaultCategories.some((category) => category.category === row.category && (category.channels as readonly string[]).includes(row.channel)));
+      expect(eligibleOverrideRows).toHaveLength(0);
+      for (const category of defaultCategories) {
+        for (const channel of category.channels) {
+          const control = page.getByRole("switch", { name: `${category.label} ${channel === "in_app" ? "i appen" : "e-post"}`, exact: true });
+          await expect(control).toBeChecked({ checked: category.defaultEnabled });
+          if (category.essential) await expect(control).toBeDisabled();
+        }
+      }
+      const defaultViewportBefore = page.viewportSize();
+      expect(defaultViewportBefore).not.toBeNull();
+      expect(Number.isInteger(defaultViewportBefore!.width) && defaultViewportBefore!.width >= 1 && defaultViewportBefore!.width <= 7680).toBe(true);
+      expect(Number.isInteger(defaultViewportBefore!.height) && defaultViewportBefore!.height >= 1 && defaultViewportBefore!.height <= 4320).toBe(true);
+      const readDefaultScrollOwners = () => page.evaluate(() => {
+        const mains = document.querySelectorAll<HTMLElement>("main#main-content");
+        if (mains.length !== 1) throw new Error("Default capture scroll owner unavailable");
+        const finite = (value: number) => Number.isFinite(value) && Math.abs(value) <= 10_000_000;
+        const value = { window: { x: scrollX, y: scrollY }, appMain: { x: mains[0].scrollLeft, y: mains[0].scrollTop } };
+        if (![value.window.x, value.window.y, value.appMain.x, value.appMain.y].every(finite)) throw new Error("Default capture scroll position unavailable");
+        return value;
+      });
+      const defaultScrollBefore = await readDefaultScrollOwners();
+      type DefaultAnchor = { alias: string; bounds: { x: number; y: number; width: number; height: number }; wholeVisible: boolean; interiorHit: boolean };
+      type DefaultGeometryResult = { kind: "observed"; bounds: DefaultAnchor["bounds"]; wholeVisible: true; interiorHit: true } | { kind: "refused"; site: "GEOMETRY" | "TEXT_INTERIOR" | "WHOLE_VISIBLE" | "INTERIOR_HIT" };
+      const defaultFrames: { id: string; png: Buffer; viewport: { width: number; height: number }; anchors: DefaultAnchor[] }[] = [];
+      let defaultCaptureAvailable = true;
+      let defaultPrimaryFailure: unknown;
+      let defaultHasPrimaryFailure = false;
+      const defaultRestorationFailures: string[] = [];
+      try {
+        const defaultAnchors: { alias: string; locator: Locator }[] = [
+          { alias: "preferences-heading", locator: page.getByRole("heading", { name: "Notisinställningar", exact: true }) },
+          { alias: "quotes-legend", locator: quotesGroup.locator(":scope > legend") },
+          { alias: "scheduling-legend", locator: schedulingGroup.locator(":scope > legend") },
+          { alias: "essential-control", locator: quotesGroup.getByRole("switch", { name: `${defaultCategories.find((category) => category.category === "quote.follow_up_due")!.label} i appen`, exact: true }) },
+          { alias: "booking-control", locator: bookingPreference },
+          { alias: "nudge-control", locator: schedulingGroup.getByRole("switch", { name: `${defaultCategories.find((category) => category.category === "time_report.nudge")!.label} i appen`, exact: true }) },
+        ];
+        defaultCaptureLoop: for (const viewport of [{ name: "desktop-1280x800", width: 1280, height: 800 }, { name: "phone-360x640", width: 360, height: 640 }]) {
+          await page.setViewportSize({ width: viewport.width, height: viewport.height });
+          expect(page.viewportSize()).toEqual({ width: viewport.width, height: viewport.height });
+          await defaultAnchors[0].locator.scrollIntoViewIfNeeded();
+          const anchors: DefaultAnchor[] = [];
+          for (const anchor of defaultAnchors) {
+            await expect(anchor.locator).toHaveCount(1);
+            await expect(anchor.locator).toBeVisible();
+            const observation = await anchor.locator.evaluate((element): DefaultGeometryResult => {
+              const box = element.getBoundingClientRect();
+              const bounds = { x: box.x, y: box.y, width: box.width, height: box.height };
+              const finite = (value: number) => Number.isFinite(value) && Math.abs(value) <= 10_000_000;
+              if (!Object.values(bounds).every(finite) || box.width <= 0 || box.height <= 0) return { kind: "refused", site: "GEOMETRY" };
+              let wholeVisible = box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+              for (let parent: Element | null = element; parent; parent = parent.parentElement) {
+                const style = getComputedStyle(parent);
+                if (style.display === "none" || style.visibility !== "visible" || Number(style.opacity) === 0) wholeVisible = false;
+                if (parent !== element) {
+                  const clip = parent.getBoundingClientRect();
+                  const left = clip.left + parent.clientLeft, top = clip.top + parent.clientTop;
+                  if (/(auto|scroll|hidden|clip)/.test(style.overflowX) && (box.left < left || box.right > left + parent.clientWidth)) wholeVisible = false;
+                  if (/(auto|scroll|hidden|clip)/.test(style.overflowY) && (box.top < top || box.bottom > top + parent.clientHeight)) wholeVisible = false;
+                }
+              }
+              let interior = { left: box.left, top: box.top, width: box.width, height: box.height };
+              if (!(element instanceof HTMLInputElement)) {
+                const range = document.createRange(); range.selectNodeContents(element);
+                const rects = Array.from(range.getClientRects()); range.detach();
+                if (rects.length === 0 || rects.length > 8) return { kind: "refused", site: "TEXT_INTERIOR" };
+                const first = rects.find((rect) => rect.width > 0 && rect.height > 0 && [rect.left, rect.top, rect.width, rect.height].every(finite));
+                if (!first) return { kind: "refused", site: "TEXT_INTERIOR" };
+                interior = { left: first.left, top: first.top, width: first.width, height: first.height };
+              }
+              const points = [0.25, 0.5, 0.75].map((fraction) => ({ x: interior.left + interior.width * fraction, y: interior.top + interior.height * 0.5 }));
+              const interiorHit = wholeVisible && points.every(({ x, y }) => {
+                if (!finite(x) || !finite(y) || x <= box.left || x >= box.right || y <= box.top || y >= box.bottom) return false;
+                const hit = document.elementFromPoint(x, y);
+                return hit !== null && (hit === element || element.contains(hit));
+              });
+              if (!wholeVisible) return { kind: "refused", site: "WHOLE_VISIBLE" };
+              if (!interiorHit) return { kind: "refused", site: "INTERIOR_HIT" };
+              return { kind: "observed", bounds, wholeVisible, interiorHit };
+            });
+            if (observation.kind === "refused") {
+              expect(Object.keys(observation).sort()).toEqual(["kind", "site"]);
+              expect(["GEOMETRY", "TEXT_INTERIOR", "WHOLE_VISIBLE", "INTERIOR_HIT"]).toContain(observation.site);
+              defaultCaptureAvailable = false;
+              defaultFrames.length = 0;
+              break defaultCaptureLoop;
+            }
+            expect(Object.keys(observation).sort()).toEqual(["bounds", "interiorHit", "kind", "wholeVisible"]);
+            expect(observation.kind).toBe("observed");
+            expect(observation.wholeVisible).toBe(true);
+            expect(observation.interiorHit).toBe(true);
+            anchors.push({ alias: anchor.alias, bounds: observation.bounds, wholeVisible: observation.wholeVisible, interiorHit: observation.interiorHit });
+          }
+          await expect(bookingPreference).toBeChecked({ checked: originalEnabled });
+          await expect(bookingPreference).toBeEnabled();
+          await expect(preferenceAlerts).toHaveCount(0);
+          const png = await page.screenshot({ fullPage: false });
+          expect(png.length).toBeLessThanOrEqual(8_388_608);
+          expect(png.subarray(1, 4).toString()).toBe("PNG");
+          expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([viewport.width, viewport.height]);
+          defaultFrames.push({ id: `d4-preferences-initial-defaults-${viewport.name}`, png, viewport: { width: viewport.width, height: viewport.height }, anchors });
+        }
+      } catch (error) {
+        defaultPrimaryFailure = error;
+        defaultHasPrimaryFailure = true;
+      } finally {
+        try { await page.setViewportSize(defaultViewportBefore!); } catch { defaultRestorationFailures.push("viewport-restore"); }
+        try {
+          await page.evaluate((before) => {
+            const mains = document.querySelectorAll<HTMLElement>("main#main-content");
+            if (mains.length !== 1) throw new Error("Default capture scroll owner unavailable");
+            window.scrollTo({ left: before.window.x, top: before.window.y, behavior: "instant" });
+            mains[0].scrollTo({ left: before.appMain.x, top: before.appMain.y, behavior: "instant" });
+          }, defaultScrollBefore);
+          await expect.poll(readDefaultScrollOwners).toEqual(defaultScrollBefore);
+        } catch { defaultRestorationFailures.push("scroll-restore"); }
+        try { expect(page.viewportSize()).toEqual(defaultViewportBefore); } catch { defaultRestorationFailures.push("viewport-readback"); }
+      }
+      if (defaultHasPrimaryFailure) throw defaultPrimaryFailure;
+      expect(defaultRestorationFailures).toEqual([]);
+      const defaultViewportAfter = page.viewportSize();
+      expect(defaultViewportAfter).toEqual(defaultViewportBefore);
+      const defaultScrollAfter = await readDefaultScrollOwners();
+      expect(defaultScrollAfter).toEqual(defaultScrollBefore);
+      if (defaultCaptureAvailable && defaultFrames.length === 2) {
+        for (const frame of defaultFrames) {
+        const metadata = {
+          schemaVersion: 1, kind: "NOTIFICATION_INITIAL_DEFAULTS_CAPTURE_V1", id: frame.id, role: "initial-defaults", state: "default",
+          defaultProven: true, eligibleOverrideRows: eligibleOverrideRows.length, viewport: frame.viewport,
+          pngWidth: frame.png.readUInt32BE(16), pngHeight: frame.png.readUInt32BE(20), sha256: hashDefaultPNG("sha256").update(frame.png).digest("hex"),
+          pathname: new URL(page.url()).pathname, testId: testInfo.testId, retry: testInfo.retry,
+          revision: process.env.GITHUB_SHA ?? null, runId: process.env.GITHUB_RUN_ID ?? null, runAttempt: process.env.GITHUB_RUN_ATTEMPT ?? null,
+          anchors: frame.anchors,
+          scrollOwners: [
+            { alias: "window", before: defaultScrollBefore.window, after: defaultScrollAfter.window, restored: true },
+            { alias: "app-main", before: defaultScrollBefore.appMain, after: defaultScrollAfter.appMain, restored: true },
+          ],
+          viewportBefore: defaultViewportBefore, viewportAfter: defaultViewportAfter, viewportRestored: true,
+        };
+        const metadataBytes = Buffer.from(JSON.stringify(metadata));
+        expect(metadataBytes.length).toBeLessThanOrEqual(16_384);
+        await testInfo.attach(frame.id, { body: frame.png, contentType: "image/png" });
+        await testInfo.attach(`${frame.id}-metadata`, { body: metadataBytes, contentType: "application/json" });
+        }
+      } else {
+        defaultFrames.length = 0;
+      }
+    }
+    // NOTIFICATION-INITIAL-DEFAULTS-CAPTURE-V1-END
     const [saveResponse] = await Promise.all([
       page.waitForResponse((response) => new URL(response.url()).pathname === "/api/notifications/preferences" && response.request().method() === "PUT"),
       bookingPreference.click(),
