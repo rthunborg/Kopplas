@@ -1,10 +1,8 @@
 # Project agent model routing
 
-Owner decisions: 2026-10-06, 2026-10-07 and 2026-12-01. Codex primary agents, named roles,
-generic/nested subagents and external reviewers default to `gpt-6.2-sol`.
-Non-sensitive planners, coordinators, readiness assessors and task-decomposition
-agents may instead use `gpt-6.2-astra` with `low` effort (UI: Astra Low).
-This is an allowed alternative, not a change to the project default. Ordinary
+The 2026-12-12 owner decision requires exactly gpt-6.3-astra for every
+new Codex assignment, including planning, coordination, named roles,
+generic and nested agents, and independent external review. Ordinary
 BMAD development **and review** start at Low, including planning, implementation,
 follow-up review and independent review. The owner starts Auto-BMAD at Low and
 has already authorized autonomous effort selection and escalation. Never ask
@@ -27,29 +25,16 @@ scope; do not drop required coverage or weaken a validator to keep work at Low.
 
 ## Version selection for future assignments
 
-Select the newest released model actually available to the executing account and
-environment **within the role's assigned family**. Resolve Sol, Astra, Terra and
-Luna independently wherever genuinely assigned; matching family versions must
-never be assumed. No new owner decision is needed for routine same-family
-version selection. Historical profile names never authorize Terra/Luna for a
-role now assigned to Sol. Existing role responsibilities and effort floors stay.
+Verify exactly gpt-6.3-astra on the executing host. Stop if it is absent,
+hidden, unsupported or unavailable. Never substitute a newer or older version,
+another family or an inherited session model. On 2026-12-12 Desktop offered
+this ID, while the refreshed CLI account catalog did not. CLI dispatch and
+external review must stop until that executor offers the exact ID.
 
-The literal IDs below and in `.codex`/profile files are qualified configuration
-seeds, not version locks. This desktop advertises Sol `gpt-6.2-sol` and Astra
-`gpt-6.2-astra`; Terra and Luna must be resolved separately. The actual executor's
-catalog wins: do not infer CLI availability from desktop availability.
-
-For CLI execution use the refreshed account catalog (`codex debug models`, never
-`--bundled`) via `model_policy.py --family sol`. The shared resolver admits only
-listed, API-supported, numbered release IDs, compares numeric versions, and
-fails closed if the catalog or assigned family is unavailable. Desktop native
-subagents use that host's actual offered model catalog and record the selected
-exact slug through the same family-validating route capsule. Do not query a CLI
-catalog as evidence for another execution host.
-
-`effort_policy.py` resolves its Sol seed before returning the existing nine-key
-capsule. `route-select` validates role/family/effort and verifies newest available
-selection for new capsules. For native subagents supply the fresh actual host
+Use the actual Desktop catalog for native dispatch. For CLI execution,
+model_policy.py --family astra uses codex debug models without --bundled.
+The selector requires the exact listed, API-supported ID. The effort helper
+and route-select verify this selection for new capsules. For native subagents supply the fresh actual host
 catalog as `--model-catalog <json>` to both `effort_policy.py` and `route-select`
 (the JSON has a `models` list of released `slug`, `visibility: list`, and
 `supported_in_api: true` entries). Omit it only for actual CLI execution. Use the returned exact `model` and `effort`
@@ -71,7 +56,7 @@ Integration and activation in retained environments remain Coordinator-owned.
 ## Automatic dispatch from a Low session
 
 `.codex/config.toml` sets the primary and generic-subagent model to
-`gpt-6.2-sol` and effort to Low. Named roles are explicitly registered there.
+`gpt-6.3-astra` and effort to Low. Named roles are explicitly registered there.
 Money and security roles remain High; ordinary PR, scope and test-gap reviews
 start at Low. A leaf-only reviewer reports newly discovered sensitive scope as
 facts to its parent; the parent routes that scope at High without a permission
@@ -79,7 +64,7 @@ question. Oracle exploration retains its Medium role setting.
 
 The running primary agent's inference effort cannot be changed by editing a
 file. A Low orchestrator **spawns a generic, context-free High delegate** for
-sensitive work, explicitly setting `model="gpt-6.2-sol"`,
+sensitive work, explicitly setting `model="gpt-6.3-astra"`,
 `reasoning_effort="high"`, `fork_turns="none"`. It waits synchronously and uses
 the result. Carry the task, ownership, approved scope, evidence paths and this
 policy into the prompt. A delegate already dispatched at the chosen effort does
@@ -106,7 +91,7 @@ Auto-BMAD copies carry matching defaults. `default`, `light`, `standard` and
 is Low unless its actual scope involves sensitive domains or critical conflict;
 its phase name alone does not force High. Ordinary follow-up/independent review and epic test work use Low unless
 their actual scope requires High. Historical profile/layer identifiers remain
-for compatibility, but implementation, review and test execution routes continue to use Sol.
+for compatibility, but implementation, review and test execution routes require gpt-6.3-astra.
 
 Before each dispatch, assess risk from the approved task/context and any current
 scope facts. The orchestrator's no-code-reading rule remains: its planning/build
@@ -137,34 +122,27 @@ For CLI-routed phases, pass the resolved effort to `cli_delegate.py
 --codex-effort high` (or low/medium) so the command's setting matches the persisted
 capsule. The external independent review defaults to Low; its generated
 instruction authorizes replacing only the effort value with High for sensitive
-diffs. Resolve the current Sol version at execution, record its route and keep the read-only sandbox.
+diffs. Verify gpt-6.3-astra at execution, record its route and keep the read-only sandbox.
 
 The developer persona, Build, Build Auto and Code Review customization files
 load this policy. Delegate prompts carry it through all nesting. Re-run
 `/auto-bmad reprovision` after profile/template changes. BMAD reinstall can
 replace installed tooling; reconcile it with this owner policy before running.
 
-## Optional Astra planning and coordination
+## Planning and parallel claims
 
-Select Astra Low when starting a fresh planning/coordinator chat, or
-explicitly dispatch a generic planning subagent with model `gpt-6.2-astra` and
-reasoning_effort `low`. Do not use a named implementation/review role for this.
-Astra may inspect readiness evidence, decompose work, schedule assignments and
-coordinate results. It must explicitly dispatch implementation, review, test
-execution and integration repairs to Sol under the existing effort policy.
-Sensitive planning judgments also go to Sol High without asking permission.
+Use Low for ordinary planning, coordination, readiness and task decomposition.
+Use Medium after a non-sensitive Low attempt needs more reasoning and High for
+sensitive decisions. Preserve the existing nine-key route capsule and record
+the actual implementation and independent review assignments separately.
 
-For recorded planning handoffs, route-select accepts Astra Low only for phases
-`planning`, `coordination`, `readiness` and `task_decomposition`. Supply the
-explicit nine-key route capsule; effort_policy.py continues to select Sol for
-its existing execution phases. Worker submission evidence still records Sol
-implementation/review routes; it does not substitute a coordinator model for
-the model that actually performed the work. The parallel coordinator itself
-has no model lock in its shared claim store.
-
-If an Astra planning task needs more reasoning, delegate to Sol Medium for
-non-sensitive work or Sol High for sensitive work and record the reason.
-Light is the UI label; configuration and API arguments remain `low`.
-Existing sessions are not reconfigured by this policy update.
-
-Fresh claim responses add `model_family: sol`, a historical `model_seed` and `model_selection_policy`; resolve at dispatch rather than launching a seed. Retained/status/recovery assignment responses preserve their exact original packet shape, including the compatibility `model` field. That field is historical data, never authority to bypass newest-version resolution for a future dispatch. No claim or ledger is rewritten.
+Fresh claims reserve capacity before the executor catalog check. They return
+model_family astra, model_seed gpt-6.3-astra and model_selection_policy exact.
+A claim does not authorize dispatch. Verify the exact model and persist the
+route before launch. The claim transaction records an immutable claim_models row by run and
+story. Status, heartbeat, block, submission and amendment keep the same exact
+policy, including after a generation change. A mismatched worker identity or
+model stops the operation. Historical claims without that marker retain their
+original packet shape, model field and receipt validation. New claims require
+the exact model for every submitted route and independent review. Active runs keep their pinned helper
+through completion, including submission. Do not upgrade a running loop.

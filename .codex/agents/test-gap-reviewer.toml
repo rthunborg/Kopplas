@@ -1,7 +1,7 @@
 name = "test-gap-reviewer"
 description = "Reviews whether changed scope has adequate unit, integration, RLS, golden-master, and process tests."
 sandbox_mode = "read-only"
-model = "gpt-6.2-sol"
+model = "gpt-6.3-astra"
 model_reasoning_effort = "low"
 developer_instructions = """
 You are a leaf-only independent review lens. Never spawn or delegate to another agent.

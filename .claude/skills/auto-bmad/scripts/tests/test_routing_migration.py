@@ -48,27 +48,24 @@ class RoutingAndMigrationTests(unittest.TestCase):
         import model_policy
         original_catalog = model_policy.catalog
         entries = [
-            {"slug": "gpt-6.2-sol", "visibility": "list", "supported_in_api": True},
+            {"slug": "gpt-6.3-astra", "visibility": "list", "supported_in_api": True},
             {"slug": "gpt-6-astra", "visibility": "list", "supported_in_api": True},
         ]
         patcher = mock.patch.object(model_policy, "catalog", side_effect=lambda run=None, **kw: original_catalog(run, **kw) if run is not None else entries)
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_astra_allowed_only_for_low_planning_routes(self):
-        payload = dict(phase="planning", role="planner", profile="light",
-                       model="gpt-6-astra", effort="low", host="codex",
-                       tier="subagents", route="subagent", escalation_reason="Owner-approved planning alternative")
+    def test_planning_routes_use_exact_astra_and_retain_effort_ranks(self):
+        payload = dict(role="planner", profile="light", model="gpt-6.3-astra", effort="low",
+                       host="codex", tier="subagents", route="subagent", escalation_reason="")
         for phase in ("planning", "coordination", "readiness", "task_decomposition"):
-            self.assertEqual(state_update._validate_route_selection({**payload, "phase": phase})["model"], "gpt-6-astra")
-        for phase in ("build", "followup_review", "security_layer", "tea_epic", "unknown"):
+            selected = state_update._validate_route_selection({**payload, "phase": phase})
+            self.assertEqual("gpt-6.3-astra", selected["model"])
             with self.assertRaises(state_update.ContractError):
-                state_update._validate_route_selection({**payload, "phase": phase})
-        for effort in ("medium", "high", "light"):
-            with self.assertRaises(state_update.ContractError):
-                state_update._validate_route_selection({**payload, "effort": effort})
-        self.assertLess(state_update._route_rank("gpt-6-astra", "low"), state_update._route_rank("gpt-6.2-sol", "high"))
-
+                state_update._validate_route_selection({**selected, "model": "gpt-6-astra"})
+        self.assertEqual(0, state_update._route_rank("gpt-6-astra", "low"))
+        self.assertEqual([0, 1, 2], [state_update._route_rank("gpt-6.3-astra", effort)
+                                    for effort in ("low", "medium", "high")])
 
     def test_cli_resolve_all_configured_phases_tools_and_errors(self):
         source = (ASSETS / "profiles.yaml").read_text(encoding="utf-8")
@@ -226,11 +223,11 @@ class RoutingAndMigrationTests(unittest.TestCase):
             snapshots.append((values, phases))
             def pair(name):
                 return values[name]["codex:model"], values[name]["codex:reasoning_effort"]
-            self.assertEqual(("gpt-6.2-sol", "low"), pair("default"))
-            self.assertEqual(("gpt-6.2-sol", "low"), pair("light"))
-            self.assertEqual(("gpt-6.2-sol", "low"), pair("standard"))
-            self.assertEqual(("gpt-6.2-sol", "high"), pair("critical"))
-            self.assertEqual(("gpt-6.2-sol", "low"), pair("diverse_review"))
+            self.assertEqual(("gpt-6.3-astra", "low"), pair("default"))
+            self.assertEqual(("gpt-6.3-astra", "low"), pair("light"))
+            self.assertEqual(("gpt-6.3-astra", "low"), pair("standard"))
+            self.assertEqual(("gpt-6.3-astra", "high"), pair("critical"))
+            self.assertEqual(("gpt-6.3-astra", "low"), pair("diverse_review"))
             self.assertEqual("standard", phases["followup_review"])
             self.assertEqual("standard", phases["final_convergence"])
         self.assertEqual(snapshots[0], snapshots[1])
@@ -238,23 +235,23 @@ class RoutingAndMigrationTests(unittest.TestCase):
         self.assertEqual({
             "max_threads": 4,
             "max_depth": 1,
-            "default_subagent_model": "gpt-6.2-sol",
+            "default_subagent_model": "gpt-6.3-astra",
             "default_subagent_reasoning_effort": "low",
         }, {k: v for k, v in codex["agents"].items() if not isinstance(v, dict)})
-        self.assertEqual("gpt-6.2-sol", codex["model"])
+        self.assertEqual("gpt-6.3-astra", codex["model"])
         self.assertEqual("low", codex["model_reasoning_effort"])
         roles = {
             path.stem: tomllib.loads(path.read_text(encoding="utf-8"))
             for path in (REPO / ".codex" / "agents").glob("*.toml")
         }
         expected = {
-            "docs-writer": ("gpt-6.2-sol", "low", "workspace-write"),
-            "legacy-oracle-explorer": ("gpt-6.2-sol", "medium", "read-only"),
-            "money-tax-reviewer": ("gpt-6.2-sol", "high", "read-only"),
-            "phase-scope-reviewer": ("gpt-6.2-sol", "low", "read-only"),
-            "pr-reviewer": ("gpt-6.2-sol", "low", "read-only"),
-            "security-rls-reviewer": ("gpt-6.2-sol", "high", "read-only"),
-            "test-gap-reviewer": ("gpt-6.2-sol", "low", "read-only"),
+            "docs-writer": ("gpt-6.3-astra", "low", "workspace-write"),
+            "legacy-oracle-explorer": ("gpt-6.3-astra", "medium", "read-only"),
+            "money-tax-reviewer": ("gpt-6.3-astra", "high", "read-only"),
+            "phase-scope-reviewer": ("gpt-6.3-astra", "low", "read-only"),
+            "pr-reviewer": ("gpt-6.3-astra", "low", "read-only"),
+            "security-rls-reviewer": ("gpt-6.3-astra", "high", "read-only"),
+            "test-gap-reviewer": ("gpt-6.3-astra", "low", "read-only"),
         }
         self.assertEqual(set(expected), set(roles))
         for name, (model, effort, sandbox) in expected.items():
@@ -361,18 +358,18 @@ class RoutingAndMigrationTests(unittest.TestCase):
             state_update.cmd_init(state_file, {"story_key": "5-2-route"})
             luna = {
                 "phase": "narrow_triage", "role": "triage", "profile": "light",
-                "model": "gpt-6.2-sol", "effort": "low", "host": "codex",
+                "model": "gpt-6.3-astra", "effort": "low", "host": "codex",
                 "tier": "subagents", "route": "subagent", "escalation_reason": "",
             }
             state_update.cmd_route_select(state_file, luna)
             terra = {
                 **luna, "role": "primary-reviewer", "profile": "standard",
-                "model": "gpt-6.2-sol", "effort": "medium",
+                "model": "gpt-6.3-astra", "effort": "medium",
                 "escalation_reason": "triage remained unresolved",
             }
             sol = {
                 **terra, "role": "conflict-resolver", "profile": "critical",
-                "model": "gpt-6.2-sol", "effort": "high",
+                "model": "gpt-6.3-astra", "effort": "high",
                 "escalation_reason": "Medium effort left a policy conflict",
             }
             state_update.cmd_route_select(state_file, terra)
@@ -382,10 +379,10 @@ class RoutingAndMigrationTests(unittest.TestCase):
             self.assertTrue(replay["resumed"])
             self.assertFalse(replay["ledger_appended"])
             self.assertEqual(3, len(state["routing_ledger"]))
-            self.assertEqual("gpt-6.2-sol", state["selected_model"])
+            self.assertEqual("gpt-6.3-astra", state["selected_model"])
             self.assertEqual("Medium effort left a policy conflict", state["escalation_reason"])
             capsule = state_plan.read_state_file(str(state_file))
-            self.assertEqual("gpt-6.2-sol", capsule["selected_model"])
+            self.assertEqual("gpt-6.3-astra", capsule["selected_model"])
             self.assertEqual("high", capsule["selected_effort"])
             self.assertEqual("Medium effort left a policy conflict", capsule["escalation_reason"])
 
@@ -395,14 +392,14 @@ class RoutingAndMigrationTests(unittest.TestCase):
             state_update.cmd_init(state_file, {"story_key": "5-3-final"})
             base = {
                 "phase": "security_layer", "role": "security-reviewer",
-                "profile": "critical", "model": "gpt-6.2-sol", "effort": "high",
+                "profile": "critical", "model": "gpt-6.3-astra", "effort": "high",
                 "host": "codex", "tier": "subagents", "route": "subagent",
                 "escalation_reason": "legacy adoption requires final convergence",
             }
             state_update.cmd_route_select(state_file, base)
             with self.assertRaisesRegex(state_update.ContractError, "governed Codex phase|Codex routes require"):
                 state_update.cmd_route_select(state_file, {
-                    **base, "model": "gpt-6.2-sol", "effort": "low",
+                    **base, "model": "gpt-6.3-astra", "effort": "low",
                 })
 
     def test_same_phase_critical_downgrade_is_rejected_without_state_change(self):
@@ -411,7 +408,7 @@ class RoutingAndMigrationTests(unittest.TestCase):
             state_update.cmd_init(state_file, {"story_key": "5-4-critical"})
             critical = {
                 "phase": "security_layer", "role": "security-reviewer",
-                "profile": "critical", "model": "gpt-6.2-sol", "effort": "high",
+                "profile": "critical", "model": "gpt-6.3-astra", "effort": "high",
                 "host": "codex", "tier": "subagents", "route": "subagent",
                 "escalation_reason": "conflicting security evidence",
             }
@@ -421,13 +418,13 @@ class RoutingAndMigrationTests(unittest.TestCase):
             with self.assertRaisesRegex(state_update.ContractError, "governed Codex phase|Codex routes require"):
                 state_update.cmd_route_select(state_file, {
                     **critical, "role": "primary-reviewer", "profile": "standard",
-                    "model": "gpt-6.2-sol", "effort": "medium",
+                    "model": "gpt-6.3-astra", "effort": "medium",
                     "escalation_reason": "attempted downgrade",
                 })
             after = state_update.full_state(state_update.load_state(state_file))
             self.assertEqual(before_bytes, state_file.read_bytes())
             self.assertEqual(before["routing_ledger"], after["routing_ledger"])
-            self.assertEqual("gpt-6.2-sol", after["selected_model"])
+            self.assertEqual("gpt-6.3-astra", after["selected_model"])
             self.assertEqual("high", after["selected_effort"])
 
     def test_same_phase_unranked_codex_route_change_is_rejected(self):
@@ -436,7 +433,7 @@ class RoutingAndMigrationTests(unittest.TestCase):
             state_update.cmd_init(state_file, {"story_key": "5-5-unranked"})
             initial = {
                 "phase": "repository_scan", "role": "explorer", "profile": "default",
-                "model": "gpt-6.2-sol", "effort": "medium", "host": "codex",
+                "model": "gpt-6.3-astra", "effort": "medium", "host": "codex",
                 "tier": "subagents", "route": "subagent", "escalation_reason": "",
             }
             state_update.cmd_route_select(state_file, initial)
@@ -478,7 +475,7 @@ class RoutingAndMigrationTests(unittest.TestCase):
     def test_cross_model_layer_has_static_posix_and_powershell_commands(self):
         root = "C:/work repo/O'Brien"
         prompt = "Review O'Brien's change"
-        args = ("codex", root, "gpt-6.2-sol", "high", None, prompt)
+        args = ("codex", root, "gpt-6.3-astra", "high", None, prompt)
         posix = cli_delegate.build_layer_command(*args, platform="posix")
         windows = cli_delegate.build_layer_command(*args, platform="nt")
         self.assertIn('</dev/null >/dev/null 2>&1 && cat "<DIFF_FILE>.review"', posix)
@@ -492,7 +489,7 @@ class RoutingAndMigrationTests(unittest.TestCase):
         # parser treats the whole cmd payload (including <, > and &&) as one arg.
         self.assertEqual(
             'cd /d "C:/work repo/O\'\'Brien" && codex exec '
-            '-m "gpt-6.2-sol" -c model_reasoning_effort="high" '
+            '-m "gpt-6.3-astra" -c model_reasoning_effort="high" '
             '-c approval_policy=never -s read-only -C "C:/work repo/O\'\'Brien" '
             '--ephemeral -o "<DIFF_FILE>.review" "Review O\'\'Brien\'\'s change" '
             '< NUL > NUL 2>&1 && type "<DIFF_FILE>.review"',
@@ -520,10 +517,10 @@ class RoutingAndMigrationTests(unittest.TestCase):
         for phase in ("architecture", "architecture_decision", "conflict_resolution"):
             for effort in ("low", "medium"):
                 with self.subTest(phase=phase, effort=effort):
-                    with self.assertRaisesRegex(state_update.ContractError, "requires Sol/high"):
+                    with self.assertRaisesRegex(state_update.ContractError, "requires gpt-6.3-astra/high"):
                         state_update._validate_route_selection({
                             "phase": phase, "role": "decision-reviewer", "profile": "critical",
-                            "model": "gpt-6.2-sol", "effort": effort, "host": "codex",
+                            "model": "gpt-6.3-astra", "effort": effort, "host": "codex",
                             "tier": "subagents", "route": "subagent",
                             "escalation_reason": "",
                         })
@@ -542,7 +539,7 @@ class RoutingAndMigrationTests(unittest.TestCase):
                 **{"selected_" + k: v for k, v in old.items() if k != "escalation_reason"},
                 "escalation_reason": None, "routing_ledger": [old_entry],
             })
-            new = {**old, "model": "gpt-6.2-sol", "effort": "medium"}
+            new = {**old, "model": "gpt-6.3-astra", "effort": "medium"}
             before = state_file.read_bytes()
             with self.assertRaisesRegex(state_update.ContractError, "requires escalation_reason"):
                 state_update.cmd_route_select(state_file, new)
@@ -553,7 +550,7 @@ class RoutingAndMigrationTests(unittest.TestCase):
             self.assertTrue(result["ledger_appended"])
             ledger = state_update.full_state(state_update.load_state(state_file))["routing_ledger"]
             self.assertEqual(old_entry, ledger[0])
-            self.assertEqual("gpt-6.2-sol", json.loads(ledger[1])["model"])
+            self.assertEqual("gpt-6.3-astra", json.loads(ledger[1])["model"])
 
     def test_primary_effort_profiles_and_managed_reviews_match_policy(self):
         config = tomllib.loads((REPO / ".codex/config.toml").read_text(encoding="utf-8"))
@@ -565,10 +562,10 @@ class RoutingAndMigrationTests(unittest.TestCase):
         self.assertEqual(2, len(managed))
         for layer in managed:
             if layer["id"] == "auto-bmad-security":
-                self.assertIn("gpt-6.2-sol", layer["instruction"])
+                self.assertIn("gpt-6.3-astra", layer["instruction"])
                 self.assertIn("Codex version/family override", layer["instruction"])
             else:
-                self.assertIn("model_policy.py --family sol", layer["instruction"])
+                self.assertIn("model_policy.py --family astra", layer["instruction"])
                 self.assertNotIn("codex exec -m", layer["instruction"])
             self.assertNotIn("gpt-5.6-", layer["instruction"])
 
@@ -758,7 +755,7 @@ class RoutingAndMigrationTests(unittest.TestCase):
             },
             "critical": {
                 "claude:model": "security-claude", "claude:effort": "max",
-                "codex:model": "gpt-6.2-sol", "codex:reasoning_effort": "high",
+                "codex:model": "gpt-6.3-astra", "codex:reasoning_effort": "high",
                 "opencode:model": "secure/provider", "opencode:variant": "strict",
             },
             "diverse_review": {

@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import sys
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -22,12 +23,17 @@ import preflight
 def entry(model, **kwargs):
     return dict(slug=model, visibility="list", supported_in_api=True, multi_agent_version="v2", **kwargs)
 
-CATALOG = [entry(m) for m in ("gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna")]
+CATALOG = [entry(m) for m in ("gpt-6.3-astra", "gpt-6.4-astra", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna")]
 
 
-def capsule(model="gpt-6.2-sol", effort="low"):
+def capsule(model="gpt-6.3-astra", effort="low"):
     return dict(phase="build", role="build-delegate", profile="standard", model=model,
                 effort=effort, host="codex", tier="subagents", route="cli:codex", escalation_reason="qualified version selection")
+
+
+def seed_retained(sf, old):
+    state.cmd_set(sf, {**{"selected_" + k: v for k, v in old.items() if k != "escalation_reason"},
+                       "escalation_reason": old["escalation_reason"], "routing_ledger": [json.dumps(old)]})
 
 
 def parallel_assignment_inputs():
@@ -62,6 +68,22 @@ class ModelPolicyTests(unittest.TestCase):
         patcher = patch.object(policy, "codex_executable", return_value="/qualified/codex")
         patcher.start()
         self.addCleanup(patcher.stop)
+
+    def test_model_marker_is_atomic_and_does_not_relabel_retained_claims(self):
+        claim = dict(run="r", story="s", worker="w", branch="b", worktree="/worker")
+        with contextlib.closing(sqlite3.connect(":memory:")) as db:
+            self.assertFalse(parallel.exact_claim(db, claim))
+            db.execute("BEGIN")
+            parallel.record_claim_model(db, claim)
+            self.assertTrue(parallel.exact_claim(db, claim))
+            db.rollback()
+            self.assertFalse(parallel.exact_claim(db, claim))
+            parallel.record_claim_model(db, claim)
+            self.assertFalse(parallel.exact_claim(db, {**claim, "story": "old"}))
+            with self.assertRaises(parallel.Refusal):
+                parallel.exact_claim(db, {**claim, "worker": "different"})
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("DELETE FROM claim_models")
 
     def test_retained_parallel_packets_keep_exact_historical_shape(self):
         plan, claim = parallel_assignment_inputs()
@@ -99,7 +121,7 @@ class ModelPolicyTests(unittest.TestCase):
         self.assertEqual(parallel.canonical(legacy), parallel.canonical(parallel.assignment(plan, claim)))
         self.assertEqual(parallel.canonical(story_pr), parallel.canonical(parallel.story_pr_assignment(plan, claim)))
 
-    def test_fresh_parallel_packets_keep_sol_family_without_catalog_lookup(self):
+    def test_fresh_parallel_claims_pin_exact_model_before_executor_catalog_check(self):
         plan, claim = parallel_assignment_inputs()
         claim["state"] = "claimed"
         for make_packet in (parallel.assignment, parallel.story_pr_assignment):
@@ -107,9 +129,10 @@ class ModelPolicyTests(unittest.TestCase):
                 retained = make_packet(plan, claim)
                 fresh = make_packet(plan, claim, future=True)
                 catalog.assert_not_called()
-                self.assertEqual("sol", fresh.pop("model_family"))
-                self.assertEqual("newest-available-within-family", fresh.pop("model_selection_policy"))
-                self.assertEqual(retained.pop("model"), fresh.pop("model_seed"))
+                self.assertEqual("astra", fresh.pop("model_family"))
+                self.assertEqual("exact", fresh.pop("model_selection_policy"))
+                self.assertEqual("gpt-6.1-sol", retained.pop("model"))
+                self.assertEqual("gpt-6.3-astra", fresh.pop("model_seed"))
                 self.assertEqual(fresh, retained)
 
     def test_parallel_review_evidence_accepts_sol_versions_and_keeps_effort_floor(self):
@@ -122,8 +145,11 @@ class ModelPolicyTests(unittest.TestCase):
             "unresolved": [],
         }
         domains = ["transactional-integrity"]
-        for model in ("gpt-6.1-sol", "gpt-6.2-sol"):
+        for model in ("gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.3-astra"):
             parallel.review({**evidence, "model": model}, "reviewed-sha", "worker-a", domains)
+        with self.assertRaisesRegex(parallel.Refusal, "Invalid review model"):
+            parallel.review(evidence, "reviewed-sha", "worker-a", domains, retained=False)
+        parallel.review({**evidence, "model": "gpt-6.3-astra"}, "reviewed-sha", "worker-a", domains, retained=False)
         with self.assertRaisesRegex(parallel.Refusal, "Invalid review model"):
             parallel.review({**evidence, "model": "gpt-6.2-astra"}, "reviewed-sha", "worker-a", domains)
         with self.assertRaisesRegex(parallel.Refusal, "requires high effort"):
@@ -145,19 +171,19 @@ class ModelPolicyTests(unittest.TestCase):
             probe.assert_called_once_with("codex", "/qualified/codex")
             self.assertEqual("/qualified/codex", plan["validation"]["binary_path"])
 
-    def test_numeric_newest_and_each_family_independent(self):
-        entries = CATALOG + [entry("gpt-6.10-sol"), entry("gpt-6.9-sol")]
-        self.assertEqual("gpt-6.10-sol", policy.resolve("gpt-5.6-sol", entries))
-        for family, expected in (("astra", "gpt-6.2-astra"), ("terra", "gpt-6.1-terra"), ("luna", "gpt-6-luna")):
-            self.assertEqual(expected, policy.resolve(family, entries))
-
-    def test_hidden_unavailable_preview_and_other_family_never_selected(self):
-        entries = CATALOG + [dict(entry("gpt-99-sol"), visibility="hide"),
-                            dict(entry("gpt-98-sol"), supported_in_api=False),
-                            entry("gpt-100-sol-preview"), entry("gpt-101-astra")]
-        self.assertEqual("gpt-6.2-sol", policy.resolve("sol", entries))
-        with self.assertRaises(ValueError):
-            policy.resolve("sol", [entry("gpt-6.2-astra")])
+    def test_fresh_routing_requires_exact_release_even_when_newer_is_present(self):
+        for phase in state._GOVERNED_CODEX_ROUTES:
+            self.assertEqual("gpt-6.3-astra", effort_policy.select_effort(phase, catalog_entries=CATALOG)["model"])
+        for bad in ("sol", "gpt-6.2-astra", "gpt-6.4-astra", "gpt-6.3-astra-preview"):
+            with self.assertRaises(ValueError):
+                policy.resolve(bad, CATALOG)
+        for override in ([], [dict(entry("gpt-6.3-astra"), visibility="hide")],
+                         [dict(entry("gpt-6.3-astra"), supported_in_api=False)]):
+            entries = CATALOG[1:] + override
+            with self.assertRaises(ValueError):
+                effort_policy.select_effort("build", catalog_entries=entries)
+            with self.assertRaises(ValueError):
+                policy.resolve("astra", entries)
         for bad in (None, 7, [], "gpt-reserve", "gpt-6.2-sol-custom"):
             with self.assertRaises(ValueError):
                 policy.family(bad)
@@ -182,14 +208,14 @@ class ModelPolicyTests(unittest.TestCase):
             plan = cli.resolve("build", config, td, codex_model=saved["selected_model"], codex_effort=saved["selected_effort"])
             self.assertEqual(selected["model"], json.loads(saved["routing_ledger"][-1])["model"])
             self.assertEqual(selected["model"], plan["argv"][plan["argv"].index("-m")+1])
-            self.assertEqual("gpt-6.2-sol", selected["model"])
+            self.assertEqual("gpt-6.3-astra", selected["model"])
 
     def test_effort_floor_sensitive_direct_high_and_version_change(self):
         with tempfile.TemporaryDirectory() as td:
             sf = Path(td)/"state.yaml"
             state.cmd_init(sf, {"story_key": "routing-task"})
             old = capsule("gpt-6.1-sol", "high")
-            state.cmd_route_select(sf, old, catalog_entries=[entry("gpt-6.1-sol")])
+            seed_retained(sf, old)
             before = sf.read_bytes()
             self.assertTrue(state.cmd_route_select(sf, old)["resumed"])
             self.assertEqual(before, sf.read_bytes())
@@ -201,12 +227,12 @@ class ModelPolicyTests(unittest.TestCase):
             self.assertEqual("high", effort_policy.select_effort("build", [domain], catalog_entries=CATALOG)["effort"])
         self.assertEqual("high", effort_policy.select_effort("build", current_effort="high", catalog_entries=CATALOG)["effort"])
 
-    def test_new_route_rejects_stale_version_and_astra_execution(self):
+    def test_new_route_rejects_other_versions_and_families(self):
         with tempfile.TemporaryDirectory() as td:
             sf=Path(td)/"state.yaml"
             state.cmd_init(sf, {"story_key": "routing-task"})
             before=sf.read_bytes()
-            for model in ("gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"):
+            for model in ("gpt-6.4-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"):
                 with self.assertRaises(state.ContractError):
                     state.cmd_route_select(sf, capsule(model), catalog_entries=CATALOG)
                 self.assertEqual(before, sf.read_bytes())
@@ -226,7 +252,7 @@ class ModelPolicyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td, patch.object(policy,"catalog",return_value=CATALOG):
             sf=Path(td)/"state.yaml"
             state.cmd_init(sf,{"story_key":"routing-task"})
-            state.cmd_route_select(sf,capsule("gpt-6.1-sol","high"),catalog_entries=[entry("gpt-6.1-sol")])
+            seed_retained(sf, capsule("gpt-6.1-sol", "high"))
             config=Path(td)/"config.yaml"
             config.write_text("delegation:\n  cli_phases:\n    build: codex\n"+(SCRIPTS.parent/"assets/profiles.yaml").read_text(encoding="utf-8"),encoding="utf-8")
             base=["cli_delegate.py","--phase","build","--config",str(config),"--project-root",td,"--story-key","routing-task"]
@@ -245,9 +271,21 @@ class ModelPolicyTests(unittest.TestCase):
                           ["--route-state",str(sf),"--codex-effort","low"],
                           ["--route-state",str(sf),"--story-key","another-task"]):
                 self.assertEqual(2,run(extra)[0])
+            with patch.object(policy, "catalog", return_value=CATALOG[1:]):
+                self.assertEqual(2, run([])[0])
+                self.assertEqual(0, run(["--route-state", str(sf)])[0])
             rc,plan=run([])
             self.assertEqual(0,rc)
-            self.assertEqual("gpt-6.2-sol",plan["model"])
+            self.assertEqual("gpt-6.3-astra",plan["model"])
+
+    def test_unavailable_review_model_refuses_before_creating_route_or_launching(self):
+        with tempfile.TemporaryDirectory() as td, patch.object(policy, "catalog", return_value=CATALOG[1:]):
+            diff = Path(td)/"change.diff"
+            argv = ["model_policy.py", "--family", "astra", "--review-diff", str(diff), "--root", td]
+            with patch.object(sys, "argv", argv), patch.object(policy.subprocess, "run") as launch, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(2, policy.main())
+            launch.assert_not_called()
+            self.assertFalse(Path(str(diff)+".route.yaml").exists())
 
     def test_independent_review_wrapper_records_then_launches_same_model_readonly(self):
         with tempfile.TemporaryDirectory() as td,patch.object(policy,"catalog",return_value=CATALOG):
@@ -257,13 +295,13 @@ class ModelPolicyTests(unittest.TestCase):
                 saved=state.full_state(state.load_state(Path(str(diff)+".route.yaml")))
                 self.assertEqual("/qualified/codex",argv[0])
                 self.assertEqual(saved["selected_model"],argv[argv.index("-m")+1])
-                self.assertEqual("gpt-6.2-sol",saved["selected_model"])
+                self.assertEqual("gpt-6.3-astra",saved["selected_model"])
                 self.assertEqual("high",saved["selected_effort"])
                 self.assertIn("read-only",argv)
                 self.assertEqual(1200,kwargs["timeout"])
                 Path(str(diff)+".review").write_text("No findings.",encoding="utf-8")
                 return type("Result",(),{"returncode":0})()
-            with patch.object(sys,"argv",["model_policy.py","--family","sol","--review-diff",str(diff),"--root",td,"--effort","high"]),patch.object(policy.subprocess,"run",side_effect=launch),contextlib.redirect_stdout(io.StringIO()):
+            with patch.object(sys,"argv",["model_policy.py","--family","astra","--review-diff",str(diff),"--root",td,"--effort","high"]),patch.object(policy.subprocess,"run",side_effect=launch),contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(0,policy.main())
 
     def test_delegation_capability_gate_keeps_disabled_and_leaf_models_out(self):

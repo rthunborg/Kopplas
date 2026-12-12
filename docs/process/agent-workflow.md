@@ -101,7 +101,7 @@ findings and regressions introduced by the fixes. Reuse unchanged evidence only
 when its recorded revision, command, inputs and environment still support the
 same claim; identify what was reused and rerun checks invalidated by the change.
 Required exact-head CI evidence remains required. Route sensitive contract,
-authorization, tenancy, money or integrity judgments to Sol High under the
+authorization, tenancy, money or integrity judgments to Astra 6.3 High under the
 [model-routing policy](agent-model-routing.md); retain independent review and
 the existing three-round limit.
 

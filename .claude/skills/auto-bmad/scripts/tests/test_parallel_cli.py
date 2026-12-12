@@ -154,9 +154,12 @@ class ParallelCli(unittest.TestCase):
         return {'name': name, 'argv': argv, 'result': 'passed',
                 'executed': executed, 'skipped': 0, 'commit': head}
 
+    def fixture_model(self):
+        return 'gpt-6.1-sol' if getattr(self, 'entrypoint', SCRIPT) == PINNED_SCRIPT else 'gpt-6.3-astra'
+
     def review(self, head):
         return {'approved': True, 'reviewer': 'synthetic-independent-reviewer',
-                'commit': head, 'model': 'gpt-6.1-sol', 'effort': 'low',
+                'commit': head, 'model': self.fixture_model(), 'effort': 'low',
                 'unresolved': []}
 
     def worker_evidence(self, story_id):
@@ -179,7 +182,7 @@ class ParallelCli(unittest.TestCase):
                 'changed_paths': sorted(paths),
                 'checks': [self.check(worker, result)],
                 'review': self.review(result),
-                'routes': [{'phase': 'build', 'model': 'gpt-6.1-sol',
+                'routes': [{'phase': 'build', 'model': self.fixture_model(),
                             'effort': 'low', 'risk_domains': ['ordinary'],
                             'reason': 'Synthetic ordinary fixture change'}]}
 
@@ -420,6 +423,8 @@ class ParallelCli(unittest.TestCase):
         assignment = self.cli('amend-blocked', story='a', worker='worker-a', generation=1,
                               request=self.json_file('amendment', request))
         self.assertEqual(assignment['generation'], 2)
+        self.assertEqual(assignment['model'], 'gpt-6.1-sol')
+        self.assertEqual(self.cli('status')['claims'][0]['model'], 'gpt-6.1-sol')
         self.assertEqual(assignment['workflow_version'], workflow)
         self.assertEqual(assignment['base_sha'], original['result_sha'])
         self.assertEqual(assignment['previous_base_sha'], original['base_sha'])

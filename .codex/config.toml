@@ -1,4 +1,4 @@
-model = "gpt-6.2-sol"
+model = "gpt-6.3-astra"
 model_reasoning_effort = "low"
 
 approval_policy = "on-request"
@@ -16,7 +16,7 @@ network_access = true
 [agents]
 max_threads = 4
 max_depth = 1
-default_subagent_model = "gpt-6.2-sol"
+default_subagent_model = "gpt-6.3-astra"
 default_subagent_reasoning_effort = "low"
 
 [agents.docs-writer]
