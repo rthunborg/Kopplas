@@ -104,13 +104,13 @@ class PilotFixture:
         return {'name':name,'argv':['python','-m','unittest'],'result':'passed','executed':3,'skipped':0,'commit':commit}
 
     def review(self,commit,effort='low'):
-        return {'approved':True,'reviewer':'independent-reviewer','commit':commit,'model':'gpt-6.1-sol','effort':effort,'unresolved':[]}
+        return {'approved':True,'reviewer':'independent-reviewer','commit':commit,'model':'gpt-6.3-astra','effort':effort,'unresolved':[]}
 
     def evidence(self,id,extra=None):
         path=getattr(self,id); self.write(path,'src/'+id+'/result.txt',id+' complete\n')
         if extra: self.write(path,extra,'unauthorized\n')
         result=self.commit(path,'worker '+id)
-        return {'schema_version':1,'run_id':'pilot','story_id':id,'worker':'worker-'+id,'generation':1,'base_sha':self.base,'result_sha':result,'workflow_version':self.plan['workflow_version'],'spec_revision':self.story(id)['spec_revision'],'changed_paths':engine.changed(self.repo,self.base,result),'checks':[self.check(result)],'review':self.review(result),'routes':[{'phase':'build','model':'gpt-6.1-sol','effort':'low','risk_domains':['ordinary'],'reason':'Ordinary fixture change'}]}
+        return {'schema_version':1,'run_id':'pilot','story_id':id,'worker':'worker-'+id,'generation':1,'base_sha':self.base,'result_sha':result,'workflow_version':self.plan['workflow_version'],'spec_revision':self.story(id)['spec_revision'],'changed_paths':engine.changed(self.repo,self.base,result),'checks':[self.check(result)],'review':self.review(result),'routes':[{'phase':'build','model':'gpt-6.3-astra','effort':'low','risk_domains':['ordinary'],'reason':'Ordinary fixture change'}]}
 
     def file(self,name,data):
         path=self.root/(name+'.json'); path.write_text(json.dumps(data),encoding='utf-8'); return path
@@ -270,8 +270,24 @@ class Pilot(PilotFixture,unittest.TestCase):
         self.init(); self.claim('a')
         with self.assertRaisesRegex(engine.Refusal,'semantic conflict'): self.claim('b')
 
+    def test_exact_model_follows_claim_across_status_heartbeat_and_submit(self):
+        self.init()
+        fresh = self.claim('a')
+        heartbeat = self.call('heartbeat',story='a',worker='worker-a',generation=1)
+        submitted = self.submit('a',self.evidence('a'))
+        for packet in (fresh, heartbeat, submitted, self.call('status')['claims'][0]):
+            self.assertEqual('gpt-6.3-astra',packet['model_seed'])
+            self.assertEqual('exact',packet['model_selection_policy'])
+            self.assertNotIn('model',packet)
+
     def test_invalid_evidence_cannot_land(self):
         self.init(); self.claim('a'); e=self.evidence('a')
+        for key in ('review', 'routes'):
+            bad=copy.deepcopy(e)
+            record=bad[key] if key=='review' else bad[key][0]
+            record['model']='gpt-6.2-sol'
+            with self.subTest(key=key),self.assertRaisesRegex(engine.Refusal,'Invalid review model|Invalid route'):
+                self.submit('a',bad)
         mutations=[('generation',2),('changed_paths',[]),('result_sha',self.base),('workflow_version','stale'),('spec_revision','0'*64)]
         for field,value in mutations:
             bad=copy.deepcopy(e); bad[field]=value
@@ -481,6 +497,7 @@ class Amendments(PilotFixture,unittest.TestCase):
     def test_additive_amendment_preserves_pins_original_artifact_and_audit(self):
         r=self.prepare(submit_first=True); before=self.store(); artifact=self.planfile.read_bytes()
         aa=self.amend(r); after=self.store()
+        self.assertEqual(aa['model_seed'],'gpt-6.3-astra')
         self.assertEqual(aa['generation'],2); self.assertEqual(aa['state'],'claimed')
         self.assertEqual(aa['workflow_version'],self.plan['workflow_version']); self.assertEqual(aa['base_sha'],self.checkpoint)
         self.assertEqual(aa['previous_base_sha'],self.base)
@@ -700,7 +717,7 @@ class StoriesPrFixture(PilotFixture):
                 'spec_revision': self.item(label)['spec_revision'],
                 'changed_paths': engine.changed(self.repo, assignment['base_sha'], result),
                 'checks': [self.check(result)], 'review': self.review(result),
-                'routes': [{'phase': 'build', 'model': 'gpt-6.1-sol', 'effort': 'low',
+                'routes': [{'phase': 'build', 'model': 'gpt-6.3-astra', 'effort': 'low',
                             'risk_domains': ['ordinary'], 'reason': 'Synthetic ordinary fixture'}],
                 'publication': self.publication(label, result)}
 
@@ -940,6 +957,9 @@ class StoriesPrAdmission(StoriesPrFixture, unittest.TestCase):
         blocked = self.call('block', story=self.item('a')['id'], worker='worker-a',
                             generation=1, reason='Waiting for approved continuation')
         self.assertEqual(blocked['state'], 'blocked')
+        for packet in (blocked, self.call('status')['claims'][0]):
+            self.assertEqual('gpt-6.3-astra', packet['model_seed'])
+            self.assertEqual('exact', packet['model_selection_policy'])
         with self.assertRaises(engine.Refusal): self.claim('a', path=self.c, worker='replacement')
         self.assertEqual(self.call('status')['claims'][0]['state'], 'blocked')
 

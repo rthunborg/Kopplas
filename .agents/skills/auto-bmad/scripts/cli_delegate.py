@@ -1848,7 +1848,7 @@ def main() -> int:
     parser.add_argument("--self-test", action="store_true", help="Run internal tests and exit.")
     parser.add_argument("--layer-argv", action="store_true", help="Build the auto-bmad-cross-model review layer's shell command (baked into _bmad/custom/bmad-build-auto.toml by build_auto_custom.py) from code_review.cross_model_layer + phase_profiles.cross_model_layer. Needs --config and --project-root; --tool overrides the config value.")
     parser.add_argument("--tool", help="--layer-argv only: force the external tool (codex|claude|opencode; '' = disabled) instead of reading code_review.cross_model_layer.")
-    parser.add_argument("--route-state", help="Persisted route capsule for this CLI assignment, including an exact retained Sol version on resume")
+    parser.add_argument("--route-state", help="Persisted route capsule for this CLI assignment, including an exact retained model on resume")
     parser.add_argument("--codex-model", help="Exact persisted model ID; checked against the executing account catalog before a fresh plan.")
     parser.add_argument("--codex-effort", choices=("low", "medium", "high"), help="Owner-authorized effort override for a Codex phase or review layer; pass the persisted effort-policy selection.")
     parser.add_argument("--wait", action="store_true", help="Block until a detached routed delegate exits, then print a verdict JSON. MUST be launched BACKGROUNDED (a foreground wait hits the host's ~10-min shell cap). Prefer --once on a host that re-invokes you when a background task exits.")
@@ -1905,7 +1905,7 @@ def main() -> int:
         print(json.dumps({"status": "error", "message": f"config unreadable: {cfg_path}: {exc}"}))
         return 2
 
-    from model_policy import resolve as resolve_model, require_selected, require_available, family, catalog, codex_executable
+    from model_policy import resolve as resolve_model, require_selected, require_available, family, PROJECT_MODEL, catalog, codex_executable
     # Only resolve Codex routes; other providers retain their assigned families.
     route_tool = (_normalize_tool(args.tool or parse_block_scalars(config_text.splitlines(), "code_review").get("cross_model_layer", ""))
                   if args.layer_argv else _normalize_tool(parse_cli_phases(config_text.splitlines()).get(args.phase, "")))
@@ -1930,9 +1930,9 @@ def main() -> int:
                     raise ValueError("persisted route has invalid effort")
                 args.codex_effort = stored_effort
             else:
-                resolved_model = require_selected(args.codex_model, entries) if args.codex_model else resolve_model("sol", entries)
-            if family(resolved_model) != "sol":
-                raise ValueError("Codex execution and independent review are assigned to Sol")
+                resolved_model = require_selected(args.codex_model, entries) if args.codex_model else resolve_model("astra", entries)
+            if resolved_model != PROJECT_MODEL and not (args.route_state and family(resolved_model) == "sol"):
+                raise ValueError("unsupported retained Codex model")
         except (ValueError, OSError) as exc:
             print(json.dumps({"ok": False, "error": str(exc)}))
             return 2

@@ -22,7 +22,7 @@ the current epic finishes.
 ## What you ask the coordinator
 
 After the tooling is integrated and you have a fresh coordinator checkout, start
-Sol 6.1 Light or GPT-6 Astra Light with:
+Astra 6.3 Low with:
 
 > Use Auto-BMAD to prepare a parallel readiness plan for Epic 15. Inspect current
 > prerequisites and existing sessions. Keep their work excluded. Finalize ready
@@ -49,7 +49,7 @@ No global setting turns every existing session parallel.
 
 ## What you ask each worker
 
-Open a new Codex chat in the assigned worktree, select Sol 6.1 Light, and paste:
+Open a new Codex chat in the assigned worktree, select Astra 6.3 Low, and paste:
 
 > /auto-bmad worker --assignment <absolute-path-to-assignment.json>
 > Complete only this assignment using its pinned spec and ownership constraints.
@@ -131,7 +131,7 @@ It preserves real skipped counts and gives those bodies no coverage credit.
 Every Documents gate and all other required gates must pass with zero skips;
 failed, aborted and stale receipts remain failures.
 
-After the maintenance change has independent Sol High review and passing CI, freeze
+After the maintenance change has independent Astra 6.3 High review and passing CI, freeze
 the clean final candidate and stop the complete writer inventory, including later
 repair authors/verifiers. Retain exact file/full-test identities and raw framework
 JSON/native receipts for all 40 gates; separately execute the physical recovery

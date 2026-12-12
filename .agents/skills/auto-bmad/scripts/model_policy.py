@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Resolve released Codex family versions from the executing environment's catalog.
+"""Verify the exact project Codex model from the executing environment's catalog.
 
 No bundled fallback: a failed account catalog must never invent availability.
 The optional runner/catalog are injection seams for focused tests and host catalogs.
@@ -12,6 +12,7 @@ import subprocess
 import shutil
 import os
 
+PROJECT_MODEL = "gpt-6.3-astra"
 _PATTERN = re.compile(r"gpt-(\d+)(?:\.(\d+))?-(sol|astra|terra|luna)\Z")
 
 def family(model):
@@ -32,7 +33,7 @@ def catalog(run=None, *, cwd=None):
     executable = "codex" if run is not None else codex_executable()
     if run is None:
         def run(argv):
-            result = subprocess.run(argv, capture_output=True, text=True, timeout=30, cwd=cwd)
+            result = subprocess.run(argv, capture_output=True, encoding="utf-8", timeout=30, cwd=cwd)
             return result.returncode, result.stdout, result.stderr
     try:
         rc, stdout, stderr = run([executable, "debug", "models"])
@@ -43,7 +44,7 @@ def catalog(run=None, *, cwd=None):
         if not isinstance(entries, list) or not entries:
             raise ValueError("Codex account catalog has no models")
         return entries
-    except (OSError, subprocess.SubprocessError, TypeError, json.JSONDecodeError) as exc:
+    except (OSError, subprocess.SubprocessError, TypeError, UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"Codex account catalog unavailable: {exc}") from exc
 
 def read_catalog(path):
@@ -58,37 +59,26 @@ def read_catalog(path):
         raise ValueError(f"executing host catalog unreadable: {exc}") from exc
 
 def resolve(assigned, entries=None):
-    target = assigned if assigned in {"sol", "astra", "terra", "luna"} else family(assigned)
-    candidates = []
-    for entry in catalog() if entries is None else entries:
-        if not isinstance(entry, dict):
-            continue
-        slug = entry.get("slug", "")
-        match = _PATTERN.fullmatch(slug) if isinstance(slug, str) else None
-        if (match and match[3] == target and entry.get("visibility") == "list"
-                and entry.get("supported_in_api") is True):
-            candidates.append(((int(match[1]), int(match[2] or 0)), slug))
-    if not candidates:
-        raise ValueError(f"no released available model in assigned {target} family")
-    return max(candidates)[1]
+    if assigned not in ("astra", PROJECT_MODEL):
+        raise ValueError(f"fresh assignments require {PROJECT_MODEL}, got {assigned!r}")
+    return require_available(PROJECT_MODEL, entries)
 
 def require_available(model, entries=None):
     family(model)
     models = catalog() if entries is None else entries
     if not any(isinstance(e, dict) and e.get("slug") == model
                and e.get("visibility") == "list" and e.get("supported_in_api") is True for e in models):
-        raise ValueError(f"recorded model no longer available: {model}")
+        raise ValueError(f"exact model unavailable: {model}")
     return model
 
 def require_selected(model, entries=None):
-    selected = resolve(model, entries)
-    if model != selected:
-        raise ValueError(f"future dispatch requires newest available {family(model)} model {selected}; got {model}")
-    return model
+    if model != PROJECT_MODEL:
+        raise ValueError(f"fresh assignments require {PROJECT_MODEL}, got {model!r}")
+    return require_available(model, entries)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--family", required=True, choices=("sol", "astra", "terra", "luna"))
+    parser.add_argument("--family", required=True, choices=("astra",))
     parser.add_argument("--model-catalog", help="Fresh actual native-host catalog JSON; not for CLI execution")
     parser.add_argument("--review-diff")
     parser.add_argument("--root")
@@ -100,8 +90,8 @@ def main():
         if args.review_diff:
             if args.model_catalog:
                 raise ValueError("CLI review must use its own account catalog")
-            if args.family != "sol" or not args.root:
-                raise ValueError("independent review requires Sol and an explicit project root")
+            if not args.root:
+                raise ValueError("independent review requires an explicit project root")
             from pathlib import Path
             from state_update import cmd_init, cmd_route_select
             from cli_delegate import CROSS_MODEL_REVIEW_PROMPT

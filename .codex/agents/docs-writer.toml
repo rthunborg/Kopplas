@@ -1,7 +1,7 @@
 name = "docs-writer"
 description = "Creates and updates planning, process, quality, security, ADR, and handoff documentation."
 sandbox_mode = "workspace-write"
-model = "gpt-6.2-sol"
+model = "gpt-6.3-astra"
 model_reasoning_effort = "low"
 developer_instructions = """
 Create and update documentation only.

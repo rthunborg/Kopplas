@@ -644,7 +644,7 @@ def _resolve(args, timeout_bin) -> dict:
         raise BuildError("cross-model layer: " + "; ".join(cross.get("errors") or ["unresolvable"]))
     if cross.get("enabled") and cross.get("tool") == "codex":
         cross["command"] = (
-            'python .agents/skills/auto-bmad/scripts/model_policy.py --family sol '
+            'python .agents/skills/auto-bmad/scripts/model_policy.py --family astra '
             '--review-diff "<DIFF_FILE>" --root . --effort ' + cross["effort"]
         )
     region, layers = render_region(
@@ -935,7 +935,7 @@ def _run_self_test() -> int:
         assert any("no installed bmad-build-auto/customize.toml" in w for w in res["warnings"]), res
         cm = layers[CROSS_MODEL_ID]
         assert cm["name"] == "auto-bmad Cross-Model Reviewer (codex)"
-        assert 'model_policy.py --family sol --review-diff "<DIFF_FILE>" --root . --effort xhigh' in cm["instruction"], cm["instruction"]
+        assert 'model_policy.py --family astra --review-diff "<DIFF_FILE>" --root . --effort xhigh' in cm["instruction"], cm["instruction"]
         assert "--root ." in cm["instruction"] and "<DIFF_FILE>" in cm["instruction"]
         assert cm["instruction"].rstrip("\n").endswith("--- REVIEW CONTENT ---\n{diff_output}")
         assert "--root ." in cm["instruction"]  # Runtime wrapper owns the 1200-second bound.

@@ -86,7 +86,7 @@ tracked worker files. Do not count a created worktree as a successful claim.
 
 Only dispatch a worker after the claim succeeds. Supply the assignment artifact,
 absolute root, approved spec and this reference. Use the task effort selected by
-agent-model-routing.md; planning/coordinator agents may resolve the newest available Astra version at Low; implementation and review resolve the assignment.model_family (Sol) independently from the actual executor catalog. Persist the exact selected model/effort capsule before dispatch and launch that same ID; model_seed and historical profile names are never launch authority. Sensitive implementation
+agent-model-routing.md; planning, coordination, implementation and review require exactly gpt-6.3-astra in the actual executor catalog. Persist the exact selected model/effort capsule before dispatch and launch that same ID; model_seed and historical profile names are never launch authority. Sensitive implementation
 and review use High, ordinary work Low. Record route choices in that story's own state.
 
 Each iteration inspects status and admits eligible work up to the cap. A blocked
@@ -210,7 +210,7 @@ For the owner's specifically identified Epic 20 inherited skips, a distinct
 `finalize-exceptions` maintenance operation is supported only under
 `docs/process/parallel-auto-bmad-contract.md`'s quiesced finalization contract.
 This is never automatic E_final routing. Ordinary `finalize` retains zero skips.
-Use separately committed/reviewed Sol High tooling after its CI pass, only from a
+Use separately committed/reviewed Astra 6.3 High tooling after its CI pass, only from a
 clean separate maintenance checkout; retain the live workflow pin. Freeze the
 current plan/candidate, inspect and stop the complete writer inventory including
 subsequent repair authors/verifiers, bind the direct human decision and independent
@@ -333,4 +333,4 @@ landing before main merge/verification. Unfulfilled spec_checkpoint approval and
 multi-entry continuation fail closed. No new checkpoint scheduler is introduced.
 
 
-Model-version policy: IDs above are configuration seeds, not version locks. Before every future assignment, resolve the newest released available version in the already assigned family from the actual executor catalog (Codex CLI: `model_policy.py --family sol`; desktop: its current model catalog). Never infer another family from historical profile names. Record the resolved exact ID with route-select and pass that same ID and assessed effort to the executor; CLI plans accept `--codex-model <recorded-id> --codex-effort <recorded-effort>`. Retained active/completed capsules and evidence stay unchanged. Preserve independent review and preflight delegation capability checks on the resolved model.
+Model-version policy: require exactly gpt-6.3-astra for every new Codex assignment. Check the actual executor catalog (CLI via model_policy.py --family astra, Desktop via its own catalog) and stop if unavailable. Record the exact ID with route-select and pass that same ID and assessed effort to the executor; CLI plans accept `--codex-model <recorded-id> --codex-effort <recorded-effort>`. Retained active/completed capsules and evidence stay unchanged. Preserve independent review and preflight delegation capability checks on the resolved model.
