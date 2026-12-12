@@ -81,6 +81,21 @@ Containers/test data use the resource guard. Workers need separate mutable test
 resources or exclusive test scheduling; worktrees alone do not isolate databases.
 Nested reviewers and tests consume machine capacity, so start with five workers.
 
+### Ordinary PR CI and retained resources
+
+A reservation covers the mutable resources it protects. The General browser
+reservation does not block ordinary PR CI when the coordinator and an
+independent reviewer record isolation for the exact base, head, and event.
+Verify that the browser jobs run on GitHub-hosted runners with their own
+runner-local browser, database, and synthetic accounts, plus run-scoped results
+and cleanup. Check separately for effects of opening the PR or publishing the
+branch, including automatic Preview and other matching jobs.
+
+Shared or unverified mutable effects stay subject to their existing custody and
+scheduling. Recheck when the base, head, or material provider configuration
+changes. Existing claims, ordinary checks, and acceptance, release, and
+production gates still apply.
+
 ## Limits and adoption
 
 The helper enforces declared paths/contracts and recorded Git facts; it cannot
