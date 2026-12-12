@@ -1072,7 +1072,7 @@ class RuntimeAdmission(fixture.StoriesPrFixture, unittest.TestCase):
                     'generation': 2, 'base_sha': self.checkpoint_sha, 'result_sha': result,
                     'workflow_version': self.plan['workflow_version'], 'spec_revision': self.item('a')['spec_revision'],
                     'changed_paths': [adapter.RUNTIME], 'checks': [self.check(result)], 'review': self.review(result),
-                    'routes': [{'phase': 'build', 'model': 'gpt-6.1-sol', 'effort': 'low', 'risk_domains': ['ordinary'], 'reason': 'fixture'}],
+                    'routes': [{'phase': 'build', 'model': self.assignment['model_seed'], 'effort': 'low', 'risk_domains': ['ordinary'], 'reason': 'fixture'}],
                     'publication': {**self.publication('a', result), 'repository': adapter.REPOSITORY,
                                     'pr_number': 127, 'pr_url': 'https://github.com/rthunborg/Kopplas/pull/127'}}
         evidence['checks'][0]['skipped'] = 1
