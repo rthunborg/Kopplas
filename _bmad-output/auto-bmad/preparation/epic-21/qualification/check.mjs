@@ -21,11 +21,13 @@ function checkSources(events, rows) {
     assert.equal(row.unitPriceExVatOre, line.unitPriceExVatOre, "reserved rate");
     assert.equal(row.quantity, 2, "two planned days");
     assert.deepEqual(lineNetOre(row.quantity, row.unitPriceExVatOre), { ok: true, value: row.netOre }, "line net");
-    assert.deepEqual(row, {
+    const { disputed, ...facts } = row;
+    assert.equal(typeof disputed, "boolean", "current dispute status");
+    assert.deepEqual(facts, {
       tenantId: reservation.tenantId, orderId: reservation.orderId, customerId: reservation.customerId,
       sourceType: "rental", sourceId: row.sourceId, ...line, returnEventId: event.returnEventId,
       servicePeriod: reservation.servicePeriod, quantity: 2, unit: "dag", discountOre: 0,
-      netOre: row.netOre, approval: event.approval, disputed: false,
+      netOre: row.netOre, approval: event.approval,
     }, "source facts and ownership");
   }
 }
@@ -76,15 +78,55 @@ for (const [label, change, reason] of [
   });
 }
 
-function checkReplay({ receipt, sources, authorized }) {
+// A replay reconciles E1/L1. The pre-retry observation includes any intervening audited changes.
+function checkReplay({ receipt, before, sources, authorized }) {
   assert.equal(authorized, true, "current authority");
   assert.deepEqual(receipt, originalReceipt, "same request and outcome");
-  assert.deepEqual(sources, waiting, "stable source history");
+  const affected = row => row.tenantId === receipt.tenantId && row.lineId === receipt.lineId &&
+    row.returnEventId === receipt.returnEventId;
+  const immutable = ({ disputed, ...facts }) => facts;
+  for (const rows of [before, sources]) {
+    assert.deepEqual(rows.filter(affected).map(immutable), [immutable(waiting[0])], "original return facts");
+  }
+  const byId = rows => new Map(rows.map(row => [row.sourceId, row]));
+  assert.equal(sources.length, before.length, "source count");
+  assert.deepEqual(byId(sources), byId(before), "preserve current holds and later returns");
 }
 
-test("retry reconciles to the same event and source identities", () => {
-  checkReplay({ receipt: structuredClone(originalReceipt), sources: structuredClone(waiting), authorized: true });
+const firstReturn = waiting.slice(0, 1);
+const heldFirst = { ...structuredClone(waiting[0]), disputed: true };
+const heldWithLaterReturn = [heldFirst, waiting[1]];
+const retry = (before, sources) => checkReplay({
+  receipt: structuredClone(originalReceipt), authorized: true, before, sources,
 });
+
+for (const [label, before] of [
+  ["while L2 remains out", firstReturn],
+  ["after an audited hold on L1", [heldFirst]],
+  ["after the L2 return", waiting],
+  ["with both the L1 hold and the later L2 return", heldWithLaterReturn],
+]) {
+  test("reconcile E1 " + label, () => {
+    checkSources(priorReturns.slice(0, before.length), before);
+    retry(before, structuredClone(before).reverse());
+  });
+}
+
+for (const [label, change, reason] of [
+  ["replaces the original source", rows => { rows[0].sourceId = "R3"; }, /original return facts/],
+  ["reprices L1", rows => { rows[0].netOre++; }, /original return facts/],
+  ["duplicates L1", rows => rows.push(rows[0]), /original return facts/],
+  ["clears the L1 hold", rows => { rows[0].disputed = false; }, /preserve current holds/],
+  ["drops the L2 return", rows => rows.pop(), /source count/],
+  ["rewrites the L2 return", rows => { rows[1].returnEventId = "E3"; }, /later returns/],
+  ["places a hold on L2", rows => { rows[1].disputed = true; }, /preserve current holds/],
+]) {
+  test("reject replay that " + label, () => {
+    const after = structuredClone(heldWithLaterReturn);
+    change(after);
+    assert.throws(() => retry(heldWithLaterReturn, after), reason);
+  });
+}
 
 for (const [field, value] of Object.entries({
   tenantId: "other", actor: "other", command: "issue", key: "attempt-B",
@@ -92,14 +134,14 @@ for (const [field, value] of Object.entries({
 })) {
   test("reject replay receipt with changed " + field, () => {
     assert.throws(() => checkReplay({
-      receipt: { ...originalReceipt, [field]: value }, sources: waiting, authorized: true,
+      receipt: { ...originalReceipt, [field]: value }, before: firstReturn, sources: firstReturn, authorized: true,
     }), /same request/);
   });
 }
 
-test("reject replay after revocation or with a second source", () => {
-  assert.throws(() => checkReplay({ receipt: originalReceipt, sources: waiting, authorized: false }), /current authority/);
-  assert.throws(() => checkReplay({ receipt: originalReceipt, sources: [...waiting, waiting[0]], authorized: true }), /stable source/);
+test("reject replay after revocation or when it invents a later return", () => {
+  assert.throws(() => checkReplay({ receipt: originalReceipt, before: firstReturn, sources: firstReturn, authorized: false }), /current authority/);
+  assert.throws(() => retry(firstReturn, waiting), /source count/);
 });
 
 // E26-only prediction for R1. The input is a fully resolved observation of this single example.
