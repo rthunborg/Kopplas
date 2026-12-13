@@ -26,7 +26,7 @@
         "story_suffix": "",
         "slug": "rentals-activation-and-item-register",
         "status": "backlog",
-        "title": null,
+        "title": "Rentals activation and item register",
         "is_first_in_epic": true,
         "is_last_in_epic": false,
         "stories_after_in_epic": 4
@@ -37,7 +37,7 @@
         "story_suffix": "",
         "slug": "quick-rental",
         "status": "backlog",
-        "title": null,
+        "title": "Quick rental",
         "is_first_in_epic": false,
         "is_last_in_epic": false,
         "stories_after_in_epic": 3
@@ -48,7 +48,7 @@
         "story_suffix": "",
         "slug": "grouped-orders-and-lifecycle",
         "status": "backlog",
-        "title": null,
+        "title": "Grouped orders and lifecycle",
         "is_first_in_epic": false,
         "is_last_in_epic": false,
         "stories_after_in_epic": 2
@@ -59,7 +59,7 @@
         "story_suffix": "",
         "slug": "delivery-notes-and-return-pdfs",
         "status": "backlog",
-        "title": null,
+        "title": "Delivery notes and return PDFs",
         "is_first_in_epic": false,
         "is_last_in_epic": false,
         "stories_after_in_epic": 1
@@ -70,7 +70,7 @@
         "story_suffix": "",
         "slug": "history-availability-and-billing-records",
         "status": "backlog",
-        "title": null,
+        "title": "History, availability and billing records",
         "is_first_in_epic": false,
         "is_last_in_epic": true,
         "stories_after_in_epic": 0
@@ -86,7 +86,7 @@
       "ref": "21.1",
       "story_key": "21-1-rentals-activation-and-item-register",
       "current_status": "backlog",
-      "title": null,
+      "title": "Rentals activation and item register",
       "hard_stop": false,
       "hard_stop_reason": null
     },
@@ -94,7 +94,7 @@
       "ref": "21.2",
       "story_key": "21-2-quick-rental",
       "current_status": "backlog",
-      "title": null,
+      "title": "Quick rental",
       "hard_stop": false,
       "hard_stop_reason": null
     },
@@ -102,7 +102,7 @@
       "ref": "21.3",
       "story_key": "21-3-grouped-orders-and-lifecycle",
       "current_status": "backlog",
-      "title": null,
+      "title": "Grouped orders and lifecycle",
       "hard_stop": false,
       "hard_stop_reason": null
     },
@@ -110,7 +110,7 @@
       "ref": "21.4",
       "story_key": "21-4-delivery-notes-and-return-pdfs",
       "current_status": "backlog",
-      "title": null,
+      "title": "Delivery notes and return PDFs",
       "hard_stop": false,
       "hard_stop_reason": null
     },
@@ -118,7 +118,7 @@
       "ref": "21.5",
       "story_key": "21-5-history-availability-and-billing-records",
       "current_status": "backlog",
-      "title": null,
+      "title": "History, availability and billing records",
       "hard_stop": false,
       "hard_stop_reason": null
     },
@@ -130,5 +130,6 @@
       "hard_stop": true,
       "hard_stop_reason": "story '21.6' not found in sprint-status"
     }
-  ]
+  ],
+  "planning_blob": "d5df7003add2f39a2d061cf4026e5a9ecfd8c890"
 }

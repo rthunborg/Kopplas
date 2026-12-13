@@ -109,6 +109,8 @@ One Phase B — one PRD, one architecture extension, one epics doc — internall
 
 **2026-10-07 exception:** The owner approved preparing an E20-only early checkpoint and full Documents stories while E14 continues. The [checkpoint record](early-b2-documents-checkpoint-2026-10-07.md) governs its requirements/schema/oracle/story review and conditional sequencing. All general wave-checkpoint obligations below remain; preparation approval is not evidence that those reviews are complete.
 
+**2026-12-13 E21 exception:** The [owner decision](../auto-bmad/preparation/epic-21/owner-decision.md) authorizes early sequencing of FR110 stories 21.1–21.5 only, subject to independent review, dependency and ownership gates. See the [checkpoint and re-estimate](../auto-bmad/preparation/epic-21/readiness.md). The normal B1b exit, E20 decision and remaining B2 scope retain their own requirements.
+
 - **B1a + B1b:** full FR depth in §8.1–§8.2. These FRs are build-ready pending their named gates.
 - **B2 + B3:** coarse FR groups in §8.3–§8.4. Each group bounds the module's parity scope (traceable to §6 rows) and is expanded to full FR depth at the wave-boundary checkpoint before its wave begins. Coarse groups are **not** build-ready as written; expanding them is a required checkpoint output.
 - **Wave boundaries (B1a→B1b→B2→B3) are formal re-scope checkpoints:** mini-retro plus re-validation (and FR expansion) of the next wave's content before it starts.
@@ -398,6 +400,13 @@ Numbering continues from the Phase A PRD (FR1–FR61 delivered and frozen). Phas
   Full FR109 acceptance criteria and bounded story preparation: [early E20 checkpoint](early-b2-documents-checkpoint-2026-10-07.md). Its unresolved conditions remain explicit; this expansion does not certify general B2 readiness.
 
 - FR110 `[coarse]` (E21): **Rentals** — rental item register, quick rental flow, rental orders (incl. grouped), delivery notes, return flows, rental history, duplicate item, and rental billing records that feed billing basis (P39–P40).
+  **FR110 expansion · 2026-12-13.** The following requirements supersede the coarse depth above for E21. The [five story drafts](../auto-bmad/preparation/epic-21/stories/README.md) detail the acceptance cases. Only active Företagsadmin and Projektledare may operate Rentals. Every order requires a customer. Omit job links and notifications.
+  - **FR110-1 · P39 · 21.1** — Activate Rentals with a usable tenant-isolated item register, detail, independent duplication, archive retaining history and daily SEK rate maintenance excluding VAT. Apply AC-B2-1 with the first schema/nav change.
+  - **FR110-2 · P39 · 21.2** — Snabbuthyrning reserves one physical item for one customer and period. Count Stockholm calendar dates with the end excluded. Freeze the daily rate at reservation. Reject double-booking without override, including concurrent attempts.
+  - **FR110-3 · P39 · 21.3** — Support grouped orders with one customer and period, one physical item per line and audited release before issue. Hand out together only when all items are available. Outstanding items block another handout until actual return. Return one item or all remaining items while preserving fulfillment history. Authorized return approves one source per returned line.
+  - **FR110-4 · P39 · 21.4** — Produce private Följesedel and Retur PDFs for the affected items. Reuse source-authorized Documents access. A document retry must never repeat fulfillment.
+  - **FR110-5 · P39/P40 · 21.5** — Show per-item history and availability. Preserve one billing record per returned line at the frozen rate for planned days without early/late adjustments. Show “väntar på underlag” until consumed. Hold disputed charges for audited correction. E26 validates tax and account mappings before inclusion and owns basis assembly and consumption locks. E21 excludes invoicing and Fortnox.
+
 - FR111 `[coarse]` (E22): **Assets** — register for vehicles/tools/equipment with assignments to employees, asset events (service/inspection/insurance), asset documents, fault reports, mileage logs, and QR/label PDF generation (P41, P43).
 - FR112 `[coarse]` (E22): **Asset public QR route + proactive scanning** — a public QR lookup/fault-report route under ADR-B004 rules, and proactive asset scans producing notifications via E13 under ADR-B002 (P42, P44).
 - FR113 `[coarse]` (E23): **Service** — service records, plans, and agreements with due/overdue scanning that produces service suggestions (via E13, authenticated) and service-plan→job creation (P51–P52).
@@ -512,6 +521,7 @@ Wave acceptance is evaluated at each wave-boundary checkpoint; phase acceptance 
 - AC-B2-6: The Fortnox spike report exists and feeds ADR-B005 and the N-5 owner conversation.
 - AC-B2-7: Migration classification round 2 is completed for each B2 module before its data-migration story (NFR52).
 - AC-B2-8: B2's coarse FRs (FR109–FR118) are expanded to full FR depth at the B1b→B2 checkpoint before their build begins. **Bounded owner sequencing amendment, 2026-10-07:** E20/FR109 alone may use the recorded [early Documents checkpoint](early-b2-documents-checkpoint-2026-10-07.md), conditional on completed requirements expansion, schema review, oracle disposition, and full-story review before E20 implementation. This is no B1b exit waiver, no E19 completion, and no authorization for other B2 builds; FR110–FR118 remain at the normal checkpoint.
+  **2026-12-13 amendment to AC-B2-8:** FR110 alone gains a separate early exception for the five stories above. Independent review, verified dependencies and ownership remain mandatory. FR111–FR118 retain the normal checkpoint. No B1b exit, other wave, merge or deployment approval follows.
 
 ### Wave B3
 

@@ -52,6 +52,7 @@ These rules are story-template requirements. Sprint planning and story creation 
 5. **Phase A invariants carry:** integer öre through `@/lib/money`, envelope commands + SECURITY INVOKER RPCs for transaction-sensitive writes (architecture §14; DEFINER only for the two sanctioned exceptions), DB-trigger lock family for new immutability scopes, entity-scoped `files`/`file_links` for every file, append-only audit, archive-over-delete, composite same-tenant FKs, exact-policy enumeration extended never loosened, unit gate grows from its 1378 baseline.
 6. **Wave-boundary checkpoints (PB-D10):** B1a→B1b, B1b→B2, B2→B3 are formal re-scope events — mini-retro, re-validation of the next wave, PRD coarse-FR expansion, full story authoring for the next wave from the sketches/candidates here, and any re-estimate. Checkpoint outcomes are recorded; they are process events, not epics.
    **2026-10-07 bounded exception:** E20 alone may be prepared and sequenced early after its recorded requirements/schema/oracle/full-story review in [the E20 checkpoint](early-b2-documents-checkpoint-2026-10-07.md). This conditional exception does not waive B1b exit, close E19, authorize other B2 epics, or change E20 wave membership. E14's current loop continues.
+   **2026-12-13 bounded amendment:** The [E21 decision](../auto-bmad/preparation/epic-21/owner-decision.md) permits 21.1–21.5 early subject to independent review, dependency and ownership gates. E21 remains B2. Retain the E20 decision, normal B1b exit, FR111–118 checkpoint and merge and deployment boundaries.
 
 ## Requirements Inventory
 
@@ -1694,6 +1695,28 @@ Canonical backlog key: `20-3-entity-panel-links-and-contextual-navigation`. Exis
 - Story 21.4 (candidate): Delivery notes + return flows producing PDF documents (`Följesedel`, `Retur`).
 - Story 21.5 (candidate): Rental history, item availability views, and rental billing records ("väntar på underlag" until E26 consumes).
 - Story 21.6 (candidate): Rentals data migration — **VOID (owner decision 2026-07-20: no Lovable→app data migration; parallel-run cutover). Do not create this story.**
+
+> **2026-12-13 · E21-only amendment.** The [owner decision](../auto-bmad/preparation/epic-21/owner-decision.md) authorizes early sequencing of these five FR110 stories subject to independent review, dependency and ownership gates. See the [checkpoint](../auto-bmad/preparation/epic-21/readiness.md), [technical proposal](../auto-bmad/preparation/epic-21/contract.md) and [full story drafts](../auto-bmad/preparation/epic-21/stories/README.md). Historical N-1 and notification notes above do not apply. No job links, notifications, legacy import or sixth story. The headings identify backlog slots only. Registration, assignment, implementation acceptance, activation and release retain their separate gates.
+
+### Story 21.1: Rentals activation and item register
+
+Canonical backlog key: `21-1-rentals-activation-and-item-register`. FR110-1 covers the usable register, rate maintenance, detail, duplication and archive with same-PR manifest activation.
+
+### Story 21.2: Quick rental
+
+Canonical backlog key: `21-2-quick-rental`. FR110-2 reserves one physical item for a customer and period with protected availability and frozen terms.
+
+### Story 21.3: Grouped orders and lifecycle
+
+Canonical backlog key: `21-3-grouped-orders-and-lifecycle`. FR110-3 covers grouped reservation, audited release before issue, joint handout, item or group return and attributable source approval.
+
+### Story 21.4: Delivery notes and return PDFs
+
+Canonical backlog key: `21-4-delivery-notes-and-return-pdfs`. FR110-4 covers private event-bound Följesedel and Retur documents through the shared file model.
+
+### Story 21.5: History, availability and billing records
+
+Canonical backlog key: `21-5-history-availability-and-billing-records`. FR110-5 covers item history, availability and one approved billing source per returned line for E26, including earlier E21 returns.
 
 ## Epic 22 [Wave B2]: Assets and QR — candidates
 

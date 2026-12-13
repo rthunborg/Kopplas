@@ -1,0 +1,21 @@
+# Epic 21 → 26 verification matrix
+
+Run from the repository root with Node 22.23.2. No installation, services or credentials are required.
+
+```powershell
+node --experimental-strip-types --test --test-reporter=spec _bmad-output/auto-bmad/preparation/epic-21/qualification/check.mjs
+```
+
+**Preparation result · 2026-12-13 · baseline `9bd8c277`** — 40 passed, 0 failed, 0 skipped. Node printed a module-type warning when loading the repository's TypeScript. [Examples](examples.mjs) and [checks](check.mjs) compare invented observations with the [owner decision](../owner-decision.md) and [proposed contract §5](../contract.md). Only the pure [öre](../../../../../src/lib/money/ore.ts) and [classification](../../../../../src/lib/money/domain.ts) helpers execute from product code. Both modules remain pending in the [manifest](../../../../../src/scope/manifest.ts). No E21 or E26 implementation, integration, RLS, concurrency, UI or release result follows from these checks.
+
+| Boundary | Synthetic examples checked here | Required evidence at implementation |
+| --- | --- | --- |
+| 21.3 → 21.5 history | Earlier Kopplas returns, individual and grouped. One source per tenant and line. Reject a missing or duplicate source, mismatched order facts and missing approval evidence. | Upgrade with earlier returns, then run concurrent returns and reconciliation. Preserve source IDs and event membership. Show unresolved provenance for review. No source on release, reservation, issue or a PDF retry. |
+| 21.2 → 21.5 pricing | 28 March through 30 March 2026, end excluded, spans two Stockholm days. Frozen daily rates of 12,345 and 8,000 öre yield 24,690 and 16,000 öre excluding VAT despite early and late returns. Reject repricing, fractional or unsafe öre and overflow. | Exercise actual date counting across both clock changes, rate changes and archive. Verify server recomputation, persisted bounds and rollback on invalid data. |
+| 21.3–21.5 authority and replay | A retry must match tenant, actor, command, key, payload digest and prior outcome after current authorization. Reject changed receipts, duplicate effects, customer or tenant drift and invented job, basis or invoice fields. | Test both allowed roles, denied roles and membership loss with two tenants. Verify raw database and application boundaries, lost response, changed input, audit failure and simultaneous requests. No notifications or job writes. |
+| 21.5 → 26.2 eligibility | Authorized return approves the source. It waits for E26. Reject unresolved mapping, disputed or unapproved sources, prior claims and invoices. One machine-cost example uses `NONE` and `STANDARD_VAT_25` at 2,500 bp. Its accounting project code implies no job link. | Verify “väntar på underlag” and dispute holds. E26 validates all N-5 fields and current eligibility at inclusion. Resolve each actual accounting dimension and tax category explicitly. Test shared document VAT aggregation per type and rate. |
+| 26.2–26.4 consumption | One claim per tenant, source type and source ID at placement, including draft. Preserve the approved version and copied line. | Race independent assemblers in the database. Require one winner, atomic claim and snapshot rollback on failure, immutable originals, reasoned audited changes and versioned corrections. Verify reversal and identity guards, totals and export reconstruction. |
+
+The examples fix the expected calendar quantity, digest and authority inputs. They exercise neither calendar computation nor authorization or replay machinery. A changed request cannot reuse the old receipt. The tests make no claim about a new request's independent outcome. The VAT example is illustrative and sets no default for rentals.
+
+**Authority** — [N-5](../../../../../docs/discovery/phase-b-owner-answers-2026-07-26.md#n-5--fortnox-och-faktureringsunderlag), [architecture §§7.3, 12A and 13](../../../../planning-artifacts/architecture-phase-b.md), [FR110 and FR117–118](../../../../planning-artifacts/prd-phase-b.md), [candidate stories](../../../../planning-artifacts/epics-phase-b.md). Follow the [common story gates](../stories/README.md) at implementation. E26 retains basis assembly, adjustments, approval and export. Fortnox remains outside E21.
