@@ -1,0 +1,134 @@
+{
+  "source_revision": "9bd8c277c23fc133c6e0060269fca8adc127c469",
+  "sprint_blob": "a2cd8ef3b924ea70b78326b771cb47c1ff114219",
+  "operation": "isolated rehearsal only",
+  "canonical": {
+    "epic_num": 21,
+    "epic_status": "backlog",
+    "epic_title": null,
+    "epic_story_count": null,
+    "epic_stories": [],
+    "retrospective_status": "optional",
+    "hard_stop": true,
+    "hard_stop_reason": "epic 21 has no stories in sprint-status",
+    "error": "epic 21 has no stories in sprint-status"
+  },
+  "prospective_picker_ok": true,
+  "prospective": {
+    "epic_num": 21,
+    "epic_status": "backlog",
+    "epic_title": "[Wave B2]: Rentals",
+    "epic_story_count": 5,
+    "epic_stories": [
+      {
+        "key": "21-1-rentals-activation-and-item-register",
+        "story_num": 1,
+        "story_suffix": "",
+        "slug": "rentals-activation-and-item-register",
+        "status": "backlog",
+        "title": null,
+        "is_first_in_epic": true,
+        "is_last_in_epic": false,
+        "stories_after_in_epic": 4
+      },
+      {
+        "key": "21-2-quick-rental",
+        "story_num": 2,
+        "story_suffix": "",
+        "slug": "quick-rental",
+        "status": "backlog",
+        "title": null,
+        "is_first_in_epic": false,
+        "is_last_in_epic": false,
+        "stories_after_in_epic": 3
+      },
+      {
+        "key": "21-3-grouped-orders-and-lifecycle",
+        "story_num": 3,
+        "story_suffix": "",
+        "slug": "grouped-orders-and-lifecycle",
+        "status": "backlog",
+        "title": null,
+        "is_first_in_epic": false,
+        "is_last_in_epic": false,
+        "stories_after_in_epic": 2
+      },
+      {
+        "key": "21-4-delivery-notes-and-return-pdfs",
+        "story_num": 4,
+        "story_suffix": "",
+        "slug": "delivery-notes-and-return-pdfs",
+        "status": "backlog",
+        "title": null,
+        "is_first_in_epic": false,
+        "is_last_in_epic": false,
+        "stories_after_in_epic": 1
+      },
+      {
+        "key": "21-5-history-availability-and-billing-records",
+        "story_num": 5,
+        "story_suffix": "",
+        "slug": "history-availability-and-billing-records",
+        "status": "backlog",
+        "title": null,
+        "is_first_in_epic": false,
+        "is_last_in_epic": true,
+        "stories_after_in_epic": 0
+      }
+    ],
+    "retrospective_status": "optional",
+    "hard_stop": false,
+    "hard_stop_reason": null,
+    "error": null
+  },
+  "resolved": [
+    {
+      "ref": "21.1",
+      "story_key": "21-1-rentals-activation-and-item-register",
+      "current_status": "backlog",
+      "title": null,
+      "hard_stop": false,
+      "hard_stop_reason": null
+    },
+    {
+      "ref": "21.2",
+      "story_key": "21-2-quick-rental",
+      "current_status": "backlog",
+      "title": null,
+      "hard_stop": false,
+      "hard_stop_reason": null
+    },
+    {
+      "ref": "21.3",
+      "story_key": "21-3-grouped-orders-and-lifecycle",
+      "current_status": "backlog",
+      "title": null,
+      "hard_stop": false,
+      "hard_stop_reason": null
+    },
+    {
+      "ref": "21.4",
+      "story_key": "21-4-delivery-notes-and-return-pdfs",
+      "current_status": "backlog",
+      "title": null,
+      "hard_stop": false,
+      "hard_stop_reason": null
+    },
+    {
+      "ref": "21.5",
+      "story_key": "21-5-history-availability-and-billing-records",
+      "current_status": "backlog",
+      "title": null,
+      "hard_stop": false,
+      "hard_stop_reason": null
+    },
+    {
+      "ref": "21.6",
+      "story_key": null,
+      "current_status": null,
+      "title": null,
+      "hard_stop": true,
+      "hard_stop_reason": "story '21.6' not found in sprint-status"
+    }
+  ]
+}
