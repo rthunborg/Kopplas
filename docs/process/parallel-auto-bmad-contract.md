@@ -303,12 +303,14 @@ unexpected-success outcomes. Missing/truncated/extra/duplicate records refuse.
 Completion output does not establish a per-method start timestamp or a timing
 balance: alternating groups are count-balanced only, not proven time-balanced.
 
-Both matrices retain `fail-fast: false`, the same setup/action pins and Python3.12,
-and the existing Ubuntu15/Windows30 minute job budgets. All five core commands
-and native exits remain unchanged (140 source methods per core OS job).
-No `always()`, continue-on-error, OS/group omission or skipped prerequisite can
-supply qualifying coverage. The adapter's exact two-name `CI_JOBS` and strict
-schema stay intact; its two checks still describe the real core140 jobs.
+Both matrices retain `fail-fast: false`, the same setup/action pins, Python 3.12
+and the existing 15-minute Ubuntu and 30-minute Windows job budgets. Keep all
+five core commands and check their native exits. Record each command's actual
+executed and skipped counts for the tested revision, including imported tests.
+Historical counts cannot establish coverage. No `always()`, continue-on-error,
+OS/group omission or skipped prerequisite can supply qualifying coverage.
+The adapter's exact two-name `CI_JOBS` and strict schema still describe the two
+downstream OS jobs.
 
 Retain native source evidence for **all five jobs** under `tooling_ci.source_ref`:
 workflow/run identity, actual executed SHA/tree, OS/cell, terminal conclusion,
@@ -319,16 +321,14 @@ a third core check. Same-SHA whole-DAG review and ALL THREE native admission
 records are mandatory. Failed/canceled/skipped/missing/mismatched/nonterminal
 cells refuse qualification even when another status summary looks successful.
 
-Current topology continuation baseline qualified241596 has52 admission methods,
-so its actual complete Windows groups are26/26; these are source/collection facts,
-not native coverage. Frozen PR134 source01e6 has61 (31/30); only after genuine
-integration must the new exact source derive and execute that full61 inventory.
-The saved Windows01e6 job exceeded30m after57 completed/58th interrupted/three
-unstarted; no terminal61 PASS was earned. Never add old57 to a later4, reuse
-cached records or force61 onto52. Fresh direct exact-source terminal Ubuntu/full,
-both Windows groups and both core140 jobs plus separately required ordinary
-checks remain necessary. Local guard controls do not establish hosted completion,
-source CI qualification, tooling/live admission or product runtime acceptance.
+The historical baseline `qualified241596` collected 52 admission methods
+(26 per Windows group). The frozen PR #134 source `01e6` collected 61 (31/30).
+Its Windows job timed out after 30 minutes with 57 complete, one interrupted
+and three unstarted. Never combine partial runs or reuse these counts for a
+different revision. Each revision needs fresh terminal evidence for Ubuntu's
+full inventory, both Windows groups, both core jobs and the other required
+checks. Local controls alone cannot qualify hosted CI, live admission or
+product runtime acceptance.
 
 The following original PR130 count/integration-order record is historical; its
 four-job requirement is superseded by the five-job requirement above.
