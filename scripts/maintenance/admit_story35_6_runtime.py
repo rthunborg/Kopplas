@@ -28,6 +28,15 @@ def local_module(name):
     return module
 
 
+def load_proof_validator():
+    path = ROOT / 'scripts/maintenance/adopt_stopped_coordinator_context.py'
+    spec = importlib.util.spec_from_file_location('runtime_committed_cold_proof', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+cold_proof = load_proof_validator()
 engine = local_module('parallel_run')
 state_api = local_module('state_update')
 require, keys = engine.require, engine.keys
@@ -52,7 +61,7 @@ OLD_PATHS = [
 CI_JOBS = ['contracts (ubuntu-latest)', 'contracts (windows-latest)']
 FIELDS = ['schema_version', 'request_id', 'run_id', 'story_id', 'owner', 'worker',
           'expected_generation', 'expected_plan_hash', 'expected_integration_sha',
-          'checkpoint_sha', 'qualified_main_sha', 'workflow_version', 'add_write_paths',
+          'checkpoint_sha', 'qualified_main_sha', 'add_write_paths',
           'add_conflict_domains', 'reason', 'scope_approval_ref', 'reviewed_tooling_sha',
           'tool_sha256', 'tooling_author', 'tooling_review', 'tooling_ci', 'quiescence',
           'ownership_inventory', 'own_state', 'publication', 'admission_review']
@@ -187,10 +196,9 @@ def qualified_cold_adapter(repo, r, snapshots):
     module_path = ROOT / relative
     require(module_path.read_bytes().replace(b'\r\n', b'\n') == data,
             'Cold proof validator must match reviewed tooling source')
-    spec = importlib.util.spec_from_file_location('runtime_committed_cold_proof', module_path)
-    module = importlib.util.module_from_spec(spec)
-    exec(compile(data, str(module_path), 'exec', dont_inherit=True), module.__dict__)
-    return module
+    # Never execute bytes recovered from a historical Git blob or a candidate.
+    require(module_path.resolve() == Path(cold_proof.__file__).resolve(), 'Unexpected proof validator path')
+    return cold_proof
 
 
 def committed_protocol_fence(db, repo, r, p, c, snapshots):
@@ -214,9 +222,7 @@ def committed_protocol_fence(db, repo, r, p, c, snapshots):
         require(engine.digest(request) == row['request_hash'] and
                 request['request_id'] == row['request_id'] and context['proposal'] == request['proposal'] and
                 engine.digest(before) == request['proposal']['expected_snapshot'], 'Cold audit digest changed')
-        require(after == cold.expected_after(before, context), 'Cold audit conservation failed')
-        old_run, _, old_plan = cold.target(before)
-        new_run, new_claim, new_plan = cold.target(after)
+        old_plan, new_claim, new_plan = cold.verify_transition(before, after, context)
         original_plan = parse_raw_json(base64.b64decode(context['original_plan_raw'], validate=True))
         old_state = base64.b64decode(context['old_state'], validate=True)
         new_state = base64.b64decode(context['new_state'], validate=True)
@@ -230,14 +236,15 @@ def committed_protocol_fence(db, repo, r, p, c, snapshots):
         cold_source = capture(repo, {'commit': cold_revision,
             'path': 'scripts/maintenance/adopt_stopped_coordinator_context.py',
             'sha256': request['proposal']['tool_sha256']}, snapshots)
-        require(cold_source == Path(cold.__file__).read_bytes().replace(b'\r\n', b'\n'),
-                'Cold audit requires the qualified protocol validator source')
-        require(old_run['owner'] == cold.OLD and old_plan['workflow_version'] == cold.BEFORE_PIN and
-                new_run['owner'] == p['coordinator'] == cold.NEW and new_plan == p and
+        require(hashlib.sha256(cold_source).hexdigest() == cold.SOURCE_SHA256,
+                'Cold audit requires the original qualified handoff source')
+        require(new_plan == p and
                 new_claim == dict(c) and c['worker'] == cold.WORKER and c['generation'] == 1,
                 'Cold audit does not bind this current assignment')
         proof = response.get('protocol_fence')
         require(isinstance(proof, dict), 'Committed protocol fence receipt required')
+        keys(context['protocol_eligibility'], ['before_workflow', 'after_workflow', 'scheduler_queue',
+                                               'custody_sha256', 'expires'])
         expected = dict(kind='committed-protocol-quarantine', run=RUN, story=STORY,
                         old_owner=cold.OLD, coordinator=cold.NEW, worker=cold.WORKER,
                         generation=1, state='blocked', request_digest=row['request_hash'],
@@ -251,7 +258,11 @@ def committed_protocol_fence(db, repo, r, p, c, snapshots):
                 response['request_digest'] == row['request_hash'], 'Cold protocol result changed')
         packet = engine.story_pr_assignment(p, c)
         packet.update(effective_plan_hash=engine.digest(p), succession_request=row['request_id'])
-        require(response['packet'] == packet, 'Cold assignment packet changed')
+        archived = response['packet']
+        require(isinstance(archived, dict) and
+                {k: v for k, v in archived.items() if k not in
+                 {'model', 'model_seed', 'model_family', 'model_selection_policy', 'workflow_version'}} == packet,
+                'Cold assignment packet changed')
         require(all(w['identity'] not in {cold.OLD, cold.RETIRED_SUCCESSOR}
                     for w in parse_raw_json(capture(None, {'path': q['evidence_path'],
                         'sha256': q['evidence_sha256']}, snapshots))['writers']),
@@ -281,8 +292,7 @@ def qualify_tooling(repo, p, c, r, snapshots, forbidden):
     require(engine.branch(root).startswith('codex/') and engine.sha(root, 'HEAD') == r['reviewed_tooling_sha'],
             'Tooling HEAD must equal independently reviewed SHA')
     require(r['tool_sha256'] == tool_hash(), 'Reviewed adapter hash mismatch')
-    require(engine.workflow_version(root) == p['workflow_version'] ==
-            engine.workflow_version(root, r['reviewed_tooling_sha']), 'Tooling changed the pinned workflow')
+    require(engine.current_controller(repo) == root, 'Admission must use the current approved controller')
     require(engine.ancestor(repo, r['reviewed_tooling_sha'], r['qualified_main_sha']),
             'Reviewed tooling must already be on qualified main')
     require(text(r['tooling_author']), 'Tooling author required')
@@ -305,7 +315,9 @@ def store_snapshot(db, repo):
     """
     store = {}
     for table in ['runs', 'claims', 'journal', 'verifications', 'story_pr_publications', 'claim_amendments']:
-        values = [dict(row) for row in db.execute('SELECT * FROM ' + table)]
+        # The controller's connection fence is not part of a work receipt.
+        columns = 'run, epic, owner, plan, plan_hash, state, final_sha' if table == 'runs' else '*'
+        values = [dict(row) for row in db.execute('SELECT ' + columns + ' FROM ' + table)]
         store[table] = sorted(values, key=engine.canonical)
     trees = []
     for wt in sorted(engine.worktrees(repo), key=str):
@@ -456,7 +468,6 @@ def finalized_closure(db, repo, entry, authorities, main, snapshots):
     claims = engine.rows(db, row['run'])
     require(set(claims) == set(subject['story_keys']) and checks.get('__final__') == final, 'Missing finalized claims/final verification')
     commits = {plan['base_sha'], final}
-    require(engine.workflow_version(repo, plan['base_sha']) == plan['workflow_version'], 'Historical workflow pin mismatch')
     for story in plan['stories']:
         content = engine.source_blob(repo, plan['base_sha'], story['spec_path'])
         require(hashlib.sha256(content).hexdigest() == story['spec_revision'], 'Historical approved spec pin mismatch')
@@ -1123,7 +1134,7 @@ def read_request(a):
     request_path = Path(a.request)
     raw_request = request_path.read_bytes()
     r = parse_raw_json(raw_request)
-    keys(r, FIELDS, ['e15_customer_page'])
+    keys(r, FIELDS, ['e15_customer_page', 'workflow_version'])
     require(type(r['schema_version']) is int and r['schema_version'] == 1, 'Unsupported request schema')
     require(text(r['request_id']) and re.fullmatch('[A-Za-z0-9][A-Za-z0-9._-]{0,127}', r['request_id']), 'Invalid request token')
     require((a.run, a.story, r['run_id'], r['story_id']) == (RUN, STORY, RUN, STORY), 'Only the approved 35.6 assignment may be admitted')
@@ -1150,7 +1161,7 @@ def validate_request(db, repo, a, request_path, raw_request, r):
     require(engine.source_identity(s) == (FOLDER, '35-6') and s['write_paths'] == OLD_PATHS and DOMAIN not in s['conflict_domains'],
             'Original source/eleven-path ownership required')
     row = db.execute('SELECT * FROM runs WHERE run=?', (RUN,)).fetchone()
-    require(row['state'] == 'active' and row['plan_hash'] == r['expected_plan_hash'] and p['workflow_version'] == r['workflow_version'], 'Run plan/workflow changed')
+    require(row['state'] == 'active' and row['plan_hash'] == r['expected_plan_hash'], 'Run plan changed')
     c = engine.get_claim(db, a, worker=True)
     require(c['state'] == 'blocked' and text(c['block_reason']) and
             all(c[k] is None for k in ['evidence', 'result_sha', 'integration_sha']), 'Exact blocked unpublished claim checkpoint required')
@@ -1168,8 +1179,7 @@ def validate_request(db, repo, a, request_path, raw_request, r):
         require(engine.sha(target, 'HEAD') == r['expected_integration_sha'] and
                 engine.sha(wt, 'HEAD') == engine.sha(repo, c['branch']) == r['checkpoint_sha'], 'Exact blocked checkpoint changed')
         require(engine.story_pr_current_main(repo, p) == r['qualified_main_sha'], 'Qualified main changed')
-        require(engine.workflow_version(wt) == p['workflow_version'] and
-                engine.ancestor(repo, c['base_sha'], r['checkpoint_sha']), 'Worker workflow/base ancestry changed')
+        require(engine.ancestor(repo, c['base_sha'], r['checkpoint_sha']), 'Worker base ancestry changed')
         engine.source_pins(wt, p)
 
     git_facts()
@@ -1220,6 +1230,7 @@ def readonly_database(repo):
     db = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, isolation_level=None, timeout=30)
     db.row_factory = sqlite3.Row
     try:
+        engine.register_controller(db, repo)
         db.execute('PRAGMA query_only=ON')
         db.execute('BEGIN')
         yield db
@@ -1228,7 +1239,7 @@ def readonly_database(repo):
 
 
 def readonly_capability(db):
-    # A nonfinalized schema1 plan could reach the pinned default-RW recognizer.
+    # A nonfinalized schema1 plan could reach the default-RW recognizer.
     # Refuse it, rather than changing/duplicating that ownership predicate.
     for row in db.execute('SELECT * FROM runs'):
         plan = parse_raw_json(row['plan'].encode())
@@ -1253,6 +1264,19 @@ def validate_only(a):
                 'meaning': 'Observation only; admission requires fresh complete validation and transactional CAS.'}
 
 
+def replay_admission(prior):
+    """Return the committed allocation without replaying retired launch settings."""
+    plan = json.loads(prior['after_plan'])
+    require(engine.digest(plan) == prior['after_plan_hash'], 'Amended plan integrity failure')
+    receipt = json.loads(prior['response'])
+    packet = engine.story_pr_assignment(plan, json.loads(prior['after_claim']))
+    for field in ('amendment_request_id', 'plan_hash', 'checkpoint_sha', 'previous_base_sha'):
+        packet[field] = receipt[field]
+    if 'e15_customer_page' in receipt:
+        packet['e15_customer_page'] = receipt['e15_customer_page']
+    return {**packet, 'replayed': True}
+
+
 def admit(a):
     require(not getattr(a, 'validate_only', False), 'Validation-only flag cannot invoke mutating admission')
     repo, request_path, raw_request, r = read_request(a)
@@ -1260,7 +1284,7 @@ def admit(a):
         prior = db.execute('SELECT * FROM claim_amendments WHERE request_id=?', (r['request_id'],)).fetchone()
         if prior:
             require(prior['run'] == RUN and prior['story'] == STORY and prior['request_hash'] == engine.digest(r), 'Request token already used with different payload')
-            return {**json.loads(prior['response']), 'replayed': True}
+            return replay_admission(prior)
         p, c, revised, stopped, pub, inventory, classifications, transition, snapshots = validate_request(
             db, repo, a, request_path, raw_request, r)
         now = time.time()

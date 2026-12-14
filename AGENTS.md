@@ -42,7 +42,7 @@ production migration approval and compatibility policy before further applicatio
 
 ## Agent Model and Effort
 
-Use exactly gpt-6.3-astra for every new Codex project assignment, including
+Use the protected workflow's top-level `model` in `.codex/config.toml` for every Codex operation, including
 planning, coordination, primary agents, generic and named delegates, nested
 work and independent CLI review. Sensitive decisions require High effort in
 a delegate, even inside planning. Use `low` by default for ordinary
@@ -53,15 +53,15 @@ money/tax, transactional integrity and critical conflict resolution. Use Medium
 only when a non-sensitive Low attempt needs additional reasoning. This owner
 decision supersedes the installed BMAD instructions' older model preferences.
 
-Owner decision — 2026-12-12. Verify the exact model in the executing host's
-catalog and retain the existing capability checks. Stop if unavailable.
-No family, version or session fallback is allowed. Record and launch that
-exact ID. Preserve active assignments, their pinned runtimes and historical
-receipts without restarting, relabeling or repeating completed work.
+Owner decision — 2026-12-14. Resolve once per turn, dispatch, retry or review,
+including resumed work. Verify exact availability and capability on the executing
+host. Stop if unavailable. Never fall back to a session, profile or saved model.
+Let an executing inference finish. Preserve prior evidence and the same-task
+effort floor. A model change alone neither grants credit nor requires a rerun.
 
 Apply the policy to every nested handoff as well as the orchestrator. Record
 BMAD route choices before dispatch, retain independent review, and escalate an
-in-flight task's effort with a recorded reason instead of changing models.
+in-flight task's effort with a recorded reason.
 Effort selection and escalation are already authorized: never ask permission
 for them. A Low orchestrator explicitly spawns a High delegate for sensitive
 work; every nested implementation/review handoff does the same. Select from
@@ -83,7 +83,7 @@ requires the opt-in coordinator/worker protocol in
 shared claims and separate worktrees. A copied epic anchor is not a new assignment.
 Keep existing legacy sessions excluded by their actual write scope. Only the
 coordinator updates aggregate progress and integrates verified worker results.
-Do not hot-upgrade a running loop or use heartbeat age alone to take its work.
+Use the current qualified controller outside the candidate tree for every operation. Never overlap writers or use heartbeat age alone to take work.
 
 ## Preview deployments and production merges
 

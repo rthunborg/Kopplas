@@ -47,7 +47,12 @@ class PathTokens(unittest.TestCase):
 class PilotFixture:
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory(prefix='parallel-bmad-')
-        self.root=Path(self.temp.name)
+        self.root=Path(self.temp.name).resolve()
+        self.controller=self.root/'controller'
+        # In-process contracts isolate the operation logic. Real subprocess
+        # qualification is exercised by both CLI schemas and finalization.
+        self.controller_patch=patch.object(engine,'current_controller',return_value=self.controller)
+        self.controller_patch.start()
         self.repo=self.root/'integration'; self.repo.mkdir()
         self.git(self.repo,'init','-b','codex/integration')
         self.git(self.repo,'config','user.name','Synthetic Pilot')
@@ -56,8 +61,13 @@ class PilotFixture:
         self.write(self.repo,'spec/a.md','Approved A\n')
         self.write(self.repo,'spec/b.md','Approved B\n')
         self.write(self.repo,'.agents/skills/auto-bmad/SKILL.md','Synthetic frozen workflow\n')
+        if getattr(self,'install_controller',False):
+            for name in ['parallel_run.py','story_plan.py','pr_strategy.py']:
+                self.write(self.repo,'.agents/skills/auto-bmad/scripts/'+name,SCRIPT.with_name(name).read_text(encoding='utf-8'))
         self.commit(self.repo,'approved fixture')
         self.base=engine.sha(self.repo,'HEAD')
+        if getattr(self,'install_controller',False):
+            self.git(self.repo,'worktree','add','--detach',str(self.controller),self.base)
         self.a=self.root/'a'; self.b=self.root/'b'; self.c=self.root/'c'
         for path,name in [(self.a,'a'),(self.b,'b'),(self.c,'c')]:
             self.git(self.repo,'worktree','add','-b','codex/worker-'+name,str(path),self.base)
@@ -66,6 +76,8 @@ class PilotFixture:
 
     def tearDown(self):
         # Only tempfile-owned synthetic repositories are removed by TemporaryDirectory.
+        if hasattr(self,'stale'): self.stale.close()
+        self.controller_patch.stop()
         self.temp.cleanup()
 
     def git(self,repo,*args):
@@ -104,13 +116,13 @@ class PilotFixture:
         return {'name':name,'argv':['python','-m','unittest'],'result':'passed','executed':3,'skipped':0,'commit':commit}
 
     def review(self,commit,effort='low'):
-        return {'approved':True,'reviewer':'independent-reviewer','commit':commit,'model':'gpt-6.3-astra','effort':effort,'unresolved':[]}
+        return {'approved':True,'reviewer':'independent-reviewer','commit':commit,'effort':effort,'unresolved':[]}
 
     def evidence(self,id,extra=None):
         path=getattr(self,id); self.write(path,'src/'+id+'/result.txt',id+' complete\n')
         if extra: self.write(path,extra,'unauthorized\n')
         result=self.commit(path,'worker '+id)
-        return {'schema_version':1,'run_id':'pilot','story_id':id,'worker':'worker-'+id,'generation':1,'base_sha':self.base,'result_sha':result,'workflow_version':self.plan['workflow_version'],'spec_revision':self.story(id)['spec_revision'],'changed_paths':engine.changed(self.repo,self.base,result),'checks':[self.check(result)],'review':self.review(result),'routes':[{'phase':'build','model':'gpt-6.3-astra','effort':'low','risk_domains':['ordinary'],'reason':'Ordinary fixture change'}]}
+        return {'schema_version':1,'run_id':'pilot','story_id':id,'worker':'worker-'+id,'generation':1,'base_sha':self.base,'result_sha':result,'spec_revision':self.story(id)['spec_revision'],'changed_paths':engine.changed(self.repo,self.base,result),'checks':[self.check(result)],'review':self.review(result),'routes':[{'phase':'build','effort':'low','risk_domains':['ordinary'],'reason':'Ordinary fixture change'}]}
 
     def file(self,name,data):
         path=self.root/(name+'.json'); path.write_text(json.dumps(data),encoding='utf-8'); return path
@@ -215,8 +227,12 @@ class Pilot(PilotFixture,unittest.TestCase):
     def test_real_concurrent_claims_one_winner_shared_worktrees(self):
         self.init()
         # Distinct processes contend on the actual common-dir SQLite store.
+        self.git(self.repo,'worktree','add','--detach',str(self.controller),self.base)
+        relative='.agents/skills/auto-bmad/scripts/parallel_run.py'
+        self.write(self.controller,relative,SCRIPT.read_text(encoding='utf-8'))
+        self.git(self.repo,'update-ref','refs/remotes/origin/main',self.commit(self.controller,'approved controller'))
         commands=[self.args('claim',story='a',worker='one',branch='codex/worker-a',worktree=self.a),self.args('claim',story='a',worker='two',branch='codex/worker-c',worktree=self.c)]
-        processes=[subprocess.Popen([sys.executable,str(SCRIPT),*cmd],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) for cmd in commands]
+        processes=[subprocess.Popen([sys.executable,'-I','-B',str(self.controller/relative),*cmd],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) for cmd in commands]
         outputs=[p.communicate(timeout=60) for p in processes]
         self.assertEqual(sorted(p.returncode for p in processes),[0,1],outputs)
         self.assertEqual(len(self.call('status')['claims']),1)
@@ -270,25 +286,75 @@ class Pilot(PilotFixture,unittest.TestCase):
         self.init(); self.claim('a')
         with self.assertRaisesRegex(engine.Refusal,'semantic conflict'): self.claim('b')
 
-    def test_exact_model_follows_claim_across_status_heartbeat_and_submit(self):
+    def test_old_store_retains_plan_and_journal_and_refuses_already_connected_writer(self):
+        path=engine.common(self.repo)/'auto-bmad-parallel.sqlite3'
+        # Start with work facts only. Keep an unqualified connection open and
+        # prepare its statement before a current operation installs the fence.
+        stale=sqlite3.connect(path,isolation_level=None)
+        self.stale=stale
+        stale.executescript(engine.SCHEMA.split('CREATE TABLE IF NOT EXISTS verifications')[0])
+        stale.execute('INSERT INTO runs VALUES(?,?,?,?,?,?,NULL)',
+                      ('pilot','99',self.plan['coordinator'],engine.canonical(self.plan),engine.digest(self.plan),'active'))
+        stale.execute('INSERT INTO claims VALUES(?,?,?,?,?,?,?,?,?,NULL,NULL,NULL,?)',
+                      ('pilot','a','worker-a',3,'codex/worker-a',str(self.a),self.base,0,'blocked','preserve checkpoint'))
+        stale.execute('INSERT INTO journal VALUES(?,?,?,?,?,?)',('other','other',self.base,self.base,None,'prepared'))
+        update="UPDATE claims SET heartbeat=? WHERE run='pilot' AND story='a'"
+        stale.execute(update,(1,))
+        before=stale.execute('SELECT * FROM runs').fetchone()
+        journal=stale.execute('SELECT * FROM journal').fetchall()
+        packet=self.call('status')['claims'][0]
+        self.assertEqual((packet['state'],packet['generation'],packet['block_reason']),('blocked',3,'preserve checkpoint'))
+        self.assertEqual(before,stale.execute('SELECT run,epic,owner,plan,plan_hash,state,final_sha FROM runs').fetchone())
+        # Older binaries run their CREATE IF NOT EXISTS script again and take
+        # BEGIN IMMEDIATE. Neither action lets them mutate the store or recover
+        # an already prepared Git integration.
+        stale.executescript(engine.SCHEMA)
+        stale.execute('BEGIN IMMEDIATE')
+        for sql,params in [(update,(2,)),('SELECT * FROM runs WHERE run=?',('pilot',)),
+                           ('DELETE FROM runs',()),('DELETE FROM verifications',()),
+                           ('DELETE FROM claim_amendments',()),('DELETE FROM finalization_adoptions',()),
+                           ('DELETE FROM story_pr_publications',())]:
+            with self.subTest(sql=sql),self.assertRaisesRegex(sqlite3.OperationalError,'current_parallel_controller'):
+                stale.execute(sql,params)
+        stale.rollback()
+        self.assertEqual(stale.execute('SELECT heartbeat FROM claims').fetchone()[0],1)
+        self.assertEqual(self.call('heartbeat',story='a',worker='worker-a',generation=3)['state'],'blocked')
+        with engine.database(self.repo) as db:
+            self.assertEqual([tuple(row) for row in db.execute('SELECT * FROM journal')],journal)
+            db.execute("UPDATE runs SET plan_hash='corrupt'")
+        with self.assertRaisesRegex(engine.Refusal,'plan integrity'):
+            self.call('status')
+
+    def test_committed_workflow_on_integration_must_come_from_qualified_main(self):
+        self.plan['workflow_version']='unrelated historical metadata'
+        self.init()
+        self.write(self.repo,'.codex/config.toml','model = "local"\n')
+        updated=self.commit(self.repo,'unapproved local change')
+        self.git(self.repo,'update-ref','refs/remotes/origin/main',self.base)
+        self.git(self.a,'merge','--ff-only',updated)
+        with self.assertRaisesRegex(engine.Refusal,'outside qualified main'):
+            self.claim('a')
+        self.git(self.repo,'update-ref','refs/remotes/origin/main',updated)
+        self.assertEqual(self.claim('a')['base_sha'],updated)
+
+    def test_assignment_keeps_work_without_launch_settings(self):
         self.init()
         fresh = self.claim('a')
         heartbeat = self.call('heartbeat',story='a',worker='worker-a',generation=1)
-        submitted = self.submit('a',self.evidence('a'))
+        e=self.evidence('a')
+        e['review']['model']='arbitrary-old-id'
+        e['routes'][0]['model']={'unrelated':'metadata'}
+        submitted = self.submit('a',e)
+        with engine.database(self.repo) as db:
+            self.assertNotIn('"model"',db.execute('SELECT evidence FROM claims').fetchone()[0])
+            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='claim_models'").fetchone())
         for packet in (fresh, heartbeat, submitted, self.call('status')['claims'][0]):
-            self.assertEqual('gpt-6.3-astra',packet['model_seed'])
-            self.assertEqual('exact',packet['model_selection_policy'])
-            self.assertNotIn('model',packet)
+            self.assertEqual('low',packet['required_effort'])
+            self.assertTrue({'model','model_seed','workflow_version'}.isdisjoint(packet))
 
     def test_invalid_evidence_cannot_land(self):
         self.init(); self.claim('a'); e=self.evidence('a')
-        for key in ('review', 'routes'):
-            bad=copy.deepcopy(e)
-            record=bad[key] if key=='review' else bad[key][0]
-            record['model']='gpt-6.2-sol'
-            with self.subTest(key=key),self.assertRaisesRegex(engine.Refusal,'Invalid review model|Invalid route'):
-                self.submit('a',bad)
-        mutations=[('generation',2),('changed_paths',[]),('result_sha',self.base),('workflow_version','stale'),('spec_revision','0'*64)]
+        mutations=[('generation',2),('changed_paths',[]),('result_sha',self.base),('spec_revision','0'*64)]
         for field,value in mutations:
             bad=copy.deepcopy(e); bad[field]=value
             with self.subTest(field=field),self.assertRaises(engine.Refusal): self.submit('a',bad)
@@ -299,7 +365,7 @@ class Pilot(PilotFixture,unittest.TestCase):
         with self.assertRaises(engine.Refusal): self.submit('a',bad)
         self.assertEqual(self.call('status')['claims'][0]['state'],'claimed')
 
-    def test_sensitive_model_effort_policy(self):
+    def test_sensitive_effort_policy(self):
         self.plan['stories'][0]['risk_domains']=['rls']; self.init(); self.assertEqual(self.claim('a')['required_effort'],'high')
         e=self.evidence('a')
         with self.assertRaisesRegex(engine.Refusal,'high effort'): self.submit('a',e)
@@ -437,7 +503,7 @@ class Pilot(PilotFixture,unittest.TestCase):
         p=copy.deepcopy(self.plan); p['legacy_reservations']=[{'epic':'13','stories':[],'reason':'Maintenance current session','worktree':str(self.c),'write_paths':['src/a/'],'conflict_domains':[]}]
         result=self.call('plan',plan=self.file('reserved',p)); self.assertEqual(result['ready'],['b'])
 
-    def test_workflow_upgrade_rejected(self):
+    def test_unauthorized_worker_workflow_edit_rejected(self):
         self.init(); self.claim('a')
         self.write(self.a,'.agents/skills/auto-bmad/SKILL.md','Changed workflow\n')
         with self.assertRaisesRegex(engine.Refusal,'workflow changed'): self.call('heartbeat',story='a',worker='worker-a')
@@ -497,9 +563,9 @@ class Amendments(PilotFixture,unittest.TestCase):
     def test_additive_amendment_preserves_pins_original_artifact_and_audit(self):
         r=self.prepare(submit_first=True); before=self.store(); artifact=self.planfile.read_bytes()
         aa=self.amend(r); after=self.store()
-        self.assertEqual(aa['model_seed'],'gpt-6.3-astra')
+        self.assertNotIn('model_seed',aa)
         self.assertEqual(aa['generation'],2); self.assertEqual(aa['state'],'claimed')
-        self.assertEqual(aa['workflow_version'],self.plan['workflow_version']); self.assertEqual(aa['base_sha'],self.checkpoint)
+        self.assertNotIn('workflow_version',aa); self.assertEqual(aa['base_sha'],self.checkpoint)
         self.assertEqual(aa['previous_base_sha'],self.base)
         expected=copy.deepcopy(self.plan)
         expected['stories'][0]['write_paths']+=r['add_write_paths']; expected['stories'][0]['conflict_domains']+=r['add_conflict_domains']
@@ -526,7 +592,8 @@ class Amendments(PilotFixture,unittest.TestCase):
 
     def test_exact_retry_is_idempotent_and_changed_payload_is_refused(self):
         r=self.prepare(); aa=self.amend(r); before=self.store()
-        retried=self.amend(r)
+        with patch.object(engine,'recovery_tool_sha256',return_value='new-reviewed-controller'):
+            retried=self.amend(r)
         self.assertTrue(retried['replayed']); self.assertEqual(retried['generation'],aa['generation']); self.assertEqual(self.store(),before)
         r['reason']='Changed logical request'
         with self.assertRaisesRegex(engine.Refusal,'different inputs'): self.amend(r)
@@ -713,11 +780,11 @@ class StoriesPrFixture(PilotFixture):
         return {'schema_version': 2, 'run_id': 'pilot',
                 'story_id': self.item(label)['id'], 'worker': 'worker-' + label,
                 'generation': assignment['generation'], 'base_sha': assignment['base_sha'],
-                'result_sha': result, 'workflow_version': self.plan['workflow_version'],
+                'result_sha': result,
                 'spec_revision': self.item(label)['spec_revision'],
                 'changed_paths': engine.changed(self.repo, assignment['base_sha'], result),
                 'checks': [self.check(result)], 'review': self.review(result),
-                'routes': [{'phase': 'build', 'model': 'gpt-6.3-astra', 'effort': 'low',
+                'routes': [{'phase': 'build', 'effort': 'low',
                             'risk_domains': ['ordinary'], 'reason': 'Synthetic ordinary fixture'}],
                 'publication': self.publication(label, result)}
 
@@ -933,7 +1000,7 @@ class StoriesPrAdmission(StoriesPrFixture, unittest.TestCase):
         with engine.database(self.repo) as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM runs').fetchone()[0], 1)
 
-    def test_main_base_worker_cleanliness_and_workflow_pin_are_enforced(self):
+    def test_main_base_worker_cleanliness_and_protected_paths_are_enforced(self):
         self.init()
         with self.assertRaises(engine.Refusal): self.claim('a', expected_head='0' * 40)
         self.write(self.a, 'dirty.txt', 'Uncommitted fixture\n')
@@ -947,6 +1014,25 @@ class StoriesPrAdmission(StoriesPrFixture, unittest.TestCase):
         with self.assertRaises(engine.Refusal):
             self.call('heartbeat', story=self.item('a')['id'], worker='worker-a', generation=1)
 
+    def test_existing_pr_claim_ignores_surplus_metadata_without_losing_review_gates(self):
+        self.plan.pop('workflow_version')
+        self.init(); self.claim('a')
+        with engine.database(self.repo) as db:
+            db.execute('CREATE TABLE claim_models(run, story, model)')
+            db.execute('INSERT INTO claim_models VALUES(?,?,?)',('pilot',self.item('a')['id'],'arbitrary'))
+        e=self.evidence('a')
+        e['review']['model']='unrelated'
+        e['routes'][0]['model']=None
+        missing=copy.deepcopy(e); missing['checks']=[]
+        with self.assertRaisesRegex(engine.Refusal,'Missing or duplicate'):
+            self.submit('a',missing)
+        self.assertEqual(self.submit('a',e)['state'],'pr-ready')
+        with engine.database(self.repo) as db:
+            self.assertNotIn('"model"',db.execute('SELECT evidence FROM claims').fetchone()[0])
+            self.assertEqual(db.execute('SELECT model FROM claim_models').fetchone()[0],'arbitrary')
+        with self.assertRaisesRegex(engine.Refusal,'does not support'):
+            self.call('amend-blocked',story=self.item('a')['id'],worker='worker-a',generation=1,request='unused')
+
     def test_worker_owner_generation_and_blocked_custody_remain_bound(self):
         self.init(); self.claim('a')
         for options in [{'owner': 'impostor'}, {'worker': 'impostor'}, {'generation': 2}]:
@@ -958,8 +1044,8 @@ class StoriesPrAdmission(StoriesPrFixture, unittest.TestCase):
                             generation=1, reason='Waiting for approved continuation')
         self.assertEqual(blocked['state'], 'blocked')
         for packet in (blocked, self.call('status')['claims'][0]):
-            self.assertEqual('gpt-6.3-astra', packet['model_seed'])
-            self.assertEqual('exact', packet['model_selection_policy'])
+            self.assertEqual('low',packet['required_effort'])
+            self.assertTrue({'model','model_seed','workflow_version'}.isdisjoint(packet))
         with self.assertRaises(engine.Refusal): self.claim('a', path=self.c, worker='replacement')
         self.assertEqual(self.call('status')['claims'][0]['state'], 'blocked')
 
