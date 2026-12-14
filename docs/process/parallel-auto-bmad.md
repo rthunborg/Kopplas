@@ -81,6 +81,34 @@ Containers/test data use the resource guard. Workers need separate mutable test
 resources or exclusive test scheduling; worktrees alone do not isolate databases.
 Nested reviewers and tests consume machine capacity, so start with five workers.
 
+### Register backlog entries in a shared sprint file
+
+The coordinator may register approved backlog keys and their exact epic comment
+in a separate, exclusively controlled worktree, index and branch. Use this
+procedure only when existing rights permit that operation. Story ownership,
+checkpoints and reservations stay with their holders. All path, prefix and
+domain checks still apply. Stop if a retained claim conflicts with the
+proposed scope, a writer competes, or re-entry exclusion cannot be enforced
+throughout the window. Consent alone cannot override a denial.
+
+1. Record each affected holder's agreement and preserved checkpoint. Verify
+   stopped writers and empty queues for the scope. Bind a sole coordinator,
+   UTC start and cutoff, qualified base, fresh target and ref, sprint blob,
+   exact keys and comment, expected result, checks and recovery plan.
+2. Recheck immediately before writing. Require exclusive creation and guarded
+   index and ref updates. Independently verify the staged and committed trees,
+   including separately authorized planning files. Verify ordered backlog
+   discovery, excluded keys and unchanged unrelated entries and statuses.
+3. At cutoff, interruption or drift, stop and preserve both versions. Reconcile
+   partial results before any recovery. Use a reviewed inverse only on the
+   owned, unchanged result. Record verified handback and holder acknowledgment.
+   Re-entry requires fresh admission. Publication and integration retain their
+   own gates. Rebind the next batch to the actual integrated base.
+
+This procedure provides no key-level lock or permission to edit worker files,
+shared behavior or lifecycle state. See [#181](https://github.com/rthunborg/Kopplas/pull/181)
+and [#182](https://github.com/rthunborg/Kopplas/pull/182) for consecutive registrations.
+
 ### Ordinary PR CI and retained resources
 
 A reservation covers the mutable resources it protects. The General browser
