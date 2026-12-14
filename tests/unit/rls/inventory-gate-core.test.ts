@@ -21,6 +21,17 @@ import {
   TENANT_ROOT_TABLE,
   unenrolledTablesMessage,
   INVENTORY_MODULE_PATH,
+  TENANT_TABLES,
+  updateDenialKind,
+  deleteDenialKind,
+  spoofedRowFor,
+  tenantBFilter,
+  hijackMutationFor,
+  rlsInvisibleLabelColumn,
+  anonRowFor,
+  anonFilterFor,
+  anonMutationFor,
+  type InventoryContext,
   type AdminQueryFn,
 } from "../../integration/rls/tenant-table-inventory";
 
@@ -176,7 +187,8 @@ test("[P1/Review] a tenant table in a NON-public application schema is caught (n
       true,
     ),
   );
-  assert.ok(owned.has("invoices"), "a non-public app-schema tenant table must enroll");
+  assert.ok(owned.has("billing.invoices"), "a non-public app-schema tenant table must enroll");
+  assert.deepEqual(findUnenrolledTenantTables(owned, [...FULLY_ENROLLED, "invoices"]), ["billing.invoices"]);
 });
 
 test("[P1/Review] SYSTEM-schema tables (auth/_realtime/storage) are EXCLUDED even when tenant_id-shaped", async () => {
@@ -209,9 +221,57 @@ test("[P1/Review] an UNKNOWN schema is fail-closed: treated as application-owned
     ),
   );
   assert.ok(
-    owned.has("future_thing"),
+    owned.has("tenant_app.future_thing"),
     "an unknown (non-system) schema must be treated as application-owned",
   );
+});
+
+test("[P0] recovery intents enroll once from both tenant signals and cannot cover a namesake", async () => {
+  const intents = { schema: "admin_recovery_private", table: "intents" };
+  const owned = await introspectTenantOwnedTables(fakeAdminQuery(
+    [intents, "intents", { schema: "other", table: "tenants" }],
+    true,
+    [intents, { schema: "other", table: "intents" }, { schema: "other", table: "customers" }],
+  ));
+  assert.deepEqual([...owned].sort(), [
+    "admin_recovery_private.intents", "intents", "other.customers", "other.intents", "other.tenants", "tenants",
+  ]);
+  assert.deepEqual(findUnenrolledTenantTables(owned, TENANT_TABLES), [
+    "intents", "other.customers", "other.intents", "other.tenants",
+  ]);
+  const withoutPrivate = TENANT_TABLES.filter((name) => name !== "admin_recovery_private.intents");
+  assert.deepEqual(findUnenrolledTenantTables(["admin_recovery_private.intents"], [...withoutPrivate, "intents"]),
+    ["admin_recovery_private.intents"]);
+});
+
+test("[P0] ambiguous quoted identifiers cannot alias an enrolled schema.table key", async () => {
+  for (const row of [
+    { schema: "public", table: "admin_recovery_private.intents" },
+    { schema: "other.private", table: "intents" },
+  ]) {
+    await assert.rejects(introspectTenantOwnedTables(fakeAdminQuery([row], false)), /literal dot/);
+  }
+});
+
+test("[P0] private recovery intents require privilege denials and direct SQL for both suites", () => {
+  const table = "admin_recovery_private.intents";
+  const ctx: InventoryContext = {
+    get fixture(): never { throw new Error("Public fixture was read"); },
+    tenantBAuditId: "unused",
+  };
+  assert.equal(updateDenialKind(table), "privilege");
+  assert.equal(deleteDenialKind(table), "privilege");
+  for (const metadata of [
+    () => spoofedRowFor(table, ctx),
+    () => tenantBFilter(table, ctx),
+    () => hijackMutationFor(table),
+    () => rlsInvisibleLabelColumn(table),
+    () => anonRowFor(table, ctx),
+    () => anonFilterFor(table, ctx),
+    () => anonMutationFor(table),
+  ]) {
+    assert.throws(metadata, /requires direct schema-qualified SQL/);
+  }
 });
 
 test("[P3] the unenrolled-table message names every offending table AND the inventory module", () => {

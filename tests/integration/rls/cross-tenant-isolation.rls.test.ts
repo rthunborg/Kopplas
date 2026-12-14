@@ -68,6 +68,7 @@ import { adminInsertAuditEvent } from "../../factories/audit-events";
 import { adminQuery } from "../../factories/admin-sql";
 import { isLocalStackReachable } from "../../support/test-env";
 import { skipUnlessStack } from "../../support/stack-gate";
+import { assertRecoveryIsolation } from "./admin-recovery-isolation";
 import {
   TENANT_TABLES,
   spoofedRowFor,
@@ -544,6 +545,7 @@ describe("Cross-tenant RLS isolation — data-driven over the shared inventory (
     describe(`table: ${table}`, () => {
       it(`[P0] SELECT: Tenant A admin reads ZERO ${table} rows belonging to Tenant B (no error leak)`, async (testCtx) => {
         if (skipUnlessStack(testCtx, stackUp)) return;
+        if (table === "admin_recovery_private.intents") return assertRecoveryIsolation(fixture, "authenticated", "SELECT");
         const { column, value } = tenantBFilter(table, ctx);
         const { data, error } = await a.from(table).select(table === "time_reports" ? reportPublicColumns : table === "booking_conflict_resolutions" ? "id,tenant_id,booking_id,actor_id,action,outcome,affected_booking_ids,created_at" : table === "bookings" ? bookingPublicColumns : table === "booking_series" ? "id,tenant_id,rule,defaults,version,ends_before,predecessor_id,successor_id,created_at,updated_at" : "*").eq(column, value);
         if (directReadRevokedTables.has(table)) {
@@ -558,6 +560,7 @@ describe("Cross-tenant RLS isolation — data-driven over the shared inventory (
 
       it(`[P0] INSERT: Tenant A admin cannot INSERT a ${table} row carrying Tenant B ownership (no spoof)`, async (testCtx) => {
         if (skipUnlessStack(testCtx, stackUp)) return;
+        if (table === "admin_recovery_private.intents") return assertRecoveryIsolation(fixture, "authenticated", "INSERT");
         const { error } = await a.from(table).insert(spoofedRowFor(table, ctx));
         // Assert the DENIAL MECHANISM, not a bare non-null error. This includes
         // quote_acceptances: Story 10.8 deliberately revokes its authenticated
@@ -570,6 +573,7 @@ describe("Cross-tenant RLS isolation — data-driven over the shared inventory (
 
       it(`[P0] UPDATE: Tenant A admin cannot UPDATE Tenant B's ${table} rows`, async (testCtx) => {
         if (skipUnlessStack(testCtx, stackUp)) return;
+        if (table === "admin_recovery_private.intents") return assertRecoveryIsolation(fixture, "authenticated", "UPDATE");
         const { column, value } = tenantBFilter(table, ctx);
         const requireRows = seededMutationTargets.has(table) || updateDenialKind(table) === "rls-invisible";
         const before = await snapshotForeignRows(table, column, value, requireRows);
@@ -717,6 +721,7 @@ describe("Cross-tenant RLS isolation — data-driven over the shared inventory (
 
       it(`[P0] DELETE: Tenant A admin cannot DELETE Tenant B's ${table} rows`, async (testCtx) => {
         if (skipUnlessStack(testCtx, stackUp)) return;
+        if (table === "admin_recovery_private.intents") return assertRecoveryIsolation(fixture, "authenticated", "DELETE");
         const { column, value } = tenantBFilter(table, ctx);
         const requireRows = seededMutationTargets.has(table);
         const before = await snapshotForeignRows(table, column, value, requireRows);

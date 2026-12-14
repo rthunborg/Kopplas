@@ -6,6 +6,7 @@ import { roleCatalogueForAdminUsers, type AdminUserRow } from "@/features/admin-
 import { TENANT_ROLES, type TenantRole } from "@/server/authz/roles";
 import { activeRoleHarnessObligations, buildRoleHarnessCases, isScopedJobHarnessCommand, runCommandHarnessProbe, tableRlsProjectionAdapter } from "../../support/authz/role-harness";
 import type { TenantTableName } from "./tenant-table-inventory";
+import { assertRecoveryReadDenied } from "./admin-recovery-isolation";
 import { adminInsertAuditEvent } from "../../factories/audit-events";
 import {
   adminInsertArticle, adminInsertCalculation, adminInsertCompanySettings, adminInsertContact,
@@ -22,6 +23,7 @@ import { adminQuery, adminSession, closeAdminPool } from "../../factories/admin-
 import { isLocalStackReachable } from "../../support/test-env";
 import { skipUnlessStack } from "../../support/stack-gate";
 
+const recoveryOperationIds: string[] = [];
 let stackUp = false;
 let fixture: RoleAwarePhaseAFixture;
 let clients: Record<TenantRole, TestServerClient>;
@@ -75,6 +77,11 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   if (stackUp && fixture) {
+    // Delete only our two reset operations with normal FK cascades before fixture teardown.
+    await adminQuery(
+      "delete from public.membership_admin_operations where id = any($1::uuid[]) and tenant_id = any($2::uuid[]) and action = 'reset'",
+      [recoveryOperationIds, [fixture.base.tenantA.id, fixture.base.tenantB.id]],
+    );
     await adminSession(async ({query})=>{await query("begin");try{await query("set local session_replication_role=replica");await query("delete from public.booking_conflict_resolutions where tenant_id=any($1::uuid[])",[[fixture.base.tenantA.id,fixture.base.tenantB.id]]);await query("commit");}catch(e){await query("rollback");throw e;}});
     await cleanupOwnedTimeReports([fixture.base.tenantA.id,fixture.base.tenantB.id]);
     await cleanupRoleAwarePhaseAFixture(fixture);
@@ -155,6 +162,19 @@ async function seedEveryTenantTable(tenantId: string, actorId: string): Promise<
   if (!membershipRole) throw new Error("role harness seed: membership role missing");
   const membershipOperation = (await adminQuery<{ id: string }>("insert into public.membership_admin_operations (id, tenant_id, actor_user_id, membership_id, action, outcome) values (gen_random_uuid(), $1, $2, $3, 'invite', 'succeeded') returning id", [tenantId, actorId, membership]))[0]?.id;
   if (!membershipOperation) throw new Error("role harness seed: membership operation missing");
+  const [recovery] = await adminQuery<{ operation_id: string }>(
+    `with reset_op as (
+       insert into public.membership_admin_operations (id, tenant_id, actor_user_id, membership_id, action, outcome)
+       values (gen_random_uuid(), $1, $2, $3, 'reset', 'pending')
+       returning id, tenant_id, membership_id, actor_user_id
+     )
+     insert into admin_recovery_private.intents (operation_id, tenant_id, membership_id, user_id, token_digest, prepared_at)
+     select id, tenant_id, membership_id, actor_user_id, encode(extensions.gen_random_bytes(32), 'hex'), statement_timestamp()
+     from reset_op returning operation_id`,
+    [tenantId, actorId, membership],
+  );
+  if (!recovery?.operation_id) throw new Error("role harness seed: recovery intent missing");
+  recoveryOperationIds.push(recovery.operation_id);
   const provisioningRequest = (await adminQuery<{ request_id: string }>("insert into public.tenant_provisioning_requests (request_id, canonical_request_hash, tenant_id, actor_user_id, preview_hash) values (gen_random_uuid(), repeat('a',64), $1, $2, repeat('b',64)) returning request_id", [tenantId, actorId]))[0]?.request_id;
   const provisioningInvite = (await adminQuery<{ tenant_id: string }>("insert into public.tenant_provisioning_invites (tenant_id, membership_id, token_hash, normalized_email) values ($1, $2, repeat('c',64), 'role-harness@example.test') returning tenant_id", [tenantId, membership]))[0]?.tenant_id;
   if (!provisioningRequest || !provisioningInvite) throw new Error("role harness seed: provisioning rows missing");
@@ -181,6 +201,7 @@ async function seedEveryTenantTable(tenantId: string, actorId: string): Promise<
   ))[0]?.operation_id;
   if (!calculationEditorOperation) throw new Error("role harness seed: calculation editor proof missing");
   return {
+    "admin_recovery_private.intents": recovery.operation_id,
     calculation_editor_operations: calculationEditorOperation,
     calendar_feed_tokens: feedToken,
     time_reports: timeReport,
@@ -233,6 +254,15 @@ describe("Story 11.4 role harness", () => {
           ? bookingTableIds[obligation.role][table]
         : table === "time_reports" ? reportIds[obligation.role] ?? ownTableIds.time_reports
         : ownTableIds[table];
+      if ("privateSql" in adapter) {
+        expect(obligation.id).toBe("table:rbac:admin_recovery_private.intents");
+        expect(obligation.expected).toBe("denied");
+        expect(ownId).not.toBe(foreignTableIds[table]);
+        const userId = fixture.users[obligation.role].id;
+        await assertRecoveryReadDenied(userId, ownId);
+        await assertRecoveryReadDenied(userId, foreignTableIds[table]);
+        continue;
+      }
       const own = await adapter.read(clients[obligation.role] as never, ownId);
       if (adapter.directReadDenied) {
         expect(own.error, obligation.id).not.toBeNull();
