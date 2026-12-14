@@ -81,6 +81,30 @@ Containers/test data use the resource guard. Workers need separate mutable test
 resources or exclusive test scheduling; worktrees alone do not isolate databases.
 Nested reviewers and tests consume machine capacity, so start with five workers.
 
+### Propose independent entries privately
+
+For new work, default to private proposals for exact, independent entries in
+routine documentation, registrations, manifests, navigation, project or agent
+guidance and tests. Identify the entry, base and intended change. Check behavior
+across files and roles. For example, an entitled user's Uthyrning navigation
+link must coexist with denial of Rentals content in CRM and Files. Activation
+and those assertions are coupled. Keep coupled or uncertain changes, access
+rules, financial logic, migrations, runtime resources and merges exclusive.
+
+Only the coordinator applies shared entries, one allocation at a time, under
+existing exclusive rights and checks. Preserve other entries and recheck the
+integrated base before the next allocation. The #181 and #182 registrations
+below illustrate this sequence. A proposal creates no entry lock, converts no
+claim and grants no rights over retained work. Consent cannot override a denial.
+
+During a block, PR-ready wait or verification wait, preserve the candidate,
+checkpoint, evidence and story responsibility. Return only verified unused
+scope through a supported native operation that records the exact change and
+enforces revocation against all writers, including legacy clients, delegates
+and stale publication attempts, until fresh reacquisition. Verify handback
+before reallocating. Otherwise **HOLD** the reservation. A cutoff stops writes
+without expiring rights. Never replay a pending operation.
+
 ### Register backlog entries in a shared sprint file
 
 The coordinator may register approved backlog keys and their exact epic comment
@@ -108,6 +132,18 @@ throughout the window. Consent alone cannot override a denial.
 This procedure provides no key-level lock or permission to edit worker files,
 shared behavior or lifecycle state. See [#181](https://github.com/rthunborg/Kopplas/pull/181)
 and [#182](https://github.com/rthunborg/Kopplas/pull/182) for consecutive registrations.
+
+For an isolated, single-parent registration-only commit, an optional offline
+check is available. Before applying the change, obtain the approved scope JSON
+and its raw-byte SHA-256 from the independent approval record. The script
+docstring defines the schema. Computing a digest yourself cannot approve scope.
+
+```sh
+python -B scripts/verify/sprint_entry.py --scope PATH --scope-sha256 HEX --base FULL_SHA --candidate FULL_SHA
+```
+
+Check protected-tip freshness, writer exclusion and publication rights
+independently. The checker grants no authority.
 
 ### Ordinary PR CI and retained resources
 
