@@ -313,7 +313,12 @@ development_status:
   20-2-search-filters-preview-and-archive-restore: done
   20-3-entity-panel-links-and-contextual-navigation: done
   epic-20-retrospective: done
-  epic-21: backlog  # Rentals — 6 candidates; feeds E26; migration story [gated: N-1]
+  epic-21: backlog  # Rentals — 5 FR110 stories; 21.6 void; feeds E26
+  21-1-rentals-activation-and-item-register: backlog
+  21-2-quick-rental: backlog
+  21-3-grouped-orders-and-lifecycle: backlog
+  21-4-delivery-notes-and-return-pdfs: backlog
+  21-5-history-availability-and-billing-records: backlog
   epic-21-retrospective: optional
   epic-22: backlog  # Assets + QR — 6 candidates; ADR-B004 surface #2; may absorb E24; migration [gated: N-1]
   epic-22-retrospective: optional
