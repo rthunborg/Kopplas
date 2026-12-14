@@ -266,10 +266,11 @@ polls. This deliberately trades throughput for simple state ownership.
 Hard defaults: two attempts per feedback fingerprint, six total attempts per
 PR (dry runs also consume the budget), 40 feedback items/32,000 feedback bytes,
 20 changed files/256 KiB total file contents/64 KiB per file. Jobs are bounded
-to 10 minutes for collection/publication and 15 for coding/validation. Model
-is `gpt-6.1-sol`, effort Low, pinned Codex CLI 0.162.1. Sensitive work is
-blocked for human handling; security implementation and independent review
-for this setup were routed to Sol High according to the repository policy.
+to 10 minutes for collection/publication and 15 for coding/validation. Use the
+generated exact project model from the trusted main job at Low effort. Block
+sensitive work for human handling. Setup implementation and independent review
+require High for sensitive scope. Verify access on the actual hosted account.
+The CLI/proxy 0.177.3 proposal still needs hosted qualification.
 
 ### Owner decision — 2026-10-27: one PR112 recovery slot
 
@@ -296,7 +297,7 @@ attempt mixing, automatic events, changed guards/heads and attempt four before
 reserving another model call. Historical count three remains readable after the
 head or guard changes; that accounting exception grants no new admission.
 
-Sol High implements this sensitive policy and independently reviews its actual
+Separate High delegates implement this sensitive policy and independently review its actual
 diff. The paired existing `policy.d.mts` and `runtime.d.mts` declarations are
 updated only to type the new exports and trusted repository context; the initial
 typecheck exposed this necessary dependency, making the candidate seven paths
@@ -429,7 +430,6 @@ blocked outcomes. Reviewers retain authority to resolve their threads.
   action API proxy, Linux runtime, supported safety strategies and structured
   output configuration.
 - [OpenAI non-interactive Codex](https://developers.openai.com/codex/noninteractive).
-- [OpenAI GPT-6.1 Sol API model](https://developers.openai.com/api/docs/models/gpt-6.1-sol).
 - [Native Codex GitHub integration](https://developers.openai.com/codex/cloud/code-review).
 - [Official action source and security guide](https://github.com/openai/codex-action).
   The `v1` annotated tag was dereferenced via GitHub's API to commit
@@ -447,13 +447,13 @@ blocked outcomes. Reviewers retain authority to resolve their threads.
 
 ## Verification record
 
-CLI `0.162.1` opens and locks `$CODEX_HOME/installation_id` read/write during
+Historically, CLI `0.162.1` opened and locked `$CODEX_HOME/installation_id` read/write during
 [app-server initialization](https://github.com/openai/codex/blob/092d3acd6bec3e3a14bdc7e7a2810ab628ab759d/codex-rs/core/src/installation_id.rs).
 The coding job precreates only this non-secret runtime file as `prfix-codex`
 with mode `644`. Its home, `.codex` parent, configuration and result schema remain
 owned by root or runner; the coding user cannot replace those files.
 `pr-feedback-runtime-preflight.yml` tests the original refusal and corrected
-initialization on Linux using the exact pinned CLI, an empty child environment,
+initialization on Linux. Qualify each proposed CLI with an empty child environment
 and `initialize`/`initialized` followed by EOF shutdown. It sends no model turn,
 uses no App or OpenAI credentials, and does not create attempt journals.
 Its hosted result proves startup only; it does not replace the paid pilot.
@@ -478,7 +478,7 @@ ShellCheck is not installed locally, so actionlint's ShellCheck integration
 was disabled. Database/browser suites were not run locally for this automation
 change; none of these results substitute for the approved hosted pilot.
 
-The independent Sol High reviewer completed an initial security pass and one
+The independent High reviewer completed an initial security pass and one
 targeted follow-up on the atomic publisher. No unresolved concrete findings
 remain in that reviewed implementation. The focused publisher fixtures also
 exercise revoked current permission, disabled switches, a concurrent push

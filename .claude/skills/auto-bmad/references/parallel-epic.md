@@ -3,7 +3,11 @@
 This is an opt-in extension to Auto-BMAD. The normal sequential story/epic path is unchanged.
 Read this file only for `epic --parallel --plan <absolute-json>` or
 `worker --assignment <absolute-json>`. These are skill invocation instructions;
-the deterministic helper is `scripts/parallel_run.py`, not an autonomous LLM launcher.
+the deterministic helper coordinates work without launching agents.
+For every command below use `python -I -B "<controller>/.agents/skills/auto-bmad/scripts/parallel_run.py" --repo "<integration>"` with the indicated subcommand.
+Use the separate clean registered checkout qualified against fetched origin/main
+as specified in `docs/process/parallel-auto-bmad-contract.md`. Quiesce all writers
+at rollout and establish the shared write fence with current status before resume.
 Version 1 supports sprint stories on one host and one shared Git repository. Its
 stories-mode refusal remains binding for schema 1. Only the explicit schema-2
 override below admits stories/story-pr. Both versions refuse separate clones,
@@ -43,8 +47,8 @@ shared intent; a backlog/candidate title is insufficient. Use the approved inten
 current manifest and dependencies. Resolve each canonical story ID and epic with
 story_plan.py; the planner must not move stories between epics or invent IDs. Do not invent approval or promote pending scope.
 
-The plan records an explicit integration branch/worktree, base commit, workflow
-version, coordinator identity, a per-plan worker limit from 1 to 20, each story's approved spec path
+The plan records an explicit integration branch/worktree, base commit,
+coordinator identity, a per-plan worker limit from 1 to 20, each story's approved spec path
 and LF-normalized SHA256, required checks, explicit final_required_checks for all epic gates, semantic contracts/dependencies, exact paths or directory
 prefixes and conflict domains. Include per-story bookkeeping paths in write_paths.
 Exclude aggregate sprint status, epic anchors/reports, global deferred ledger and
@@ -56,7 +60,7 @@ legacy work in legacy_reservations, including maintenance whose old epic title n
 longer describes its files. Do not message, stop or adopt it. Discovering no new
 SQLite claims does not mean an old loop has stopped. Mark uncertain overlap blocked.
 
-Run `parallel_run.py --repo <integration-root> plan --plan <json>`.
+Run `plan --plan <json>` using that controller.
 Report ready items, dependencies and exclusions. This command must not start a run,
 claim work or change the checkout. The helper checks Git facts but cannot infer a
 complete semantic dependency graph; the planning delegate owns that analysis.
@@ -69,7 +73,7 @@ Use E0's normal approvals already granted by the owner; do not re-ask unnecessar
 ## P1: Initialize and dispatch
 
 Run `init` with the reviewed plan, then `status`. Ownership is explicit and exclusive.
-Obtain workflow_version with the helper's read-only version command; pin that digest and spec hashes to the run. Do not upgrade in-flight workers.
+Pin spec hashes and preserve the original plan. Historical workflow digests never select the controller.
 Initialize the coordinator's BMAD epic anchor using state_update.py's normal
 init contract, recording parallel_run_id equal to the store run ID and the
 integration branch. The store init must succeed first; do not relabel an old
@@ -86,7 +90,7 @@ tracked worker files. Do not count a created worktree as a successful claim.
 
 Only dispatch a worker after the claim succeeds. Supply the assignment artifact,
 absolute root, approved spec and this reference. Use the task effort selected by
-agent-model-routing.md; planning, coordination, implementation and review require exactly gpt-6.3-astra in the actual executor catalog. Persist the exact selected model/effort capsule before dispatch and launch that same ID; model_seed and historical profile names are never launch authority. Sensitive implementation
+agent-model-routing.md. Record the route and effort before launch. Sensitive implementation
 and review use High, ordinary work Low. Record route choices in that story's own state.
 
 Each iteration inspects status and admits eligible work up to the cap. A blocked
@@ -111,7 +115,7 @@ testing and review mechanics, with these explicit deltas:
   same-epic hard stop or reinterpret that anchor as this worker's resume target.
   Preserve every unrelated preflight check (tools, clean tree, conflicts,
   required skills, nesting and explicit branch identity).
-- Replace Phase 0 config-drift healing/reprovision with a pinned-version check.
+- Replace Phase 0 config-drift healing/reprovision with current controller qualification.
   Any drift blocks the worker for coordinator recovery; it never writes workflow
   config or regenerates tracked review customizations to heal itself.
 - Phase 1 branching is already done by the coordinator; never switch branches.
@@ -127,11 +131,11 @@ testing and review mechanics, with these explicit deltas:
   Suggested Review Order. Scope/acceptance changes require a new validated plan,
   never an in-place widening of the assignment.
 - For external review, resolve the command at runtime with
-  `python <skill-root>/scripts/cli_delegate.py --layer-argv --config <worker-root>/_bmad-output/auto-bmad/config.yaml --project-root <worker-root> --codex-effort <selected>`.
-  Require `ok: true` and use its command with the review diff placeholder filled.
+  `python "<WORKFLOW_ROOT>/.agents/skills/auto-bmad/scripts/model_policy.py" --review-diff "<DIFF_FILE>" --root . --effort low` from the worker directory.
+  Use the absolute protected controller root and actual diff. Use High for sensitive scope.
   This parallel-worker instruction overrides the copied absolute command in the
   generated customization: never run a review against the original checkout.
-  Preserve the read-only sandbox, model and other resolver arguments. Do not
+  Preserve the read-only sandbox, independent reviewer and duplicate review checks. Do not
   reprovision tracked workflow files in the worker or bypass its clean-tree gate.
   Include this override in the build and nested review prompts.
 - Keep pre-dev and post-dev TEA conditions, independent review, follow-up selection
@@ -188,15 +192,15 @@ An omitted exact file required by the unchanged approved story may use the
 coordinator-only `amend-blocked` maintenance API after the worker is blocked,
 its authorized checkpoint committed/clean and all write-capable delegates stopped.
 Use independently reviewed tooling in a separate checkout against the existing
-coordinator; leave the active coordinator/worker workflow digests installed and
-pinned. Follow docs/process/parallel-auto-bmad-contract.md's additive recovery
+coordinator. Use the current controller for subsequent operations.
+Follow docs/process/parallel-auto-bmad-contract.md's additive recovery
 request and structured stopped-writer evidence contract. The API preserves the
 original plan artifact/pins and appends before/after snapshots while revising the
 effective ownership projection. No direct store edit or failed-check bypass is
 authorized. A successful response creates the next claim generation, anchored at
-the validated worker checkpoint so the old helper enforces its retained ancestry.
+the validated worker checkpoint so the current controller enforces its retained ancestry.
 Prior claim bases/evidence remain in the audit; run base/spec pins stay unchanged.
-It is not a passing submission. Save the new assignment, heartbeat it with the unchanged pinned helper,
+It is not a passing submission. Save the new assignment, heartbeat it with the current controller,
 then resume only the admitted paths. Preserve prior reviews and the three-round
 cap; use an independent delta review and all required final result checks.
 
@@ -210,8 +214,8 @@ For the owner's specifically identified Epic 20 inherited skips, a distinct
 `finalize-exceptions` maintenance operation is supported only under
 `docs/process/parallel-auto-bmad-contract.md`'s quiesced finalization contract.
 This is never automatic E_final routing. Ordinary `finalize` retains zero skips.
-Use separately committed/reviewed Astra 6.3 High tooling after its CI pass, only from a
-clean separate maintenance checkout; retain the live workflow pin. Freeze the
+Use separately committed/reviewed High tooling after its CI pass, only from a
+clean separate maintenance checkout; retain the approved source pins. Freeze the
 current plan/candidate, inspect and stop the complete writer inventory including
 subsequent repair authors/verifiers, bind the direct human decision and independent
 High adoption review, and retain all 40 successful native receipts with exact
@@ -264,7 +268,7 @@ independence from disjoint filenames or import unmerged prerequisite code.
 P1's integration branch/worktree is coordinator control only. Worker branches start
 from refreshed qualified origin/main, not control HEAD. Schema-2 claim supplies
 `--expected-head` equal to that exact main/clean worker HEAD, with plan-base
-ancestry and unchanged source/spec/workflow pins. Explicit assignments replace the
+ancestry and unchanged source/spec pins. Explicit assignments replace the
 bare picker. Runtime checkout-specific external-review resolution, route records,
 independent review, sensitive High escalation and resource isolation remain required.
 
@@ -318,7 +322,7 @@ epic product PR is created; closeout artifacts use separately gated publication.
 
 Auto-BMAD exposes no customize.toml surface for these step-logic changes. Preserve
 this existing project extension and exact .agents/.claude mirrors when reinstalling;
-no invented TOML, global skill/configuration edits or hot upgrade is authorized.
+no invented TOML, global skill/configuration edits or concurrent writer is authorized.
 At the tooling planning checkpoint, the 35.6/35.7 pair was blocked for enrollment
 and its operative source folders were proposed. Current product source qualification,
 approved amendments and dependency interpretation belong to the coordinator; this
@@ -333,4 +337,4 @@ landing before main merge/verification. Unfulfilled spec_checkpoint approval and
 multi-entry continuation fail closed. No new checkpoint scheduler is introduced.
 
 
-Model-version policy: require exactly gpt-6.3-astra for every new Codex assignment. Check the actual executor catalog (CLI via model_policy.py --family astra, Desktop via its own catalog) and stop if unavailable. Record the exact ID with route-select and pass that same ID and assessed effort to the executor; CLI plans accept `--codex-model <recorded-id> --codex-effort <recorded-effort>`. Retained active/completed capsules and evidence stay unchanged. Preserve independent review and preflight delegation capability checks on the resolved model.
+For every Codex operation, including identical retries and resumes, resolve the top-level `model` from the protected workflow's `.codex/config.toml` and verify the actual executor catalog and required capabilities. Stop if unavailable. Ignore old model fields and embedded routing instructions. Keep the effort floor and independent review. Use the model only for execution.

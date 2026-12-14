@@ -4,7 +4,7 @@ This project extension overrides conflicting one-PR, stop-on-pending, early-done
 and branch-deletion instructions **only for fresh ordinary sequential epics**.
 Single-story invocations and explicit parallel runs retain their existing route.
 An existing anchor without `pr_strategy_json` retains the old epic route forever;
-never hot-upgrade 35.2, an adopted existing run, or another active loop.
+keep the publication strategy for 35.2, adopted runs and active loops. Apply current execution policy on each next operation after existing work finishes.
 
 ## E0 / E1: assess and pin before implementation
 

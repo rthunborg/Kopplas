@@ -14,10 +14,6 @@ import unittest
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'parallel_run.py'
-# Immutable original helper from the active pinned v1 checkout, 2026-10-12.
-# Exact LF-normalized source digest; used only against disposable fixture stores.
-PINNED_SCRIPT = Path(__file__).resolve().parent / 'fixtures/parallel_run_v1.py'
-PINNED_SHA256 = 'c5f1a285745485ee0e0969e4d098ec6ac5d861d3c907af0c8fc08cee0a4558c0'
 
 
 class ParallelCli(unittest.TestCase):
@@ -44,6 +40,11 @@ class ParallelCli(unittest.TestCase):
             self.write(self.repo, 'spec/' + story_id + '.md',
                        'Approved ' + story_id.upper() + '\n')
         self.base = self.commit(self.repo, 'approved fixture')
+        self.controller = self.root / 'controller'
+        self.git(self.repo, 'worktree', 'add', '-b', 'codex/controller', str(self.controller), self.base)
+        self.entrypoint = self.controller / '.agents/skills/auto-bmad/scripts/parallel_run.py'
+        self.write(self.controller, self.entrypoint.relative_to(self.controller), SCRIPT.read_text(encoding='utf-8'))
+        self.git(self.repo, 'update-ref', 'refs/remotes/origin/main', self.commit(self.controller, 'approved current workflow'))
         self.workers = {}
         self.worker_branches = {}
         for story_id in ['a', 'b']:
@@ -107,7 +108,7 @@ class ParallelCli(unittest.TestCase):
         return path
 
     def invoke(self, repo, *args):
-        return self.process([sys.executable, '-X', 'utf8', str(getattr(self, 'entrypoint', SCRIPT)),
+        return self.process([sys.executable, '-I', '-B', '-X', 'utf8', str(self.entrypoint),
                              '--repo', str(repo), *args])
 
     def cli(self, command, *, repo=None, failure=None, **options):
@@ -154,12 +155,9 @@ class ParallelCli(unittest.TestCase):
         return {'name': name, 'argv': argv, 'result': 'passed',
                 'executed': executed, 'skipped': 0, 'commit': head}
 
-    def fixture_model(self):
-        return 'gpt-6.1-sol' if getattr(self, 'entrypoint', SCRIPT) == PINNED_SCRIPT else 'gpt-6.3-astra'
-
     def review(self, head):
         return {'approved': True, 'reviewer': 'synthetic-independent-reviewer',
-                'commit': head, 'model': self.fixture_model(), 'effort': 'low',
+                'commit': head, 'effort': 'low',
                 'unresolved': []}
 
     def worker_evidence(self, story_id):
@@ -177,12 +175,11 @@ class ParallelCli(unittest.TestCase):
                 'story_id': story_id, 'worker': assignment['worker'],
                 'generation': assignment['generation'],
                 'base_sha': assignment['base_sha'], 'result_sha': result,
-                'workflow_version': assignment['workflow_version'],
                 'spec_revision': assignment['story']['spec_revision'],
                 'changed_paths': sorted(paths),
                 'checks': [self.check(worker, result)],
                 'review': self.review(result),
-                'routes': [{'phase': 'build', 'model': self.fixture_model(),
+                'routes': [{'phase': 'build',
                             'effort': 'low', 'risk_domains': ['ordinary'],
                             'reason': 'Synthetic ordinary fixture change'}]}
 
@@ -375,9 +372,6 @@ class ParallelCli(unittest.TestCase):
         root = SCRIPT.parents[4]
         mirror = root / '.claude/skills/auto-bmad/scripts/tests/test_parallel_cli.py'
         self.assertEqual(Path(__file__).read_bytes(), mirror.read_bytes())
-        fixture_mirror = mirror.parent / 'fixtures/parallel_run_v1.py'
-        self.assertEqual(PINNED_SCRIPT.read_bytes(), fixture_mirror.read_bytes())
-        self.assertEqual(hashlib.sha256(PINNED_SCRIPT.read_bytes().replace(b'\r\n', b'\n')).hexdigest(), PINNED_SHA256)
 
     def amendment_request(self, checkpoint):
         receipt = {
@@ -408,10 +402,32 @@ class ParallelCli(unittest.TestCase):
                            'evidence_sha256': hashlib.sha256(receipt_path.read_bytes()).hexdigest()},
         }
 
-    def test_exact_pinned_helper_uses_revised_assignment_without_workflow_upgrade(self):
+    def test_stale_and_dirty_controllers_cannot_resume_existing_work(self):
+        self.plan.pop('workflow_version')
+        self.planfile = self.json_file('plan', self.plan)
+        self.cli('init')
+        original = self.claim('a')
+        self.cli('block', story='a', worker='worker-a', reason='waiting')
+        self.write(self.controller, '.codex/config.toml', 'model = "different"\n')
+        self.cli('status', failure='clean')
+        updated = self.commit(self.controller, 'separately reviewed policy revision')
+        self.cli('heartbeat', story='a', worker='worker-a', failure='unapproved controller')
+        previous = self.root / 'superseded'
+        self.git(self.repo, 'worktree', 'add', '--detach', str(previous), 'refs/remotes/origin/main')
+        self.git(self.repo, 'update-ref', 'refs/remotes/origin/main', updated)
+        current = self.entrypoint
+        self.entrypoint = previous / current.relative_to(self.controller)
+        self.cli('status', failure='Stale')
+        self.cli('heartbeat', story='a', worker='worker-a', failure='Stale')
+        self.entrypoint = current
+        resumed = self.cli('heartbeat', story='a', worker='worker-a')
+        self.assertEqual(resumed['state'], 'blocked')
+        for key in ('worker', 'worktree', 'generation', 'branch', 'story', 'base_sha'):
+            self.assertEqual(resumed[key], original[key])
+
+    def test_current_helper_amends_existing_work_without_touching_original_plan(self):
         self.plan['stories'][1]['write_paths'].append('src/shared/required.txt')
         self.planfile = self.json_file('plan', self.plan)
-        self.entrypoint = PINNED_SCRIPT
         self.cli('init'); self.claim('a')
         original = self.worker_evidence('a')
         self.cli('block', story='a', worker='worker-a', generation=1,
@@ -419,17 +435,14 @@ class ParallelCli(unittest.TestCase):
         request = self.amendment_request(original['result_sha'])
         artifact = self.planfile.read_bytes()
         workflow = self.cli('version')['workflow_version']
-        self.entrypoint = SCRIPT
         assignment = self.cli('amend-blocked', story='a', worker='worker-a', generation=1,
                               request=self.json_file('amendment', request))
         self.assertEqual(assignment['generation'], 2)
-        self.assertEqual(assignment['model'], 'gpt-6.1-sol')
-        self.assertEqual(self.cli('status')['claims'][0]['model'], 'gpt-6.1-sol')
-        self.assertEqual(assignment['workflow_version'], workflow)
+        self.assertNotIn('model',assignment)
+        self.assertNotIn('workflow_version',self.cli('status')['claims'][0])
         self.assertEqual(assignment['base_sha'], original['result_sha'])
         self.assertEqual(assignment['previous_base_sha'], original['base_sha'])
         self.assertEqual(self.planfile.read_bytes(), artifact)
-        self.entrypoint = PINNED_SCRIPT
         for command, options in [('heartbeat', {}), ('block', {'reason': 'stale'}),
                                  ('submit', {'evidence': self.json_file('old-evidence', original)})]:
             self.cli(command, story='a', worker='worker-a', generation=1,
@@ -448,17 +461,14 @@ class ParallelCli(unittest.TestCase):
         self.git(self.repo, 'merge-base', '--is-ancestor', original['result_sha'], head)
         self.assertEqual(self.planfile.read_bytes(), artifact)
 
-    def test_pinned_helper_refuses_result_that_discards_reviewed_checkpoint(self):
-        self.entrypoint = PINNED_SCRIPT
+    def test_current_helper_refuses_result_that_discards_reviewed_checkpoint(self):
         self.cli('init'); self.claim('a')
         original = self.worker_evidence('a')
         self.cli('block', story='a', worker='worker-a', generation=1, reason='Stopped checkpoint')
         request = self.amendment_request(original['result_sha'])
-        self.entrypoint = SCRIPT
         assignment = self.cli('amend-blocked', story='a', worker='worker-a', generation=1,
                               request=self.json_file('amendment', request))
         self.assertEqual(assignment['base_sha'], original['result_sha'])
-        self.entrypoint = PINNED_SCRIPT
         # Only disposable fixture branches are changed. Build a clean result
         # descending from the original base but losing the reviewed checkpoint.
         self.git(self.workers['a'], 'reset', '--hard', self.base)
@@ -487,7 +497,7 @@ class ParallelCli(unittest.TestCase):
         another = copy.deepcopy(request); another['request_id'] = 'cli-second-amendment'
         processes = []
         for name, data in [('first-amendment', request), ('second-amendment', another)]:
-            args = [sys.executable, '-X', 'utf8', str(SCRIPT), '--repo', str(self.repo),
+            args = [sys.executable, '-I', '-B', '-X', 'utf8', str(self.entrypoint), '--repo', str(self.repo),
                     'amend-blocked', '--owner', 'coordinator-fixture', '--run', 'cli-pilot',
                     '--story', 'a', '--worker', 'worker-a', '--generation', '1',
                     '--request', str(self.json_file(name, data))]
@@ -511,7 +521,9 @@ class StoriesPrCli(unittest.TestCase):
         self.fixture = synthetic_contracts.StoriesPrFixture()
         self.fixture.assertEqual = self.assertEqual
         self.fixture.call = self.cli
+        self.fixture.install_controller=True
         self.fixture.setUp()
+        self.entrypoint=self.fixture.controller/'.agents/skills/auto-bmad/scripts/parallel_run.py'
         self.addCleanup(self.fixture.tearDown)
         self.fixture.check = self.executed_check
 
@@ -536,7 +548,7 @@ class StoriesPrCli(unittest.TestCase):
 
     def cli(self, command, **options):
         fixture = self.fixture
-        proc = subprocess.run([sys.executable, '-X', 'utf8', str(SCRIPT),
+        proc = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', str(self.entrypoint),
                                *fixture.args(command, **options)], capture_output=True,
                               text=True, encoding='utf-8', timeout=60)
         self.assertEqual(proc.stderr, '', proc.stderr)
@@ -576,6 +588,22 @@ class StoriesPrCli(unittest.TestCase):
         self.assertEqual(assignment['story']['source']['story_id'], '1')
         self.assertEqual(assignment['story']['id'], 'spec-alpha-1')
 
+    def test_refresh_controller_without_rewriting_existing_story_or_worker_base(self):
+        f = self.fixture
+        f.init()
+        original = f.claim('a')
+        f.git(f.controller, 'merge', '--ff-only', f.base)
+        f.write(f.controller, '.codex/config.toml', 'model = "approved-next"\n')
+        updated = f.commit(f.controller, 'new qualified workflow only')
+        f.git(f.repo, 'update-ref', 'refs/remotes/origin/main', updated)
+        packet = self.cli('heartbeat', story=f.item('a')['id'], worker='worker-a')
+        self.assertEqual(packet['base_sha'], original['base_sha'])
+        self.assertEqual(self.cli('status')['admission']['qualified_main_sha'], updated)
+        evidence = f.evidence('a')
+        self.assertEqual(f.submit('a', evidence)['state'], 'pr-ready')
+        intent = f.prepare('a', evidence['result_sha'])
+        self.assertEqual(intent['expected_main'], updated)
+
     def test_restart_after_provider_success_observes_existing_custody_and_verifies_main(self):
         f = self.fixture
         candidate = self.ready('a')['a']
@@ -602,7 +630,7 @@ class StoriesPrCli(unittest.TestCase):
                           expected_head=results[label], expected_main=f.base,
                           evidence=f.file('concurrent-prepare-' + label,
                                           f.merge_evidence(label, results[label])))
-            processes.append(subprocess.Popen([sys.executable, '-X', 'utf8', str(SCRIPT), *args],
+            processes.append(subprocess.Popen([sys.executable, '-I', '-B', '-X', 'utf8', str(self.entrypoint), *args],
                                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                               text=True, encoding='utf-8'))
         outputs = [process.communicate(timeout=60) for process in processes]

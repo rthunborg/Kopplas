@@ -14,15 +14,15 @@ As inspected on 2026-10-07:
 - **Run Auto-BMAD Epic 13** is repairing the background runner in
   `codex/runner-cursor-resilience` and validating PR #83. Its title is historical.
 
-Leave both in their current checkouts. This tooling is developed separately on
-`codex/parallel-auto-bmad-workflow`. Do not pull workflow changes into a running loop
-mid-phase. Adopt at a clean checkpoint with no old delegates still writing, or after
-the current epic finishes.
+Use the [current qualified controller](parallel-auto-bmad-contract.md) from a
+separate clean checkout on every operation, including amendments and resumes.
+At rollout quiesce all writers first, then establish the shared write fence
+with current status before resuming. Keep prior plan and checkpoint evidence.
 
 ## What you ask the coordinator
 
 After the tooling is integrated and you have a fresh coordinator checkout, start
-Astra 6.3 Low with:
+the current project model at Low effort with the following prompt.
 
 > Use Auto-BMAD to prepare a parallel readiness plan for Epic 15. Inspect current
 > prerequisites and existing sessions. Keep their work excluded. Finalize ready
@@ -49,7 +49,7 @@ No global setting turns every existing session parallel.
 
 ## What you ask each worker
 
-Open a new Codex chat in the assigned worktree, select Astra 6.3 Low, and paste:
+Use the assigned worktree and current project model at Low effort. Paste the following prompt.
 
 > /auto-bmad worker --assignment <absolute-path-to-assignment.json>
 > Complete only this assignment using its pinned spec and ownership constraints.
@@ -136,16 +136,15 @@ For exact files accidentally omitted from an otherwise unchanged approved story,
 the coordinator may use the separately reviewed `amend-blocked` recovery operation
 at a clean stopped-writer checkpoint. First retain the worker's real blocked result,
 commit its authorized checkpoint, inspect terminal status for the worker and every
-write-capable delegate, and record that evidence. Keep its original claim and
-workflow installed. Invoke the recovery executable only from the separate tooling
-checkout, with the original coordinator identity and exact current checkpoint
-HEADs; do not upgrade an active worker's workflow.
+write-capable delegate, and record that evidence. Keep its original claim.
+Invoke recovery only from the qualified tooling checkout with the original
+coordinator identity and exact current checkpoint HEADs.
 
 The operation explicitly revises effective ownership through an append-only audit,
 preserves the original plan/spec pins and increments the existing claim generation.
 The new generation's submission base is its validated checkpoint; the old base
 and evidence remain in the audit. This enforces checkpoint ancestry through the
-unchanged pinned helper. Final checks still cover the whole final commit.
+current controller. Final checks still cover the whole final commit.
 It admits exact additional filenames and necessary conflict domains, not new
 product scope, broader directory ownership or weaker gates. Give the worker the
 new assignment only after the command succeeds and a fresh heartbeat validates it.
@@ -158,7 +157,7 @@ This is a local coordination system, not a cross-machine scheduler. Workflow
 installation, product pilot results and measured speedup must be reported separately.
 The synthetic Git test suite validates mechanics without touching the live epics.
 
-On Windows, use `python -X utf8` for helper help/output when the shell encoding cannot display Unicode.
+On Windows, use `python -I -B -X utf8` for helper help/output when the shell encoding cannot display Unicode.
 
 Technical procedure:
 [parallel epic protocol](../../.agents/skills/auto-bmad/references/parallel-epic.md)
@@ -174,11 +173,11 @@ It preserves real skipped counts and gives those bodies no coverage credit.
 Every Documents gate and all other required gates must pass with zero skips;
 failed, aborted and stale receipts remain failures.
 
-After the maintenance change has independent Astra 6.3 High review and passing CI, freeze
+After the maintenance change has independent High review and passing CI, freeze
 the clean final candidate and stop the complete writer inventory, including later
 repair authors/verifiers. Retain exact file/full-test identities and raw framework
 JSON/native receipts for all 40 gates; separately execute the physical recovery
-proof. Bind the reviewed tooling commit/hash separately from the live workflow pin,
+proof. Bind the reviewed tooling commit/hash separately from the
 human decision and reason, current plan hash, exact candidate and independent High
 adoption review. Invoke only from the clean separate maintenance checkout using the
 existing coordinator identity. Do not upgrade live helpers or edit SQLite manually.

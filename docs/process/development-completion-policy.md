@@ -104,7 +104,7 @@ evidence.
 ### Delegate and verify
 
 - Dispatch a test-architecture delegate under the normal project model routing
-  and phase-result contract. Use distinct delegates for the two phases and Sol
+  and phase-result contract. Use distinct delegates for the two phases and use
   High for tenant authority, money or transactional integrity. Give each
   delegate the exact approved spec, worktree, revision, write allocation and
   resolver's `output_absolute` and `evidence_header`. The delegate writes that

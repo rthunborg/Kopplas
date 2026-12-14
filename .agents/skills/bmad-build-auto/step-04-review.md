@@ -4,7 +4,7 @@
 
 - **Language** — Speak in `{{.communication_language}}`, tailored to `{{.user_skill_level}}`. Write files in `{{.document_output_language}}`.
 - No human interaction: do not ask questions or wait for approval in this step.
-- Use gpt-6.1-sol for every Codex reviewer. Select Low for ordinary review and High for sensitive work under docs/process/agent-model-routing.md; explicit child effort may exceed the Low parent. Apply this owner-authorized routing without asking permission.
+- Before each Codex action, read the model from the current protected workflow’s .codex/config.toml, verify it in the executing host catalog and pass that exact ID. Stop if unavailable. Select Low for ordinary review and High for sensitive work under docs/process/agent-model-routing.md; explicit child effort may exceed the Low parent. Apply this owner-authorized routing without asking permission.
 
 ## INSTRUCTIONS
 

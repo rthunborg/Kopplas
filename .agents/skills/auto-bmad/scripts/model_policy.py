@@ -8,18 +8,28 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import tomllib
+from pathlib import Path
 import subprocess
 import shutil
 import os
 
-PROJECT_MODEL = "gpt-6.3-astra"
-_PATTERN = re.compile(r"gpt-(\d+)(?:\.(\d+))?-(sol|astra|terra|luna)\Z")
+# This file runs from the qualified workflow checkout. A review's --root,
+# working directory and candidate profiles do not select execution policy.
+WORKFLOW_ROOT = Path(__file__).resolve().parents[4]
 
-def family(model):
-    match = _PATTERN.fullmatch(model) if isinstance(model, str) else None
-    if not match:
-        raise ValueError(f"not a released family model ID: {model!r}")
-    return match[3]
+
+def configured_model() -> str:
+    path = WORKFLOW_ROOT / ".codex" / "config.toml"
+    try:
+        model = tomllib.loads(path.read_text(encoding="utf-8")).get("model")
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"cannot read project model from {path}: {exc}") from exc
+    # The same opaque ID also appears in generated YAML and shell commands.
+    if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/+-]*", model):
+        raise ValueError(f"invalid project model in {path}")
+    return model
+
 
 def codex_executable():
     # Windows shell shims can target a different catalog from CreateProcess.
@@ -48,7 +58,6 @@ def catalog(run=None, *, cwd=None):
         raise ValueError(f"Codex account catalog unavailable: {exc}") from exc
 
 def read_catalog(path):
-    from pathlib import Path
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         entries = data.get("models") if isinstance(data, dict) else None
@@ -58,27 +67,28 @@ def read_catalog(path):
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"executing host catalog unreadable: {exc}") from exc
 
-def resolve(assigned, entries=None):
-    if assigned not in ("astra", PROJECT_MODEL):
-        raise ValueError(f"fresh assignments require {PROJECT_MODEL}, got {assigned!r}")
-    return require_available(PROJECT_MODEL, entries)
-
-def require_available(model, entries=None):
-    family(model)
-    models = catalog() if entries is None else entries
+def resolve(entries=None, *, cwd=None, phase=None, nested=False) -> str:
+    model = configured_model()
+    if entries is None:
+        entries = catalog(cwd=cwd)
     if not any(isinstance(e, dict) and e.get("slug") == model
-               and e.get("visibility") == "list" and e.get("supported_in_api") is True for e in models):
+               and e.get("visibility") == "list" and e.get("supported_in_api") is True
+               for e in entries):
         raise ValueError(f"exact model unavailable: {model}")
+    if phase in ("build", "followup_review", "final_convergence"):
+        # A resumed task can encounter a different executor after preflight.
+        # Reuse the current account snapshot and apply the same nesting gate.
+        from preflight import _classify_codex_nesting
+        verdict = _classify_codex_nesting(
+            "codex", "subagents" if nested else "inline", WORKFLOW_ROOT,
+            os.environ, Path.home(), [model], None, entries=entries)
+        if verdict["status"] != "ok":
+            raise ValueError(verdict["detail"])
     return model
 
-def require_selected(model, entries=None):
-    if model != PROJECT_MODEL:
-        raise ValueError(f"fresh assignments require {PROJECT_MODEL}, got {model!r}")
-    return require_available(model, entries)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--family", required=True, choices=("astra",))
     parser.add_argument("--model-catalog", help="Fresh actual native-host catalog JSON; not for CLI execution")
     parser.add_argument("--review-diff")
     parser.add_argument("--root")
@@ -86,35 +96,35 @@ def main():
     args = parser.parse_args()
     try:
         entries = read_catalog(args.model_catalog) if args.model_catalog else catalog(cwd=args.root)
-        model = resolve(args.family, entries)
+        model = resolve(entries)
         if args.review_diff:
             if args.model_catalog:
                 raise ValueError("CLI review must use its own account catalog")
             if not args.root:
                 raise ValueError("independent review requires an explicit project root")
-            from pathlib import Path
-            from state_update import cmd_init, cmd_route_select
             from cli_delegate import CROSS_MODEL_REVIEW_PROMPT
-            args.root = str(Path(args.root).resolve())
-            state = Path(args.review_diff + ".route.yaml")
-            if state.exists():
-                raise ValueError("review route evidence already exists; use a fresh diff path for a new assignment")
-            cmd_init(state, {"story_key": "independent-review"})
-            capsule = dict(phase="cross_model_layer", role="independent-reviewer", profile="diverse_review",
-                           model=model, effort=args.effort, host="codex", tier="subagents", route="cli:codex",
-                           escalation_reason="Independent review; actual diff risk assessed by parent")
-            cmd_route_select(state, capsule, catalog_entries=entries)
-            review = args.review_diff + ".review"
-            prompt = CROSS_MODEL_REVIEW_PROMPT.replace("<DIFF_FILE>", args.review_diff)
+            args.root = str(Path(args.root).resolve(strict=True))
+            diff = Path(args.review_diff).resolve(strict=True)
+            review = str(diff) + ".review"
+            # Reserve the result before dispatch, including concurrent callers.
+            # A failed or uncertain run needs a fresh diff path before retry.
+            try:
+                Path(review).touch(exist_ok=False)
+            except FileExistsError as exc:
+                raise ValueError("review result already reserved; use a fresh diff path") from exc
+            prompt = CROSS_MODEL_REVIEW_PROMPT.replace("<DIFF_FILE>", str(diff))
             argv = [codex_executable(), "exec", "-m", model, "-c", "model_reasoning_effort=" + args.effort,
                     "-c", "approval_policy=never", "-s", "read-only", "-C", args.root,
                     "--ephemeral", "-o", review, prompt]
             result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1200)
             if result.returncode:
                 raise ValueError(f"independent reviewer failed (exit {result.returncode})")
-            print(Path(review).read_text(encoding="utf-8"))
+            output = Path(review).read_text(encoding="utf-8")
+            if not output.strip():
+                raise ValueError("independent reviewer returned no result")
+            print(output)
             return 0
-        print(json.dumps({"family": args.family, "model": model, "source": "native-host:" + args.model_catalog if args.model_catalog else "codex debug models", "executor": None if args.model_catalog else codex_executable()}))
+        print(json.dumps({"model": model, "source": "native-host:" + args.model_catalog if args.model_catalog else "codex debug models", "executor": None if args.model_catalog else codex_executable()}))
         return 0
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
