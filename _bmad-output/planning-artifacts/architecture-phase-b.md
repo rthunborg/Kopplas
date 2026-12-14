@@ -722,6 +722,12 @@ Baseline: Phase A ships **24 tenant-owned tables** (enrolled set per `project-co
 | E25 supplier data | `suppliers`, `supplier_price_lists`, `supplier_articles`, `supplier_discount_agreements` (row-sensitive → role-gated RLS), `supplier_import_runs` (wizard audit) | 5 |
 | E26 billing basis | `billing_bases`, `billing_basis_lines` (copy-by-value snapshots), `billing_basis_events` (append-only) — lock discipline §13 | 3 |
 
+**E21 only · 2026-12-13.** The [owner decision](../auto-bmad/preparation/epic-21/owner-decision.md) permits the five FR110 stories early, subject to independent review, dependency and ownership gates. The remaining B2 outline and checkpoint stand. Only active Företagsadmin and Projektledare operate Rentals. A customer is required. No job relationship, notification, asset assignment or QR flow belongs to this slice.
+
+Each reserved line represents one physical item. Count Stockholm dates with an exclusive end. Prevent overlapping allocations without override. Quick rental reserves. Group orders share customer and period, allow audited pre-issue release and issue together. Permit individual or remaining-order returns. An outstanding item blocks another handout until returned. Preserve issued and returned facts. Freeze daily SEK rates excluding VAT at reservation and charge planned days without early/late adjustment. Authorized return approves one source per returned line. Hold disputed sources for audited correction. E26 validates tax and account mapping and owns basis consumption under §§7.3, 12A and 13.
+
+**Proposed implementation for review.** Stage the five outlined tables with first use. Deliver items in 21.1, order/line/event storage in 21.2, grouped transitions in 21.3, event-bound private PDFs under §12 in 21.4 and billing records in 21.5. Serialize conflicting writes, preserve same-tenant references, check current authority on replay and retain sufficient frozen event facts to reconcile earlier E21 returns once. The [technical contract](../auto-bmad/preparation/epic-21/contract.md) proposes capability keys, constraints, storage and handoff fields. These details require sensitive review. No legacy import or migration story applies.
+
 ### 9.4 Wave B3 (outline — finalized at the B2→B3 checkpoint)
 
 | Epic | Tables (outline) | ~Count |
