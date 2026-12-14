@@ -35,13 +35,19 @@ This document provides the Phase B (Legacy Parity Release) epic and story breakd
 
 Rules of this document:
 
-- **The epic structure is bound.** The party-session candidates E10–E34 are the ratified epic set (session §2/§4/§6). Story-level refinement is owned here; wave membership and epic identity are not. Merge candidates the session itself flagged (E12→E11 provisioning→RBAC, E24→E22 panels→assets, E30 KNX→tenders adjacency, E32 notes+CRM bundle) are noted where they apply, but **E-numbers stay stable** — a merge exercised later absorbs stories without renumbering.
+- **The epic structure is bound.** The party-session candidates E10–E34 are the ratified epic set (session §2/§4/§6). Story-level refinement is owned here; wave membership and epic identity are not. Merge candidates the session itself flagged (E12→E11 provisioning→RBAC, E30 KNX→tenders adjacency, E32 notes+CRM bundle) are noted where they apply, but **E-numbers stay stable** — a merge exercised later absorbs stories without renumbering.
 - **Depth follows the ratified wave-checkpoint model (PB-D10)** as stated in the frontmatter `depthModel`. B2/B3 candidate lists bound scope (traceable to the PRD §6 parity register); they are **not build-ready as written** — expanding them is a required output of the wave-boundary checkpoint that also expands the PRD's coarse FRs.
 - ~~**Owner gates stay open.**~~ **UPDATED 2026-07-26 — every owner gate is CLOSED; COURSE-CORRECTED 2026-09-03.** Story 10.6 remains the ratified money-rule prerequisite. Story 10.7 is now a documentation/governance alignment story recording that Phase B field work is connected responsive web under ADR-B009 and the complete PWA/offline package is Phase C. It is **not** a technical prerequisite for E14–E18.
 - **Story 10.1 is the first delivered story of Phase B**, before any module story: the one-time governance re-baseline (AGENTS.md + docs/process + phase-scope-reviewer rewrite, the TypeScript scope manifest per ADR-B003, guardrail derivation refactor, manifest coherence validator) — all in one story.
 - Phase A epics 1–9 are frozen and delivered; nothing here re-plans them. Phase C surfaces (PRD §14 ledger) appear nowhere in this breakdown.
 
 ## Cross-Epic Delivery Rules (binding on every Phase B story)
+
+**Binding E24 amendment · 2026-12-13.** For E24 only, the following dispositions override conflicting text in Rules 2, 5 and 6, the older depth notes and the historical E24→E22 merge candidate. The [owner decision](../auto-bmad/preparation/epic-24/owner-decision.md) settles product scope and sequencing. Technical authority remains subject to independent review.
+
+- **Rule 2.** Apply the October 15 design evidence policy and the recorded Swedish design rationale. No live legacy research.
+- **Rule 5.** Follow [architecture §14](architecture-phase-b.md#e24-checked-panel-operations) for only the six named authenticated wrappers and the protected audit marker. All other invoker, audit and isolation rules continue.
+- **Rule 6.** FR115/P45 gets its own early checkpoint. Preserve E20 and E21 independently, including their conditions. Leave FR111–114 and FR116–118 at the regular checkpoint. Require independent review, canonical reconciliation, approved story authority and fresh admission. Rules 1, 3 and 4 still apply.
 
 These rules are story-template requirements. Sprint planning and story creation must carry them into each story context; they are restated here once instead of repeated in every story.
 
@@ -113,7 +119,7 @@ Restated (condensed, faithful) from the Phase B PRD §8; the PRD text governs. `
 - FR112 `[coarse]` (E22): Asset public QR route + proactive scanning under ADR-B004/ADR-B002.
 - FR113 `[coarse]` (E23): Service — records, plans, agreements with due/overdue scanning → suggestions and service-plan→job creation.
 - FR114 `[coarse]` (E23): Warranties — created from job completion events, with expiry tracking and notifications.
-- FR115 `[coarse]` (E24): Electrical panels — register/detail, gruppförteckning incl. RCD data, bulk edit, duplicate, print/PDF; manual core only.
+- FR115 (E24) — Admin and Projektledare maintain the panel register and manual circuit schedule, including RCD data, bulk edits, within-schedule row duplication and private A4 print/PDF.
 - FR116 `[coarse]` (E25): Supplier data — master data, price lists, supplier articles, discount agreements, deterministic file import, supplier references on calc rows.
 - FR117 `[coarse]` (E26): Billing basis — assemble faktureringsunderlag across jobs/rentals/service; review, adjust (audited), approve/lock, export. Content per N-5 (architecture §7.3); versioned status flow `Draft → UnderReview → Approved → Exported → PartiallyInvoiced → Invoiced → Cancelled`; correctness bound to the §12A ratified rules delivered by Story 10.6.
 - FR118: Billing bases are immutable once locked/exported; corrections follow the audited-correction pattern.
@@ -260,7 +266,7 @@ FR111: Epic 22 - Assets register and depth `[coarse]`.
 FR112: Epic 22 - Asset public QR route + proactive scanning `[coarse]`.
 FR113: Epic 23 - Service records/plans/agreements + scanning `[coarse]`.
 FR114: Epic 23 - Warranties from completion events `[coarse]`.
-FR115: Epic 24 - Electrical panels manual core `[coarse]`.
+FR115: Epic 24 · Electrical panels manual core, expanded for the independent early B2 checkpoint.
 FR116: Epic 25 - Supplier data + deterministic imports + calc-row references `[coarse]`.
 FR117: Epic 26 - Billing basis assembly/review/approve/export `[coarse]`; content per N-5, correctness per §12A (Story 10.6).
 FR118: Epic 26 - Locked-basis immutability + audited corrections.
@@ -535,7 +541,7 @@ Rental register, quick rental, orders (incl. grouped), delivery notes, returns, 
 Asset register (vehicles/tools/equipment), assignments via the person record, events, documents, fault reports, mileage logs, QR/label PDFs, the public QR route (ADR-B004), and proactive scanning via E13.
 
 **FRs covered:** FR111, FR112
-**Natural dependencies:** Epics 13, 14 (person record). Session-flagged merge candidate absorbing E24 (panels→assets) — E-numbers kept stable.
+**Natural dependencies.** Epics 13 and 14 (person record). E24 remains separate under the December 13 decision.
 **Activation:** `assets` → active (6 outline tables incl. `asset_qr_tokens`; nav `Utrustning`; public surface `asset_qr`).
 **Oracle checks:** `Utrustning` vs legacy "Fordon & utrustning".
 
@@ -553,9 +559,9 @@ Service records/plans/agreements with authenticated due/overdue scanning → sug
 Panel register/detail with the gruppförteckning dense grid (incl. RCD data), bulk edit, duplicate, and print/PDF export — manual core only.
 
 **FRs covered:** FR115
-**Natural dependencies:** None hard; session-flagged merge candidate into E22.
+**Natural dependencies.** None hard. Retain the independent E24 identity and B2 wave.
 **Activation:** `panels` → active (2 outline tables; nav `Elcentraler`).
-**Oracle checks:** `Elcentraler` module label; gruppförteckning column set incl. RCD fields.
+**Terminology.** Use `Elcentraler` and `Gruppförteckning` under the [October 15 workflow decision](../../docs/process/agent-workflow.md#design-evidence). The E24 access decision supersedes the UX table’s Montör entry. No legacy observation required.
 
 ### Epic 25 [Wave B2]: Supplier Data and Imports
 
@@ -1720,7 +1726,7 @@ Canonical backlog key: `21-5-history-availability-and-billing-records`. FR110-5 
 
 ## Epic 22 [Wave B2]: Assets and QR — candidates
 
-**Scope line:** Asset register with assignments/events/faults/mileage/labels plus the public QR route and proactive scanning (P41–P44). **Key dependency:** E13 (scan producers), E14 (person record), ADR-B004 (QR surface). **N-1 note:** assets classification before 22.6. **Oracle:** `Utrustning` label. **Merge note:** session-flagged absorb of E24.
+**Scope line:** Asset register with assignments/events/faults/mileage/labels plus the public QR route and proactive scanning (P41–P44). **Key dependency:** E13 (scan producers), E14 (person record), ADR-B004 (QR surface). **N-1 note:** assets classification before 22.6. **Oracle:** `Utrustning` label. **Placement.** E24 remains independent by the December 13 decision.
 
 - Story 22.1 (candidate): Assets activation + register (vehicles/tools/equipment; archive; documents via file model).
 - Story 22.2 (candidate): Assignments (person via `person_profiles`), asset events timeline, mileage logs.
@@ -1739,12 +1745,12 @@ Canonical backlog key: `21-5-history-availability-and-billing-records`. FR110-5 
 - Story 23.4 (candidate): Warranties — created by the E18 completion event (provenance link back to the job), expiry tracking + notifications.
 - Story 23.5 (candidate): Service data migration — **VOID (owner decision 2026-07-20: no Lovable→app data migration; parallel-run cutover). Do not create this story.**
 
-## Epic 24 [Wave B2]: Electrical Panels — candidates
+## Epic 24 [Wave B2]: Electrical Panels — early checkpoint
 
-**Scope line:** Panel register + gruppförteckning dense grid (RCD data), bulk edit, duplicate, print/PDF — manual core, no image import (P45; P46 stays C). **Key dependency:** none hard. **N-1 note:** panels classification before 24.3. **Oracle:** `Elcentraler` label, gruppförteckning columns. **Merge note:** candidate absorb into E22 — decided at the checkpoint, number stable.
+**FR115/P45.** The [owner decision](../auto-bmad/preparation/epic-24/owner-decision.md) resolves E24 independently from E22. Only Admin and Projektledare have panel access. Keep P46 and every AI path in Phase C. The [checkpoint](epic-24-electrical-panels/checkpoint.md) supplies field, permission, transaction and verification details. Both story specs remain drafts pending review and admission.
 
-- Story 24.1 (candidate): Panels activation + register/detail.
-- Story 24.2 (candidate): Gruppförteckning editable grid (groups/circuits incl. RCD), bulk edit, duplicate, print/PDF export tuned to the standardized artifact.
+- [24.1 · Activation and register/detail](epic-24-electrical-panels/spec-24-1-panels-activation-and-register-detail.md) owns same-PR activation, both tables, role checks, audit guard, H4 enrollment, and protected header writes.
+- [24.2 · Manual schedule](epic-24-electrical-panels/spec-24-2-gruppforteckning-bulk-edit-duplicate-and-print-pdf.md) follows qualified 24.1 integration. Edit RCD data, bulk-edit and duplicate selected rows within one schedule, then print or download a private A4 PDF of the saved revision.
 - Story 24.3 (candidate): Panels data migration — **VOID (owner decision 2026-07-20: no Lovable→app data migration; parallel-run cutover). Do not create this story.**
 
 ## Epic 25 [Wave B2]: Supplier Data and Imports — candidates
@@ -1864,7 +1870,7 @@ Judgment calls made in this non-interactive run. None re-litigates a ratified de
 | --- | --- | --- |
 | EB-A1 | The interactive workflow menus (confirm/elicit/party-mode) were collapsed per the autonomous mandate; the party-session record supplies the binding epic structure the menus would normally ratify; the frozen Phase A epics.md supplies format/AC conventions. | accepted for this doc |
 | EB-A2 | Output file is `epics-phase-b.md`; the Phase A `epics.md` is untouched and remains the frozen numbering predecessor (stories 1.1–9.5). | accepted |
-| EB-A3 | All 25 ratified candidates kept as separate epics with stable E-numbers. Session-flagged merges (E12→E11, E24→E22, E30↔E29 adjacency, E32 bundle) are recorded on the affected epics; a merge exercised at a checkpoint absorbs stories under the surviving epic without renumbering. | accepted; checkpoint decision |
+| EB-A3 | All 25 ratified candidates kept as separate epics with stable E-numbers. Session-flagged merges (E12→E11, E30↔E29 adjacency, E32 bundle) are recorded on the affected epics; a merge exercised at a checkpoint absorbs stories under the surviving epic without renumbering. | E24 remains independent by 2026-12-13 decision |
 | EB-A4 | B1a internal order E10 → E11 → E12 → E13. E10's module stories (10.2–10.4) run under `tenant_admin` with envelope capability seams; Story 11.2's matrix seed retrofits role enforcement to them without rework. | accepted |
 | EB-A5 | The manifest coherence rule "activation without matrix rows fails" is wired at Story 11.1 (when the matrix source exists), not 10.1 — avoids a self-failing validator in the gap between the two stories. All other validator rules land in 10.1. | accepted |
 | EB-A6 | Per-role landing (11.2) ships with a role-appropriate fallback start for Montör until `/my-day` exists; the Min dag redirect activates in Story 15.6. | accepted |

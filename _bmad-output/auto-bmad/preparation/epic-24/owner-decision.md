@@ -1,0 +1,11 @@
+# Epic 24 · Owner decision · 13 December 2026
+
+**The owner approved all three recommendations.** The direct reply was “I approve those three recommendations.” It answered the following scope and sequencing choices.
+
+1. **Independent early B2.** Keep E24 Electrical Panels separate from E22 Assets and QR. Give FR115/P45 a bounded early B2 checkpoint. Preserve the separate E20 Documents and E21 Rentals decisions. No other wave or epic gains an exception.
+2. **Access.** Only active tenant Admin (`tenant_admin`) and Projektledare (`projektledare`) roles grant panel access. This supersedes the older Montör entry in the UX navigation table. Montör, Säljare, Ekonomi, operator status or job leadership alone confer no access. There is no assignment-based alternative in scope.
+3. **Manual schedule.** Deliver the register and detail with a manual `Gruppförteckning` including RCD information, bulk editing, duplication of rows within the same schedule and private A4 print/PDF output. No AI or image import. Whole-panel cloning, public links and a persistent file repository are outside the approved interpretation.
+
+The three choices are settled. The [checkpoint](../../../planning-artifacts/epic-24-electrical-panels/checkpoint.md) distinguishes design details from the owner's words. The [PRD](../../../planning-artifacts/prd-phase-b.md) FR115, [epics](../../../planning-artifacts/epics-phase-b.md) E24 and [architecture](../../../planning-artifacts/architecture-phase-b.md) §§9.3/14 carry the amendments. The checked-writer design and receipt guard are project engineering decisions subject to independent High review, as described in the [preparation review](independent-review.md). The owner did not separately endorse a SQL implementation.
+
+**Execution remains pending.** These decisions grant no sprint write, assignment, implementation start, activation, merge, database operation, deployment or release. Reconcile the current shared sources and reservations, review the final planning amendments and both drafts, establish approved story or ADR authority, obtain exclusive registration and ordered migration custody, then run fresh admission. The qualified 24.1 integration precedes 24.2. Story 24.3 remains void under the existing parallel-run cutover.

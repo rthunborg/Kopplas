@@ -324,7 +324,9 @@ development_status:
   epic-22-retrospective: optional
   epic-23: backlog  # Service + warranties — 5 candidates; consumes E18 completion event; migration [gated: N-1]
   epic-23-retrospective: optional
-  epic-24: backlog  # Electrical panels — 3 candidates; E24→E22 merge decided at checkpoint; migration [gated: N-1]
+  epic-24: backlog  # Independent B2, FR115 / P45. 24.3 void by parallel-run decision.
+  24-1-panels-activation-and-register-detail: backlog
+  24-2-gruppforteckning-bulk-edit-duplicate-and-print-pdf: backlog
   epic-24-retrospective: optional
   epic-25: backlog  # Supplier data + imports — 4 candidates; migration [gated: N-1]
   epic-25-retrospective: optional
