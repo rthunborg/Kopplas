@@ -17,8 +17,8 @@ compares ``profiles_source_version`` against the installed ``module_version``.
 
 Two modes (plus ``--reset``, see below):
   --check   read-only; report what drifted. Exit 0 fresh, 1 drift, 2 usage error.
-  --apply   additively heal: append asset keys the config is MISSING (never touch
-            or overwrite a key the user already has — retunes are preserved), then
+  --apply   synchronize Codex model fields from the trusted workflow, append
+            missing asset keys, preserve unrelated retunes, then
             restamp ``profiles_source_version``. Writes the config in place.
 
 What ``--apply`` heals automatically (the realistic, safe-to-append cases):
@@ -48,7 +48,7 @@ That migration is idempotent; later stale/custom surface still requires ``--rese
 Unknown top-level keys and unknown setup-block keys are likewise left alone.
 
 Profile names are free-form: any name works (custom profiles are first-class — the heal
-passes them through untouched, ``custom_profiles`` reports them, a whole-block reset prunes
+preserves all but their generated Codex model, ``custom_profiles`` reports them, a whole-block reset prunes
 them, a single-profile reset keeps them). Profiles carry model/effort blocks ONLY
 (``claude.model``/``claude.effort``, ``codex.model``/``codex.reasoning_effort``,
 ``opencode.model``/``opencode.variant``) — no persona text.
@@ -78,6 +78,8 @@ import sys
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
+
+from model_policy import configured_model
 
 
 class ConfigIOError(Exception):
@@ -245,6 +247,36 @@ def parse_profiles_blocks(lines: Sequence[str], span: tuple[int, int] | None) ->
         last = _last_content_idx(lines, starts[name], block_end)
         profiles[name]["end"] = (last + 1) if last is not None else starts[name] + 1
     return profiles
+
+
+def yaml_model(model: str) -> str:
+    """Quote IDs that could be interpreted as non-string YAML scalars."""
+    if (re.fullmatch(r"[a-zA-Z][a-zA-Z0-9._+-]*", model)
+            and model.lower() not in {"true", "false", "null", "yes", "no", "on", "off", "y", "n"}):
+        return model
+    return json.dumps(model)
+
+
+def sync_codex_profiles(text: str, model: str) -> str:
+    """Replace only existing Codex model leaves, including inline tool maps."""
+    model = yaml_model(model)
+    lines = text.splitlines(keepends=True)
+    for profile in parse_profiles_blocks(lines, find_block(lines, "profiles")).values():
+        codex = False
+        for i in range(profile["start"] + 1, profile["end"]):
+            line = lines[i]
+            if _is_blank_or_comment(line):
+                continue
+            if _indent(line) == 4:
+                codex = _strip_comment(line.strip()) == "codex:"
+                if re.match(r"^    codex:\s*\{", line):
+                    body = _strip_comment(line)
+                    lines[i] = re.sub(r"([,{]\s*model:\s*)[^,}]*?(?=\s*[,}])",
+                                      lambda m: m[1] + model, body) + line[len(body):]
+            elif codex and re.match(r"^ +model:", line):
+                body = _strip_comment(line)
+                lines[i] = body.partition(":")[0] + ": " + model + line[len(body):]
+    return "".join(lines)
 
 
 def _last_nonblank(lines: Sequence[str], start: int, end: int) -> int | None:
@@ -459,25 +491,24 @@ LEGACY_PHASE_PROFILE_KEYS = {
 }
 
 # v0.24 shipped values let migration distinguish a real project retune from an
-# obsolete default. Only deviations are translated; carrying the old gpt-5.5 /
-# rendered-agent defaults forward would silently defeat the current routing
-# policy. Several old roles collapsed into one semantic profile, so sources are
+# obsolete default. Codex model IDs have no role in profile migration.
+# Several old roles collapsed into one semantic profile, so sources are
 # ordered by closest meaning and non-conflicting leaves from later sources merge.
 LEGACY_PROFILE_DEFAULTS = {
     "ab-deep": {"claude:model": "opus", "claude:effort": "xhigh",
-                "codex:model": "gpt-5.5", "codex:reasoning_effort": "xhigh",
+                "codex:reasoning_effort": "xhigh",
                 "opencode:model": "", "opencode:variant": ""},
     "ab-standard": {"claude:model": "opus", "claude:effort": "high",
-                    "codex:model": "gpt-5.5", "codex:reasoning_effort": "high",
+                    "codex:reasoning_effort": "high",
                     "opencode:model": "", "opencode:variant": ""},
     "ab-alt-deep": {"claude:model": "sonnet", "claude:effort": "xhigh",
-                    "codex:model": "gpt-5.4", "codex:reasoning_effort": "xhigh",
+                    "codex:reasoning_effort": "xhigh",
                     "opencode:model": "", "opencode:variant": ""},
     "ab-alt-standard": {"claude:model": "sonnet", "claude:effort": "high",
-                        "codex:model": "gpt-5.4", "codex:reasoning_effort": "high",
+                        "codex:reasoning_effort": "high",
                         "opencode:model": "", "opencode:variant": ""},
     "ab-security": {"claude:model": "opus", "claude:effort": "xhigh",
-                    "codex:model": "gpt-5.5", "codex:reasoning_effort": "xhigh",
+                    "codex:reasoning_effort": "xhigh",
                     "opencode:model": "", "opencode:variant": ""},
 }
 LEGACY_RETUNE_SOURCES = {
@@ -644,8 +675,10 @@ def analyze(config_text: str, asset_text: str, config_version: str | None,
     version_drift = bool(module_version) and config_version != module_version
     config_older = bool(module_version) and (not config_version or cver < mver)
 
-    needs_reseed = bool(missing_pp or missing_profiles or legacy_profile_schema)
+    model_drift = sync_codex_profiles(config_text, configured_model()) != config_text
+    needs_reseed = bool(missing_pp or missing_profiles or legacy_profile_schema or model_drift)
     return {
+        "codex_model_drift": model_drift,
         "missing_phase_profiles": missing_pp,
         "missing_profiles": missing_profiles,
         "missing_profile_summaries": missing_profile_summaries,
@@ -734,10 +767,8 @@ def migrate_legacy_profile_schema(config_text: str, asset_text: str) -> tuple[st
         owners: dict[str, str] = {}
         for source in sources:
             for key, value in legacy_retunes.get(source, {}).items():
-                # Critical Codex work is an invariant, not a retunable legacy
-                # override: never migrate it below Sol/xhigh.
-                if target == "critical" and key in (
-                        "codex:model", "codex:reasoning_effort"):
+                # A profile retune cannot lower security review effort.
+                if target == "critical" and key == "codex:reasoning_effort":
                     continue
                 if key in merged and merged[key] != value:
                     legacy_retune_conflicts.append({
@@ -833,7 +864,7 @@ def apply(config_text: str, asset_text: str, config_version: str | None,
           module_version: str | None, setup_text: str | None = None) -> dict:
     """Additively heal the config: append missing keys, restamp the version.
 
-    Heals three append-only axes (never overwriting an existing value): missing whole
+    Codex model leaves always track the project setting. Other changes are additive: missing whole
     ``profiles`` blocks + missing ``phase_profiles`` keys (from ``asset_text`` /
     ``profiles.yaml``), and, when ``setup_text`` (``config-defaults.yaml``) is supplied,
     missing constant-default setup-block keys (delegation/tea/git/code_review/build) at any depth.
@@ -913,7 +944,7 @@ def apply(config_text: str, asset_text: str, config_version: str | None,
         restamped = _restamp_version(lines, module_version)
 
     return {
-        "new_text": "".join(lines),
+        "new_text": sync_codex_profiles("".join(lines), configured_model()),
         "reseeded_phase_profiles": info["missing_phase_profiles"],
         "reseeded_profiles": info["missing_profiles"],
         "reseeded_setup": healed_setup,
@@ -1055,7 +1086,7 @@ def reset(config_text: str, asset_text: str, config_version: str | None,
     are read at spawn time and need no sync.
     """
     cfg_lines = config_text.splitlines(keepends=True)
-    asset_lines = asset_text.splitlines(keepends=True)
+    asset_lines = sync_codex_profiles(asset_text, configured_model()).splitlines(keepends=True)
 
     asset_prof = parse_profiles_blocks(asset_lines, find_block(asset_lines, "profiles"))
     cfg_prof = parse_profiles_blocks(cfg_lines, find_block(cfg_lines, "profiles"))
@@ -1298,21 +1329,20 @@ def _run_self_test() -> int:
         vals = _profile_leaf_values(a_lines, a_prof[name]["start"], a_prof[name]["end"])
         assert vals["claude:model"] and vals["claude:effort"] and vals["codex:model"] and vals["codex:reasoning_effort"], vals
         assert vals["opencode:model"] == "" and vals["opencode:variant"] == "", f"opencode must ship BLANK (inherit): {vals}"
-    expected_codex = {
-        "default": ("gpt-5.6-terra", "medium"),
-        "light": ("gpt-5.6-luna", "medium"),
-        "standard": ("gpt-5.6-terra", "high"),
-        "critical": ("gpt-5.6-sol", "xhigh"),
-        "diverse_review": ("gpt-5.6-luna", "xhigh"),
-    }
-    for name, pair in expected_codex.items():
+    model = configured_model()
+    inline = ('profiles:\n  custom:\n    claude: {model: preferred, effort: high}\n'
+              '    codex: {reasoning_effort: medium, model: stale} # keep\n')
+    assert sync_codex_profiles(inline, model) == inline.replace("stale", yaml_model(model))
+    assert sync_codex_profiles(inline, "true") == inline.replace("stale", '"true"')
+    for name in PROFILE_NAMES:
         vals = _profile_leaf_values(a_lines, a_prof[name]["start"], a_prof[name]["end"])
-        assert (vals["codex:model"], vals["codex:reasoning_effort"]) == pair, (name, vals)
+        assert vals["codex:model"] == model, (name, vals)
+        assert vals["codex:reasoning_effort"] == ("high" if name == "critical" else "low"), (name, vals)
     expected_phase_profiles = {
-        "build": "standard", "followup_review": "standard", "final_convergence": "critical",
+        "build": "standard", "followup_review": "standard", "final_convergence": "standard",
         "security_layer": "critical", "cross_model_layer": "diverse_review",
         "tea_triage": "light", "tea_per_story": "standard",
-        "tea_epic": "critical", "tea_epic_audit": "standard",
+        "tea_epic": "standard", "tea_epic_audit": "standard",
         "retrospective": "default", "deferred_reconcile": "standard",
     }
     assert a_pp == expected_phase_profiles, a_pp
@@ -1377,7 +1407,7 @@ def _run_self_test() -> int:
         '      model: haiku\n'        # user RETUNE — must be preserved
         '      effort: low\n'
         '    codex:\n'
-        '      model: gpt-x\n'
+        '      model: fixture-alt\n'
         '      reasoning_effort: medium\n'
         '    opencode:\n'
         '      model: ""\n'
@@ -1388,7 +1418,7 @@ def _run_self_test() -> int:
         '      model: opus\n'
         '      effort: high\n'
         '    codex:\n'
-        '      model: gpt-x\n'
+        '      model: fixture-alt\n'
         '      reasoning_effort: high\n'
         '    opencode:\n'
         '      model: ""\n'
@@ -1476,14 +1506,15 @@ def _run_self_test() -> int:
     custom_block = (
         '  ab-ultradeep:\n'
         '    claude:\n      model: opus\n      effort: max\n'
-        '    codex:\n      model: gpt-x\n      reasoning_effort: xhigh\n'
+        '    codex:\n      model: fixture-alt\n      reasoning_effort: xhigh\n'
         '    opencode:\n      model: ""\n      variant: ""\n'
         '  team-fast:\n'                       # a non-`ab-` name is just as valid
         '    role_blurb: "leftover persona"\n'  # a persona scalar on a custom profile => stale (ignored)
         '    claude:\n      model: haiku\n      effort: low\n'
-        '    codex:\n      model: gpt-x\n      reasoning_effort: low\n'
+        '    codex:\n      model: fixture-alt\n      reasoning_effort: low\n'
         '    opencode:\n      model: ""\n      variant: ""\n'
     )
+    custom_block = sync_codex_profiles("profiles:\n" + custom_block, model).removeprefix("profiles:\n")
     cfg_custom = fresh_from_asset.replace("\nprofiles:\n", "\nprofiles:\n" + custom_block, 1)
     cfg_custom = cfg_custom.replace("  build: standard", "  build: ab-ultradeep", 1)
     cfg_custom = cfg_custom.replace("  tea_triage: light", "  tea_triage: team-fast", 1)
@@ -1665,7 +1696,7 @@ def _run_self_test() -> int:
         'version: 1\nprofiles_source_version: "0.9.0"\n'
         'profiles:\n'
         '  standard:\n    description: "x"\n    claude:\n      model: haiku\n      effort: low\n'
-        '    codex:\n      model: gpt-x\n      reasoning_effort: low\n'
+        '    codex:\n      model: fixture-alt\n      reasoning_effort: low\n'
         '  ab-custom:\n    description: "mine"\n    claude:\n      model: opus\n      effort: medium\n'
         'phase_profiles:\n  build: standard\n'
     )
@@ -1697,7 +1728,7 @@ def _run_self_test() -> int:
     upgraded = asset_text.replace(
         "\n  light:",
         '\n  ab-verification:\n    description: "old lens"\n    claude:\n      model: opus\n'
-        '      effort: high\n    codex:\n      model: gpt-x\n      reasoning_effort: high\n'
+        '      effort: high\n    codex:\n      model: fixture-alt\n      reasoning_effort: high\n'
         '  light:\n    description: "deep"\n    role_blurb: "deep work"\n    status_example: "ok"', 1)
     assert "ab-verification" in upgraded and 'role_blurb: "deep work"' in upgraded, "fixture: upgrade leftovers not injected"
     up_info = analyze(_mk_cfg("0.9.0", upgraded), asset_text, "0.9.0", "0.9.0")
@@ -1733,11 +1764,11 @@ def _run_self_test() -> int:
         'version: 1\nprofiles_source_version: "0.24.0"\nowner_note: keep-me\n'
         'profiles:\n'
         '  ab-deep:\n    description: "old"\n    claude:\n      model: opus\n      effort: xhigh\n'
-        '    codex:\n      model: gpt-5.5\n      reasoning_effort: xhigh\n'
+        '    codex:\n      model: fixture-model\n      reasoning_effort: xhigh\n'
         '  ab-standard:\n    claude:\n      model: opus\n      effort: high\n'
-        '    codex:\n      model: gpt-5.5\n      reasoning_effort: high\n'
+        '    codex:\n      model: fixture-model\n      reasoning_effort: high\n'
         '  standard:\n    claude:\n      model: sonnet\n      effort: high\n'
-        '    codex:\n      model: gpt-5.6-terra\n      reasoning_effort: high\n'
+        '    codex:\n      model: fixture-override\n      reasoning_effort: high\n'
         '    opencode:\n      model: ""\n      variant: ""\n'
         '  project-local:\n    claude:\n      model: sonnet\n      effort: medium\n'
         '    codex:\n      model: custom-safe\n      reasoning_effort: medium\n'
@@ -1762,6 +1793,8 @@ def _run_self_test() -> int:
     assert not (set(leg_prof) & LEGACY_PROFILE_NAMES), sorted(leg_prof)
     assert leg_pp["build"] == "standard" and leg_pp["project_scan"] == "project-local", leg_pp
     assert not (set(leg_pp) & LEGACY_PHASE_PROFILE_KEYS), leg_pp
+    assert _leaf(leg_text, "standard")["codex:model"] == model
+    assert _leaf(leg_text, "project-local")["codex:model"] == model
     assert _leaf(leg_text, "standard")["claude:model"] == "sonnet", "current retune was lost"
     assert 'profiles_source_version: "0.31.0"' in leg_text, "migration was not restamped"
     leg_again = apply(leg_text, asset_text, "0.31.0", "0.31.0")
@@ -1803,7 +1836,7 @@ def _run_self_test() -> int:
         extra = asset_text.replace(
             "\nprofiles:\n",
             '\nprofiles:\n  ab-extra:\n    claude:\n      model: opus\n'
-            '      effort: low\n    codex:\n      model: gpt-x\n      reasoning_effort: low\n', 1)
+            '      effort: low\n    codex:\n      model: fixture-alt\n      reasoning_effort: low\n', 1)
         cpp = Path(tdp) / "config.yaml"
         cpp.write_text(_mk_cfg("0.9.0", extra), encoding="utf-8")
         pl = reset_to_file(cpp, asset, "0.9.0", scope="profiles", write=False)
@@ -2194,9 +2227,7 @@ def apply_to_file(config_path: Path, asset_path: Path, module_version: str | Non
     setup_text = _read_setup_text(setup_path)
     config_version = _read_version(config_text, "profiles_source_version")
     res = apply(config_text, asset_text, config_version, module_version, setup_text)
-    changed = bool(res["reseeded_phase_profiles"] or res["reseeded_profiles"]
-                   or res["reseeded_setup"] or res["version_restamped"]
-                   or res["legacy_profile_migration"])
+    changed = res["new_text"] != config_text
     if changed:
         _write_text(config_path, res["new_text"])
     return {
@@ -2275,7 +2306,7 @@ def main() -> int:
         result = check_file(config_path, asset_path, module_version, setup_path)
         print(json.dumps(result, indent=2))
         return 1 if result["status"] == "drift" else 0
-    except ConfigIOError as exc:
+    except (ConfigIOError, ValueError) as exc:
         print(json.dumps({"status": "error", "message": str(exc), "config_path": str(config_path)}))
         return 2
 

@@ -92,12 +92,10 @@ _SCALAR_RE = {
     "story_source": re.compile(r"^story_source:\s*(.*)$"),
     "spec_folder": re.compile(r"^spec_folder:\s*(.*)$"),
     "story_id": re.compile(r"^story_id:\s*(.*)$"),
-    # Persisted delegate route capsule. A resume reuses these exact values;
-    # state_update.py route-select rejects silent changes for an in-flight phase.
+    # Work identity and effort floor. Dispatch resolves execution settings afresh.
     "selected_phase": re.compile(r"^selected_phase:\s*(.*)$"),
     "selected_role": re.compile(r"^selected_role:\s*(.*)$"),
     "selected_profile": re.compile(r"^selected_profile:\s*(.*)$"),
-    "selected_model": re.compile(r"^selected_model:\s*(.*)$"),
     "selected_effort": re.compile(r"^selected_effort:\s*(.*)$"),
     "selected_host": re.compile(r"^selected_host:\s*(.*)$"),
     "selected_tier": re.compile(r"^selected_tier:\s*(.*)$"),
@@ -105,12 +103,12 @@ _SCALAR_RE = {
     "escalation_reason": re.compile(r"^escalation_reason:\s*(.*)$"),
 }
 
-# The scalars every record carries, in emission order.
+# The work facts every record carries, in emission order.
 _FIELDS = (
     "status", "updated_at", "branch", "story_source", "spec_folder", "story_id",
-    "selected_phase", "selected_role", "selected_profile", "selected_model",
+    "selected_phase", "selected_role", "selected_profile",
     "selected_effort", "selected_host", "selected_tier", "selected_route",
-    "escalation_reason",
+    "selected_risk_domains", "escalation_reason",
 )
 
 
@@ -126,19 +124,21 @@ def read_state_file(path: str):
 
     Every value may be None for old or unreadable state files.
     """
-    fields: "dict[str, str | None]" = {name: None for name in _FIELDS}
+    fields = {name: None for name in _FIELDS}
+    fields["selected_risk_domains"] = []
     try:
         with open(path, "r", encoding="utf-8") as fh:
             for raw in fh:
                 line = raw.rstrip("\n")
+                if line.startswith("selected_risk_domains:"):
+                    domains = _strip_comment(line.partition(":")[2]).strip().strip("[]")
+                    fields["selected_risk_domains"] = [_unquote(d) for d in _split_flow(domains)]
                 for name, pat in _SCALAR_RE.items():
                     if fields[name] is None:
                         m = pat.match(line)
                         if m:
                             val = _scalar_or_none(_strip_comment(m.group(1)))
                             fields[name] = val or None
-                if all(v is not None for v in fields.values()):
-                    break
     except (OSError, UnicodeDecodeError):
         pass  # unreadable / non-UTF-8 stray file: a record with null fields, never a traceback
     return fields
@@ -853,7 +853,7 @@ def _run_self_test():
     )
     # the writer must not emit the retired review-loop clause field at all
     check("writer round-trip: no legacy clause field emitted",
-          "convergence_unverified" not in _su.dump_state(_rt))
+          not re.search(r"^convergence_unverified:", _su.dump_state(_rt), re.M))
     with open(os.path.join(fin_dir, "2-2f-roundtrip.yaml"), "w", encoding="utf-8") as fh:
         fh.write(_su.dump_state(_rt))
     res, code = build_finalize_result(fin_dir, "2-2f-roundtrip")
