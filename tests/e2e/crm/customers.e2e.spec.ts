@@ -108,6 +108,11 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
     let retryFinished: Promise<boolean> | undefined;
     let retryObserved = false;
     let retryConfirmed = false;
+    let confirmationFailure: { error: unknown } | undefined;
+    let selectedRetry: BrowserRequest | undefined;
+    const retryCompletions = new WeakMap<BrowserRequest, boolean>();
+    const recordRetryFinished = (request: BrowserRequest) => { retryCompletions.set(request, released); };
+    const retryStage = { responseSeen: false, responseOk: false, finished: false };
     let testFailed = false;
     let customersUrl: ((url: URL) => boolean) | undefined;
     function isPrefetch(request: BrowserRequest) {
@@ -202,16 +207,21 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
       const attempt = arm("hold");
       hold = attempt;
       let clickStarted = false;
+      page.on("requestfinished", recordRetryFinished);
       retryFinished = page.waitForRequest(request => clickStarted && request.method() === "GET"
         && customersUrl?.(new URL(request.url())) === true && !isPrefetch(request), { timeout: 15_000 })
         .then(async request => {
+          selectedRetry = request;
           retryObserved = true;
           const response = await request.response();
-          const afterRelease = released;
           if (!response) return false;
-          const finished = await response.finished() === null;
-          retryConfirmed = afterRelease && response.ok() && finished;
-          return finished;
+          retryStage.responseSeen = true;
+          retryStage.responseOk = response.ok();
+          retryStage.finished = await response.finished() === null;
+          // Headers may arrive during the hold. Only the exact request's terminal
+          // event records whether it finished after release.
+          retryConfirmed = retryCompletions.get(request) === true && retryStage.responseOk && retryStage.finished;
+          return retryStage.finished;
         }).catch(() => false);
       expect(existsSync(attempt.held)).toBe(false);
       clickStarted = true;
@@ -228,16 +238,34 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
       const customerLink = page.getByTestId("customers-table-body").getByRole("link", { name: marker, exact: true });
       await expect(customerLink).toHaveAttribute("href", `/customers/${customerId}`);
       await expect(customerLink).toBeVisible();
-      await expect.poll(() => retryConfirmed, { message: "The actual retry navigation must finish successfully after release" }).toBe(true);
-      await expect(page.getByTestId("customers-table-body").getByRole("link")).toHaveCount(1);
-      expect(await page.content()).not.toContain(foreignMarker);
-      expect(await page.content()).not.toContain(fixture.crm.private.personnummer);
-      expect(await snapshot()).toEqual(before);
-      expect(await audits()).toEqual(beforeAudits);
+      try {
+        await expect.poll(() => retryConfirmed, { message: "The actual retry navigation must finish successfully after release" }).toBe(true);
+      } catch (error) {
+        confirmationFailure = { error };
+        const terminal = selectedRetry && retryCompletions.get(selectedRetry);
+        test.info().annotations.push({
+          type: "crm-retry-confirmation-failed",
+          description: JSON.stringify({ selected: retryObserved, ...retryStage,
+            requestFinished: terminal === undefined ? "unobserved" : terminal ? "after-release" : "before-release" }),
+        });
+      }
+      // Check the rendered result even if the transport confirmation timed out.
+      try {
+        await expect(page.getByTestId("customers-table-body").getByRole("link")).toHaveCount(1);
+        expect(await page.content()).not.toContain(foreignMarker);
+        expect(await page.content()).not.toContain(fixture.crm.private.personnummer);
+        expect(await snapshot()).toEqual(before);
+        expect(await audits()).toEqual(beforeAudits);
+      } catch (error) {
+        if (confirmationFailure) throw new AggregateError([confirmationFailure.error, error], "CRM retry confirmation and invariant failed");
+        throw error;
+      }
+      if (confirmationFailure) throw confirmationFailure.error;
     } catch (error) {
       testFailed = true;
       throw error;
     } finally {
+      page.off("requestfinished", recordRetryFinished);
       const cleanupErrors: unknown[] = [];
       const failedSteps: string[] = [];
       async function cleanup(step: string, run: () => void | Promise<void>) {
@@ -252,7 +280,7 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
         if (ownedControl !== undefined) removeOwned(control, ownedControl);
         disarmed = true;
       });
-      const closePage = !disarmed || !retryConfirmed;
+      const closePage = !disarmed || !retryConfirmed || confirmationFailure !== undefined;
       const settlement = cleanup("settle retry", async () => {
         if (!closePage || page.isClosed()) return;
         // Cancel browser work promptly. The preload bounds any claimed server hold to 15 seconds.
