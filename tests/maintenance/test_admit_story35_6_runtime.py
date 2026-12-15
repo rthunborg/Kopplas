@@ -840,7 +840,7 @@ class RuntimeAdmission(fixture.StoriesPrFixture, unittest.TestCase):
         plan.update(run_id='new-e20-task', epic='20', base_sha=self.base,
                     integration_worktree=str(integration.resolve()), integration_branch='codex/reopened-e20',
                     stories=[self.story('a')], shared_paths=[])
-        plan['stories'][0].update(id='20.4', write_paths=['src/new-e20/'])
+        plan['stories'][0].update(id='20.4', write_paths=['src/new-e20/'], conflict_domains=['module:documents'])
         with engine.database(self.repo) as db:
             db.execute('INSERT INTO runs VALUES(?,?,?,?,?,?,?)', (plan['run_id'], '20', plan['coordinator'],
                        engine.canonical(plan), engine.digest(plan), 'active', None))
