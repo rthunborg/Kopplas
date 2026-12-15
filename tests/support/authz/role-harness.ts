@@ -14,6 +14,7 @@ import { TENANT_TABLES, type TenantTableName } from "../../integration/rls/tenan
  */
 export const TABLE_PROJECTION_CAPABILITIES: Readonly<Record<string, string>> = {
   tenants: "Memberships.Manage", tenant_memberships: "Memberships.Manage", membership_roles: "Memberships.Manage", audit_events: "Memberships.Manage", job_runs: "Notifications.View", notifications: "Notifications.Personal", notification_preferences: "Notifications.Personal", email_outbox: "Notifications.View", email_delivery_events: "Notifications.View", email_suppressions: "Notifications.View", email_unsubscribe_tokens: "Notifications.View", email_unsubscribe_rate_limits: "Notifications.View", email_delivery_artifacts: "Notifications.View", email_delivery_recoveries: "Notifications.View", membership_admin_operations: "Memberships.Manage",
+  "admin_recovery_private.intents": "Memberships.Manage",
   // The provisioning request/invite tables are platform protocol internals. No
   // tenant role can project them; platform allow-list authorization is verified
   // independently at the operator boundaries.
@@ -39,6 +40,8 @@ export const TABLE_PROJECTION_CAPABILITIES: Readonly<Record<string, string>> = {
 
 /** Existing RLS self-context contract, intentionally broader than Memberships.Manage. */
 export const TABLE_DIRECT_RLS_ALLOWED_ROLES: Readonly<Partial<Record<TenantTableName, readonly TenantRole[]>>> = {
+  // Even the issuing admin has no direct access to private recovery records.
+  "admin_recovery_private.intents": [],
   settings_pricing_operations: [],
   calculation_editor_operations: [],
   calendar_feed_tokens: [],
@@ -208,7 +211,13 @@ function keyProjection(table: TenantTableName, key = "id", directReadDenied = fa
 
 const idProjection = (table: TenantTableName) => keyProjection(table);
 
-export const TABLE_RLS_PROJECTION_ADAPTERS: Readonly<Record<TenantTableName, TableRlsProjectionAdapter>> = {
+// This schema is outside PostgREST. A missing API route cannot prove a SQL denial.
+type ProjectionAdapters = Readonly<Record<Exclude<TenantTableName, "admin_recovery_private.intents">, TableRlsProjectionAdapter> & {
+  "admin_recovery_private.intents": { readonly projection: "operation_id"; readonly privateSql: true; readonly directReadDenied: true };
+}>;
+
+export const TABLE_RLS_PROJECTION_ADAPTERS: ProjectionAdapters = {
+  "admin_recovery_private.intents": { projection: "operation_id", privateSql: true, directReadDenied: true },
   tenants: idProjection("tenants"),
   tenant_memberships: idProjection("tenant_memberships"),
   membership_roles: idProjection("membership_roles"),
@@ -269,10 +278,10 @@ export const TABLE_RLS_PROJECTION_ADAPTERS: Readonly<Record<TenantTableName, Tab
   // keys still enroll the role harness so manifest activation cannot drift.
   email_unsubscribe_tokens: keyProjection("email_unsubscribe_tokens" as TenantTableName, "id", true),
   email_unsubscribe_rate_limits: keyProjection("email_unsubscribe_rate_limits" as TenantTableName, "id", true),
-} as unknown as Readonly<Record<TenantTableName, TableRlsProjectionAdapter>>;
+};
 
-export function tableRlsProjectionAdapter(table: string): TableRlsProjectionAdapter {
-  const adapter = TABLE_RLS_PROJECTION_ADAPTERS[table as TenantTableName];
+export function tableRlsProjectionAdapter<T extends TenantTableName>(table: T): ProjectionAdapters[T] {
+  const adapter = TABLE_RLS_PROJECTION_ADAPTERS[table];
   if (!adapter) throw new Error(`table RLS projection adapter missing for ${table}`);
   return adapter;
 }

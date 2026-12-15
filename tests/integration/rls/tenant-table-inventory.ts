@@ -118,6 +118,7 @@ export type TenantTableName =
   | "tenant_memberships"
   | "membership_roles"
   | "membership_admin_operations"
+  | "admin_recovery_private.intents"
   | "audit_events"
   | "job_runs"
   | "notifications"
@@ -191,16 +192,9 @@ export type TenantTableName =
  * `tenantTables`, collapsing one of the four independently-authored scope copies into the single
  * manifest source (the Epic 9 retro drift theme). Non-circular by construction: the H4 gate
  * (`rls-inventory-gate.int.test.ts`) independently introspects the LIVE DB schema and asserts this
- * derived set equals the real 31 enrolled tables — the DB itself is the ground truth, not another
- * authored copy. A unit check (`tests/unit/scope/manifest-derivations.test.ts`) additionally pins
- * the derivation to the 31 authored table names (a fast, stack-free equality).
- *
- * The manifest lists exactly the same 31 tables, so the cast to `readonly TenantTableName[]` is
- * exact; a manifest change that added an unknown table would surface at runtime through the
- * per-table metadata switches' `default: assertNever(table)` (fail-loud), and through the H4 gate.
- * Only `TENANT_TABLES` re-sources; the introspection (`introspectTenantOwnedTables`) and every
- * per-table metadata helper stay exactly as-is (Story 10.1 Task 6.2 — the ACTUAL side is a
- * separately-ledgered, deliberately-deferred concern).
+ * derived set equals the live tenant-owned set. Scope unit tests also pin the expected names.
+ * Public tables retain their bare names. Private tables keep the schema in the key and need
+ * dedicated, schema-qualified SQL coverage in both suites instead of public Data API metadata.
  */
 export const TENANT_TABLES: readonly TenantTableName[] =
   tenantTablesFromManifest(SCOPE_MANIFEST) as readonly TenantTableName[];
@@ -208,6 +202,16 @@ export const TENANT_TABLES: readonly TenantTableName[] =
 /** The path to this module, surfaced in the gate's developer-facing failure (DX). */
 export const INVENTORY_MODULE_PATH =
   "tests/integration/rls/tenant-table-inventory.ts";
+
+// Never pass a private relation to a public .from() helper. The suites must
+// dispatch it to direct, schema-qualified SQL before constructing metadata.
+function requirePublicTable(
+  table: TenantTableName,
+): asserts table is Exclude<TenantTableName, "admin_recovery_private.intents"> {
+  if (table.includes(".")) {
+    throw new Error(`tenant-table-inventory: ${table} requires direct schema-qualified SQL`);
+  }
+}
 
 /**
  * Per-table cross-tenant metadata, extracted verbatim (behaviour-preserving) from
@@ -344,6 +348,7 @@ export type MutationDenialKind = "privilege" | "rls-invisible";
  * branch of the cross-tenant suite.
  */
 export function updateDenialKind(table: TenantTableName): MutationDenialKind {
+  if (table === "admin_recovery_private.intents") return "privilege";
   if (["calculations","calculation_sections","calculation_rows"].includes(table)) return "privilege";
   if (table === "calculation_editor_operations") return "privilege";
   if (table === "settings_pricing_operations") return "privilege";
@@ -423,6 +428,7 @@ export function updateDenialKind(table: TenantTableName): MutationDenialKind {
  * not the canonical fresh-schema expectation and must fail this strict gate.
  */
 export function deleteDenialKind(table: TenantTableName): MutationDenialKind {
+  if (table === "admin_recovery_private.intents") return "privilege";
   if (table === "calculation_editor_operations") return "privilege";
   if (table === "settings_pricing_operations") return "privilege";
   switch (table) {
@@ -486,6 +492,7 @@ export function spoofedRowFor(
   table: TenantTableName,
   ctx: InventoryContext,
 ): Record<string, unknown> {
+  requirePublicTable(table);
   if (table === "calculation_editor_operations") { return { operation_id:crypto.randomUUID(), tenant_id:ctx.fixture.tenantB.id, actor_user_id:ctx.fixture.adminA.id, operation_kind:'calculation.update', form_kind:'calculation', protocol_version:1, request_digest:'a'.repeat(64), status:'closed', terminal_code:'COMMAND_CONFLICT', committed_at:'2026-11-13T12:00:00Z' }; }
   if (table === "settings_pricing_operations") { const id=crypto.randomUUID(); return { id, tenant_id: ctx.fixture.tenantB.id, actor_user_id: ctx.fixture.adminA.id, operation_kind: 'company.save', request_digest: 'a'.repeat(64), target_id:crypto.randomUUID(), committed_revision:crypto.randomUUID(), correlation_id:id, committed_at:'2026-11-02T12:00:00Z', approved_at:null }; }
   const { fixture } = ctx;
@@ -966,6 +973,7 @@ export function tenantBFilter(
   table: TenantTableName,
   ctx: InventoryContext,
 ): { column: string; value: string } {
+  requirePublicTable(table);
   if (table === "calculation_editor_operations") return {column:"tenant_id",value:ctx.fixture.tenantB.id};
   if (table === "settings_pricing_operations") return {column:"tenant_id",value:ctx.fixture.tenantB.id};
   if (isJobDepthTable(table)) return {column: table === "work_order_dependencies" ? "dependent_job_id" : "job_id", value: requireCrmId(ctx.tenantBJobId, "tenantBJobId", table)};
@@ -1219,6 +1227,7 @@ export function tenantBFilter(
 export function hijackMutationFor(
   table: TenantTableName,
 ): Record<string, unknown> {
+  requirePublicTable(table);
   if (table === "calculation_editor_operations") return {request_digest:"b".repeat(64)};
   if (table === "settings_pricing_operations") return {request_digest:"b".repeat(64)};
   if (table === "calendar_feed_tokens") return {revoked_at:"2026-10-20T12:00:00Z"};
@@ -1341,6 +1350,7 @@ export function hijackMutationFor(
  * Settings tables added in Story 3.3; CRM tables in Story 3.1.
  */
 export function rlsInvisibleLabelColumn(table: TenantTableName): string {
+  requirePublicTable(table);
   if (table === "calculation_editor_operations") return "request_digest";
   if (table === "settings_pricing_operations") return "request_digest";
   if (table === "calendar_feed_tokens") return "id";
@@ -1470,6 +1480,7 @@ export function anonRowFor(
   table: TenantTableName,
   ctx: InventoryContext,
 ): Record<string, unknown> {
+  requirePublicTable(table);
   if (table === "calculation_editor_operations") { return { operation_id:crypto.randomUUID(), tenant_id:ctx.fixture.tenantA.id, actor_user_id:ctx.fixture.adminA.id, operation_kind:'calculation.update', form_kind:'calculation', protocol_version:1, request_digest:'a'.repeat(64), status:'closed', terminal_code:'COMMAND_CONFLICT', committed_at:'2026-11-13T12:00:00Z' }; }
   if (table === "settings_pricing_operations") { const id=crypto.randomUUID(); return { id, tenant_id: ctx.fixture.tenantA.id, actor_user_id: ctx.fixture.adminA.id, operation_kind: 'company.save', request_digest: 'a'.repeat(64), target_id:crypto.randomUUID(), committed_revision:crypto.randomUUID(), correlation_id:id, committed_at:'2026-11-02T12:00:00Z', approved_at:null }; }
   const { fixture } = ctx;
@@ -1787,6 +1798,7 @@ export function anonFilterFor(
   table: TenantTableName,
   ctx: InventoryContext,
 ): { column: string; value: string } {
+  requirePublicTable(table);
   if (table === "calculation_editor_operations") return {column:"tenant_id",value:ctx.fixture.tenantA.id};
   if (table === "settings_pricing_operations") return {column:"tenant_id",value:ctx.fixture.tenantA.id};
   if (isJobDepthTable(table)) return {column: "tenant_id", value: ctx.fixture.tenantA.id};
@@ -1856,6 +1868,7 @@ export function anonFilterFor(
 export function anonMutationFor(
   table: TenantTableName,
 ): Record<string, unknown> {
+  requirePublicTable(table);
   if (table === "calculation_editor_operations") return {request_digest:"b".repeat(64)};
   if (table === "settings_pricing_operations") return {request_digest:"b".repeat(64)};
   if (table === "calendar_feed_tokens") return {revoked_at:"2026-10-20T12:00:00Z"};
@@ -2019,23 +2032,10 @@ function isSystemSchema(nspname: string): boolean {
  * internal `_realtime.tenants` never counts (fail-closed: an UNKNOWN schema is
  * treated as application-owned, not waved through).
  *
- * Returns BARE table names (the enrolled inventory keys on bare names; today every
- * tenant-owned table is in `public`). A future non-`public` application table would
- * be reported here too, surfacing in the gate until enrolled.
- *
- * CURRENT SCOPE + EXTENSION TRIGGER (G-8b, deliberate non-action — epic-2 hardening):
- * the three signals above (direct `tenant_id`, FK to `public.tenants`, the `tenants`
- * root) fully cover EVERY Phase-A tenant-owned table — all three are `public` BASE
- * tables with a direct `tenant_id` (or the root). Deeper introspection (VIEWS /
- * materialized views, TRANSITIVE FK chains to a non-`tenants` tenant-owned parent,
- * non-`public` application schemas, schema-qualified name collisions) is INTENTIONALLY
- * NOT built: it is forward-looking gate-DX with nothing in the current schema to test
- * against, and adding it now would be untestable over-engineering. EXTEND THIS
- * INTROSPECTION ONLY WHEN the first view-shaped, transitively-scoped, partitioned, or
- * non-`public` tenant table is actually proposed — the H4 gate fails closed on any
- * UNKNOWN schema today, so a genuinely novel table cannot silently slip the net before
- * then. (Ledger: deferred-work.md, "H4 introspection still has coverage gaps beyond
- * direct-`tenant_id` public base tables".)
+ * A public table uses its bare name. Other application tables use schema.table,
+ * including non-public tables named tenants when they match (a) or (b). A literal
+ * dot in either identifier would make this key ambiguous, so refuse it explicitly.
+ * Views and transitive FK chains remain outside these three signals.
  */
 export async function introspectTenantOwnedTables(
   adminQuery: AdminQueryFn,
@@ -2078,8 +2078,10 @@ export async function introspectTenantOwnedTables(
   const owned = new Set<string>();
   for (const r of [...carriers, ...fkRefs]) {
     if (isSystemSchema(r.nspname)) continue; // fail-closed: unknown schema = app-owned
-    if (r.table_name === TENANT_ROOT_TABLE && r.nspname !== "public") continue;
-    owned.add(r.table_name);
+    if (r.nspname.includes(".") || r.table_name.includes(".")) {
+      throw new Error("H4 tenant inventory cannot distinguish identifiers containing a literal dot");
+    }
+    owned.add(r.nspname === "public" ? r.table_name : `${r.nspname}.${r.table_name}`);
   }
 
   // (c) The literal `tenants` ROOT — tenant-owned but carries NO tenant_id column
@@ -2145,7 +2147,8 @@ export function unenrolledTablesMessage(unenrolled: readonly string[]): string {
     `H4 RLS coverage gate (architecture §18): ${unenrolled.length} tenant-owned ` +
     `table(s) NOT enrolled in the parameterized cross-tenant negative suite: ` +
     `${unenrolled.join(", ")}. Every tenant-owned table MUST be enrolled before ` +
-    `merge — add it to TENANT_TABLES in ${INVENTORY_MODULE_PATH} AND supply BOTH ` +
+    `merge — enroll it in the active scope manifest for TENANT_TABLES in ${INVENTORY_MODULE_PATH}. ` +
+    `For private tables, use schema.table and direct SQL in both suites. For public tables supply BOTH ` +
     `metadata seams: (1) the cross-tenant helpers spoofedRowFor/tenantBFilter/` +
     `hijackMutationFor, AND (2) the anon-path helpers anonRowFor/anonFilterFor/` +
     `anonMutationFor (so the anonymous-path negatives in ` +

@@ -204,7 +204,7 @@ export const SCOPE_MANIFEST: ScopeManifest = {
       epic: "E11",
       activatedAt: "2026-09-10",
       navItems: [{ route: "/admin/users", group: "secondary", requiredCapability: "Memberships.Manage" }],
-      tenantTables: ["membership_admin_operations"],
+      tenantTables: ["membership_admin_operations", "admin_recovery_private.intents"],
       widgets: [],
       notificationCategories: [],
       publicSurfaces: [],
