@@ -1139,6 +1139,45 @@ and ownership evidence before admission.
 Auto-BMAD has no customize.toml surface for these step changes: retain the existing
 project extension/mirrors without invented configuration or global modifications.
 
+### Coordinator integration of a submitted UI candidate
+
+Use `submit-integrated --run RUN --owner OWNER --story KEY --evidence FILE` from
+the qualified controller with the same `--repo` as other schema-2 commands.
+This operation records an already observed publication. It grants no push,
+merge, deployment or worker authority. Ordinary worker submit stays unchanged.
+
+The initial claim must be blocked and unsubmitted. Preserve its registered
+branch, generation and clean checkpoint. Use a separate clean registered
+`codex/` integration checkout. The result must have exactly two ordered parents,
+the prior public PR head and current qualified main. The worker must retain
+the prior head and assignment base. Compare the original PR delta against its
+merge base and the result against current main. Require identical path sets,
+unchanged submitted content except explicitly reconciled two-sided test
+changes, and no protected workflow edits. Review each such test for preserved
+functional coverage. Product overlaps require separate resolution.
+
+Use the schema-2 submission evidence with the original worker identity and
+base, result-bound checks, independent High review, actual build route and
+High `integration` route including `critical-conflict`. Supply the following
+additional evidence.
+
+- `integrator` contains absolute `worktree`, local `branch`, `worker_head`,
+  `main`, exact sorted `reconciled_tests` and `prior_publication`. The latter
+  contains `repository`, `pr_number`, `pr_url`, `head_branch`, `base_branch`,
+  `head` and `observation_ref`. The published branch stays the existing PR
+  branch. Verify both observations independently with the provider.
+- `quiescence` uses the merge evidence format and includes the stopped worker,
+  Coordinator as integration writer and every delegate. Refresh at merge
+  preparation. The controller checks identities and supplied evidence,
+  while the Coordinator verifies actual writer state.
+
+If main advances before merge intent, a fresh submission may supersede a
+PR-ready integrated result with the prior result as first parent, advanced
+main as second parent, unchanged worker checkpoint and new evidence. The
+controller retains earlier evidence. Merge preparation, observation and
+post-merge verification check both checkout identities. Existing Preview OK,
+agent-fix, merge authorization, exact provider parents and final checks apply.
+
 ### Exact schema-2 command/payload additions
 
 ```text
