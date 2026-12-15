@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { checkpoint, compareFacts, validateFacts, verifyArchive } from '../../../scripts/ops/verify-recovery-facts.mjs';
+import { checkpoint, compareFacts, publicUsagePlan, validateFacts, verifyArchive } from '../../../scripts/ops/verify-recovery-facts.mjs';
 import { downloadRecoveryBackup } from '../../../scripts/ops/download-google-drive-backup.mjs';
 
 const ledger = readdirSync('supabase/migrations').filter(x => x.endsWith('.sql')).sort()
@@ -20,8 +20,9 @@ const state = {
     'public.admin_password_recovery_transition(text, text, text, text, text)': ['authenticated'],
   },
 };
-const source = { ledger: ledger.slice(0, 126), private: state };
-const baseline = { ledger: ledger.slice(0, 125), private: null };
+const publicSchema = { otherPrivileges: 'e'.repeat(64), publicUsage: true, usage: [true, true, true] };
+const source = { publicSchema, ledger: ledger.slice(0, 126), private: state };
+const baseline = { publicSchema, ledger: ledger.slice(0, 125), private: null };
 const copy = (table: string, count: number) => 'COPY ' + table + ' (id) FROM stdin;\n' + 'x\n'.repeat(count) + '\\.\n';
 const migrations = copy('supabase_migrations.schema_migrations', 126);
 const intents = copy('"admin_recovery_private"."intents"', 2);
@@ -30,7 +31,7 @@ const data = migrations + intents;
 test('baseline and both reviewed recovery ledger tips require the corresponding schema and routine set', () => {
   compareFacts(baseline, baseline, copy('supabase_migrations.schema_migrations', 125));
   compareFacts(source, structuredClone(source), data, version);
-  const last = { ledger: ledger.slice(0, 127), private: { ...state, routineCount: 6, executors: {
+  const last = { publicSchema, ledger: ledger.slice(0, 127), private: { ...state, routineCount: 6, executors: {
     ...state.executors, 'public.admin_password_recovery_link_status(text)': ['service_role'],
   } } };
   assert.equal(validateFacts(last), 'private');
@@ -39,6 +40,24 @@ test('baseline and both reviewed recovery ledger tips require the corresponding 
     assert.throws(() => validateFacts(bad));
   }
   assert.throws(() => compareFacts(source, source, data, '20261204101125'));
+});
+
+test('only an exact checkpoint can reconstruct missing default usage and it still requires a fresh match', () => {
+  const lost = { ...source, publicSchema: { ...publicSchema, publicUsage: false, usage: [false, true, false] } };
+  assert.equal(publicUsagePlan(source, source, data, version), 'unchanged');
+  assert.equal(publicUsagePlan(lost, lost, data, version), 'unchanged');
+  assert.equal(publicUsagePlan(source, lost, data, version), 'restore-public-usage');
+  assert.throws(() => compareFacts(source, lost, data, version));
+  assert.throws(() => publicUsagePlan(lost, source, data, version));
+  assert.throws(() => publicUsagePlan(source, lost, data, ''));
+  assert.throws(() => publicUsagePlan(source, lost, migrations, version));
+  for (const bad of [{ ...lost, private: { ...state, rows: 'd'.repeat(64) } },
+    { ...lost, publicSchema: { ...lost.publicSchema, otherPrivileges: 'd'.repeat(64) } },
+    { ...lost, publicSchema: { ...lost.publicSchema, usage: [false, true] } },
+    { ...lost, publicSchema: { ...lost.publicSchema, publicUsage: true } },
+    { ...lost, publicSchema: undefined }]) {
+    assert.throws(() => publicUsagePlan(source, bad, data, version));
+  }
 });
 
 test('zero rows still requires exactly one complete private COPY', () => {

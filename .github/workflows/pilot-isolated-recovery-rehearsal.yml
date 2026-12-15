@@ -119,11 +119,25 @@ jobs:
           ledger_query="select json_build_object('auth', (select json_build_object('count', count(*), 'digest', md5(coalesce(string_agg(to_jsonb(m)::text, E'\\n' order by to_jsonb(m)::text), ''))) from auth.schema_migrations m), 'storage', (select json_build_object('count', count(*), 'digest', md5(coalesce(string_agg(to_jsonb(m)::text, E'\\n' order by to_jsonb(m)::text), ''))) from storage.migrations m))::text;"
           "${db[@]}" -At -c "$ledger_query" > recovery/platform-migration-ledgers-target.json
           node scripts/ops/verify-isolated-platform-migration-ledgers.mjs recovery/extracted/backup-workspace/database/platform-migration-ledgers.json recovery/platform-migration-ledgers-target.json
-          "${db[@]}" -XqAt -f - < ops/recovery/recovery-facts.sql > recovery/target-facts.json 2>/dev/null || {
-            echo 'Restored recovery snapshot failed.' >&2
-            exit 1
+          snapshot_target() {
+            "${db[@]}" -XqAt -f - < ops/recovery/recovery-facts.sql > recovery/target-facts.json 2>/dev/null || {
+              echo 'Restored recovery snapshot failed.' >&2
+              exit 1
+            }
           }
           database=recovery/extracted/backup-workspace/database
+          snapshot_target
+          if [ -n "$EXPECTED_VERSION" ]; then
+            plan=$(node scripts/ops/verify-recovery-facts.mjs public-usage-plan "$database/recovery-facts.json" recovery/target-facts.json "$database/data.sql" "$EXPECTED_VERSION")
+            case "$plan" in
+              unchanged) ;;
+              restore-public-usage)
+                run_quiet "${db[@]}" -X -c 'GRANT USAGE ON SCHEMA public TO PUBLIC;'
+                snapshot_target
+                ;;
+              *) exit 1 ;;
+            esac
+          fi
           node scripts/ops/verify-recovery-facts.mjs restore "$database/recovery-facts.json" recovery/target-facts.json "$database/data.sql" "$EXPECTED_VERSION"
           rm -f recovery/target-facts.json
           rm -f recovery/platform-migration-ledgers-target.json

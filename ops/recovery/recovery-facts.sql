@@ -9,6 +9,30 @@ set local row_security = off;
 select to_regnamespace('admin_recovery_private') is not null as present \gset
 select jsonb_agg(jsonb_build_array(version, name) order by version)::text as versions
 from supabase_migrations.schema_migrations \gset
+-- pg_dump assumes initdb's public schema. Bind its owner, all other
+-- grants and effective CREATE separately from the one omitted default.
+with ns as (select * from pg_namespace where nspname='public'),
+grants as (
+  select a.grantee=0 and a.grantor=ns.nspowner and a.privilege_type='USAGE'
+           and not a.is_grantable as default_usage,
+    jsonb_build_array(pg_get_userbyid(a.grantor),
+      case when a.grantee<>0 then pg_get_userbyid(a.grantee) end,
+      a.privilege_type,a.is_grantable) as item
+  from ns, lateral aclexplode(coalesce(ns.nspacl,acldefault('n',ns.nspowner))) a
+), clients as (
+  select rolname,has_schema_privilege(rolname,'public','CREATE') as can_create,
+    has_schema_privilege(rolname,'public','USAGE') as can_use
+  from pg_roles where rolname in ('anon','authenticated','service_role')
+)
+select jsonb_build_object(
+  'otherPrivileges', encode(sha256(convert_to(jsonb_build_array(
+    pg_get_userbyid(nspowner),
+    (select jsonb_agg(item order by item) from grants where not default_usage),
+    (select jsonb_agg(jsonb_build_array(rolname,can_create) order by rolname) from clients)
+  )::text,'UTF8')),'hex'),
+  'publicUsage', exists(select from grants where default_usage),
+  'usage', (select jsonb_agg(can_use order by rolname) from clients)
+)::text as public_schema from ns \gset
 \if :present
 with
   tbl as (select * from pg_class where oid = 'admin_recovery_private.intents'::regclass),
@@ -56,7 +80,7 @@ with
     ) as facts from ns,tbl
   )
 select jsonb_build_object(
-  'ledger', :'versions'::jsonb,
+  'ledger', :'versions'::jsonb, 'publicSchema', :'public_schema'::jsonb,
   'private', jsonb_build_object(
     'catalog', (select encode(sha256(convert_to(facts::text,'UTF8')),'hex') from catalog),
     'count', count(*),
@@ -84,7 +108,7 @@ select jsonb_build_object(
 ) from admin_recovery_private.intents i;
 \else
 -- At 125 even a residual public recovery routine is inconsistent.
-select jsonb_build_object('ledger', :'versions'::jsonb, 'private', null)
+select jsonb_build_object('ledger', :'versions'::jsonb, 'publicSchema', :'public_schema'::jsonb, 'private', null)
 where not exists (
   select from pg_proc where pronamespace='public'::regnamespace and proname in
     ('admin_prepare_password_recovery','admin_acknowledge_password_recovery',

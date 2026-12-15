@@ -23,7 +23,11 @@ export function checkpoint(idHash, sha, version) {
 }
 
 export function validateFacts(facts, expectedVersion = '') {
-  const { ledger, private: state } = facts;
+  const { ledger, private: state, publicSchema } = facts;
+  requireFact(typeof publicSchema?.otherPrivileges === 'string' && digest.test(publicSchema.otherPrivileges));
+  requireFact(typeof publicSchema.publicUsage === 'boolean' && Array.isArray(publicSchema.usage)
+    && publicSchema.usage.length === 3 && publicSchema.usage.every(value =>
+      typeof value === 'boolean' && (!publicSchema.publicUsage || value)));
   const n = ledger.length;
   requireFact(Array.isArray(ledger) && n >= 125 && n <= 127 && reference.slice(0, n).every(Boolean));
   requireFact(isDeepStrictEqual(ledger, reference.slice(0, n)) && ledger.at(-1)[0] === versions[n - 125]);
@@ -47,13 +51,31 @@ export function validateFacts(facts, expectedVersion = '') {
   return 'private';
 }
 
-export function compareFacts(source, restored, data, version = '') {
+function validateCopy(source, data, version) {
   const scope = validateFacts(source, version);
-  validateFacts(restored, version);
-  requireFact(isDeepStrictEqual(source, restored));
   const counts = copyCounts(data);
   requireFact(counts.get('supabase_migrations.schema_migrations') === source.ledger.length);
   requireFact(scope === 'private' ? counts.get(table) === source.private.count : !counts.has(table));
+}
+
+export function compareFacts(source, restored, data, version = '') {
+  validateCopy(source, data, version);
+  validateFacts(restored, version);
+  requireFact(isDeepStrictEqual(source, restored));
+}
+
+// Only the pinned, checksum-verified rehearsal may restore the default grant.
+// This decision never replaces exact comparison of freshly recaptured facts.
+export function publicUsagePlan(source, restored, data, version) {
+  requireFact(versions.includes(version));
+  validateCopy(source, data, version);
+  validateFacts(restored, version);
+  if (isDeepStrictEqual(source, restored)) return 'unchanged';
+  const { publicSchema: before, ...sourceCore } = source;
+  const { publicSchema: after, ...targetCore } = restored;
+  requireFact(isDeepStrictEqual(sourceCore, targetCore));
+  requireFact(before.publicUsage && !after.publicUsage && before.otherPrivileges === after.otherPrivileges);
+  return 'restore-public-usage';
 }
 
 const read = path => readFileSync(path, 'utf8');
@@ -81,12 +103,15 @@ function main([mode, first, second, data, version, ...extra]) {
   requireFact(first && !extra.length);
   if (mode === 'scope' && second === undefined) return console.log(validateFacts(json(first)));
   if (mode === 'archive' && version === undefined) return verifyArchive(first, second, data);
-  requireFact((mode === 'compare' || mode === 'restore') && second && data);
+  requireFact(['compare', 'restore', 'public-usage-plan'].includes(mode) && second && data);
+  if (mode === 'public-usage-plan') {
+    return console.log(publicUsagePlan(json(first), json(second), read(data), version));
+  }
   const actual = json(second);
   // Only an unpinned legacy rehearsal can omit facts. Independently require
   // the complete protected baseline on the restored DB, with no private COPY.
   if (mode === 'restore' && !version && !existsSync(first)) {
-    return compareFacts({ ledger: reference.slice(0, 125), private: null }, actual, read(data), versions[0]);
+    return validateCopy(actual, read(data), versions[0]);
   }
   compareFacts(json(first), actual, read(data), version);
 }
