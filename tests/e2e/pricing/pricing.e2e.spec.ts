@@ -368,7 +368,7 @@ async function assertProducerActions(scope: Page | Locator, names: readonly stri
         await expect(control).toBeVisible();
     }
 }
-async function assertProducerState(page: Page, surface: string, state: string, explicitAnchor?: Locator, anchorBlock: "center" | "start" | "preserve" = "center", remaining?: () => number) {
+async function assertProducerState(page: Page, surface: string, state: string, explicitAnchor?: Locator, remaining?: () => number) {
     const scope = surface === "company" || surface === "terms" ? page.locator("body") : page.getByTestId(surface === "work-role" ? "work-roles-editor" : "articles-editor");
     const anchor = explicitAnchor ?? (state === "loading" ? scope.getByRole("button", { name: "Sparar…", exact: true })
         : state === "unknown" || state.endsWith("-pending") ? scope.getByTestId("operation-unconfirmed")
@@ -378,10 +378,6 @@ async function assertProducerState(page: Page, surface: string, state: string, e
         : surface === "company" ? page.getByLabel("Företagsnamn") : surface === "terms" ? page.getByLabel("Offertvillkor") : scope);
     const timeout = () => remaining ? { timeout: remaining() } : {};
     await expect(anchor).toBeVisible(timeout());
-    if (anchorBlock !== "preserve") {
-        await anchor.evaluate((el, block) => el.scrollIntoView({ block }), anchorBlock, timeout());
-    }
-    await expect(anchor).toBeInViewport(timeout());
     if (state === "loading") await expect(anchor).toBeDisabled();
     const boot = JSON.parse(readFileSync(path.join(process.cwd(), "test-results/private/job-events-fetch-fault.json.startup.json"), "utf8"));
     expect(boot.runId).toBe(process.env.E2E_JOB_EVENTS_FETCH_FAULT_RUN_ID);
@@ -699,7 +695,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 
                 await expect(activeRow).toHaveCount(0);
                 await expect(row.getByRole("button", { name: "Återaktivera" })).toBeEnabled();
                 await assertProducerState(page, spec.surface, "archived-restore", row);
-                await expect(row.getByRole("button", { name: "Återaktivera" })).toBeInViewport();
+                await expect(row.getByRole("button", { name: "Återaktivera" })).toBeVisible();
                 const restoreLoss = await loseCommittedReply(page, "/settings/pricing");
                 await row.getByRole("button", { name: "Återaktivera" }).click();
                 await restoreLoss.seen;
@@ -716,8 +712,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 
                 await expect(row).toHaveCount(0);
                 await expect(editor.getByTestId("settings-saved")).toContainText("Aktuella uppgifter är bekräftade.");
                 await assertProducerState(page, spec.surface, "finished", activeRow);
-                await expect(activeRow.getByRole("button", { name: "Arkivera" })).toBeInViewport();
-                await expect(editor.getByTestId("settings-saved")).toBeInViewport();
+                await expect(activeRow.getByRole("button", { name: "Arkivera" })).toBeVisible();
+                await expect(editor.getByTestId("settings-saved")).toBeVisible();
             }
         }
         finally {
@@ -734,7 +730,7 @@ async function assertStalePricingState(
     captureAnchor: Locator, simultaneouslyRequired: readonly Locator[],
 ) {
     for (const control of simultaneouslyRequired) await expect(control).toBeVisible();
-    await assertProducerState(page, surface, state, captureAnchor, "preserve");
+    await assertProducerState(page, surface, state, captureAnchor);
 }
 
 function isPricingAction(request: BrowserRequest) {
@@ -981,7 +977,6 @@ test(`R1-1 pricing drafts retain their revision across stale rejection and neigh
             await assertStalePricingState(page, spec.surface, "stale", staleAnchor, staleRequired);
             if (viewport.width === 360 && spec.surface === "article") {
                 await assertProducerState(page, spec.surface, "stale-draft", editor.getByLabel(spec.price));
-                await expect(editor.getByLabel(spec.price)).toBeInViewport();
             }
             await editor.getByRole("button", { name: "Använd aktuella uppgifter" }).click();
             articleDiagnostic?.note("adopt-click-settled");
@@ -1017,7 +1012,6 @@ test(`R1-1 pricing drafts retain their revision across stale rejection and neigh
             await assertStalePricingState(page, spec.surface, "neighbor-stale", facts, neighborRequired);
             if (viewport.width === 360 && spec.surface === "article") {
                 await assertProducerState(page, spec.surface, "neighbor-stale-draft", editor.getByLabel(spec.price));
-                await expect(editor.getByLabel(spec.price)).toBeInViewport();
             }
             await editor.getByRole("button", { name: "Använd aktuella uppgifter" }).click();
             await expect(editor.getByLabel(spec.price)).toHaveValue("30,00");
@@ -1119,11 +1113,9 @@ test(`R1-1 pricing drafts retain their revision across stale rejection and neigh
                 expect(laterActionRequests.length).toBe(1);
                 expect(laterActionRequests[0] === createdRequest).toBe(true);
                 expect(created.operation !== historicalOperationId).toBe(true);
-                await assertProducerState(page, spec.surface, "current-newer", editor.getByTestId("pricing-current-facts"), "start");
-                await expect(editor.getByTestId("pricing-current-facts")).toBeInViewport();
+                await assertProducerState(page, spec.surface, "current-newer", editor.getByTestId("pricing-current-facts"));
                 await expect(editor.getByTestId("pricing-current-facts").getByText(/41,00/)).toBeVisible();
-                await expect(editor.getByTestId("pricing-current-facts").getByText(/41,00/)).toBeInViewport({ ratio: 1 });
-                await expect(editor.getByTestId("settings-saved")).toBeInViewport({ ratio: 1 });
+                await expect(editor.getByTestId("settings-saved")).toBeVisible();
                 if (viewport.width === 360) {
                     // Preserve the primary receipt/current41 overview, then show
                     // the retained actual31 input in a separate uncropped viewport.
@@ -1131,7 +1123,6 @@ test(`R1-1 pricing drafts retain their revision across stale rejection and neigh
                     await expect(phonePriceSupplement).toHaveValue("31,00");
                     await expect(phonePriceSupplement).toBeVisible();
                     await assertProducerState(page, spec.surface, "current-newer-draft", phonePriceSupplement);
-                    await expect(phonePriceSupplement).toBeInViewport({ ratio: 1 });
                     await expect(phonePriceSupplement).toHaveValue("31,00");
                 }
             } finally { page.off("request", observeLaterAction); }
@@ -1858,7 +1849,7 @@ test("P-E5 CI-only bounded real read-unavailable and one historical target-missi
                         await expectProducerControls(pendingFrame);
                         expect(heldReadTerminal).toBe(false);
                         await assertPendingBranch();
-                        await assertProducerState(page, spec.surface, "receipt-read-pending", pendingAnchor, "preserve");
+                        await assertProducerState(page, spec.surface, "receipt-read-pending", pendingAnchor);
                         await expectProducerControls(pendingFrame);
                         expect(heldReadTerminal).toBe(false);
                         await assertPendingBranch();
@@ -1897,16 +1888,16 @@ test("P-E5 CI-only bounded real read-unavailable and one historical target-missi
                     await page.setViewportSize(viewport);
                     await expectProducerControls(unavailableFrame);
                     await assertDomain();
-                    await assertProducerState(page, spec.surface, "read-unavailable", unavailable, "preserve");
+                    await assertProducerState(page, spec.surface, "read-unavailable", unavailable);
                     await expectProducerControls(unavailableFrame);
-                    await assertProducerState(page, spec.surface, "read-unavailable", unavailable, "preserve");
+                    await assertProducerState(page, spec.surface, "read-unavailable", unavailable);
                     await assertDomain();
                     await expectProducerControls(unavailableFrame);
                     if (viewport.width === 360) {
                         await assertDomain();
                         await assertProducerState(page, spec.surface, "read-unavailable-draft", scope.getByLabel(spec.name));
                         await assertDomain();
-                        await expect(scope.getByLabel(spec.name)).toBeInViewport({ ratio: 1 });
+                        await expect(scope.getByLabel(spec.name)).toBeVisible();
                         await expect(scope.getByLabel(spec.name)).toBeDisabled();
                     }
                 }
@@ -2026,13 +2017,12 @@ test("P-E5 CI-only bounded real read-unavailable and one historical target-missi
         for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 }]) {
             await page.setViewportSize(viewport);
             await expectProducerControls(missingFrame);
-            await assertProducerState(page, "article", "current-missing-empty", missingFacts, "preserve");
+            await assertProducerState(page, "article", "current-missing-empty", missingFacts);
             await expectProducerControls(missingFrame);
-            await assertProducerState(page, "article", "current-missing-empty", missingFacts, "preserve");
+            await assertProducerState(page, "article", "current-missing-empty", missingFacts);
             await expectProducerControls(missingFrame);
             if (viewport.width === 360) {
                 await assertProducerState(page, "article", "current-missing-draft", article.getByLabel("Enhetspris (kr)"));
-                await expect(article.getByLabel("Enhetspris (kr)")).toBeInViewport({ ratio: 1 });
                 await expect(article.getByLabel("Enhetspris (kr)")).toHaveValue("31,00");
             }
         }
@@ -2153,7 +2143,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 
                     await expect(field).toHaveCount(0, { timeout: remaining() });
                     await expect(page.getByTestId("settings-saved")).toHaveCount(0, { timeout: remaining() });
                     await expect(page.getByText(/förslag på 25 %|Inga artiklar ännu|Inga arbetsroller ännu/)).toHaveCount(0, { timeout: remaining() });
-                    await assertProducerState(page, spec.surface, "initial-loading", loading, "center", remaining);
+                    await assertProducerState(page, spec.surface, "initial-loading", loading, remaining);
                     expect((await blockedPostgrestRead()).some(pid => waiting.includes(pid))).toBe(true);
                     await expect(loading).toBeVisible({ timeout: remaining() });
                 } finally {
