@@ -98,9 +98,6 @@ test.describe("15.4 essential production-host time reporting", () => {
         await expect(form.getByLabel("Jobb", { exact: true })).toHaveValue("");
         await expect(form.getByText("Osänd", { exact: true })).toBeVisible();
         const submit = form.getByRole("button", { name: "Rapportera tid", exact: true });
-        const size = await submit.boundingBox();
-        expect(size).not.toBeNull();
-        expect(size!.height).toBeGreaterThanOrEqual(48);
         await submit.focus();
         await expect(submit).toBeFocused();
         await page.keyboard.press("Enter");

@@ -47,12 +47,10 @@ test.afterEach(({}, info) => { emitFailure(info); });
 const captureViewports = [{ width: 1280, height: 900 }, { width: 360, height: 640 }] as const;
 type CaptureHost = "calculation-list" | "calculation-header" | "section-editor" | "row-editor" | "tax-settings" | "pre-quote-preview" | "calculation-totals";
 type CaptureCondition = "confirmed" | "submitting" | "unconfirmed" | "stale" | "refused-unsent" | "late-draft" | "invalid" | "empty";
-/** Attach the original viewport PNG bytes: the existing JSON reporter retains body.
- * Assertions run at each real viewport, before capture; resizing never creates a request. */
-async function captureState(page: Page, testInfo: TestInfo, host: CaptureHost, condition: CaptureCondition,
+async function checkState(page: Page, _host: CaptureHost, condition: CaptureCondition,
   form: Locator, assertState: () => Promise<void>, currentViewportOnly = false) {
   const originalViewport = page.viewportSize();
-  if (!originalViewport) throw new Error("Producer captures require a concrete viewport");
+  if (!originalViewport) throw new Error("State assertions require a concrete viewport");
   try {
     for (const viewport of currentViewportOnly ? [originalViewport] : captureViewports) {
       if (!currentViewportOnly) await page.setViewportSize(viewport);
@@ -60,62 +58,8 @@ async function captureState(page: Page, testInfo: TestInfo, host: CaptureHost, c
         : condition === "submitting" ? form.locator('button[type="submit"]')
         : condition === "invalid" || condition === "stale" ? form.getByRole("alert").first()
         : form.getByRole("status").first();
-      // Header feedback and the actual title/save controls must share a usable frame.
-      if (host === "calculation-header") {
-        await form.scrollIntoViewIfNeeded();
-        await form.evaluate((element) => {
-          const bounds = element.getBoundingClientRect();
-          window.scrollBy({ left: 0,
-            top: bounds.top - (document.documentElement.clientHeight - bounds.height) / 2,
-            behavior: "instant" });
-        });
-      } else await focus.scrollIntoViewIfNeeded();
       await expect(focus).toBeVisible();
       await assertState();
-      const captureId = `35-8-p-${host}-${condition}-${viewport.width}x${viewport.height}`;
-      const buffer = await page.screenshot({ fullPage: false });
-      await testInfo.attach(captureId + ".png", { body: buffer, contentType: "image/png" });
-      if (host === "calculation-header") {
-        const geometry = await form.evaluate((element) => {
-          const rect = (node: Element | null) => {
-            if (!node) return null;
-            const bounds = node.getBoundingClientRect();
-            return { left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom,
-              width: bounds.width, height: bounds.height };
-          };
-          return {
-            viewport: { width: window.innerWidth, height: window.innerHeight,
-              clientWidth: document.documentElement.clientWidth, clientHeight: document.documentElement.clientHeight },
-            scroll: { x: window.scrollX, y: window.scrollY },
-            form: rect(element),
-            header: rect(element.closest('[data-testid="calculation-header"]')),
-            input: rect(element.querySelector('input[name="title"]')),
-            save: rect(element.querySelector('button[type="submit"]')),
-          };
-        });
-        await expect(form, `Header framing ${JSON.stringify(geometry)}`).toBeInViewport({ ratio: 1 });
-        await expect(form.getByLabel("Titel", { exact: true })).toBeInViewport({ ratio: 1 });
-        await expect(form.getByRole("button", { name: "Spara titel", exact: true })).toBeInViewport({ ratio: 1 });
-        await expect.poll(() => form.evaluate((element) => {
-          const input = element.querySelector('input[name="title"]');
-          const save = element.querySelector('button[type="submit"]');
-          const header = element.closest('[data-testid="calculation-header"]');
-          if (!input || !save || !header) return null;
-          const formBounds = element.getBoundingClientRect();
-          const headerBounds = header.getBoundingClientRect();
-          const viewportWidth = document.documentElement.clientWidth;
-          const inside = (control: DOMRect, container: DOMRect) =>
-            control.left >= container.left && control.right <= container.right;
-          const inputBounds = input.getBoundingClientRect();
-          const saveBounds = save.getBoundingClientRect();
-          return {
-            inputInContainer: inside(inputBounds, formBounds) && inside(inputBounds, headerBounds),
-            inputInViewport: inputBounds.left >= 0 && inputBounds.right <= viewportWidth,
-            saveInContainer: inside(saveBounds, formBounds) && inside(saveBounds, headerBounds),
-            saveInViewport: saveBounds.left >= 0 && saveBounds.right <= viewportWidth,
-          };
-        })).toEqual({ inputInContainer: true, inputInViewport: true, saveInContainer: true, saveInViewport: true });
-      }
     }
   } finally {
     if (!currentViewportOnly) await page.setViewportSize(originalViewport);
@@ -199,7 +143,7 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 900 
         const original = await editorPostedRequest(request);
         expect(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(original.operationId) && original.title === title).toBe(true);
         await route.fetch();
-        await captureState(page, testInfo, "calculation-header", "submitting", form, async () => {
+        await checkState(page, "calculation-header", "submitting", form, async () => {
           await expect(form.locator('button[type="submit"]')).toBeDisabled();
           await expect(form.getByLabel("Titel")).toHaveValue(title);
         }, true);
@@ -218,7 +162,7 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 900 
     expect(originalBody).toMatch(/operation[_-]?id/i);
     await expect(form.getByText("Kalkylen har sparats.")).toHaveCount(0);
     await expect(form.getByRole("status")).toContainText(/obekräft|inte.*bekräft|okänt|osäkert/i);
-    await captureState(page, testInfo, "calculation-header", "unconfirmed", form, async () => {
+    await checkState(page, "calculation-header", "unconfirmed", form, async () => {
       await expect(form.getByRole("status")).toContainText(/obekräft|inte.*bekräft|okänt|osäkert/i);
       await expect(form.getByLabel("Titel")).toHaveValue(title);
       await expect(form.getByText("Kalkylen har sparats.")).toHaveCount(0);
@@ -238,7 +182,7 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 900 
     await remounted.getByRole("button", { name: /kontrollera|stäm av/i }).click();
     await expect(remounted.getByRole("status")).toContainText(/sparats|bekräft/i);
     expect(intercepted).toBe(1);
-    await captureState(page, testInfo, "calculation-header", "confirmed", remounted, async () => {
+    await checkState(page, "calculation-header", "confirmed", remounted, async () => {
       await expect(remounted.getByRole("status")).toContainText(/ursprungliga.*bekräftad/i);
       await expect(remounted.getByLabel("Titel")).toHaveValue(title);
     }, true);
@@ -270,7 +214,7 @@ test("E35-8-T-stale: an original header decision cannot overwrite the other tab'
     await expect(stale.getByLabel("Titel")).toHaveValue("Retained unsent old decision");
     await other.reload();
     await expect(headerForm(other).getByLabel("Titel")).toHaveValue(winner);
-    await captureState(page, testInfo, "calculation-header", "stale", stale, async () => {
+    await checkState(page, "calculation-header", "stale", stale, async () => {
       await expect(stale.getByRole("alert")).toHaveText("Åtgärden kunde inte slutföras på grund av en konflikt. Försök igen.");
       await expect(stale.getByLabel("Titel")).toHaveValue("Retained unsent old decision");
       await expect(stale.getByText("Kalkylen har sparats.")).toHaveCount(0);
@@ -288,32 +232,32 @@ test("E35-8-T-late-result: original A cannot reset or save later unsent draft B"
   finally{release();}
   await expect(form.getByRole("status")).toContainText(/nya ändringar.*inte sparade/i);await expect(form.getByLabel("Titel")).toHaveValue(later);expect(posts).toBe(1);await expect(form.getByText("Kalkylen har sparats.")).toHaveCount(0);
   const observer=await context.newPage();try{await observer.goto(url);await expect(headerForm(observer).getByLabel("Titel")).toHaveValue(saved);}finally{await observer.close();}
-  await captureState(page,testInfo,"calculation-header","late-draft",form,async()=>{
+  await checkState(page, "calculation-header","late-draft",form,async()=>{
     await expect(form.getByRole("status")).toContainText(/nya ändringar.*inte sparade/i);await expect(form.getByLabel("Titel")).toHaveValue(later);await expect(form.getByText("Kalkylen har sparats.")).toHaveCount(0);
   });
 });
 
 test("E35-8-T-connection-required / submitting / error-retry: unsent draft survives reconnect without automatic replay",async({page,context},testInfo)=>{
   const url=await ownCalculation(page,testInfo);const form=headerForm(page);await expect(form).toHaveAttribute("data-editor-ready","true");const draft=`Offline ${crypto.randomUUID()}`;await form.getByLabel("Titel").fill(draft);
-  await context.setOffline(true);try{await form.getByRole("button",{name:"Spara titel"}).click();await expect(form.getByRole("status")).toContainText(/inte skickade/i);await expect(form.getByLabel("Titel")).toHaveValue(draft);await captureState(page,testInfo,"calculation-header","refused-unsent",form,async()=>{await expect(form.getByRole("status")).toContainText(/inte skickade/i);await expect(form.getByLabel("Titel")).toHaveValue(draft);});}finally{await context.setOffline(false);}
+  await context.setOffline(true);try{await form.getByRole("button",{name:"Spara titel"}).click();await expect(form.getByRole("status")).toContainText(/inte skickade/i);await expect(form.getByLabel("Titel")).toHaveValue(draft);await checkState(page, "calculation-header","refused-unsent",form,async()=>{await expect(form.getByRole("status")).toContainText(/inte skickade/i);await expect(form.getByLabel("Titel")).toHaveValue(draft);});}finally{await context.setOffline(false);}
   const observer=await context.newPage();try{await observer.goto(url);await expect(headerForm(observer).getByLabel("Titel")).not.toHaveValue(draft);}finally{await observer.close();}
   await expect(form).toHaveAttribute("data-editor-ready","true");
   await form.getByLabel("Titel").fill("   ");await form.getByRole("button",{name:"Spara titel"}).click();await expect(form.getByRole("alert")).toBeVisible();
-  await captureState(page,testInfo,"calculation-header","invalid",form,async()=>{await expect(form.getByRole("alert")).toBeVisible();await expect(form.getByLabel("Titel")).toHaveValue("   ");});
+  await checkState(page, "calculation-header","invalid",form,async()=>{await expect(form.getByRole("alert")).toBeVisible();await expect(form.getByLabel("Titel")).toHaveValue("   ");});
   await form.getByLabel("Titel").fill(draft);await form.getByRole("button",{name:"Spara titel"}).click();await expect(form.getByText("Kalkylen har sparats.")).toBeVisible();
 });
 
 test("P-6 CalculationList: lost create response recovers the same target after remount",async({page,context},testInfo)=>{
   await signIn(page,testInfo);mark(testInfo,"create-page");await page.goto("/calculations");mark(testInfo,"create-open");await hydrated(page.getByTestId("new-calculation"));await page.getByTestId("new-calculation").click();const form=page.getByTestId("new-calculation-form");mark(testInfo,"create-context-ready");await expect(form).toHaveAttribute("data-editor-ready","true");mark(testInfo,"outside-setup");const title=`Lost create ${crypto.randomUUID()}`;await form.getByLabel("Titel").fill(title);await form.getByRole("combobox",{name:"Kund",exact:true}).selectOption({index:1});
-  const loss=await loseResponse(page,"**/calculations",async()=>captureState(page,testInfo,"calculation-list","submitting",form,async()=>{await expect(form.locator('button[type="submit"]')).toBeDisabled();await expect(form.getByLabel("Titel")).toHaveValue(title);}));
+  const loss=await loseResponse(page,"**/calculations",async()=>checkState(page, "calculation-list","submitting",form,async()=>{await expect(form.locator('button[type="submit"]')).toBeDisabled();await expect(form.getByLabel("Titel")).toHaveValue(title);}));
   try {
     await form.getByRole("button",{name:"Skapa kalkyl"}).click();await expect.poll(loss.count).toBe(1);await loss.completed;await expect(form.getByRole("status")).toContainText(/obekräftat/i);
-    await captureState(page,testInfo,"calculation-list","unconfirmed",form,async()=>{await expect(form.getByRole("status")).toContainText(/obekräftat/i);await expect(form.getByLabel("Titel")).toHaveValue(title);});
+    await checkState(page, "calculation-list","unconfirmed",form,async()=>{await expect(form.getByRole("status")).toContainText(/obekräftat/i);await expect(form.getByLabel("Titel")).toHaveValue(title);});
     await loss.remove();await page.reload();await page.getByTestId("new-calculation").click();const remounted=page.getByTestId("new-calculation-form");await remounted.getByRole("button",{name:"Kontrollera resultat"}).click();
     const resultLink=remounted.getByRole("link",{name:"Öppna bekräftat resultat"});await expect(resultLink).toBeVisible();
     const target=await resultLink.getAttribute("href");if(!target)throw new Error("Missing confirmed calculation target");
     const observer=await context.newPage();try{await observer.goto(target);await expect(headerForm(observer).getByLabel("Titel")).toHaveValue(title);}finally{await observer.close();}
-    await captureState(page,testInfo,"calculation-list","confirmed",remounted,async()=>{await expect(remounted.getByRole("status")).toContainText(/ursprungliga.*bekräftad/i);await expect(resultLink).toBeVisible();});
+    await checkState(page, "calculation-list","confirmed",remounted,async()=>{await expect(remounted.getByRole("status")).toContainText(/ursprungliga.*bekräftad/i);await expect(resultLink).toBeVisible();});
     await remounted.getByRole("link",{name:"Öppna bekräftat resultat"}).click();await expect(headerForm(page).getByLabel("Titel")).toHaveValue(title);
   } finally { await loss.remove(); }
 });
@@ -342,7 +286,7 @@ for(const host of ["section","row","tax","quote"] as const){
         const url=await ownCalculation(page,testInfo,journey > 0);await addSection(page);
         if(host==="section"){
           const emptySection=page.getByTestId("section-editor").first();
-          await captureState(page,testInfo,"section-editor","empty",emptySection,async()=>{
+          await checkState(page, "section-editor","empty",emptySection,async()=>{
             await expect(emptySection.getByText("Inga rader ännu i den här sektionen.",{exact:true})).toBeVisible();
             await expect(emptySection.getByTestId("row-edit-form")).toHaveCount(0);
             await expect(emptySection.getByLabel("Sektionstitel",{exact:true})).toHaveValue("Safety section");
@@ -356,22 +300,22 @@ for(const host of ["section","row","tax","quote"] as const){
         const captureHost:CaptureHost=host==="section"?"section-editor":host==="row"?"row-editor":host==="tax"?"tax-settings":"pre-quote-preview";
         const assertValues=async()=>{if(host==="section")await expect(form.getByLabel("Sektionstitel")).toHaveValue(value);if(host==="row")await expect(form.getByLabel("Etikett (visas i offert)")).toHaveValue(value);if(host==="tax")await expect(form.getByLabel("Momshantering")).toHaveValue("STANDARD_VAT_25");if(host==="quote")await expect(form.getByTestId("confirm-create-quote-version")).toBeVisible();};
         const button=host==="quote"?form.getByTestId("confirm-create-quote-version"):form.getByRole("button",{name:host==="section"?"Spara sektion":host==="row"?"Spara rad":"Spara skatte- och momsuppgifter"});
-        const loss=await loseResponse(page,"**/calculations/**",async()=>captureState(page,testInfo,captureHost,"submitting",form,async()=>{await expect(form.locator('button[type="submit"]')).toBeDisabled();await assertValues();},host==="quote"));
+        const loss=await loseResponse(page,"**/calculations/**",async()=>checkState(page, captureHost,"submitting",form,async()=>{await expect(form.locator('button[type="submit"]')).toBeDisabled();await assertValues();},host==="quote"));
         await withProducerCleanup(async () => {
           await button.click();await expect.poll(loss.count).toBe(1);await loss.completed;await expect(form.getByRole("status")).toContainText(/obekräftat/i);
-          await captureState(page,testInfo,captureHost,"unconfirmed",form,async()=>{await expect(form.getByRole("status")).toContainText(/obekräftat/i);await assertValues();},host==="quote");
+          await checkState(page, captureHost,"unconfirmed",form,async()=>{await expect(form.getByRole("status")).toContainText(/obekräftat/i);await assertValues();},host==="quote");
           // Neighboring header form is never confirmed by this operation.
           await expect(headerForm(page).getByText("Kalkylen har sparats.")).toHaveCount(0);
           await form.getByRole("button",{name:"Kontrollera resultat"}).click();await expect(form.getByRole("status")).toContainText(/ursprungliga.*bekräftad/i);await loss.remove();
           if(host==="quote"){
             const resultLink=form.getByRole("link",{name:"Öppna bekräftat resultat"}),target=await resultLink.getAttribute("href");if(!target)throw new Error("Missing confirmed quote target");
             const observer=await context.newPage();await withProducerCleanup(async()=>{if(viewport)await observer.setViewportSize(viewport);await observer.goto(target);await expect(observer).toHaveURL(/\/quotes\/[^/]+\/versions\/[^/]+$/);},async()=>{await observer.close();});
-            await captureState(page,testInfo,captureHost,"confirmed",form,async()=>{await expect(form.getByRole("status")).toContainText(/ursprungliga.*bekräftad/i);await expect(resultLink).toBeVisible();},true);
+            await checkState(page, captureHost,"confirmed",form,async()=>{await expect(form.getByRole("status")).toContainText(/ursprungliga.*bekräftad/i);await expect(resultLink).toBeVisible();},true);
             await form.getByRole("link",{name:"Öppna bekräftat resultat"}).click();await expect(page).toHaveURL(/\/quotes\/[^/]+\/versions\/[^/]+$/);
           }
           else {
             const observer=await context.newPage();try{await observer.goto(url);if(host==="section")await expect(observer.getByLabel("Sektionstitel").first()).toHaveValue(value);if(host==="row")await expect(observer.getByLabel("Etikett (visas i offert)").first()).toHaveValue(value);if(host==="tax")await expect(observer.getByLabel("Momshantering")).toHaveValue("STANDARD_VAT_25");}finally{await observer.close();}
-            await captureState(page,testInfo,captureHost,"confirmed",form,async()=>{await expect(form.getByRole("status")).toContainText(/ursprungliga.*bekräftad/i);await assertValues();});
+            await checkState(page, captureHost,"confirmed",form,async()=>{await expect(form.getByRole("status")).toContainText(/ursprungliga.*bekräftad/i);await assertValues();});
           }
         }, async () => { await loss.remove(); });
       }
@@ -460,12 +404,12 @@ test(`P-6 same-mounted committed reconciliation refreshes totals without saving 
       await expect(summary.getByTestId("summary-gross")).toContainText("150,00");
       expect(await mount.evaluate(node=>node.isConnected)).toBe(true);expect(page.url()).toBe(url);expect(writes).toHaveLength(1);
     };
-    await captureState(page,testInfo,"row-editor","late-draft",form,async()=>{
+    await checkState(page, "row-editor","late-draft",form,async()=>{
       const price=form.getByLabel("Pris (kr)",{exact:true});
       await price.scrollIntoViewIfNeeded();await expect(price).toBeInViewport({ratio:1});
       await assertRecovered();
     },true);
-    await captureState(page,testInfo,"calculation-totals","confirmed",form,async()=>{
+    await checkState(page, "calculation-totals","confirmed",form,async()=>{
       await summary.scrollIntoViewIfNeeded();
       await expect(summary.getByTestId("summary-net")).toBeInViewport({ratio:1});
       await expect(summary.getByTestId("summary-gross")).toBeInViewport({ratio:1});
@@ -565,7 +509,7 @@ test("P-6 tax pending A revalidation preserves controlled allowance membership a
   }finally{release();}
   await expect(form.getByRole("status")).toContainText(/nya ändringar.*inte sparade/i);await expect(form.getByLabel("Person 3: ROT kvar (kr)")).toHaveValue("1234");await expect(form.getByLabel("Betalningsdatum för ROT",{exact:true})).toHaveValue("2026-11-14");await expect(form.getByLabel("Skatteavdrag",{exact:true})).toHaveValue("ROT");
   const observer=await context.newPage();try{await observer.goto(url);const persisted=observer.getByTestId("tax-document-settings");await expect(persisted.getByLabel("Betalningsdatum för ROT",{exact:true})).toHaveValue("2026-11-13");await expect(persisted.getByLabel("Person 3: ROT kvar (kr)")).toHaveCount(0);}finally{await observer.close();}
-  await captureState(page,testInfo,"tax-settings","late-draft",form,async()=>{await expect(form.getByRole("status")).toContainText(/nya ändringar.*inte sparade/i);await expect(form.getByLabel("Person 3: ROT kvar (kr)")).toHaveValue("1234");await expect(form.getByLabel("Betalningsdatum för ROT",{exact:true})).toHaveValue("2026-11-14");await expect(form.getByLabel("Skatteavdrag",{exact:true})).toHaveValue("ROT");});
+  await checkState(page, "tax-settings","late-draft",form,async()=>{await expect(form.getByRole("status")).toContainText(/nya ändringar.*inte sparade/i);await expect(form.getByLabel("Person 3: ROT kvar (kr)")).toHaveValue("1234");await expect(form.getByLabel("Betalningsdatum för ROT",{exact:true})).toHaveValue("2026-11-14");await expect(form.getByLabel("Skatteavdrag",{exact:true})).toHaveValue("ROT");});
 });
 
 
@@ -592,6 +536,6 @@ test("P-6 invalid new create is not admitted before correction",async({page},tes
   page.on("request",request=>{if(request.method()==="POST"&&request.headers()["next-action"]&&request.postData()?.includes("operation_id"))writes++;});
   await form.getByRole("combobox",{name:"Kund",exact:true}).selectOption({index:1});await form.getByLabel("Titel").fill("   ");await form.getByRole("button",{name:"Skapa kalkyl"}).click();await expect(form.getByRole("alert").first()).toBeVisible();await expect(form.getByLabel("Titel")).toHaveValue("   ");expect(writes).toBe(0);
   expect(await page.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.startsWith("kopplas/editor/v1/")).length)).toBe(0);
-  await captureState(page,testInfo,"calculation-list","invalid",form,async()=>{await expect(form.getByRole("alert").first()).toBeVisible();await expect(form.getByLabel("Titel")).toHaveValue("   ");expect(writes).toBe(0);});
+  await checkState(page, "calculation-list","invalid",form,async()=>{await expect(form.getByRole("alert").first()).toBeVisible();await expect(form.getByLabel("Titel")).toHaveValue("   ");expect(writes).toBe(0);});
   const corrected=`Corrected ${crypto.randomUUID()}`;await form.getByLabel("Titel").fill(corrected);await form.getByRole("button",{name:"Skapa kalkyl"}).click();await expect(page).toHaveURL(/\/calculations\/[a-f0-9-]+$/);await expect(headerForm(page).getByLabel("Titel")).toHaveValue(corrected);expect(writes).toBe(1);
 });

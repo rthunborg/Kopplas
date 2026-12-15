@@ -26,9 +26,15 @@ function checkoutRef(expression: string, context: Record<string, unknown>): unkn
 
 const checkoutExpressions = [...ci.matchAll(/uses: actions\/checkout@v4\n\s+with:\n\s+ref:\s+\$\{\{\s*([^}\n]+?)\s*\}\}/g)].map(match => match[1].trim());
 
-test("five required CI jobs plus the three optional diagnostics select the candidate or triggering push SHA", () => {
+test("all CI jobs that check out source select the candidate or triggering push SHA", () => {
   const checkoutSteps = [...ci.matchAll(/^\s+uses: actions\/checkout@[^\n]+/gm)];
-  assert.equal(checkoutSteps.length, 8);
+  const checkoutJobs = ci.split(/^  (?=[\w-]+:\s*$)/m)
+    .flatMap(job => [...job.matchAll(/uses: actions\/checkout@/g)].map(() => job.split(":")[0]));
+  assert.deepEqual(checkoutJobs.sort(), [
+    "dashboard-e2e", "db", "e2e", "fixed-chromium-paired-probe",
+    "native-stream-probe", "recovery-storage-loader", "verify",
+  ]);
+  assert.equal(checkoutSteps.length, checkoutJobs.length);
   assert.equal(checkoutExpressions.length, checkoutSteps.length);
   for (const expression of checkoutExpressions) {
     assert.equal(expression, "github.event.pull_request.head.sha || github.sha");
@@ -54,7 +60,9 @@ test("diagnostic dispatch excludes pilot and browser/recovery while the normal f
   const raw=readFileSync(join(process.cwd(),".github/workflows/ci.yml"),"utf8").replaceAll("\r\n","\n");
   const diagnostic=raw.slice(raw.indexOf("      - name: Calendar feed cause proof"),raw.indexOf("      # Stage 8:"));
   assert.ok(!diagnostic.includes("test:pilot-performance")); assert.ok(diagnostic.includes("with-calendar-feed-runtime.mjs cause-proof"));
-  for(const name of ["e2e","recovery-storage-loader"])assert.ok(raw.includes("  "+name+":\n    if: \$\{\{ !(github.event_name == 'workflow_dispatch' && inputs.calendar_feed_cause_proof) \}\}".replaceAll("\\", "")));
+  const causeGuard = "!(github.event_name == 'workflow_dispatch' && inputs.calendar_feed_cause_proof)";
+  assert.ok(raw.includes("  e2e:\n    if: ${{ needs.verify.outputs.scope != 'fast' && " + causeGuard + " }}"));
+  assert.ok(raw.includes("  recovery-storage-loader:\n    if: ${{ " + causeGuard + " }}"));
   assert.match(ci,/pnpm run test:int[\s\S]*?pnpm run test:pilot-performance/);
   assert.throws(()=>projectCalendarFeedCiCommands(raw.replace('test "$RELEASE_VALIDATION" = false','test "$RELEASE_VALIDATION" = true')));
 });

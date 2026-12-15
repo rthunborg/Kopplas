@@ -34,6 +34,7 @@ Fill the placeholders (absolute paths only), keep the body **minimal** — the c
 | `retrospective` | You are auto-bmad's retrospective delegate: run the headless, evidence-based epic retrospective to completion and report its verdict and action items. |
 
 **Universal tail (verbatim — append to every prompt):**
+> Read <project_root>/docs/process/mvp.md on launch and resume. Carry that policy into nested handoffs.
 > On Codex use current protected project routing for every operation. Read <project_root>/docs/process/agent-model-routing.md. Ordinary development and review use Low; tenant isolation, tenancy/provisioning, RBAC, permissions, auth, security/RLS, secrets/public-token boundaries, money/tax and transactional integrity require High. Assess actual scope, not boilerplate. Select and escalate autonomously without asking permission. Every nested child receives explicit task effort, even when you started at Low. If you discover sensitive work, dispatch that scope to a generic context-free High delegate synchronously and report its effort/reason in the existing result; a delegate already routed at High does the task there without recursively handing off solely for effort. The primary session stays at its selected effort.
 > Never branch, push or open PRs (the orchestrator owns git/PR); commit only when the BMAD skill you run commits as
 > part of its own contract. Launch the subagents a step asks for in one message — blocking calls awaited together in

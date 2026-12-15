@@ -8,6 +8,7 @@ import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer, isIP } from "node:net";
 import pg from "pg";
+import { focusedBrowserArgs } from "./browser-scope.mjs";
 import { createReportContext, readReportContext } from "./reporters/closed-integration-errors.mjs";
 
 /** The reviewed workflow explicitly checks PR head, not GitHub's synthetic merge SHA. */
@@ -25,6 +26,16 @@ export function qualifyIntegrationReporterIdentity(env, checkoutSha, eventHeadSh
 export const INTEGRATION_ARGS = Object.freeze(["run", "test:int", "--reporter=default", "--reporter=github-actions", "--reporter=json", "--reporter=./scripts/ci/reporters/closed-integration-errors.mjs", "--outputFile=test-results/full-integration.json"]);
 export const BROWSER_ARGS = Object.freeze(["run", "test:smoke"]);
 export const RELEASE_BROWSER_ARGS = Object.freeze(["run", "test:e2e", "--reporter=list,json"]);
+export function browserArgs(env) {
+  const scope = env.STRICT_BROWSER_SCOPE;
+  if (env.GITHUB_EVENT_NAME === "workflow_dispatch") {
+    if (scope !== "dispatch") fail("browser-scope-refused");
+    return env.CALENDAR_FEED_CI_BROWSER_SUITE === "release" ? RELEASE_BROWSER_ARGS : BROWSER_ARGS;
+  }
+  if (env.GITHUB_EVENT_NAME !== "pull_request" && env.GITHUB_EVENT_NAME !== "push") fail("browser-event-refused");
+  return focusedBrowserArgs(scope);
+}
+
 export const CAUSE_PROOF_ARGS = Object.freeze(["exec", "vitest", "run", "tests/integration/commands/calendar-feed.int.test.ts", "--maxWorkers=1", "--no-file-parallelism", "--testNamePattern=^15[.]5-DIAG001$", "--reporter=default", "--reporter=github-actions", "--reporter=json", "--outputFile=test-results/calendar-feed-cause-proof/native.json"]);
 export const CAUSE_PROOF_OUTCOMES = Object.freeze(["PRE_SQL_STOP", "AMBIGUOUS_SQL42501", "NONREPRODUCED", "UNKNOWN_ENGINE_ERROR", "INCOMPARABLE", "CLEANUP_UNVERIFIED", "ORDINARY_SUCCESS", "CAPTURE_UNAVAILABLE"]);
 const CAUSE_DIRECTORY = "test-results/calendar-feed-cause-proof";
@@ -213,6 +224,7 @@ export function createCalendarFeedDatabaseClient(stack, purpose = "runtime") {
 /** Pure prerequisite validation: CI flags alone do not qualify a machine. */
 export function validateAdmission(mode, env, platform) {
   if (!["db", "browser", "cause-proof"].includes(mode)) fail("mode-refused");
+  if (mode === "browser") browserArgs(env);
   if (env.CALENDAR_FEED_CI_BROWSER_SUITE !== undefined
     && (env.CALENDAR_FEED_CI_BROWSER_SUITE !== "release" || mode !== "browser"
       || env.GITHUB_EVENT_NAME !== "workflow_dispatch")) fail("browser-suite-refused");
@@ -811,7 +823,7 @@ export async function runCalendarFeedRuntime({ mode, env = process.env, platform
       await deps.ready(childEnv.CALENDAR_FEED_TEST_BASE_URL, server, abort.signal); receipt.ready = true;
       await run("pnpm", INTEGRATION_ARGS, childEnv, (line, stream, completeLine) => observe(line, "integration", stream, completeLine), 1_800_000);
     } else {
-      await run("pnpm", env.CALENDAR_FEED_CI_BROWSER_SUITE === "release" ? RELEASE_BROWSER_ARGS : BROWSER_ARGS, childEnv, observe, 1_800_000);
+      await run("pnpm", browserArgs(env), childEnv, observe, 1_800_000);
     }
     checkSignal();
   } catch (error) {

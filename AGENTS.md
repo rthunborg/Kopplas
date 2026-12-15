@@ -73,21 +73,11 @@ phase defaults, task-specific overrides and session reload limits.
 
 ## Development completion policy
 
-**Owner decision — 2026-10-19:** Follow [development completion and release validation](docs/process/development-completion-policy.md). Ordinary completion requires applicable static/build checks, focused unit/integration integrity evidence, independent review and essential browser smoke. Track exhaustive browser matrices, screenshots, visual/manual checks and polish as deferred release validation; never mark unexecuted work passed. Distinguish development complete from release ready. After two failed attempts choose a simpler safe route or record blocker owner, evidence, next action and resume condition. Reuse unchanged independent review with verified provenance. Keep heartbeats compact. Deliver one final epic PR; concrete narrow prerequisites are allowed, while split publication needs owner approval before publication. Existing paused chats stay paused until explicitly resumed. Preserve resource guard, sensitive review, scope and merge/deployment approval boundaries.
+Read [MVP policy](docs/process/mvp.md) at launch and resume. Include its path in each handoff. Preserve independent review and truthful evidence under [development completion](docs/process/development-completion-policy.md).
 
 ## Parallel development ownership
 
-Ordinary Auto-BMAD epic runs remain sequential. Concurrent story implementation
-requires the opt-in coordinator/worker protocol in
-[docs/process/parallel-auto-bmad.md](docs/process/parallel-auto-bmad.md), explicit
-shared claims and separate worktrees. A copied epic anchor is not a new assignment.
-Keep existing legacy sessions excluded by their actual write scope. Only the
-coordinator updates aggregate progress and integrates verified worker results.
-Use the current qualified controller outside the candidate tree for every operation. Never overlap writers or use heartbeat age alone to take work.
-
-## Preview deployments and production merges
-
-**Owner decision — 2026-11-03:** [Automatic deployments and merged-main Preview delivery are restored](docs/process/automatic-deployment-delivery-2026-11-03.md). Production remains the existing `main` Git integration; `codex/merged-main-preview` mirrors merged main for its distinct stable Preview. This supersedes the October16 Preview disable and the corresponding October25 restrictions. Existing required CI, independent review and merge requirements remain; do not run automatic post-merge retry/redeployment loops. The owner separately authorized the current-main production deployment. Keep actual provider and backend evidence separate from release readiness; `release_ready=false` remains until its existing release-validation requirements are met.
+Use [the current controller](docs/process/parallel-auto-bmad.md) for concurrent assignments. Separate writable branches and worktrees may overlap in paths. One team per module, six teams maximum. One integrator handles shared changes and migration numbering. Preserve actual shared resources and existing assignments.
 
 ## Code Review Rules
 
@@ -141,20 +131,6 @@ Kopplas is a multi-tenant application for electrical contractors, built with Nex
 - The label does not bypass the remediation policy, required reviews, checks,
   or separate authorization to merge or deploy.
 
-## Manual visual acceptance — owner decision 2026-10-28
-
-Whenever an agent requests manual visual review or acceptance, its final chat
-message must end with the relevant images embedded using Markdown. Label each
-image with the screen, state, viewport and candidate revision; distinguish
-implemented captures from design references and controlled/synthetic states.
-Use absolute local image paths in Codex and durable revision-bound image links
-for PR evidence. If embedding is unavailable, provide exact clickable image
-links in that same message and explain the limitation. A PR or folder link alone
-is insufficient. For larger sets, embed the primary desktop/mobile views and
-provide exact links to the remaining acceptance images. Refresh the images after
-visual fixes, disclose missing evidence, and distinguish preliminary feedback
-from formal acceptance. Never ask the owner to locate the images themselves.
-
 ## Sequential Auto-BMAD publication — owner decision 2026-10-28
 
 Fresh ordinary sequential epics assess approved actual visible scope once: any
@@ -162,4 +138,4 @@ UI selects isolated main-target PRs for every story; no UI retains the epic PR.
 Existing anchors, 35.2, single-story and explicit parallel routes remain unchanged.
 Follow `.agents/skills/auto-bmad/references/sequential-pr-strategy.md`; keep source
 order/checkpoints, qualified merged dependencies, current-head gates and merge
-authorization. Pending review/visual/merge is resumable and never epic completion.
+authorization. Pending review/Preview/merge is resumable and never epic completion.

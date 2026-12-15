@@ -79,11 +79,15 @@ export function planAttempt({ pr, state, feedback, dryRun, now = Date.now() }) {
   return { eligible: true, fingerprint, dryRun: Boolean(dryRun), headSha: pr.head.sha, prNumber: pr.number, headRef: pr.head.ref, feedback };
 }
 
-export function classifyChecks({ headSha, runs = [], requiredJobs = ['checkpoint-admission', 'verify', 'db', 'recovery-storage-loader', 'e2e'] }) {
+export function classifyChecks({ headSha, runs = [], requiredJobs }) {
   const candidates = runs.filter((run) => run.event === 'pull_request' && run.head_sha === headSha && run.path === '.github/workflows/ci.yml');
   const latest = candidates.sort((a, b) => b.id - a.id)[0];
   if (!latest || latest.status !== 'completed') return { phase: 'ci-pending' };
-  if (latest.conclusion !== 'success' || requiredJobs.some((name) => !latest.jobs?.some((job) => job.name === name && job.status === 'completed' && job.conclusion === 'success'))) return { phase: 'ci-failed', runId: latest.id };
+  // Current verify aggregates the selected browser results. Older runs have no
+  // separate build-and-unit job and still require an actual e2e success.
+  const aggregate = latest.jobs?.some(job => job.name === 'build-and-unit');
+  const required = requiredJobs ?? ['checkpoint-admission', 'verify', 'db', 'recovery-storage-loader', aggregate ? 'build-and-unit' : 'e2e'];
+  if (latest.conclusion !== 'success' || required.some((name) => !latest.jobs?.some((job) => job.name === name && job.status === 'completed' && job.conclusion === 'success'))) return { phase: 'ci-failed', runId: latest.id };
   return { phase: 'ci-passed', runId: latest.id };
 }
 

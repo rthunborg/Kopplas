@@ -28,10 +28,12 @@ async function signIn(page: Page, credentials = fixture.operator): Promise<void>
   await page.getByLabel("E-post").fill(credentials.email);
   await page.getByLabel("Lösenord").fill(credentials.password);
   await submit.click();
-  // The login client refreshes the cookie-bound session before its canonical
-  // dashboard navigation. Wait for that navigation before testing another
-  // server-rendered protected route.
-  await expect(page).toHaveURL(/\/dashboard/);
+  if (credentials === fixture.membershiplessOperator) {
+    await expect(page).toHaveURL(url => url.pathname === "/");
+    await expect(page.getByRole("alert").getByRole("heading", { name: "Ingen åtkomst" })).toBeVisible();
+  } else {
+    await expect(page).toHaveURL(url => url.pathname === "/dashboard");
+  }
 }
 
 function uniqueOrganisationNumber(): string {
@@ -276,9 +278,6 @@ test.describe("ADR-B010 requested retry rendered affordances", () => {
           await expect(page.getByRole("button", { name: "Godkänn ny inbjudan", exact: true })).toHaveCount(0);
           await expect(page.getByRole("button", { name: attempt === 1 ? "Förhandsgranska ny inbjudan" : "Försök igen", exact: true })).toHaveCount(0);
           if (attempt === 3) await expect(page.getByText("En ny förhandsgranskning och ett nytt godkännande krävs före försök 4. Äldre länkar är ogiltiga.", { exact: true })).toBeVisible();
-          // No recovery/preview/approval interaction and no screenshot of a credential form.
-          const captureId = `era-requested-attempt${attempt}-${viewport.name}`;
-          await testInfo.attach(captureId, { body: await page.screenshot(), contentType: "image/png" });
         }
         expect(mutationPosts).toBe(0);
         expect(await owned.readDigest()).toBe(before);

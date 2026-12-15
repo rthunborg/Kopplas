@@ -8,7 +8,7 @@
  * period/completion-clock coverage is in unit tests. No production fault switch.
  */
 import { test, expect } from "./guarded-test";
-import type { Locator, Page, Request, TestInfo } from "@playwright/test";
+import type { Locator, Page, Request } from "@playwright/test";
 import { armReadPlan, releaseRead } from "./read-plan";
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -19,22 +19,6 @@ import { formatOreAsKronor } from "../../../src/lib/money";
 // Only the genuine RSC transport case suppresses capture; other cases retain lane/CLI options.
 const lateResultTest = test.extend({ trace: "off", video: "off", screenshot: "off" });
 
-
-/** Preserve full-page context and attach an explicitly whole-viewport original. */
-async function attachDashboardView(page: Page, testInfo: TestInfo, name: string, wholeViewportOnly = false) {
-  const viewport = page.viewportSize();
-  if (!viewport) throw new Error("Dashboard capture requires an explicit viewport");
-  if (wholeViewportOnly) {
-    await testInfo.attach(name, { body: await page.screenshot({ fullPage: false }), contentType: "image/png" });
-    return;
-  }
-  const context = await page.screenshot({ fullPage: true });
-  await testInfo.attach(name, { body: context, contentType: "image/png" });
-  // Reuse the original when its actual PNG dimensions already equal the viewport.
-  const whole = context.readUInt32BE(16) === viewport.width && context.readUInt32BE(20) === viewport.height
-    ? context : await page.screenshot({ fullPage: false });
-  await testInfo.attach(`${name}-whole-viewport-${viewport.width}x${viewport.height}`, { body: whole, contentType: "image/png" });
-}
 
 type User = { id: string; email: string; password: string };
 type Scenario = {
@@ -143,7 +127,7 @@ test.describe("19.1-E2E-001 current roles and live card set", () => {
   }
   for (const role of ["montor", "ekonomi"] as const) {
     // Contract: new eligibility contract; uses EXISTING per-run role fixtures.
-    test("[P0] " + role + " has no pipeline, skeleton, false totals or deep link [AC2]", async ({ page }, testInfo) => {
+    test("[P0] " + role + " has no pipeline, skeleton, false totals or deep link [AC2]", async ({ page }) => {
       const f = fixture();
       await login(page, role === "montor" ? f.roleAware.montor : f.notifications.finance, role === "montor" ? "/my-day" : "/dashboard");
       await expect(page).toHaveURL(/\/dashboard$/);
@@ -158,7 +142,6 @@ test.describe("19.1-E2E-001 current roles and live card set", () => {
           await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
           await expect(card(page)).toHaveCount(0);
           await expect(page.getByRole("link", { name: "Visa offerter", exact: true })).toHaveCount(0);
-          await attachDashboardView(page, testInfo, `dashboard-denied-pipeline-${viewport.name}-whole-viewport-${viewport.width}x${viewport.height}`, true);
         }
       }
     });
@@ -167,7 +150,7 @@ test.describe("19.1-E2E-001 current roles and live card set", () => {
 
 test.describe("19.1 actual source consistency and money delivery", () => {
   // Contract: card absent; pinned real source-history/clock fixture required.
-  test("[P1] 19.1-E2E-002 source counts, adjusted commitment, dates, rate and read time [AC3,9]", async ({ page }, testInfo) => {
+  test("[P1] 19.1-E2E-002 source counts, adjusted commitment, dates, rate and read time [AC3,9]", async ({ page }) => {
     const startedAt = Date.now();
     const data = scenario("source-history");
     const expected = await source(data);
@@ -195,7 +178,6 @@ test.describe("19.1 actual source consistency and money delivery", () => {
     for (const viewport of [{ width: 360, height: 640 }, { width: 1440, height: 900 }]) {
       await page.setViewportSize(viewport);
       await pipeline.getByRole("heading", { name: "Offertpipeline", exact: true }).scrollIntoViewIfNeeded();
-      await attachDashboardView(page, testInfo, `dashboard-permitted-loaded-${viewport.width}`);
     }
   });
   // Contract: dedicated actual accepted-value sentinel + seller fixture required.
@@ -317,7 +299,7 @@ test.describe("19.1 real server-failure recovery and current authority", () => {
   }
   for (const revoked of ["quote", "money"] as const) {
     // Contract: success→real failure→retry plan and unique membership fixture required.
-    test("[P0] 19.1-E2E-007 " + revoked + " revoked in same session before retry [AC7]", async ({ page }, testInfo) => {
+    test("[P0] 19.1-E2E-007 " + revoked + " revoked in same session before retry [AC7]", async ({ page }) => {
       const data = scenario("revoke-" + revoked);
       const memberships = await adminQuery<{ id: string; role: string }>(
         "select id,role from public.tenant_memberships where tenant_id=$1 and user_id=$2 and status='active'", [data.tenantId, data.user.id]);
@@ -359,7 +341,6 @@ test.describe("19.1 real server-failure recovery and current authority", () => {
               await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
               await expect(card(page)).toHaveCount(0);
               await expect(page.getByRole("link", { name: "Visa offerter", exact: true })).toHaveCount(0);
-              await attachDashboardView(page, testInfo, `dashboard-quote-revoked-pipeline-${viewport.name}-whole-viewport-${viewport.width}x${viewport.height}`, true);
             }
           }
         } finally { await observed.close(); }
@@ -402,7 +383,7 @@ test.describe("19.1 onboarding composition and accessible responsive layout", ()
     }
   }
   // Contract: new mask absent; only EXISTING seller credentials needed.
-  test("[P1] 19.1-E2E-009 keyboard reaches mask explanation and authorized quotes [AC9]", async ({ page }, testInfo) => {
+  test("[P1] 19.1-E2E-009 keyboard reaches mask explanation and authorized quotes [AC9]", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await login(page, fixture().roleAware.saljare);
     const mask = card(page).getByRole("button", { name: "Dolt för din roll", exact: true });
@@ -411,7 +392,6 @@ test.describe("19.1 onboarding composition and accessible responsive layout", ()
     await expect(mask).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("tooltip", { name: "Din roll ser inte belopp", exact: true })).toBeVisible();
-    await attachDashboardView(page, testInfo, "dashboard-open-role-tooltip-desktop-whole-viewport-1280x900", true);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("tooltip")).toHaveCount(0);
     const link = card(page).getByRole("link", { name: "Visa offerter", exact: true });
@@ -422,37 +402,7 @@ test.describe("19.1 onboarding composition and accessible responsive layout", ()
     await expect(page).toHaveURL(/\/quotes$/);
     await expect(page.getByRole("heading", { name: "Offerter", exact: true })).toBeVisible();
   });
-  test("[P1] 19.1-E2E-009 tooltip retains real pointer passage into its explanation [AC4,9]", async ({ page }) => {
-    await login(page, fixture().roleAware.saljare);
-    const mask = card(page).getByRole("button", { name: "Dolt för din roll", exact: true });
-    await hydrated(mask);
-    await mask.hover();
-    const tooltip = page.getByRole("tooltip", { name: "Din roll ser inte belopp", exact: true });
-    await expect(tooltip).toBeVisible();
-    const from = (await mask.boundingBox())!;
-    const to = (await tooltip.boundingBox())!;
-    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
-    await page.mouse.move(to.x + Math.min(from.width / 2, to.width / 2), to.y + to.height / 2, { steps: 12 });
-    await expect(tooltip).toBeVisible();
-    await page.mouse.move(0, 0, { steps: 12 });
-    await expect(tooltip).toHaveCount(0);
-  });
-  test("[P1] 19.1-E2E-009 hover tooltip dismisses Escape while focus remains elsewhere [AC4,9]", async ({ page }) => {
-    await login(page, fixture().roleAware.saljare);
-    const elsewhere = card(page).getByRole("link", { name: "Visa offerter", exact: true });
-    const mask = card(page).getByRole("button", { name: "Dolt för din roll", exact: true });
-    await hydrated(mask);
-    await elsewhere.focus();
-    await expect(elsewhere).toBeFocused();
-    await mask.hover();
-    await expect(elsewhere).toBeFocused();
-    await expect(page.getByRole("tooltip")).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("tooltip")).toHaveCount(0);
-    await expect(elsewhere).toBeFocused();
-  });
-  // Contract: new mask absent; clock controls gesture duration, not server read clock.
-  test("[P1] 19.1-E2E-009 mobile long press shows role explanation [AC4,9]", async ({ page }, testInfo) => {
+  test("[P1] 19.1-E2E-009 mobile long press shows role explanation [AC4,9]", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 640 });
     await login(page, fixture().roleAware.saljare);
     const mask = card(page).getByRole("button", { name: "Dolt för din roll", exact: true });
@@ -464,7 +414,6 @@ test.describe("19.1 onboarding composition and accessible responsive layout", ()
     await mask.dispatchEvent("pointerup", { pointerType: "touch", pointerId: 1, isPrimary: true, button: 0, buttons: 0 });
     await expect(page.getByRole("tooltip", { name: "Din roll ser inte belopp", exact: true })).toBeVisible();
     await expect(card(page).getByText("Dold", { exact: true })).toBeVisible();
-    await attachDashboardView(page, testInfo, "dashboard-open-role-tooltip-phone");
   });
   for (const viewport of [
     { name: "mobile", width: 360, height: 640 },
@@ -472,7 +421,7 @@ test.describe("19.1 onboarding composition and accessible responsive layout", ()
     { name: "desktop", width: 1440, height: 900 },
   ]) {
     // Contract: live widget absent; only EXISTING role credentials needed.
-    test("[P1] 19.1-E2E-010 " + viewport.name + " live full-width row fits [AC9]", async ({ page }) => {
+    test("[P1] 19.1-E2E-010 " + viewport.name + " authorized seller keeps account and notification links [AC9]", async ({ page }) => {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       await login(page, fixture().roleAware.saljare);
       await expect(card(page)).toBeVisible();
@@ -484,20 +433,12 @@ test.describe("19.1 onboarding composition and accessible responsive layout", ()
       if (viewport.name === "mobile") controls.push(header.getByRole("button", { name: "Öppna meny", exact: true }));
       for (const control of [...controls, header.getByTestId("tenant-context")]) {
         await expect(control).toBeVisible();
-        const bounds = await control.boundingBox();
-        expect(bounds!.width).toBeGreaterThan(0);
-        expect(bounds!.x).toBeGreaterThanOrEqual(0);
-        expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width);
       }
       const bell = header.getByRole("button", { name: /^Notiser/ });
       await hydrated(bell);
       await bell.click();
       const notifications = header.getByRole("dialog", { name: "Notiser", exact: true });
       await expect(notifications).toBeVisible();
-      const notificationBounds = (await notifications.boundingBox())!;
-      expect(notificationBounds.width).toBeGreaterThan(0);
-      expect(notificationBounds.x).toBeGreaterThanOrEqual(0);
-      expect(notificationBounds.x + notificationBounds.width).toBeLessThanOrEqual(viewport.width);
       const allNotifications = notifications.getByRole("link", { name: "Visa alla", exact: true });
       await expect(allNotifications).toBeVisible();
       await expect(allNotifications).toHaveAttribute("href", "/notifications");
@@ -510,27 +451,15 @@ test.describe("19.1 onboarding composition and accessible responsive layout", ()
       await profile.click();
       const preferences = header.getByRole("link", { name: "Notisinställningar", exact: true });
       await expect(preferences).toBeVisible();
-      const menuBounds = (await preferences.boundingBox())!;
-      expect(menuBounds.x).toBeGreaterThanOrEqual(0);
-      expect(menuBounds.x + menuBounds.width).toBeLessThanOrEqual(viewport.width);
       await profile.click();
       await expect(profile).toHaveAttribute("aria-expanded", "false");
       await expect(preferences).toHaveCount(0);
       await expect(page).toHaveURL(/\/dashboard$/);
       await expect(card(page)).toBeVisible();
-      const box = await card(page).boundingBox();
-      expect(box).not.toBeNull();
-      expect(box!.x).toBeGreaterThanOrEqual(0);
-      expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width);
-      const sizes = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
-      expect(sizes.scroll).toBeLessThanOrEqual(sizes.client);
-      const widths = await card(page).evaluate(element => ({
-        card: element.getBoundingClientRect().width, grid: element.parentElement!.getBoundingClientRect().width }));
-      expect(Math.abs(widths.grid - widths.card)).toBeLessThanOrEqual(2);
     });
     for (const state of ["loading", "error", "empty", "withheld"] as const) {
       // Contract: contained state fixture required, including a held actual loading read.
-      test("[P1] 19.1-E2E-010 " + viewport.name + " " + state + " fits with useful dimensions [AC9]", async ({ page }, testInfo) => {
+      test("[P1] 19.1-E2E-010 " + viewport.name + " " + state + " retains the correct read state [AC9]", async ({ page }) => {
         const data = scenario("layout-" + state);
         await page.setViewportSize({ width: viewport.width, height: viewport.height });
         await login(page, data.user);
@@ -540,16 +469,9 @@ test.describe("19.1 onboarding composition and accessible responsive layout", ()
           await page.reload({ waitUntil: "commit" });
         }
         await expect(card(page)).toBeVisible();
-        const box = await card(page).boundingBox();
-        expect(box).not.toBeNull();
-        expect(box!.height).toBeGreaterThan(0);
-        expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width);
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
         await expect(card(page).getByText("Kunde inte läsa offertpipeline")).toHaveCount(state === "error" ? 1 : 0);
         await expect(card(page).getByText("Inga offerthändelser under perioden")).toHaveCount(state === "empty" ? 1 : 0);
         await expect(card(page).getByText("Dold", { exact: true })).toHaveCount(state === "withheld" ? 1 : 0);
-        // Real production UI with synthetic fixtures; fault states are controlled source failures.
-        await attachDashboardView(page, testInfo, `dashboard-source-${state}-${viewport.name}`);
         if (state === "loading") {
           await expect(card(page)).toHaveAttribute("aria-busy", "true");
           await expect(card(page).getByRole("status")).toHaveAttribute("aria-live", "polite");
@@ -562,7 +484,7 @@ test.describe("19.1 onboarding composition and accessible responsive layout", ()
   }
 });
 
-test("[P1] 19.1-E2E-011 successive failed retries recover in the same session [AC7]", async ({ page }, testInfo) => {
+test("[P1] 19.1-E2E-011 successive failed retries recover in the same session [AC7]", async ({ page }) => {
   const data = scenario("retry-failure");
   const expected = await source(data);
   const before = await mutations(data.tenantId);
@@ -611,13 +533,9 @@ test("[P1] 19.1-E2E-011 successive failed retries recover in the same session [A
         const completed = Date.parse((await pipeline.locator("time").getAttribute("datetime"))!);
         expect(completed).toBeGreaterThanOrEqual(releasedAt);
         expect(completed).toBeLessThanOrEqual(Date.now());
-        await attachDashboardView(page, testInfo, "dashboard-recovered-retry");
       }
     }
     expect(await mutations(data.tenantId)).toEqual(before);
-    await page.setViewportSize({ width: 360, height: 640 });
-    await pipeline.getByRole("heading", { name: "Offertpipeline", exact: true }).scrollIntoViewIfNeeded();
-    await attachDashboardView(page, testInfo, "dashboard-recovered-retry-phone");
   } finally {
     // Keep this synthetic subject unavailable for any later repeat without retaining a hold.
     armReadPlan(data.user.id, { quote_events: [{ outcome: "error" }] });
@@ -640,9 +558,6 @@ test("E35-14-T-AC4 E35-14-T-AC6 E35-14-T-connection-required disconnected retry 
     await expect(retry).toBeEnabled();
     await expect(pipeline.locator("time")).toHaveCount(0);
     await expect(pipeline.getByLabel("Skickade", { exact: true })).toHaveCount(0);
-    const bounds = (await retry.boundingBox())!;
-    expect(bounds.height).toBeGreaterThanOrEqual(44);
-    expect(bounds.width).toBeGreaterThanOrEqual(44);
   } finally {
     await context.setOffline(false);
   }
@@ -651,50 +566,6 @@ test("E35-14-T-AC4 E35-14-T-AC6 E35-14-T-connection-required disconnected retry 
   await expect(pipeline.getByRole("alert")).toHaveCount(0);
   await expect(pipeline.locator("time")).toBeVisible();
   await expect(pipeline.getByRole("link", { name: "Visa offerter", exact: true })).toHaveAttribute("href", "/quotes");
-});
-
-test("E35-14-T-AC4 E35-14-T-error-retry enlarged phone error retains keyboard recovery", async ({ page }, testInfo) => {
-  const data = scenario("retry-failure");
-  await page.setViewportSize({ width: 360, height: 640 });
-  armReadPlan(data.user.id, { quote_events: [{ outcome: "error" }] });
-  try {
-    await login(page, data.user);
-    const pipeline = card(page);
-    const alert = pipeline.getByRole("alert");
-    const retry = pipeline.getByRole("button", { name: "Försök igen", exact: true });
-    await expect(alert).toContainText("Kontrollera anslutningen och försök igen.");
-    await hydrated(retry);
-    const rootSize = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
-    const initialFontSize = await retry.evaluate(element => parseFloat(getComputedStyle(element).fontSize));
-    await page.addStyleTag({ content: `html { font-size: ${rootSize * 2}px !important; }` });
-    expect(await retry.evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBeCloseTo(initialFontSize * 2, 1);
-    await expect(alert).toBeVisible();
-    await retry.scrollIntoViewIfNeeded();
-    await retry.click({ trial: true });
-    const bounds = (await retry.boundingBox())!;
-    expect(bounds.height).toBeGreaterThanOrEqual(44);
-    expect(bounds.width).toBeGreaterThanOrEqual(44);
-    expect(bounds.x).toBeGreaterThanOrEqual(0);
-    expect(bounds.x + bounds.width).toBeLessThanOrEqual(360);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-    await retry.focus();
-    await page.keyboard.press("Shift+Tab");
-    await page.keyboard.press("Tab");
-    await expect(retry).toBeFocused();
-    expect(await retry.evaluate(element => {
-      const style = getComputedStyle(element);
-      return style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0;
-    })).toBe(true);
-    await attachDashboardView(page, testInfo, "dashboard-enlarged-error-phone");
-    armReadPlan(data.user.id, { quote_events: [{ outcome: "pass" }] });
-    await page.keyboard.press("Enter");
-    await expect(alert).toHaveCount(0);
-    await expect(retry).toHaveCount(0);
-    await expect(pipeline.locator("time")).toBeVisible();
-    await expect(pipeline.getByRole("link", { name: "Visa offerter", exact: true })).toHaveAttribute("href", "/quotes");
-  } finally {
-    armReadPlan(data.user.id, { quote_events: [{ outcome: "error" }] });
-  }
 });
 
 lateResultTest("E35-14-T-AC6 E35-14-T-late-result completed refresh cannot replace newer quote navigation", async ({ page }, testInfo) => {

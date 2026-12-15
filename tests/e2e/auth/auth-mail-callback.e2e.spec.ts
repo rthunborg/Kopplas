@@ -235,9 +235,6 @@ test.describe("Era anonymous durable invitation rendering", () => {
           }
           expect(guardedPosts).toBe(0);
           expect((await page.context().cookies()).filter((cookie) => /^sb-.*-auth-token(?:\.\d+)?$/.test(cookie.name)).length).toBe(0);
-          await testInfo.attach(`era-invite-anonymous-${scenario}-${viewport.name}`, {
-            body: await page.screenshot(), contentType: "image/png",
-          });
         }
       } finally { page.off("request", observe); }
     });

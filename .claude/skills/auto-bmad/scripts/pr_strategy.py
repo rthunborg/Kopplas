@@ -2,7 +2,7 @@
 """Read-only sequential publication planner. Emits patches for existing state_update.
 
 Evidence inputs are observations, never authorization. The coordinator verifies them
-against Git/GitHub and existing delivery/visual controllers before applying a patch.
+against Git/GitHub, delivery checks and the owner's actual Preview reply.
 No network, Git mutation, resource launch or independent state store is used here.
 """
 import argparse
@@ -123,7 +123,11 @@ def next_story(strategy, states, main_ancestors, source_allows_skip=False):
         if state.get("publication_state") == "published" or state.get("development_state") in ("blocked", "needs-human"):
             pending.append(key)
             reasons[key] = ([state.get("blocker_reason") or "blocked: owner action required"] if state.get("development_state") in ("blocked", "needs-human") else
-                            [f"{gate}: {state.get(field) or 'pending'}" for gate, field in (("CI", "ci_status"), ("review", "review_state"), ("visual", "visual_state"), ("merge", "merge_state"))])
+                            [f"{gate}: {state.get(field) or 'pending'}" for gate, field in (("CI", "ci_status"), ("review", "review_state"), ("merge", "merge_state"))])
+            if story["visible_ui"] or state.get("actual_frontend") is True:
+                approved = state.get("owner_preview_ok_for")
+                if not text(approved) or approved != state.get("candidate_revision"):
+                    reasons[key].append("owner Preview OK pending")
             continue
         missing = [d for d in story["dependencies"] if not states.get(d, {}).get("merge_revision") or states[d]["merge_revision"] not in main_ancestors or states[d].get("merge_state") != "merged" or states[d].get("merge_target") != "main"]
         if missing:
@@ -147,29 +151,26 @@ def publish_errors(story, observation):
     check(observation.get("base_branch") == "main" and observation.get("qualified_main") is True, "qualified main required")
     check(observation.get("exclusive_writer") is True, "exclusive current-head writer ownership required")
     check(observation.get("scope_matches") is True, "scope drift requires reassessment before publication")
+    check(isinstance(observation.get("actual_frontend"), bool), "actual frontend scope must be assessed")
     if story["visible_ui"] or observation.get("actual_frontend") is True:
         check(observation.get("actual_frontend") is True, "assessed UI scope requires actual frontend reconciliation")
-        check("agent-fix" in observation.get("verified_labels", []), "actual frontend PR requires verified agent-fix label")
-        images = observation.get("images", [])
-        check(bool(images), "frontend publication requires durable revision-bound screenshots")
-        for item in images:
-            check(item.get("revision") == head and all(text(item.get(k)) for k in ("url", "screen", "state", "viewport", "kind")), "screenshots require current revision and screen/state/viewport/kind labels")
-    else:
-        check(text(observation.get("visual_na_reason")), "backend-only publication requires justified visual N/A")
+        labels = observation.get("verified_labels")
+        check(isinstance(labels, list) and "agent-fix" in labels, "actual frontend PR requires verified agent-fix label")
     return errors
 
 
 def merge_errors(story, observation):
     errors = publish_errors(story, observation)
     head = observation.get("head")
-    for name in ("development", "ci", "coordinator_review", "acceptance", "merge_authorization"):
+    for name in ("development", "ci", "coordinator_review", "merge_authorization"):
         evidence = observation.get(name, {})
         if evidence.get("revision") != head or evidence.get("status") != "passed" or not text(evidence.get("evidence")):
             errors.append(f"{name} must pass for actual current head with independently verified evidence")
     if story["visible_ui"] or observation.get("actual_frontend"):
-        visual = observation.get("visual", {})
-        if visual.get("revision") != head or visual.get("status") != "passed" or visual.get("controller_verified") is not True:
-            errors.append("operational visual controller/manual acceptance required for current head")
+        # The coordinator records the head the owner clicked through and OK'd.
+        # A previous head, a generated verdict or a label cannot stand in for it.
+        if observation.get("owner_preview_ok_for") != head:
+            errors.append("owner Preview OK required for current head")
     if observation.get("merge_method") != "merge" or observation.get("retain_branch") is not True:
         errors.append("merge commit and branch retention required")
     return errors

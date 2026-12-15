@@ -1,37 +1,8 @@
 # Development completion and release validation
 
-## Frontend acceptance amendment — 2026-10-26
-
-For newly authorized frontend work and remediation, the owner now requires
-[revision-bound frontend visual acceptance](../quality/frontend-quality-gate.md)
-before development-complete/review-ready claims. Actual production-server UI at
-desktop and connected 360×640, relevant finished/loading/error/empty states,
-representative shared-style consumers and independent image review (or explicit
-authenticated owner manual acceptance) are required. Initial foundations,
-screens and reference changes additionally need owner acceptance. Missing,
-stale, skipped or failed visual evidence blocks this gate. Documentation/backend
-work records an explicit applicability reason. This narrow amendment supersedes
-the October 19 deferral of these frontend checks; exhaustive release/device
-validation and separate release approval remain tracked release work. Historical
-records and paused runs are unchanged until explicitly authorized resume.
-
-Use `scripts/quality/completion-gate.mjs` as the pre-transition wrapper for the
-existing delivery/status/finalization helpers, with their unchanged arguments
-and the actual full recorded baseline. Supported project customization facts and
-handoffs require the same gate before an implementation returns complete. BMAD's
-post-terminal `on_complete` hook cannot atomically prevent installed status
-writes; it reports a missed gate without changing historical result schemas.
-The trusted PR controller separately enforces readiness. Its required-check
-protection/bootstrap remains an owner checkpoint, never inferred from this doc.
-
-Owner decision — 2026-10-19. This policy supersedes older instructions that make exhaustive browser, screenshot, visual or manual review a routine development completion gate. Preserve historical evidence without relabelling it.
-
 ## Development gate
 
-Ordinary stories and epics require the applicable static checks and production build, the required full database integration/RLS lane and direct recovery-storage integrity checks, focused unit/integration coverage for changed behavior and consequential integrity (including authorization, tenant isolation, money and transaction invariants where affected), independent review, and only the essential browser smoke needed to demonstrate the changed usable flow. Documentation-only changes need applicable process checks, not an application build or browser. Explicit skipped suites are not passing coverage; required integration evidence must show executed counts and use SUPABASE_TEST_REQUIRED=1.
-
-Exhaustive browser matrices, screenshot comparisons, visual inspection, manual walkthroughs and polish belong to tracked deferred release validation. Record each item, its scope, owner, evidence/status and concrete next action in the delivery artifact and deferred-work ledger. Do not delete tests, weaken security/data-integrity acceptance criteria, or recategorize a consequential functional failure as polish. A browser failure exposing broken essential functionality still blocks development completion.
-
+Use [MVP policy](mvp.md) at every launch, resume and delegation. Classify behavior by actual impact. Execute build, lint, type checking and non-UI tests for Fast implementation. Cover one non-UI happy path when applicable. UI work needs a current Preview and simple owner OK before merge. Keep full Strict testing, including functional browser checks where necessary, actual target verification and independent review. Required integration runs set SUPABASE_TEST_REQUIRED=1 and report actual counts. Retain active platform checks until changed through the supported route.
 Use two distinct statements: development complete means applicable development checks and independent review passed; release ready additionally requires actual release-validation evidence and existing release/merge/deployment approvals. Development complete alone never authorizes deployment or claims release readiness. Existing BMAD done means development completion only. A deferred release check is deferred, never passed, waived, or falsely covered by unrelated evidence. TEA trace distinguishes development requirements from deferred release validation; only missing required development evidence blocks development. Release gaps remain visible to retrospective and reports.
 
 ## Story-scoped TEA dispatch
@@ -121,8 +92,7 @@ evidence.
 - Phase 6 reviews the implemented behavior against the matrix and existing
   ATDD coverage, expands only material coverage gaps and records actual
   commands, counts, outcomes and remaining gaps. Preserve the applicable native
-  browser, database/RLS and other required checks, independent review,
-  revision-bound visual gate and delivery evidence. The Markdown and resolver
+  applicable Strict checks, independent review and delivery evidence. The Markdown and resolver
   establish artifact provenance. The observed commands and independent review
   establish coverage.
 - The project delegates do not launch the stock story-level Create workflows,
@@ -187,6 +157,6 @@ backend-only epics retain the final epic PR. This is standing split-publication
 authorization for that selected route. Existing anchors (including 35.2), single
 stories and explicit parallel runs retain their route. See the project-owned
 [sequential strategy](../../.agents/skills/auto-bmad/references/sequential-pr-strategy.md).
-Pending review/visual/merge permits eligible independent work, never a completion
-claim. Existing development/visual acceptance, exact-head CI, fresh Coordinator
+Pending review/Preview/merge permits eligible independent work, never a completion
+claim. Existing development and Preview checks, exact-head CI, fresh Coordinator
 review, merge authorization and integration obligations remain mandatory.

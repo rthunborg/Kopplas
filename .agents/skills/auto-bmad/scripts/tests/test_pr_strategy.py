@@ -62,8 +62,12 @@ class StrategyTests(unittest.TestCase):
         states = {"a": {"development_state": "blocked", "blocker_reason": "manual decision"}}
         self.assertEqual(p.next_story(strategy(), states, [], True)["story"], "b")
 
-    def test_06_pending_visual_continues_independent_only(self):
-        states = {"a": {"development_state": "checkpoint_pending", "publication_state": "published", "visual_state": "pending"}}
+    def test_06_pending_preview_continues_independent_only(self):
+        states = {"a": {"development_state": "checkpoint_pending", "publication_state": "published", "candidate_revision": "new"}}
+        self.assertIn("owner Preview OK pending", p.next_story(strategy(), states, [], True)["blockers"]["a"])
+        states["a"]["owner_preview_ok_for"] = "new"
+        self.assertNotIn("owner Preview OK pending", p.next_story(strategy(), states, [], True)["blockers"]["a"])
+        states["a"]["candidate_revision"] = "next"
         self.assertEqual(p.next_story(strategy(), states, [], True)["story"], "b")
         self.assertEqual(p.next_story(strategy(), states, [], False)["action"], "wait")
         s = strategy()
@@ -86,26 +90,35 @@ class StrategyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 p.reconcile_operation(intent, matches)
 
-    def test_08_publication_frontend_label_and_evidence(self):
+    def test_08_frontend_publication_requires_label_and_reconciled_scope(self):
         story = assessment()["stories"][0]
         observation = self.observation()
         self.assertEqual(p.publish_errors(story, observation), [])
-        for field, value in (("verified_labels", []), ("images", []), ("exclusive_writer", False), ("scope_matches", False)):
+        for field, value in (("verified_labels", []), ("verified_labels", "no-agent-fix"), ("actual_frontend", False), ("exclusive_writer", False), ("scope_matches", False)):
             self.assertTrue(p.publish_errors(story, dict(observation, **{field: value})))
-        self.assertTrue(p.publish_errors(story, dict(observation, head="new-head")))
+        self.assertTrue(p.publish_errors(story, dict(observation, head="")))
 
-    def test_09_merge_exact_head_and_visual_gates(self):
+    def test_09_merge_exact_head_and_owner_preview_ok(self):
         observation = self.observation()
-        for name in ("development", "ci", "coordinator_review", "acceptance", "merge_authorization"):
+        gates = ("development", "ci", "coordinator_review", "merge_authorization")
+        for name in gates:
             observation[name] = dict(revision="head", status="passed", evidence="verified external receipt")
-        observation.update(visual=dict(revision="head", status="passed", controller_verified=True), merge_method="merge", retain_branch=True)
+        observation.update(merge_method="merge", retain_branch=True)
+        ui = assessment()["stories"][0]
+        self.assertTrue(p.merge_errors(ui, observation))
+        for stale in ("old", True, None):
+            self.assertTrue(p.merge_errors(ui, dict(observation, owner_preview_ok_for=stale)))
+        backend = assessment(False)["stories"][0]
+        self.assertTrue(p.merge_errors(backend, observation))  # Actual frontend discovered.
+        self.assertEqual(p.merge_errors(backend, dict(observation, actual_frontend=False, verified_labels=[])), [])
+        observation["owner_preview_ok_for"] = "head"
         self.assertEqual(p.merge_errors(assessment()["stories"][0], observation), [])
-        for name in ("development", "ci", "coordinator_review", "acceptance", "merge_authorization", "visual"):
+        for name in gates:
             changed = copy.deepcopy(observation)
             changed[name]["revision"] = "old"
             self.assertTrue(p.merge_errors(assessment()["stories"][0], changed))
 
-    def test_10_completion_all_merges_integration_and_backend_na(self):
+    def test_10_completion_all_merges_integration_and_backend_publication(self):
         states = {k: dict(merge_revision=k, merge_state="merged", merge_target="main") for k in ("a", "b")}
         integration = dict(trace="passed", reconcile="passed", retro="passed", delivery="passed", main_revision="b", qualified_main_revision="b")
         self.assertEqual(p.completion_errors(strategy(), states, ["a", "b"], integration), [])
@@ -114,8 +127,10 @@ class StrategyTests(unittest.TestCase):
         self.assertTrue(p.completion_errors(strategy(), states, ["a", "b"], dict(integration, main_revision="a")))
         backend = assessment(False)["stories"][0]
         observation = self.observation()
-        observation.update(actual_frontend=False, images=[], verified_labels=[], visual_na_reason="no visible surface")
+        observation.update(actual_frontend=False, verified_labels=[])
         self.assertEqual(p.publish_errors(backend, observation), [])
+        observation.pop("actual_frontend")
+        self.assertTrue(p.publish_errors(backend, observation))
 
     def test_state_writer_preserves_strategy_and_rejects_migration_done(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -147,8 +162,7 @@ class StrategyTests(unittest.TestCase):
     @staticmethod
     def observation():
         return dict(head="head", base_branch="main", qualified_main=True, exclusive_writer=True,
-                    scope_matches=True, actual_frontend=True, verified_labels=["agent-fix"],
-                    images=[dict(url="https://evidence/revision/image.png", revision="head", screen="screen", state="success", viewport="360x640", kind="implemented")])
+                    scope_matches=True, actual_frontend=True, verified_labels=["agent-fix"])
 
 
 if __name__ == "__main__":

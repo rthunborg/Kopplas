@@ -161,7 +161,7 @@ test("argument validation excludes arbitrary cancellation IDs, malformed refs an
 test("workflow binds admission and preserves consequential gates with broad UI diagnostics optional", () => {
   const workflow = projectCalendarFeedCiCommands(readFileSync(new URL("../../../../.github/workflows/ci.yml", import.meta.url), "utf8"));
   const ordinaryJobs = ["checkpoint-admission", "verify", "db", "recovery-storage-loader", "e2e", "dashboard-e2e"];
-  const separateDiagnostics = ["native-stream-probe", "fixed-chromium-paired-probe", "fixed-chromium-application-verification"];
+  const separateDiagnostics = ["native-stream-probe", "fixed-chromium-paired-probe"];
   const jobsStart = workflow.indexOf("\njobs:\n");
   assert.ok(jobsStart > 0);
   const jobMatches = [...workflow.slice(jobsStart).matchAll(/^  ([a-z][a-z0-9-]*):\n/gm)];

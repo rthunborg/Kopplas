@@ -52,13 +52,12 @@ coordinator identity, a per-plan worker limit from 1 to 20, each story's approve
 and LF-normalized SHA256, required checks, explicit final_required_checks for all epic gates, semantic contracts/dependencies, exact paths or directory
 prefixes and conflict domains. Include per-story bookkeeping paths in write_paths.
 Exclude aggregate sprint status, epic anchors/reports, global deferred ledger and
-workflow/config changes from workers. Reserve migration and shared registry domains
-even if files differ. Shared files require serialized assignments.
+workflow/config changes from workers. Serialize real shared resources and migration numbering. Separate checkouts may edit common files.
 
 Inventory existing active sessions and all worktrees read-only. Declare ongoing
 legacy work in legacy_reservations, including maintenance whose old epic title no
 longer describes its files. Do not message, stop or adopt it. Discovering no new
-SQLite claims does not mean an old loop has stopped. Mark uncertain overlap blocked.
+SQLite claims does not mean an old loop has stopped. Keep its actual resources separate.
 
 Run `plan --plan <json>` using that controller.
 Report ready items, dependencies and exclusions. This command must not start a run,
@@ -72,7 +71,7 @@ Use E0's normal approvals already granted by the owner; do not re-ask unnecessar
 
 ## P1: Initialize and dispatch
 
-Run `init` with the reviewed plan, then `status`. Ownership is explicit and exclusive.
+Run init with the reviewed plan, then status. Use docs/process/mvp.md for team limits and shared work.
 Pin spec hashes and preserve the original plan. Historical workflow digests never select the controller.
 Initialize the coordinator's BMAD epic anchor using state_update.py's normal
 init contract, recording parallel_run_id equal to the store run ID and the
@@ -277,10 +276,9 @@ independent review, sensitive High escalation and resource isolation remain requ
 For schema 2 only, replace W's blanket Phase 8/9 prohibition with the existing
 per-story story-PR closeout/publication route in `sequential-pr-strategy.md`.
 Retain applicable canonical per-story completion, delivery, report and publication
-wrappers and exact-head CI/review/visual gates. The worker may commit/push and
+wrappers and exact-head CI/review/Preview gates. The worker may commit/push and
 create/update only its own assigned main-target PR; preserve durable publication
-identity and operation intent. Required frontend `agent-fix`, revision-bound durable
-screenshots and operational acceptance remain. This permits checkpoint publication
+identity and operation intent. Keep agent-fix and owner Preview OK for UI. This permits checkpoint publication
 with honest pending state; it grants no acceptance or merge permission.
 
 Global deferred ledger harvest/reconcile/archive, aggregate trace/NFR/test-review,

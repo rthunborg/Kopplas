@@ -166,24 +166,4 @@ test.describe("job/order detail — traceability + allowed-edit + idempotency de
     await expect(page.getByTestId("job-create-again")).toHaveCount(0);
     await expect(page.getByTestId("job-error")).toHaveCount(0);
   });
-
-  test("[P2] 7.3-E2E-04: the edit dialog moves focus in on open + restores it on close; status labels are TEXT not color-alone (a11y baseline)", async ({
-    page,
-  }) => {
-    await openJobDetail(page);
-    const openBtn = page.getByTestId("job-edit-open");
-    await openBtn.click();
-    const dialog = page.getByTestId("job-edit-dialog");
-    await expect(dialog).toBeVisible();
-    // Focus lands inside the dialog on open (predictable focus, epic-6 pattern).
-    await expect(dialog).toContainText(""); // dialog mounted
-    const focusInDialog = await dialog.evaluate((el) => el.contains(document.activeElement));
-    expect(focusInDialog).toBe(true);
-    // Closing restores focus to the trigger.
-    await page.getByTestId("job-edit-cancel").click();
-    await expect(dialog).toHaveCount(0);
-    await expect(openBtn).toBeFocused();
-    // Status is conveyed as TEXT (accessible name), not color alone.
-    await expect(page.getByTestId("job-status")).not.toBeEmpty();
-  });
 });

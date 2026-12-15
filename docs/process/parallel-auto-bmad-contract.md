@@ -1,5 +1,7 @@
 # Parallel Auto-BMAD helper contract
 
+Read [MVP policy](mvp.md) at launch and resume. It controls verification, team scope and shared edits.
+
 Protocol: schema_version 1 remains operative for sprint/epic-PR. The restricted
 schema-2 stories/story-PR contract is below; synthetic qualification is complete; operational/adoption gates remain. The helper is
 `.agents/skills/auto-bmad/scripts/parallel_run.py` (mirrored under `.claude`).
@@ -12,8 +14,7 @@ even for existing assignments. Never execute a worker's copy.
 python -I -B "<controller>/.agents/skills/auto-bmad/scripts/parallel_run.py" --repo "<integration>" status --run "<run>" --owner "<owner>"
 ```
 
-At rollout, let active operations finish or stop normally. Confirm there are no
-overlapping writers, then run `status` through the qualified controller. Its
+At rollout let active operations finish normally. Check for competing checkout or runtime writers, then run status through the qualified controller. Its
 first successful transaction installs the shared store guards. A virtual column
 prevents an older integration helper from reading a run and merging Git changes
 before a SQL write. Triggers also reject writes from unregistered connections.
@@ -72,8 +73,10 @@ The helper normalizes CRLF to LF so Windows checkout conversion cannot change id
 | stories | The complete set of required assignments for this run. |
 | integrated_prerequisites | External prerequisites with exact commit, passing gates and provided contracts. |
 | legacy_reservations | Ongoing work outside this protocol, including active maintenance sessions. |
-| shared_paths | Additional coordinator-only paths which workers may not own. |
+| shared_paths | Additional integration repair scope. Workers can propose overlapping edits within their declared diff. |
 | final_required_checks | Explicit names for all required epic/release-candidate gates. |
+
+Declare one canonical module:<key> per story in conflict_domains. Known legacy aliases are resolved by team_module. One run per module, maximum six concurrent teams. Use an identical resource ID for actual shared facilities.
 
 Each story records:
 - id, approved (true only from approved intent), spec_path, spec_revision;
@@ -81,8 +84,7 @@ Each story records:
 - conflict_domains, contracts, requires_contracts (objects with story and contract);
 - risk_domains from the project effort policy, required_checks (nonempty check names).
 
-Do not use globs or absolute file paths in write_paths. Broad directory prefixes
-can unintentionally overlap shared state or other stories and will be refused.
+Use precise relative candidate paths without globs. Across checkouts a shared filename does not imply a shared writer.
 Literal square brackets in filenames, including Next.js `[customerId]` route
 segments, are accepted as exact characters. They never act as glob character
 classes; `*` and `?` remain forbidden. Ownership uses literal equality or a
@@ -95,7 +97,7 @@ version 1 serializes migration writers and starts the next from the integrated b
 Each integrated prerequisite has id, commit, checks_passed and contracts.
 Each legacy reservation has epic, stories, reason, registered worktree,
 write_paths and conflict_domains. An empty stories list does not mean empty
-scope: paths/domains still reserve its maintenance work.
+scope. Preserve worktrees, actual resources and candidate records. Files can overlap.
 
 Legacy anchors are also scanned across registered worktrees. Parallel-owned
 artifacts use parallel_run_id, but a marker alone must not create authority.
@@ -201,11 +203,7 @@ SQLite's transaction; a false attestation defeats that operational boundary.
 
 The helper admits only additive paths/domains. It preserves approval, spec hash,
 base, checks, risks, prerequisites, contracts and shared paths. Existing aggregate,
-workflow, symlink/submodule, migration-domain and legacy guards still apply. It
-checks active repository claims, coordinator shared paths and declared legacy
-reservations across active runs. Pending planned assignments may share a path for
-serialized execution; their later claims see the revised effective plan and cannot
-overlap the amended live claim.
+workflow, symlink/submodule and migration numbering checks remain. Other branches may edit the same path. Preserve legacy checkouts and enforce actual resource separation.
 
 One `BEGIN IMMEDIATE` transaction performs plan-hash and claim-generation
 compare-and-swap, increments generation exactly once, sets the next claim's
@@ -1104,7 +1102,7 @@ Workers reuse the existing per-story story-PR pipeline and publication validator
 including immutable publication_identity_json and durable publication_operation_json.
 This is the explicit exception to worker Phase 8/9 publication prohibition and the
 sequential reference's fresh-only scope. Preserve per-story delivery/closeout
-wrappers, operational CI/review/visual/authorization gates and frontend evidence;
+wrappers, operational CI/review/Preview/authorization gates;
 aggregate trace/reconcile/archive/retrospective and ledger remain coordinator-only.
 
 Submission retains worker evidence and adds provider-observed publication bound
@@ -1287,5 +1285,5 @@ unrelated reservations nor resolves their ownership classifications.
 
 Current boot, named actor/command/handle observations and independently reviewed
 exact requests are real execution inputs. Synthetic adapter fixtures establish
-code behavior only. Runtime tests, visual acceptance, PR qualification and
+code behavior only. Runtime tests, applicable Preview OK, PR qualification and
 release validation retain their recorded requirements.
