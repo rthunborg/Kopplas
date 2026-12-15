@@ -70,16 +70,14 @@ Encoded rules (the normative definitions live in the reference docs / spec §1):
   - codex: ``$CODEX_HOME/config.toml`` (default ``~/.codex/config.toml``) then
     ``<root>/.codex/config.toml`` (project overrides user key-by-key — a plain
     deep-merge, NOT the BMAD keyed-array merge: host configs never traceback),
-    plus ``codex debug models`` when a configured or
-    ``--codex-nesting-models`` model must be classified. Current Codex selects
+    plus the native executor catalog or ``codex debug models`` for the trusted workflow model. Current Codex selects
     multi-agent V2 per model: every in-tool build/follow-up delegate reporting
     ``multi_agent_version: v2`` ⇒ ``ok`` and ``agents.max_depth`` is irrelevant.
-    A V1/legacy delegate instead requires ``agents.max_depth >= 2``. Luna is a
-    leaf-only V1 model and is never accepted as a nested-fan-out owner, even when
+    A V1/legacy delegate instead requires ``agents.max_depth >= 2``. A known
+    leaf-only model is never accepted as a nested-fan-out owner, even when
     depth is available. The obsolete ``features.multi_agent_v2`` flag is ignored:
     capability comes from the actual owner model catalog, never a global switch. Otherwise ⇒
-    ``hard_stop``; an unknown model, failed catalog probe, or unparseable (or
-    non-UTF-8) config file ⇒ ``warn``.
+    ``hard_stop``, including missing models and failed catalog probes.
   - opencode: ``~/.config/opencode/opencode.json``, ``$OPENCODE_CONFIG`` (if set),
     ``<root>/opencode.json``, ``<root>/.opencode/opencode.json`` (later wins; a
     ``.jsonc`` sibling is read right after each ``.json``; ``//`` line comments
@@ -172,7 +170,7 @@ Usage::
     preflight.py --project-root DIR --host claude-code|codex|opencode|other --tier subagents|inline
                  [--expected-branch NAME] [--require-skills CSV --skills-dirs CSV]
                  [--detect-framework-ci] [--tea-enabled] [--cross-model-tool codex|claude|opencode]
-                 [--cli-phases CSV] [--codex-nesting-models CSV]
+                 [--cli-phases CSV] [--model-catalog FILE]
                  [--story-source sprint|stories] [--spec-folder DIR]
     preflight.py --project-root DIR --central-config-only
     preflight.py --self-test
@@ -315,12 +313,15 @@ _MSG_OPENCODE_TASK_WARN = (
 def real_runner(argv: Sequence[str], cwd: str | None = None) -> tuple[int, str, str]:
     """Run ``argv`` via subprocess; FileNotFoundError/timeout degrade to rc=127."""
     try:
+        argv = list(argv)
+        if argv and argv[0] == "codex":
+            argv[0] = _model_policy().codex_executable()
         p = subprocess.run(
             list(argv), capture_output=True, text=True, encoding="utf-8", errors="replace",
             cwd=cwd, timeout=_PROBE_TIMEOUT,
         )
         return p.returncode, p.stdout, p.stderr
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as e:
+    except (ValueError, FileNotFoundError, subprocess.TimeoutExpired, OSError) as e:
         return 127, "", str(e)
 
 
@@ -673,26 +674,32 @@ def _classify_claude_nesting(host: str, tier: str, env: Mapping[str, str]) -> di
     )
 
 
-def _probe_codex_model_versions(run: Runner) -> tuple[dict[str, str | None], str | None]:
+def _model_policy():
+    try:
+        import model_policy
+        return model_policy
+    except ModuleNotFoundError:
+        pass
+    import importlib.util
+    path = Path(__file__).with_name("model_policy.py")
+    spec = importlib.util.spec_from_file_location("auto_bmad_model_policy", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _probe_codex_model_versions(run: Runner | None, entries=None) -> tuple[dict[str, str | None], str | None]:
     """Return ``slug -> multi_agent_version`` from the installed Codex catalog.
 
-    ``debug models --bundled`` is deliberately treated as a capability probe, not a
+    ``codex debug models`` is deliberately treated as a capability probe, not a
     version check: current Codex can expose V1 and V2 models in the same binary.
     Malformed/failed probes are data for the nesting verdict and never traceback.
     """
-    argv = ["codex", "debug", "models"]
-    rc, stdout, stderr = run(argv)
-    if rc != 0:
-        summary = (stderr or stdout).strip().splitlines()
-        suffix = f": {summary[0][:240]}" if summary else ""
-        return {}, f"`{' '.join(argv)}` failed (exit {rc}){suffix}"
     try:
-        payload = json.loads(stdout)
-    except (TypeError, ValueError) as exc:
-        return {}, f"`{' '.join(argv)}` returned invalid JSON: {exc}"
-    entries = payload.get("models") if isinstance(payload, dict) else None
-    if not isinstance(entries, list):
-        return {}, f"`{' '.join(argv)}` JSON has no models list"
+        if entries is None:
+            entries = _model_policy().catalog(run)
+    except ValueError as exc:
+        return {}, str(exc)
     versions: dict[str, str | None] = {}
     for entry in entries:
         if not isinstance(entry, dict):
@@ -700,10 +707,12 @@ def _probe_codex_model_versions(run: Runner) -> tuple[dict[str, str | None], str
         slug = entry.get("slug")
         if not isinstance(slug, str) or not slug.strip():
             continue
+        if entry.get("visibility") != "list" or entry.get("supported_in_api") is not True:
+            continue
         version = entry.get("multi_agent_version")
-        versions[slug.strip()] = version.strip().lower() if isinstance(version, str) else None
+        versions[slug] = version.strip().lower() if isinstance(version, str) else None
     if not versions:
-        return {}, f"`{' '.join(argv)}` returned no named models"
+        return {}, "`codex debug models` returned no named models"
     return versions, None
 
 
@@ -714,7 +723,8 @@ def _classify_codex_nesting(
     env: Mapping[str, str],
     home: Path,
     codex_models: Sequence[str],
-    run: Runner,
+    run: Runner | None,
+    *, entries=None,
 ) -> dict:
     codex_home = Path(env["CODEX_HOME"]) if env.get("CODEX_HOME") else home / ".codex"
     files = [codex_home / "config.toml", project_root / ".codex" / "config.toml"]
@@ -733,15 +743,11 @@ def _classify_codex_nesting(
         merged = deep_merge(merged, table)
     agents = merged.get("agents") if isinstance(merged.get("agents"), dict) else {}
     max_depth = agents.get("max_depth")
-    depth_ok = isinstance(max_depth, int) and not isinstance(max_depth, bool) and max_depth >= 2
-    # The models that own the nested fan-out are the in-tool build and follow-up
-    # delegates, not necessarily the root orchestrator. The caller supplies those
-    # resolved profile models. Falling back to the effective configured model keeps
-    # older callers accurate when one model is used throughout.
+    # A CLI or inline parent runs as root. Its children need one level.
+    depth_ok = tier == "inline" or (
+        isinstance(max_depth, int) and not isinstance(max_depth, bool) and max_depth >= 2)
+    # The trusted caller supplies the model. Config layering here is for depth only.
     requested_models = list(codex_models)
-    configured_model = merged.get("model")
-    if not requested_models and isinstance(configured_model, str) and configured_model.strip():
-        requested_models = [configured_model.strip()]
     models: list[str] = []
     for model in requested_models:
         value = model.strip() if isinstance(model, str) else ""
@@ -750,8 +756,8 @@ def _classify_codex_nesting(
 
     if models:
         # This is a product routing constraint, not a catalog-probe inference.
-        # Luna is the shipped leaf review/triage model and must never become a
-        # build-auto fan-out owner, even when catalog inspection fails and a
+        # A leaf reviewer must never become a build-auto fan-out owner,
+        # even when catalog inspection fails and a
         # generic V1 depth-2 fallback would otherwise be available.
         leaf_only = [model for model in models if model.startswith(_CODEX_LEAF_ONLY_PREFIXES)]
         if leaf_only:
@@ -759,12 +765,12 @@ def _classify_codex_nesting(
             return _nesting(
                 host, tier, "hard_stop",
                 f"Codex delegate model(s) are leaf-only V1 reviewers ({named})"
-                " — Luna cannot own build-auto's nested review fan-out",
+                " — leaf reviewers cannot own build-auto's nested review fan-out",
                 _FIX_CODEX, sources,
             )
-        command_source = "command:codex debug models"
+        command_source = "native-host:catalog" if entries is not None else "command:codex debug models"
         sources.append(command_source)
-        versions, probe_error = _probe_codex_model_versions(run)
+        versions, probe_error = _probe_codex_model_versions(run, entries)
         if probe_error is None:
             disabled = [model for model in models if versions.get(model) == "disabled"]
             missing = [model for model in models if model not in versions]
@@ -794,7 +800,9 @@ def _classify_codex_nesting(
                     " — the delegate cannot spawn build-auto's subagents",
                     _FIX_CODEX, sources,
                 )
-            if depth_ok and (needs_v1_depth or missing or unknown):
+            if tier == "inline" and needs_v1_depth and not (missing or unknown):
+                return _nesting(host, tier, "ok", _MSG_INLINE, None, sources)
+            if depth_ok and needs_v1_depth and not (missing or unknown):
                 named = ", ".join(needs_v1_depth + missing + unknown)
                 return _nesting(
                     host, tier, "ok",
@@ -805,7 +813,7 @@ def _classify_codex_nesting(
             if missing or unknown:
                 named = ", ".join(missing + unknown)
                 return _nesting(
-                    host, tier, "warn",
+                    host, tier, "hard_stop",
                     f"Codex model-driven nesting could not be verified for: {named}"
                     " (model missing from the effective catalog or has unknown multi-agent metadata)",
                     _FIX_CODEX, sources,
@@ -817,14 +825,8 @@ def _classify_codex_nesting(
                     f"Codex delegate model capability is V2 ({named}); agents.max_depth is ignored",
                     None, sources,
                 )
-        if depth_ok:
-            return _nesting(
-                host, tier, "ok",
-                f"Codex model capability probe failed ({probe_error}), but agents.max_depth = {max_depth} allows the depth-2 chain",
-                None, sources,
-            )
         return _nesting(
-            host, tier, "warn",
+            host, tier, "hard_stop",
             f"Codex model-driven nesting could not be verified ({probe_error})",
             _FIX_CODEX, sources,
         )
@@ -906,6 +908,7 @@ def classify_nesting(
     home: Path | None = None,
     codex_models: Sequence[str] = (),
     run: Runner | None = None,
+    catalog_entries=None,
 ) -> dict:
     """The ``nesting`` block per spec §1.4 (pure given env/home/run/filesystem)."""
     env = os.environ if env is None else env
@@ -919,7 +922,14 @@ def classify_nesting(
     if host == "claude-code":
         return _classify_claude_nesting(host, tier, env)
     if host == "codex":
-        return _classify_codex_nesting(host, tier, project_root, env, home, codex_models, run)
+        if catalog_entries is not None and not codex_models:
+            policy = _model_policy()
+            project_root = policy.WORKFLOW_ROOT
+            try:
+                codex_models = [policy.configured_model()]
+            except ValueError as exc:
+                return _nesting(host, tier, "hard_stop", str(exc), _FIX_CODEX, [])
+        return _classify_codex_nesting(host, tier, project_root, env, home, codex_models, run, entries=catalog_entries)
     if host == "opencode":
         return _classify_opencode_nesting(host, tier, project_root, env, home)
     return _nesting(host, tier, "warn", _MSG_UNKNOWN_HOST, None, [])
@@ -1208,7 +1218,7 @@ def preflight(
     tea_enabled: bool = False,
     cross_model_tool: str | None = None,
     cli_phases: Sequence[str] = (),
-    codex_nesting_models: Sequence[str] = (),
+    catalog_entries=None,
     story_source: str = "sprint",
     spec_folder: Path | None = None,
     run: Runner | None = None,
@@ -1256,14 +1266,21 @@ def preflight(
     if not agents_md["has_context_block"]:
         warnings.append(_MSG_AGENTS_MD)
 
+    codex_nesting_models = []
+    if host == "codex" and tier != "inline":
+        try:
+            codex_nesting_models = [_model_policy().configured_model()]
+        except ValueError as exc:
+            reasons.append(str(exc))
     nesting = classify_nesting(
         host or "other",
         tier or "subagents",
-        project_root,
+        _model_policy().WORKFLOW_ROOT if host == "codex" else project_root,
         cli_phases,
         env,
         home,
         codex_models=codex_nesting_models,
+        catalog_entries=catalog_entries,
         run=run,
     )
     if nesting["status"] == "warn":
@@ -1709,25 +1726,26 @@ def _run_self_test() -> int:
         assert n["status"] == "hard_stop", n
 
         # --- nesting: codex ---
+        leaf = _CODEX_LEAF_ONLY_PREFIXES[0]
         model_probe = _fake_runner({
             "codex debug models": (0, json.dumps({"models": [
-                {"slug": "gpt-5.6-sol", "multi_agent_version": "v2"},
-                {"slug": "gpt-5.6-terra", "multi_agent_version": "v2"},
-                {"slug": "gpt-5.6-luna", "multi_agent_version": "v1"},
-                {"slug": "gpt-5.5", "multi_agent_version": None},
-                {"slug": "gpt-disabled", "multi_agent_version": "disabled"},
+                {"visibility": "list", "supported_in_api": True, "slug": "engine-b", "multi_agent_version": "v2"},
+                {"visibility": "list", "supported_in_api": True, "slug": "engine-a", "multi_agent_version": "v2"},
+                {"visibility": "list", "supported_in_api": True, "slug": leaf, "multi_agent_version": "v1"},
+                {"visibility": "list", "supported_in_api": True, "slug": "legacy-parent", "multi_agent_version": None},
+                {"visibility": "list", "supported_in_api": True, "slug": "disabled-parent", "multi_agent_version": "disabled"},
             ]}), ""),
         })
         # V2 is selected by the nested-spawner model, even when the old feature flag is
         # absent/false and V1 max_depth is absent. Every requested parent must pass.
         n = classify_nesting(
             "codex", "subagents", root, [], {}, home,
-            codex_models=["gpt-5.6-terra", "gpt-5.6-sol"], run=model_probe,
+            codex_models=["engine-a", "engine-b"], run=model_probe,
         )
         assert n["status"] == "ok" and "V2" in n["detail"] and n["sources"] == ["command:codex debug models"], n
-        # Luna is V1: safe as a leaf reviewer, but not as a nested-spawner parent at
+        # Leaf-only executors cannot serve as nested parents at
         # max_depth 1. A mixed V2+V1 parent set therefore also fails closed.
-        for requested in (["gpt-5.6-luna"], ["gpt-5.6-terra", "gpt-5.6-luna"], ["gpt-5.5"]):
+        for requested in ([leaf], ["engine-a", leaf], ["legacy-parent"]):
             n = classify_nesting(
                 "codex", "subagents", root, [], {}, home,
                 codex_models=requested, run=model_probe,
@@ -1735,25 +1753,24 @@ def _run_self_test() -> int:
             assert n["status"] == "hard_stop" and n["fix"] == _FIX_CODEX, (requested, n)
         n = classify_nesting(
             "codex", "subagents", root, [], {}, home,
-            codex_models=["gpt-disabled"], run=model_probe,
+            codex_models=["disabled-parent"], run=model_probe,
         )
         assert n["status"] == "hard_stop" and "disable multi-agent" in n["detail"], n
-        # An absent slug or failed/malformed capability probe is unverifiable, not a
-        # stale config-only hard stop. The warning is surfaced by full preflight.
+        # An absent slug or failed catalog probe never proves availability.
         n = classify_nesting(
             "codex", "subagents", root, [], {}, home,
             codex_models=["custom-model"], run=model_probe,
         )
-        assert n["status"] == "warn" and "could not be verified" in n["detail"], n
+        assert n["status"] == "hard_stop" and "could not be verified" in n["detail"], n
         for bad_probe in (
             _fake_runner({}),
             _fake_runner({"codex debug models": (0, "not json", "")}),
         ):
             n = classify_nesting(
                 "codex", "subagents", root, [], {}, home,
-                codex_models=["gpt-5.6-sol"], run=bad_probe,
+                codex_models=["engine-b"], run=bad_probe,
             )
-            assert n["status"] == "warn" and "could not be verified" in n["detail"], n
+            assert n["status"] == "hard_stop" and "could not be verified" in n["detail"], n
 
         n = classify_nesting("codex", "subagents", root, [], {}, home)
         assert n["status"] == "hard_stop" and "absent" in n["detail"] and n["fix"] == _FIX_CODEX and n["sources"] == [], n
@@ -1764,21 +1781,20 @@ def _run_self_test() -> int:
         (home / ".codex" / "config.toml").write_text("[agents]\nmax_depth = 2\n", encoding="utf-8")
         n = classify_nesting("codex", "subagents", root, [], {}, home)
         assert n["status"] == "ok" and "max_depth = 2" in n["detail"] and n["fix"] is None, n
-        # Luna stays leaf-only even with an explicit depth-2 fallback. A legacy
-        # non-Luna V1 parent may use that depth fallback.
+        # Leaf-only executors remain excluded at depth 2. Other V1 parents may delegate.
         n = classify_nesting(
             "codex", "subagents", root, [], {}, home,
-            codex_models=["gpt-5.6-luna"], run=model_probe,
+            codex_models=[leaf], run=model_probe,
         )
         assert n["status"] == "hard_stop" and "leaf-only" in n["detail"], n
         n = classify_nesting(
             "codex", "subagents", root, [], {}, home,
-            codex_models=["gpt-5.6-luna"], run=_fake_runner({}),
+            codex_models=[leaf], run=_fake_runner({}),
         )
         assert n["status"] == "hard_stop" and "leaf-only" in n["detail"], n
         n = classify_nesting(
             "codex", "subagents", root, [], {}, home,
-            codex_models=["gpt-5.5"], run=model_probe,
+            codex_models=["legacy-parent"], run=model_probe,
         )
         assert n["status"] == "ok" and "V1 depth fallback" in n["detail"], n
         # Project layer overrides the user layer key-by-key (max_depth back to 1 -> stop).
@@ -1789,13 +1805,12 @@ def _run_self_test() -> int:
         (root / ".codex" / "config.toml").write_text("[features]\nmulti_agent_v2 = true\n", encoding="utf-8")
         n = classify_nesting("codex", "subagents", root, [], {}, home)
         assert n["status"] == "ok" and "max_depth = 2" in n["detail"], n
-        # The feature flag is irrelevant. The user layer still supplies
-        # effective max_depth=2, so a failed probe takes the generic V1 fallback.
+        # Configured depth cannot establish catalog availability.
         n = classify_nesting(
             "codex", "subagents", root, [], {}, home,
-            codex_models=["gpt-5.6-sol"], run=_fake_runner({}),
+            codex_models=["engine-b"], run=_fake_runner({}),
         )
-        assert n["status"] == "ok" and "probe failed" in n["detail"] and "max_depth = 2" in n["detail"], n
+        assert n["status"] == "hard_stop" and "could not be verified" in n["detail"], n
         (root / ".codex" / "config.toml").write_text("[features]\nmulti_agent_v2 = false\n", encoding="utf-8")
         assert classify_nesting("codex", "subagents", root, [], {}, home)["status"] == "ok"  # user max_depth=2 still merged
         # A boolean/str max_depth is not an int >= 2.
@@ -1807,10 +1822,13 @@ def _run_self_test() -> int:
         (root / ".codex" / "config.toml").write_text("[agents\nmax_depth = 2\n", encoding="utf-8")
         n = classify_nesting("codex", "subagents", root, [], {}, home)
         assert n["status"] == "warn" and "could not parse" in n["detail"] and n["fix"] is None, n
-        # ...and the same warn lands in `warnings` (not reasons) through the full assembly.
-        res = preflight(root, host="codex", tier="subagents", run=_fake_runner(_ALL_OK), which=_fake_which(["uv"]), env={}, home=home)
-        assert res["nesting"]["status"] == "warn" and any(x.startswith("nesting: could not parse") for x in res["warnings"]), res
-        assert not any("nested subagents unavailable" in x for x in res["hard_stop_reasons"]), res["hard_stop_reasons"]
+        # A malformed candidate config cannot supply the trusted policy.
+        account = {"models": [{"slug": _model_policy().configured_model(), "visibility": "list",
+                               "supported_in_api": True, "multi_agent_version": "v2"}]}
+        res = preflight(root, host="codex", tier="subagents",
+                        run=_fake_runner({**_ALL_OK, "codex debug models": (0, json.dumps(account), "")}),
+                        which=_fake_which(["uv"]), env={}, home=home)
+        assert res["nesting"]["status"] == "ok" and "V2" in res["nesting"]["detail"], res
         # Non-UTF-8 project file -> warn (never a traceback).
         (root / ".codex" / "config.toml").write_bytes(b"\xff\xfe[agents]\nmax_depth = 2\n")
         n = classify_nesting("codex", "subagents", root, [], {}, home)
@@ -1822,13 +1840,12 @@ def _run_self_test() -> int:
         n = classify_nesting("codex", "subagents", root, [], {}, home)
         assert n["status"] == "ok" and "max_depth = 2" in n["detail"] and len(n["sources"]) == 2, n
         (root / ".codex" / "config.toml").unlink()
-        # Older callers that do not pass --codex-nesting-models still classify the
-        # effective top-level configured model instead of relying on the stale flag.
+        # A user default cannot substitute for a missing selection.
         (home / ".codex" / "config.toml").write_text(
-            'model = "gpt-5.6-sol"\n[agents]\nmax_depth = 1\n', encoding="utf-8"
+            'model = "engine-b"\n[agents]\nmax_depth = 1\n', encoding="utf-8"
         )
         n = classify_nesting("codex", "subagents", root, [], {}, home, run=model_probe)
-        assert n["status"] == "ok" and "V2" in n["detail"], n
+        assert n["status"] == "hard_stop" and "no Codex nesting model" in n["detail"], n
         # CODEX_HOME relocates the user config.
         alt = root / "alt-codex-home"; alt.mkdir()
         (alt / "config.toml").write_text("[agents]\nmax_depth = 3\n", encoding="utf-8")
@@ -1996,7 +2013,7 @@ def _run_self_test() -> int:
         (d1 / "bmad-retrospective").mkdir()
         (root / "AGENTS.md").write_text("<!-- bmad:context -->\nx\n<!-- /bmad:context -->\n")
         (home / ".codex" / "config.toml").write_text("[agents]\nmax_depth = 2\n", encoding="utf-8")
-        common = dict(run=_fake_runner(_ALL_OK), which=_fake_which(["uv", "claude", "codex"]), env={}, home=home)
+        common = dict(run=_fake_runner({**_ALL_OK, "codex debug models": (0, json.dumps(account), "")}), which=_fake_which(["uv", "claude", "codex"]), env={}, home=home)
         res = preflight(
             root, host="codex", tier="subagents",
             require_skills=["bmad-build-auto", "bmad-sprint-planning", "bmad-retrospective"],
@@ -2051,7 +2068,7 @@ def _run_self_test() -> int:
         res = preflight(root, host="claude-code", tier="subagents", run=_fake_runner(_ALL_OK), which=_fake_which(["uv"]), env={_CLAUDE_DEPTH_ENV: "1"}, home=home)
         assert any(x.startswith("nested subagents unavailable on claude-code:") and _FIX_CLAUDE in x for x in res["hard_stop_reasons"]), res
         # ...and the cli_phases exemption clears it even with the bad env.
-        res = preflight(root, host="claude-code", tier="subagents", cli_phases=["build", "followup_review"], run=_fake_runner(_ALL_OK), which=_fake_which(["uv"]), env={_CLAUDE_DEPTH_ENV: "1"}, home=home)
+        res = preflight(root, host="claude-code", tier="subagents", cli_phases=["build", "followup_review", "final_convergence"], run=_fake_runner(_ALL_OK), which=_fake_which(["uv"]), env={_CLAUDE_DEPTH_ENV: "1"}, home=home)
         assert res["nesting"]["status"] == "ok" and res["hard_stop"] is False, res
         # nesting warn (other host) lands in warnings, not reasons.
         res = preflight(root, host="other", tier="subagents", run=_fake_runner(_ALL_OK), which=_fake_which(["uv"]), env={}, home=home)
@@ -2144,12 +2161,12 @@ def _run_self_test() -> int:
         _write_bmad_project(root, layers=False)
         # Full mode through argv (real git on the sandbox: not a repo -> hard stop -> exit 1; the
         # CSV parsing tolerates spaces/empties; a RELATIVE skills dir resolves against --project-root;
-        # --cli-phases build+followup_review exempts nesting; --cross-model-tool passthrough).
+        # --cli-phases covering all three parents exempts nesting; --cross-model-tool passthrough).
         rc, out = cli(
             "--project-root", str(root), "--host", "codex", "--tier", "subagents",
             "--require-skills", " bmad-build-auto, bmad-sprint-planning ,, bmad-retrospective ",
             "--skills-dirs", f".claude/skills, {d2} ,",
-            "--cli-phases", " build , followup_review ", "--cross-model-tool", "claude",
+            "--cli-phases", " build , followup_review , final_convergence ", "--cross-model-tool", "claude",
             "--expected-branch", "story/1-1-x", "--tea-enabled", "--detect-framework-ci",
         )
         assert rc == 1 and out["hard_stop"] is True, out
@@ -2251,12 +2268,8 @@ def main() -> int:
     parser.add_argument("--detect-framework-ci", action="store_true", help="Also detect test-framework configs (first-run step 2); else framework is null.")
     parser.add_argument("--tea-enabled", action="store_true", help="Also probe _bmad/tea/config.yaml (warn only); else tea_config is null.")
     parser.add_argument("--cross-model-tool", help="code_review.cross_model_layer value (codex|claude|opencode); its binary must be on PATH.")
+    parser.add_argument("--model-catalog", help="Fresh native Codex executor catalog JSON. Omit for the CLI account.")
     parser.add_argument("--cli-phases", default="", help="CSV of delegation.cli_phases keys (build, followup_review and final_convergence all routed ⇒ nesting exempt).")
-    parser.add_argument(
-        "--codex-nesting-models",
-        default="",
-        help="CSV of resolved Codex models for in-tool build/followup_review delegates that spawn nested review agents.",
-    )
     parser.add_argument("--story-source", default="sprint", help="Story source: sprint (default, sprint-status.yaml) | stories (a bmad-spec spec folder).")
     parser.add_argument("--spec-folder", help="Stories mode only: the spec folder to verify (stories.yaml + SPEC.md must exist).")
     args = parser.parse_args()
@@ -2281,7 +2294,7 @@ def main() -> int:
 
     if args.central_config_only:
         extras = [
-            n for n in ("host", "tier", "expected_branch", "require_skills", "skills_dirs", "cross_model_tool", "cli_phases", "codex_nesting_models", "spec_folder")
+            n for n in ("host", "tier", "expected_branch", "require_skills", "skills_dirs", "cross_model_tool", "cli_phases", "model_catalog", "spec_folder")
             if getattr(args, n)
         ] + [n for n in ("detect_framework_ci", "tea_enabled") if getattr(args, n)] \
             + (["story_source"] if args.story_source != "sprint" else [])
@@ -2309,12 +2322,12 @@ def main() -> int:
     if require_skills and not skills_dirs:
         return usage_error("--require-skills given without --skills-dirs")
     cli_phases = [s.strip() for s in args.cli_phases.split(",") if s.strip()]
-    codex_nesting_models = [
-        s.strip() for s in args.codex_nesting_models.split(",") if s.strip()
-    ]
-    if codex_nesting_models and args.host != "codex":
-        return usage_error("--codex-nesting-models requires --host codex")
-
+    if args.model_catalog and args.host != "codex":
+        return usage_error("--model-catalog requires --host codex")
+    try:
+        entries = _model_policy().read_catalog(args.model_catalog) if args.model_catalog else None
+    except ValueError as exc:
+        return usage_error(str(exc))
     result = preflight(
         project_root,
         host=args.host,
@@ -2326,7 +2339,7 @@ def main() -> int:
         tea_enabled=args.tea_enabled,
         cross_model_tool=args.cross_model_tool or None,
         cli_phases=cli_phases,
-        codex_nesting_models=codex_nesting_models,
+        catalog_entries=entries,
         story_source=args.story_source,
         # Same rule as --skills-dirs: `~` expanded, a relative path joins the project root.
         spec_folder=(lambda p: p if p.is_absolute() else project_root / p)(

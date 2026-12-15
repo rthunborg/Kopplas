@@ -18,7 +18,7 @@ The keys are the ``phase_profiles`` keys (``build``, ``followup_review``, ``secu
 ``retrospective``, ``deferred_reconcile``); the value names the *tool* (``claude`` | ``codex`` |
 ``opencode``). Model + effort come from that tool's block of the phase's profile
 (``phase_profiles[phase]`` -> ``profiles[<profile>][<tool>]``): ``claude.model`` + ``claude.effort``,
-``codex.model`` + ``codex.reasoning_effort``, ``opencode.model`` + ``opencode.variant`` — opencode's
+the trusted project model + ``codex.reasoning_effort``, ``opencode.model`` + ``opencode.variant`` — opencode's
 two are BOTH optional (blank => inherit the user's opencode defaults). Nothing here changes the
 profiles or the in-tool tiers — a phase absent from ``cli_phases`` is reported ``routed: false``
 and the orchestrator uses its normal tier. Resolution is key-agnostic: any ``phase_profiles`` key
@@ -98,7 +98,7 @@ real run per tool of the layer command shape:
   ``--allowedTools`` (alias ``--allowed-tools``) auto-approves exactly those tools in print mode; any
   other tool call is denied non-interactively, which keeps the reviewer read-only.
 
-Usage:
+Usage (both Codex command modes require --route-state STATE and --story-key KEY):
     cli_delegate.py --phase PHASE --config FILE --project-root DIR \\
         [--story-key KEY] [--label L] [--host claude-code|codex|opencode] [--no-auth-probe] [--mkdir]
     cli_delegate.py --layer-argv --config FILE --project-root DIR [--tool codex|claude|opencode]
@@ -159,7 +159,7 @@ _LAYER_CLAUDE_TOOLS = "Read,Grep,Glob"
 # must stay free of `"`, `$`, backticks and backslashes — and of `'''`, the TOML literal-string fence
 # build_auto_custom.py wraps the instruction in. _check_prompt_shell_safe() enforces this.
 CROSS_MODEL_REVIEW_PROMPT = (
-    "You are an independent code reviewer using the configured diverse-review model/profile. Read the unified diff at "
+    "You are an independent code reviewer using the configured diverse-review model/profile. Apply docs/process/mvp.md to the current scope. Read the unified diff at "
     "<DIFF_FILE> completely - it is the full change under review - and review it; you may read files "
     "in the current repository that the diff references, read-only. Look for what is missing, not "
     "only what is wrong: correctness bugs, unhandled edge cases, regressions, missing or weak tests, "
@@ -377,12 +377,26 @@ def _capture_dir() -> Path:
 
 def _normalize_tool(tool_raw: str) -> str:
     """``claude-code`` is accepted as an alias of ``claude`` (the delegation.host spelling)."""
+    tool_raw = tool_raw.strip()
     return "claude" if tool_raw == "claude-code" else tool_raw
 
 
-def _model_effort(profiles: dict, profile: str, tool: str) -> tuple[str | None, str | None, list[str]]:
+def _codex_policy():
+    try:
+        import model_policy
+        return model_policy
+    except ModuleNotFoundError:
+        # Some offline generators import this file by path.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("model_policy", Path(__file__).with_name("model_policy.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+
+def _model_effort(profiles: dict, profile: str, tool: str, *, codex_catalog=None, phase=None, cwd=None) -> tuple[str | None, str | None, list[str]]:
     """Model + effort for ``profile``'s ``tool`` block, with the per-tool rules shared by
-    ``resolve()`` and ``resolve_layer()``: claude needs ``model`` + ``effort``, codex ``model`` +
+    ``resolve()`` and ``resolve_layer()``: claude needs ``model`` + ``effort``, codex the project model and
     ``reasoning_effort``; opencode's ``model`` and ``variant`` are BOTH optional (blank => None,
     inherit the user's opencode defaults) — a missing value is NOT an error there.
     """
@@ -399,7 +413,16 @@ def _model_effort(profiles: dict, profile: str, tool: str) -> tuple[str | None, 
         return (tool_block.get("model") or None), (tool_block.get("variant") or None), errors
     if not tool_block or not isinstance(tool_block, dict):
         return None, None, [f"profile '{profile}' has no '{tool}' block"]
-    model = tool_block.get("model")
+    if tool == "codex":
+        # Rendering a static template is offline. A CLI launch always supplies
+        # its fresh account catalog, including when resuming an existing task.
+        policy = _codex_policy()
+        try:
+            model = policy.configured_model() if codex_catalog is None else policy.resolve(codex_catalog, phase=phase, cwd=cwd)
+        except ValueError as exc:
+            return None, None, [str(exc)]
+    else:
+        model = tool_block.get("model")
     # claude uses `effort`; codex uses `reasoning_effort`.
     effort_key = "effort" if tool == "claude" else "reasoning_effort"
     effort = tool_block.get(effort_key)
@@ -433,6 +456,7 @@ def resolve(
     story_key: str = "story",
     label: str | None = None,
     codex_effort: str | None = None,
+    codex_catalog: list | None = None,
 ) -> dict:
     """Build the external-CLI plan for ``phase`` from the config text. Pure.
 
@@ -441,7 +465,7 @@ def resolve(
     full plan dict (tool/model/effort/argv/cwd/capture/result-source) when it is.
     On a resolution error (unknown phase, bad tool, missing profile block) the
     dict carries a non-empty ``errors`` list and ``routed`` reflects the intent.
-    Key-agnostic: no phase is treated specially (no wall-clock cap for any phase).
+    Codex critical phases require High. No phase has a wall-clock cap.
     """
     lines = config_text.splitlines()
     cli_phases = parse_cli_phases(lines)
@@ -462,13 +486,18 @@ def resolve(
     profiles = parse_profiles(config_text)
     model = effort = None
     if profile and tool in TOOL_BINARY:
-        model, effort, errs = _model_effort(profiles, profile, tool)
+        model, effort, errs = _model_effort(profiles, profile, tool, codex_catalog=codex_catalog, phase=phase, cwd=project_root)
         errors.extend(errs)
     if codex_effort is not None:
-        if tool != "codex" or codex_effort not in ("low", "medium", "high"):
-            errors.append("codex_effort requires a Codex route and low, medium or high")
-        else:
-            effort = codex_effort
+        if tool != "codex":
+            errors.append("codex_effort requires a Codex route")
+        effort = codex_effort
+    if tool == "codex":
+        if effort not in ("low", "medium", "high"):
+            errors.append("codex_effort requires low, medium or high")
+        if (phase in ("security_layer", "architecture", "architecture_decision", "conflict_resolution")
+                or profile == "critical") and effort != "high":
+            errors.append("critical work requires high effort")
 
     root, _ = _portable_project_root(project_root)
     cap_dir = _capture_dir()
@@ -722,6 +751,7 @@ def resolve_layer(
     timeout_bin: str | None = None,
     platform: str | None = None,
     codex_effort: str | None = None,
+    codex_catalog: list | None = None,
 ) -> dict:
     """Build the auto-bmad-cross-model review layer's command from the runtime config. Pure.
 
@@ -756,14 +786,18 @@ def resolve_layer(
     out["profile"] = profile
 
     if profile and tool_name in TOOL_BINARY:
-        model, effort, errs = _model_effort(parse_profiles(config_text), profile, tool_name)
+        model, effort, errs = _model_effort(parse_profiles(config_text), profile, tool_name, codex_catalog=codex_catalog)
         errors.extend(errs)
         out["model"], out["effort"] = model, effort
     if codex_effort is not None:
-        if tool_name != "codex" or codex_effort not in ("low", "medium", "high"):
-            errors.append("codex_effort requires a Codex route and low, medium or high")
-        else:
-            out["effort"] = codex_effort
+        if tool_name != "codex":
+            errors.append("codex_effort requires a Codex route")
+        out["effort"] = codex_effort
+    if tool_name == "codex":
+        if out["effort"] not in ("low", "medium", "high"):
+            errors.append("codex_effort requires low, medium or high")
+        if profile == "critical" and out["effort"] != "high":
+            errors.append("critical work requires high effort")
 
     root, root_is_absolute = _portable_project_root(project_root)
     if not root_is_absolute:
@@ -924,7 +958,7 @@ def _has_bmad_skills(d: Path) -> bool:
         return False
 
 
-def _probe_auth(tool: str) -> tuple[str, str | None]:
+def _probe_auth(tool: str, executable: str | None = None) -> tuple[str, str | None]:
     """Return (status, error). status in ok|failed|unknown."""
     try:
         if tool == "claude":
@@ -941,7 +975,7 @@ def _probe_auth(tool: str) -> tuple[str, str | None]:
             return ("ok", None) if logged else ("failed", "not logged in")
         elif tool == "codex":
             p = subprocess.run(
-                ["codex", "login", "status"],
+                [executable or "codex", "login", "status"],
                 capture_output=True, text=True, timeout=_AUTH_PROBE_TIMEOUT,
             )
             out = (p.stdout or "") + (p.stderr or "")
@@ -983,7 +1017,7 @@ def validate(
     root = Path(project_root)
     errors: list[str] = list(plan.get("errors") or [])
 
-    binary = TOOL_BINARY.get(tool)
+    binary = plan.get("executor") or TOOL_BINARY.get(tool)
     binary_path = shutil.which(binary) if binary else None
     if not binary_path:
         errors.append(f"CLI binary '{binary}' not on PATH (route {plan['phase']} needs it)")
@@ -996,14 +1030,14 @@ def validate(
         )
 
     is_host_tool = host is not None and _HOST_TOOL.get(host) == tool
-    if is_host_tool:
+    if is_host_tool and not plan.get("executor"):
         auth, auth_err = "skipped (host tool)", None
     elif not run_auth_probe:
         auth, auth_err = "skipped (probe disabled)", None
     elif not binary_path:
         auth, auth_err = "unknown", "binary not on PATH"
     else:
-        auth, auth_err = _probe_auth(tool)
+        auth, auth_err = (_probe_auth(tool, plan["executor"]) if plan.get("executor") else _probe_auth(tool))
         if auth == "failed":
             errors.append(f"'{tool}' CLI is not authenticated ({auth_err}); run its login first")
 
@@ -1312,14 +1346,14 @@ def _run_self_test() -> int:
         "      model: opus\n"
         "      effort: xhigh\n"
         "    codex:\n"
-        "      model: gpt-5.5\n"
-        "      reasoning_effort: xhigh\n"
+        "      model: unused-profile-id\n"
+        "      reasoning_effort: high\n"
         "    opencode:\n"
         "      model: anthropic/claude-opus-4-5\n"
         "      variant: high\n"
         "  ab-alt-deep:\n"
         "    claude: {model: sonnet, effort: xhigh}\n"     # inline tool maps (config.yaml style)
-        "    codex: {model: gpt-5.4, reasoning_effort: xhigh}\n"
+        "    codex: {model: unused-review-id, reasoning_effort: high}\n"
         "    opencode: {model: \"\", variant: \"\"}\n"
         "  ab-blank:\n"
         "    opencode:\n"
@@ -1354,12 +1388,12 @@ def _run_self_test() -> int:
     # --- codex arm ---
     cx = resolve("build", cfg, "/proj", story_key="1-2-auth")
     assert cx["routed"] and not cx["errors"], cx
-    assert cx["tool"] == "codex" and cx["model"] == "gpt-5.5" and cx["effort"] == "xhigh", cx
+    assert cx["tool"] == "codex" and cx["model"] == _codex_policy().configured_model() and cx["effort"] == "high", cx
     a = cx["argv"]
     assert a[:2] == ["codex", "exec"], a
-    assert "-m" in a and a[a.index("-m") + 1] == "gpt-5.5", a
+    assert "-m" in a and a[a.index("-m") + 1] == _codex_policy().configured_model(), a
     # codex effort is set via `-c model_reasoning_effort=`, NEVER `--effort`.
-    assert "-c" in a and "model_reasoning_effort=xhigh" in a, a
+    assert "-c" in a and "model_reasoning_effort=high" in a, a
     assert "--effort" not in a, a
     # codex bypasses approvals AND its OS sandbox (no `-s` mode): workspace-write/read-only spawn
     # bubblewrap, which can't create a namespace inside a nested container.
@@ -1534,11 +1568,11 @@ def _run_self_test() -> int:
     # codex (from code_review.cross_model_layer: codex; profile ab-alt-deep, inline codex map).
     ly = resolve_layer(cfg, "/proj", timeout_bin="", platform="posix")
     assert ly["ok"] and ly["enabled"] and ly["tool"] == "codex" and ly["profile"] == "ab-alt-deep", ly
-    assert ly["model"] == "gpt-5.4" and ly["effort"] == "xhigh" and ly["timeout_bin"] is None, ly
+    assert ly["model"] == _codex_policy().configured_model() and ly["effort"] == "high" and ly["timeout_bin"] is None, ly
     assert ly["prompt"] == CROSS_MODEL_REVIEW_PROMPT and not ly["errors"], ly
     cmd = ly["command"]
     assert "\n" not in cmd, cmd  # ONE shell line
-    assert cmd.startswith('cd "/proj" && codex exec -m gpt-5.4 -c model_reasoning_effort=xhigh '), cmd
+    assert cmd.startswith(f'cd "/proj" && codex exec -m {_codex_policy().configured_model()} -c model_reasoning_effort=high '), cmd
     assert "-c approval_policy=never -s read-only" in cmd, cmd     # `-a never` is rejected by codex exec
     assert " -a never" not in cmd and "--dangerously" not in cmd, cmd
     assert '-C "/proj" --ephemeral -o "<DIFF_FILE>.review" "' + CROSS_MODEL_REVIEW_PROMPT + '" </dev/null >/dev/null 2>&1 && cat "<DIFF_FILE>.review"' in cmd, cmd
@@ -1646,15 +1680,8 @@ def _run_self_test() -> int:
         me = str(Path(__file__).resolve())
         p = subprocess.run([sys.executable, me, "--layer-argv", "--config", str(cfg_file), "--project-root", ld],
                            capture_output=True, text=True, timeout=60)
-        assert p.returncode == 0, (p.returncode, p.stdout, p.stderr)
         j = json.loads(p.stdout)
-        expected_root, _ = _portable_project_root(os.path.abspath(ld))
-        escaped_root = expected_root.replace("'", "''")
-        expected_prefix = (
-            f'cmd.exe /d /s /c \'cd /d "{escaped_root}" && '
-            if os.name == "nt" else f'cd "{expected_root}" && '
-        )
-        assert j["ok"] and j["enabled"] and j["tool"] == "codex" and j["command"].startswith(expected_prefix), j
+        assert p.returncode == 2 and "--route-state" in j["error"] and "command" not in j, j
         p = subprocess.run([sys.executable, me, "--layer-argv", "--config", str(cfg_file), "--project-root", ld, "--tool", "opencode"],
                            capture_output=True, text=True, timeout=60)
         j = json.loads(p.stdout)
@@ -1842,6 +1869,7 @@ def main() -> int:
     parser.add_argument("--self-test", action="store_true", help="Run internal tests and exit.")
     parser.add_argument("--layer-argv", action="store_true", help="Build the auto-bmad-cross-model review layer's shell command (baked into _bmad/custom/bmad-build-auto.toml by build_auto_custom.py) from code_review.cross_model_layer + phase_profiles.cross_model_layer. Needs --config and --project-root; --tool overrides the config value.")
     parser.add_argument("--tool", help="--layer-argv only: force the external tool (codex|claude|opencode; '' = disabled) instead of reading code_review.cross_model_layer.")
+    parser.add_argument("--route-state", help="Recorded assignment identity, risk domains and effort floor")
     parser.add_argument("--codex-effort", choices=("low", "medium", "high"), help="Owner-authorized effort override for a Codex phase or review layer; pass the persisted effort-policy selection.")
     parser.add_argument("--wait", action="store_true", help="Block until a detached routed delegate exits, then print a verdict JSON. MUST be launched BACKGROUNDED (a foreground wait hits the host's ~10-min shell cap). Prefer --once on a host that re-invokes you when a background task exits.")
     parser.add_argument("--once", action="store_true", help="Classify a delegate ONCE and exit immediately (no loop): exited / dead-no-sentinel / running. For notify-capable hosts — background the delegate itself, then call --once on wake.")
@@ -1854,7 +1882,7 @@ def main() -> int:
     parser.add_argument("--phase", help="Pipeline phase key — a phase_profiles key (e.g. build, followup_review, retrospective).")
     parser.add_argument("--config", help="Path to the runtime config.yaml.")
     parser.add_argument("--project-root", help="Project root (cwd for the child; codex -C / opencode --dir; inlined absolute into the layer command).")
-    parser.add_argument("--story-key", default="story", help="Story key, for unique capture filenames.")
+    parser.add_argument("--story-key", help="Story identity, required for recorded dispatch.")
     parser.add_argument("--label", help="Extra capture-filename suffix; use a distinct one per repeated delegate of the same phase (e.g. pass-2 for a second follow-up review) so their capture logs don't collide.")
     parser.add_argument("--host", help="Resolved host (claude-code|codex|opencode); skips the auth probe for the host tool. Any other value (e.g. 'auto') ⇒ probe always.")
     parser.add_argument("--no-auth-probe", action="store_true", help="Skip the live auth probe (resolution + binary/skills only).")
@@ -1897,13 +1925,47 @@ def main() -> int:
         print(json.dumps({"status": "error", "message": f"config unreadable: {cfg_path}: {exc}"}))
         return 2
 
+    from model_policy import catalog, codex_executable
+    lines = config_text.splitlines()
+    layer_tool = args.tool if args.tool is not None else parse_block_scalars(lines, "code_review").get("cross_model_layer", "")
+    route_tool = _normalize_tool(layer_tool if args.layer_argv else parse_cli_phases(lines).get(args.phase, ""))
+    entries = None
+    if route_tool == "codex" or args.route_state:
+        from state_update import ContractError, full_state, load_state, validated_launch_route
+        try:
+            if route_tool == "codex" and not args.route_state:
+                raise ValueError("Codex launch requires --route-state")
+            if args.route_state:
+                if not args.story_key:
+                    raise ValueError("recorded launch requires --story-key")
+                capsule = full_state(load_state(Path(args.route_state)))
+                phase = "cross_model_layer" if args.layer_argv else args.phase
+                recorded = validated_launch_route(capsule)
+                if (recorded["phase"] != phase or recorded["route"] != "cli:" + route_tool
+                        or recorded["profile"] != parse_phase_profiles(lines).get(phase)
+                        or capsule.get("story_key") != args.story_key):
+                    raise ValueError("persisted route does not match this CLI assignment")
+                if route_tool == "codex":
+                    if args.codex_effort and args.codex_effort != recorded["effort"]:
+                        raise ValueError("record the new effort before launch")
+                    args.codex_effort = recorded["effort"]
+            if route_tool == "codex":
+                entries = catalog(cwd=args.project_root)
+        except (ContractError, ValueError, OSError) as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}))
+            return 2
     if args.layer_argv:
         # abspath (not resolve): absolute as the user spelled it, symlinks untouched.
-        layer = resolve_layer(config_text, os.path.abspath(args.project_root), tool=args.tool, codex_effort=args.codex_effort)
+        layer = resolve_layer(config_text, os.path.abspath(args.project_root), tool=args.tool, codex_effort=args.codex_effort, codex_catalog=entries)
+        if route_tool == "codex" and layer.get("ok"):
+            executor = codex_executable()
+            quoted = '"' + executor + '"' if os.name == "nt" else shlex.quote(executor)
+            layer["command"] = layer["command"].replace("codex exec", quoted + " exec", 1)
+            layer["executor"] = executor
         print(json.dumps(layer, indent=2))
         return 0 if layer["ok"] else 2
 
-    plan = resolve(args.phase, config_text, args.project_root, args.story_key, args.label, codex_effort=args.codex_effort)
+    plan = resolve(args.phase, config_text, args.project_root, args.story_key or "story", args.label, codex_effort=args.codex_effort, codex_catalog=entries)
     if not plan.get("routed"):
         print(json.dumps(plan, indent=2))
         return 0
@@ -1911,6 +1973,11 @@ def main() -> int:
         print(json.dumps(plan, indent=2))
         return 2
 
+    if route_tool == "codex":
+        plan["argv"][0] = codex_executable()
+        plan["executor"] = plan["argv"][0]
+        plan["launch_cmd"] = _build_launch_cmd(plan["argv"], plan["cwd"], plan["capture_log"],
+                                               plan["exit_file"], plan["prompt_file"], plan["prompt_via"])
     validate(plan, args.project_root, host=args.host, run_auth_probe=not args.no_auth_probe)
     if args.mkdir:
         _capture_dir().mkdir(parents=True, exist_ok=True)

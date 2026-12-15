@@ -101,7 +101,7 @@ findings and regressions introduced by the fixes. Reuse unchanged evidence only
 when its recorded revision, command, inputs and environment still support the
 same claim; identify what was reused and rerun checks invalidated by the change.
 Required exact-head CI evidence remains required. Route sensitive contract,
-authorization, tenancy, money or integrity judgments to Sol High under the
+authorization, tenancy, money or integrity judgments to the project model at High effort under the
 [model-routing policy](agent-model-routing.md); retain independent review and
 the existing three-round limit.
 
@@ -135,8 +135,8 @@ The one-final-epic-PR rule above remains for backend-only fresh epics and legacy
 runs. Fresh ordinary sequential epics with any approved UI scope automatically
 use an isolated main-target PR per story, including backend prerequisites, under
 [the strategy protocol](../../.agents/skills/auto-bmad/references/sequential-pr-strategy.md).
-This changes no single-story or explicit parallel route and never hot-upgrades
-an existing run. Publication is distinct from acceptance, merge and completion.
+This leaves single-story and explicit parallel publication unchanged and preserves
+an existing run's publication strategy. Apply current routing on the next operation. Publication is distinct from acceptance, merge and completion.
 
 ## Bounded operating context
 

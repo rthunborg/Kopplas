@@ -1,0 +1,6 @@
+- id: "1"
+  title: "Enforce permanent terminal job status before Material usage admission"
+  description: "Make done and cancelled job status permanent through the approved guard and checked status-update path. Verify the approved database and My Day cases without reopening terminal jobs or implementing Material usage."
+  spec_checkpoint: false
+  done_checkpoint: false
+  invoke_dev_with: "Run only the assigned terminal-job prerequisite from this spec folder and story ID. Require the exact Coordinator admission and release before any implementation. Preserve the approved contract, independent High review, holder and migration order, and all required acceptance tests."

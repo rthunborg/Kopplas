@@ -42,13 +42,10 @@ production migration approval and compatibility policy before further applicatio
 
 ## Agent Model and Effort
 
-Use `gpt-6.1-sol` by default for Codex primary agents, generic subagents, named
-roles and external Codex review. Owner-authorized exception: non-sensitive
-planning, coordination, readiness assessment and task decomposition may use
-`gpt-6-astra` with `low` effort (GPT-6 Astra Light in the UI). This applies to
-primary agents and planning/coordination subagents. Keep implementation and
-review delegates explicitly on Sol; never inherit Astra into those roles.
-Sensitive decisions require a `gpt-6.1-sol` High delegate, even inside planning. Use `low` by default for ordinary
+Use the protected workflow's top-level `model` in `.codex/config.toml` for every Codex operation, including
+planning, coordination, primary agents, generic and named delegates, nested
+work and independent CLI review. Sensitive decisions require High effort in
+a delegate, even inside planning. Use `low` by default for ordinary
 BMAD development AND review, including implementation, documentation, planning
 and follow-up review; `high` for tenant isolation, tenancy/provisioning, RBAC,
 permissions, authentication/authorization, security/RLS, secrets/public tokens,
@@ -56,9 +53,15 @@ money/tax, transactional integrity and critical conflict resolution. Use Medium
 only when a non-sensitive Low attempt needs additional reasoning. This owner
 decision supersedes the installed BMAD instructions' older model preferences.
 
+Owner decision — 2026-12-14. Resolve once per turn, dispatch, retry or review,
+including resumed work. Verify exact availability and capability on the executing
+host. Stop if unavailable. Never fall back to a session, profile or saved model.
+Let an executing inference finish. Preserve prior evidence and the same-task
+effort floor. A model change alone neither grants credit nor requires a rerun.
+
 Apply the policy to every nested handoff as well as the orchestrator. Record
 BMAD route choices before dispatch, retain independent review, and escalate an
-in-flight task's effort with a recorded reason instead of changing models.
+in-flight task's effort with a recorded reason.
 Effort selection and escalation are already authorized: never ask permission
 for them. A Low orchestrator explicitly spawns a High delegate for sensitive
 work; every nested implementation/review handoff does the same. Select from
@@ -70,25 +73,24 @@ phase defaults, task-specific overrides and session reload limits.
 
 ## Development completion policy
 
-**Owner decision — 2026-10-19:** Follow [development completion and release validation](docs/process/development-completion-policy.md). Ordinary completion requires applicable static/build checks, focused unit/integration integrity evidence, independent review and essential browser smoke. Track exhaustive browser matrices, screenshots, visual/manual checks and polish as deferred release validation; never mark unexecuted work passed. Distinguish development complete from release ready. After two failed attempts choose a simpler safe route or record blocker owner, evidence, next action and resume condition. Reuse unchanged independent review with verified provenance. Keep heartbeats compact. Deliver one final epic PR; concrete narrow prerequisites are allowed, while split publication needs owner approval before publication. Existing paused chats stay paused until explicitly resumed. Preserve resource guard, sensitive review, scope and merge/deployment approval boundaries.
+Read [MVP policy](docs/process/mvp.md) at launch and resume. Include its path in each handoff. Preserve independent review and truthful evidence under [development completion](docs/process/development-completion-policy.md).
+
+## Local resource management
+
+Use Resource Guard for managed resources when its hooks are enabled. If the
+hooks are explicitly disabled, manage resources locally without requiring Guard
+admission or context. This also applies to the Guard steps in
+[local setup](docs/process/local-setup.md). Missing context alone does not mean
+the hooks are disabled. In either mode, isolate resources by project, verify
+ownership and clean up only resources you own.
 
 ## Parallel development ownership
 
-Ordinary Auto-BMAD epic runs remain sequential. Concurrent story implementation
-requires the opt-in coordinator/worker protocol in
-[docs/process/parallel-auto-bmad.md](docs/process/parallel-auto-bmad.md), explicit
-shared claims and separate worktrees. A copied epic anchor is not a new assignment.
-Keep existing legacy sessions excluded by their actual write scope. Only the
-coordinator updates aggregate progress and integrates verified worker results.
-Do not hot-upgrade a running loop or use heartbeat age alone to take its work.
-
-## Preview deployments and production merges
-
-**Owner decision — 2026-11-03:** [Automatic deployments and merged-main Preview delivery are restored](docs/process/automatic-deployment-delivery-2026-11-03.md). Production remains the existing `main` Git integration; `codex/merged-main-preview` mirrors merged main for its distinct stable Preview. This supersedes the October16 Preview disable and the corresponding October25 restrictions. Existing required CI, independent review and merge requirements remain; do not run automatic post-merge retry/redeployment loops. The owner separately authorized the current-main production deployment. Keep actual provider and backend evidence separate from release readiness; `release_ready=false` remains until its existing release-validation requirements are met.
+Use [the current controller](docs/process/parallel-auto-bmad.md) for concurrent assignments. Separate writable branches and worktrees may overlap in paths. One team per module, six teams maximum. One integrator handles shared changes and migration numbering. Preserve actual shared resources and existing assignments.
 
 ## Code Review Rules
 
-- Future completed implementation stories must contain one author-written `## Suggested Review Order`, following [the project convention](docs/process/review-order.md). The implementation/fix author refreshes rationale, verified stops and evidence after fixes; reviewers check it against the final change. Use the project BMAD hooks and section scaffold; do not backfill historical stories. The auto-bmad root delegates this work and never authors story code or spec content.
+- Future completed implementation stories must contain one author-written `## Suggested Review Order`, following [the project convention](docs/process/review-order.md). The implementation/fix author refreshes rationale, verified stops and evidence after fixes; reviewers check it against the final change. Use the section scaffold and any enabled project BMAD hooks; do not backfill historical stories. The auto-bmad root delegates this work and never authors story code or spec content.
 
 - Report concrete, production-reachable defects introduced by the PR that affect correctness, security, tenant isolation, data integrity, or customer-visible output. Before reporting a missing guard, verify whether an enforced downstream validator, database constraint, trigger, or authorized wrapper already blocks the path; if it does, report only an identified bypass.
 - On follow-up commits, prioritize regressions in changed lines and unresolved consequential findings. After three completed review rounds, do not start another broad pass; limit follow-up review to regressions in the latest fixes and unresolved serious findings. Distinguish a reachable defect from optional defense-in-depth by naming the caller, authorization level, and invariant bypass.
@@ -138,20 +140,6 @@ Kopplas is a multi-tenant application for electrical contractors, built with Nex
 - The label does not bypass the remediation policy, required reviews, checks,
   or separate authorization to merge or deploy.
 
-## Manual visual acceptance — owner decision 2026-10-28
-
-Whenever an agent requests manual visual review or acceptance, its final chat
-message must end with the relevant images embedded using Markdown. Label each
-image with the screen, state, viewport and candidate revision; distinguish
-implemented captures from design references and controlled/synthetic states.
-Use absolute local image paths in Codex and durable revision-bound image links
-for PR evidence. If embedding is unavailable, provide exact clickable image
-links in that same message and explain the limitation. A PR or folder link alone
-is insufficient. For larger sets, embed the primary desktop/mobile views and
-provide exact links to the remaining acceptance images. Refresh the images after
-visual fixes, disclose missing evidence, and distinguish preliminary feedback
-from formal acceptance. Never ask the owner to locate the images themselves.
-
 ## Sequential Auto-BMAD publication — owner decision 2026-10-28
 
 Fresh ordinary sequential epics assess approved actual visible scope once: any
@@ -159,4 +147,4 @@ UI selects isolated main-target PRs for every story; no UI retains the epic PR.
 Existing anchors, 35.2, single-story and explicit parallel routes remain unchanged.
 Follow `.agents/skills/auto-bmad/references/sequential-pr-strategy.md`; keep source
 order/checkpoints, qualified merged dependencies, current-head gates and merge
-authorization. Pending review/visual/merge is resumable and never epic completion.
+authorization. Pending review/Preview/merge is resumable and never epic completion.

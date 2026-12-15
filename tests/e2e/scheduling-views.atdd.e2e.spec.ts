@@ -244,12 +244,6 @@ test.afterEach(({}, testInfo) => {
   }
   // PASSIVE-NETWORK-END hook-final
 });
-async function attachVisual(page: Page, testInfo: TestInfo, name: string) {
-  await testInfo.attach(name, {
-    body: await page.screenshot({ fullPage: false }),
-    contentType: "image/png",
-  });
-}
 async function center(locator: Locator) {
   await locator.scrollIntoViewIfNeeded(); await expect(locator).toBeVisible();
   const box = await locator.boundingBox(); if (!box) throw new Error("Actual host has no pointer bounds");
@@ -309,7 +303,7 @@ for (const host of ["Schema", "Resurser"] as const) {
     await h.fillRequired(); await h.cancel(); await expect(trigger).toBeFocused(); await expect(trigger).toBeVisible(); expect(await h.sqlBookings()).toEqual(before);
   });
 }
-test("[P1] 15.1-E2E-006 SCOPE-001 AC1 five projections, periods, filters and toolbar editor agree across later pages", async ({ schedulingViews: h }, testInfo) => {
+test("[P1] 15.1-E2E-006 SCOPE-001 AC1 five projections, periods, filters and toolbar editor agree across later pages", async ({ schedulingViews: h }) => {
   await h.seed(true); await h.signIn("manager"); await h.page.setViewportSize({ width: 1440, height: 1000 });
   const shared = [h.ids.role, h.ids.proposal, h.ids.collision, ...h.laterIds].sort();
   for (const [view, modes] of [["Schema", ["day", "week", "month"]], ["Resurser", ["day", "week"]], ["Team", ["week"]], ["Beläggning", ["day", "week", "month"]], ["Min kalender", ["day", "week"]]] as [View, ("day" | "week" | "month")[]][]) {
@@ -328,7 +322,6 @@ test("[P1] 15.1-E2E-006 SCOPE-001 AC1 five projections, periods, filters and too
         if (view === "Schema" || view === "Resurser" || view === "Min kalender") {
           await h.block(h.ids.role).scrollIntoViewIfNeeded();
         }
-        await attachVisual(h.page, testInfo, ({ Schema: "desktop-schema-week", Resurser: "desktop-resources-week", Team: "desktop-team-week", Beläggning: "desktop-capacity-week", "Min kalender": "desktop-personal-calendar-week" })[view]);
       }
       const before = await h.sqlBookings(), trigger = h.page.getByTestId("scheduling-new-booking");
       await trigger.click(); await expect(h.editor).toBeVisible(); await h.cancel(); await expect(trigger).toBeFocused();
@@ -855,20 +848,17 @@ test("[P1] 15.1-COMP-002 AC7 numeric capacity/zero budget/color/full hidden dema
     }
   }
 });
-test("[P1] 15.1-COMP-003 AC8 360x640 connected agenda/summary and failed save retry preserve unsent input", async ({ schedulingViews: h, resourcePage: page }, testInfo) => {
+test("[P1] 15.1-COMP-003 AC8 360x640 connected agenda/summary and failed save retry preserve unsent input", async ({ schedulingViews: h, resourcePage: page }) => {
   await h.seed(); await page.setViewportSize({ width: 360, height: 640 }); await h.open("Schema");
   await expect(page.locator('[aria-label="Agenda"]:visible')).toBeVisible(); await expect(h.block(h.ids.role)).toContainText(h.scenario.assigneeLabels[0]!);
-  await attachVisual(page, testInfo, "phone-agenda");
   for (const control of [page.getByRole("tab", { name: "Schema", exact: true }), page.getByLabel("Person", { exact: true }), page.getByTestId("scheduling-new-booking")]) {
     await control.scrollIntoViewIfNeeded(); const box = await control.boundingBox(); expect(box).not.toBeNull(); expect(box!.x).toBeGreaterThanOrEqual(0); expect(box!.x + box!.width).toBeLessThanOrEqual(360); await control.focus(); await expect(control).toBeFocused();
   }
   await h.open("Beläggning"); await expect(page.locator('[aria-label="Kapacitetssammanfattning"]:visible')).toBeVisible();
-  await attachVisual(page, testInfo, "phone-capacity-summary");
   const before = await h.sqlBookings(); await page.getByRole("button", { name: "Välj intervall", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Välj bokningsintervall" });
   await dialog.getByLabel("Intervall start").fill("2026-10-12T14:30"); await dialog.getByLabel("Intervall slut").fill("2026-10-12T15:00"); await dialog.getByLabel("Intervall person").selectOption(h.people[0]!); await dialog.getByRole("button", { name: "Öppna bokningseditor" }).click();
   await h.fillRequired(); const draft = h.scenario.description + " phone unsent input"; await h.editor.getByTestId("booking-description").fill(draft);
-  await attachVisual(page, testInfo, "phone-editor-draft");
   const attempts: Record<string, unknown>[] = [];
   const capture = (request: import("@playwright/test").Request) => {
     if (request.method() !== "POST" || !request.headers()["next-action"]) return;
@@ -878,17 +868,14 @@ test("[P1] 15.1-COMP-003 AC8 360x640 connected agenda/summary and failed save re
   const failure = await h.failNextSaveOnce(); await h.editor.getByTestId("booking-save").click(); await failure.failed;
   await expect(h.editor.getByTestId("booking-description")).toHaveValue(draft); await expect(page.getByTestId("booking-save-status")).toHaveCount(0); expect(await h.sqlBookings()).toEqual(before);
   await h.editor.getByTestId("booking-retry").scrollIntoViewIfNeeded();
-  await attachVisual(page, testInfo, "phone-editor-save-failure");
   const confirmed = await h.observeConfirmedSave(); await h.editor.getByTestId("booking-retry").click(); await confirmed.confirmed;
   page.off("request", capture); expect(attempts).toHaveLength(2); expect(attempts[1]).toEqual(attempts[0]);
   await expect(page.getByTestId("booking-save-status")).toHaveText(/sparad/i); await expect(h.editor).toHaveCount(0); expect((await h.sqlBookings()).length).toBe(before.length + 1);
-  await attachVisual(page, testInfo, "phone-confirmed-retry");
 });
-test("[P1] 15.1-COMP-003 AC8 month density drilldown and long multi-assignee labels at 360x640", async ({ schedulingViews: h, resourcePage: page }, testInfo) => {
+test("[P1] 15.1-COMP-003 AC8 month density drilldown and long multi-assignee labels at 360x640", async ({ schedulingViews: h, resourcePage: page }) => {
   await h.seed(); await h.open("Schema", "month"); const density = page.locator(`[data-testid="schema-density-day"][data-date="${DATE}"]`); await expect(density).toHaveText("5 bokningar · öppna dag"); await density.click(); await h.settle();
   expect(await h.visibleIds()).toEqual([h.ids.role, h.ids.noRole, h.ids.inactive, h.ids.proposal, h.ids.collision].sort());
   await page.setViewportSize({ width: 360, height: 640 }); await h.open("Schema");
   await expect(h.block(h.ids.role)).toContainText(h.scenario.description); for (const label of h.scenario.assigneeLabels) await expect(h.block(h.ids.role)).toContainText(label);
   await h.block(h.ids.role).scrollIntoViewIfNeeded();
-  await attachVisual(page, testInfo, "phone-long-multi-assignee-labels");
 });

@@ -38,10 +38,9 @@ Subcommands (each emits a single JSON object on stdout):
                       an optional simultaneous ``--json`` patch (the folded write). The patch must
                       NOT contain ``completed_phases`` (exit 1) — the subcommand owns that field,
                       and a patch value would clobber the phase this very call records.
-* ``route-select``  — persist the exact phase/role/profile/model/effort/host/tier/route before a
-                      delegate is launched. Repeating the same selection is idempotent and is the
-                      resume contract; changing an in-flight phase selection requires a non-empty
-                      escalation reason and may only move Luna/medium → Terra/high → Sol/xhigh.
+* ``route-select``  — persist the phase, role, profile, risk and effort before launch.
+                      Validate the current executor even on an identical resume.
+                      Changing in-flight effort requires a reason and cannot lower the floor.
 * ``timing-start``  — set ``timing_anchor`` to now-epoch. An anchor already set is a crash tail:
                       re-anchor and report ``dropped_anchor: true`` (the dangling interval is
                       conservatively discarded, never guessed into ``active_seconds``).
@@ -141,9 +140,9 @@ SCHEMA_ORDER = (
     "updated_at", "started_at", "completed_at", "active_seconds", "timing_anchor",
     "is_first_in_epic", "is_last_in_epic",
     "git_mode", "base_branch",
-    "selected_phase", "selected_role", "selected_profile", "selected_model",
+    "selected_phase", "selected_role", "selected_profile",
     "selected_effort", "selected_host", "selected_tier", "selected_route",
-    "escalation_reason", "routing_ledger",
+    "selected_risk_domains", "escalation_reason", "routing_ledger",
     "tea_risk", "tea_selected", "tea_rationale", "epic_story_count", "stories_after_in_epic",
     "completed_phases",
     "spec_path", "spec_approved", "build", "followup_passes", "hitl_halt",
@@ -166,7 +165,7 @@ INT_FIELDS = {"epic_num", "story_num", "active_seconds", "timing_anchor", "epic_
 BOOL_FIELDS = {"is_first_in_epic", "is_last_in_epic", "spec_approved", "review_unverified",
                "pr_merged", "branch_deleted", "legacy_review_resume",
                "legacy_review_loop_done", "legacy_convergence_unverified"}
-FLOW_LIST_FIELDS = {"tea_selected", "completed_phases", "commits"}   # short tokens: emit [a, b]
+FLOW_LIST_FIELDS = {"selected_risk_domains", "tea_selected", "completed_phases", "commits"}   # short tokens: emit [a, b]
 BLOCK_LIST_FIELDS = {"open_questions", "deferred_work", "blockers", "constraints",
                      "routing_ledger"}  # free text / canonical JSON route entries
 LIST_FIELDS = FLOW_LIST_FIELDS | BLOCK_LIST_FIELDS
@@ -279,7 +278,7 @@ def dump_state(state: dict) -> str:
     for key in SCHEMA_ORDER:
         _emit_entry(lines, key, state.get(key))
     for key, val in state.items():                       # preserved unknown/extra fields
-        if key not in SCHEMA_ORDER:
+        if key not in SCHEMA_ORDER and key != "selected_model":
             _emit_entry(lines, key, val)
     return "\n".join(lines) + "\n"
 
@@ -702,6 +701,17 @@ def cmd_phase_done(state_file: Path, phase: int, patch: dict | None) -> dict:
     if not already:
         phases.append(phase)
     state["completed_phases"] = sorted(set(phases))
+    if not already and (state.get("routing_ledger") or state.get("selected_phase")):
+        # A nested review can temporarily own the selected fields. Close
+        # only work belonging to this explicit pipeline checkpoint.
+        ledger = _stored_list(state, "routing_ledger")
+        ledger.append(json.dumps({"phase_done": phase}, separators=(",", ":")))
+        state["routing_ledger"] = ledger
+        if phase in _ROUTE_CHECKPOINTS.get(state.get("selected_phase"), ()):
+            for key in _ROUTE_INPUT_KEYS[:-1]:
+                state["selected_" + key] = None
+            state["selected_risk_domains"] = []
+            state["escalation_reason"] = None
     info = apply_patch(state, patch) if patch else {"changed": [], "appended": {}}
     write_state(state_file, state)
     return {"ok": True, "action": "phase-done", "state_file": str(state_file),
@@ -710,8 +720,16 @@ def cmd_phase_done(state_file: Path, phase: int, patch: dict | None) -> dict:
             "changed": info["changed"], "appended": info["appended"]}
 
 
+# Pipeline phase numbers, not a model/version boundary. Build owns planning
+# and implementation. Review layers can run inside either review pass.
+_ROUTE_CHECKPOINTS = {
+    "tea_triage": (0,), "tea_epic": (2,), "build": (3, 5),
+    "tea_per_story": (4, 6, 7), "security_layer": (5, 7),
+    "cross_model_layer": (5, 7), "followup_review": (7,), "final_convergence": (7,),
+    "tea_epic_audit": (8,), "deferred_reconcile": (8,), "retrospective": (8,),
+}
 _ROUTE_INPUT_KEYS = (
-    "phase", "role", "profile", "model", "effort", "host", "tier", "route",
+    "phase", "role", "profile", "effort", "host", "tier", "route",
     "escalation_reason",
 )
 _ROUTE_HOSTS = ("claude-code", "codex", "opencode", "other")
@@ -721,46 +739,47 @@ _CRITICAL_PHASES = {
     "security_layer", "architecture", "architecture_decision",
     "conflict_resolution",
 }
-_CODEX_ESCALATION = {
-    ("gpt-6.1-sol", "low"): 0,
-    ("gpt-6-astra", "low"): 0,
-    ("gpt-6.1-sol", "medium"): 1,
-    ("gpt-6.1-sol", "high"): 2,
-    # Historical resume capsules retain their ledger; migrate with a reason.
-    ("gpt-5.6-luna", "medium"): 0,
-    ("gpt-5.6-terra", "high"): 1,
-    ("gpt-5.6-sol", "xhigh"): 2,
-}
+SENSITIVE_DOMAINS = frozenset({
+    "tenant-isolation", "tenancy", "provisioning", "rbac", "permissions",
+    "authentication", "authorization", "security", "rls", "secrets",
+    "public-tokens", "money-tax", "transactional-integrity", "critical-conflict",
+})
+EFFORT_RANK = {"low": 0, "medium": 1, "high": 2}
+
+
 _GOVERNED_CODEX_ROUTES = {
-    "build": ("build-delegate", "standard", "gpt-6.1-sol", "low"),
-    "followup_review": ("primary-reviewer", "standard", "gpt-6.1-sol", "low"),
-    "final_convergence": ("final-convergence", "standard", "gpt-6.1-sol", "low"),
-    "security_layer": ("security-reviewer", "critical", "gpt-6.1-sol", "high"),
-    "cross_model_layer": ("independent-reviewer", "diverse_review", "gpt-6.1-sol", "low"),
-    "tea_triage": ("test-risk-triage", "light", "gpt-6.1-sol", "low"),
-    "tea_per_story": ("tea-delegate", "standard", "gpt-6.1-sol", "low"),
-    "tea_epic": ("tea-delegate", "standard", "gpt-6.1-sol", "low"),
-    "tea_epic_audit": ("tea-delegate", "standard", "gpt-6.1-sol", "low"),
-    "retrospective": ("retrospective-delegate", "default", "gpt-6.1-sol", "low"),
-    "deferred_reconcile": ("deferred-reconciler", "standard", "gpt-6.1-sol", "low"),
-}
-_TASK_EFFORT_PHASES = {
-    "build", "followup_review", "final_convergence", "cross_model_layer", "tea_triage",
-    "tea_per_story", "tea_epic", "tea_epic_audit", "retrospective", "deferred_reconcile",
+    "build": ("build-delegate", "standard", "low"),
+    "followup_review": ("primary-reviewer", "standard", "low"),
+    "final_convergence": ("final-convergence", "standard", "low"),
+    "security_layer": ("security-reviewer", "critical", "high"),
+    "cross_model_layer": ("independent-reviewer", "diverse_review", "low"),
+    "tea_triage": ("test-risk-triage", "light", "low"),
+    "tea_per_story": ("tea-delegate", "standard", "low"),
+    "tea_epic": ("tea-delegate", "standard", "low"),
+    "tea_epic_audit": ("tea-delegate", "standard", "low"),
+    "retrospective": ("retrospective-delegate", "default", "low"),
+    "deferred_reconcile": ("deferred-reconciler", "standard", "low"),
 }
 
 
-def _route_rank(model: str, effort: str) -> int | None:
-    for (prefix, expected_effort), rank in _CODEX_ESCALATION.items():
-        if model == prefix and effort == expected_effort:
-            return rank
-    return None
+def _model_policy():
+    try:
+        import model_policy
+        return model_policy
+    except ModuleNotFoundError:
+        pass
+    import importlib.util
+    path = Path(__file__).with_name("model_policy.py")
+    spec = importlib.util.spec_from_file_location("auto_bmad_model_policy", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _validate_route_selection(payload: dict) -> dict:
     if not isinstance(payload, dict):
         raise UsageError("--json payload must be a JSON object")
-    unknown = sorted(set(payload) - set(_ROUTE_INPUT_KEYS))
+    unknown = sorted(set(payload) - set(_ROUTE_INPUT_KEYS) - {"model", "risk_domains"})
     if unknown:
         raise UsageError("unknown route-select key(s): " + ", ".join(unknown))
     selection = {key: str(payload.get(key) or "").strip() for key in _ROUTE_INPUT_KEYS}
@@ -773,91 +792,113 @@ def _validate_route_selection(payload: dict) -> dict:
         raise ContractError("route-select tier must be one of: " + ", ".join(_ROUTE_TIERS))
     if selection["route"] not in _ROUTES:
         raise ContractError("route-select route must be one of: " + ", ".join(_ROUTES))
-    model, effort, phase = selection["model"], selection["effort"], selection["phase"]
-    codex_selected = selection["host"] == "codex" or selection["route"] == "cli:codex"
-    astra_planning = (model == "gpt-6-astra" and effort == "low"
-                      and phase in {"planning", "coordination", "readiness", "task_decomposition"})
-    if codex_selected and not astra_planning and (model != "gpt-6.1-sol" or effort not in ("low", "medium", "high")):
-        raise ContractError("Codex routes require gpt-6.1-sol with low, medium or high effort, or gpt-6-astra/low for planning and coordination")
-    governed = _GOVERNED_CODEX_ROUTES.get(phase) if codex_selected else None
-    if governed is not None:
-        actual = (selection["role"], selection["profile"], model, effort)
-        valid = actual == governed
-        if phase in _TASK_EFFORT_PHASES:
-            valid = actual[:3] == governed[:3]
-        if not valid:
-            expected = "/".join(governed)
-            received = "/".join(actual)
-            raise ContractError(
-                f"governed Codex phase {phase!r} requires exact "
-                f"role/profile/model/effort {expected}; got {received}")
-    if phase in _CRITICAL_PHASES:
-        # Critical work always carries an explicit role/model/effort. On Codex,
-        # the owner-approved policy pair is fixed and may not be downgraded.
-        if codex_selected:
-            if model != "gpt-6.1-sol" or effort != "high":
+    domains = payload.get("risk_domains", [])
+    if not isinstance(domains, list) or not all(isinstance(d, str) and d in SENSITIVE_DOMAINS for d in domains):
+        raise ContractError("route-select requires known risk domains")
+    selection["risk_domains"] = sorted(set(domains))
+    effort, phase = selection["effort"], selection["phase"]
+    if selection["host"] == "codex" or selection["route"] == "cli:codex":
+        if effort not in EFFORT_RANK:
+            raise ContractError("Codex routes require low, medium or high effort")
+        governed = _GOVERNED_CODEX_ROUTES.get(phase)
+        if governed:
+            role, profile, floor = governed
+            if (selection["role"], selection["profile"]) != (role, profile) or EFFORT_RANK[effort] < EFFORT_RANK[floor]:
                 raise ContractError(
-                    f"critical phase {phase!r} requires gpt-6.1-sol/high on Codex")
+                    f"governed Codex phase {phase!r} requires exact role/profile {role}/{profile} "
+                    f"and at least {floor} effort")
+        if (phase in _CRITICAL_PHASES or domains) and effort != "high":
+            raise ContractError(f"sensitive phase {phase!r} requires high effort on Codex")
     return selection
 
 
-def cmd_route_select(state_file: Path, payload: dict) -> dict:
-    """Persist one deterministic dispatch selection before launch.
-
-    The current selection is the resume capsule. The ledger is append-only
-    canonical JSON, so reports/audits retain every phase choice without relying
-    on map nesting that the dependency-free state parser cannot round-trip.
-    """
-    state = _read_existing(state_file)
-    selection = _validate_route_selection(payload)
-    field_map = {
-        "phase": "selected_phase", "role": "selected_role",
-        "profile": "selected_profile", "model": "selected_model",
-        "effort": "selected_effort", "host": "selected_host",
-        "tier": "selected_tier", "route": "selected_route",
-        "escalation_reason": "escalation_reason",
+def current_route(state: dict) -> dict:
+    """Only work identity and effort survive a dispatch."""
+    return {
+        **{key: str(state.get("selected_" + key) or "").strip() for key in _ROUTE_INPUT_KEYS[:-1]},
+        "escalation_reason": str(state.get("escalation_reason") or "").strip(),
+        "risk_domains": state.get("selected_risk_domains", []),
     }
-    current = {src: str(state.get(dst) or "").strip() for src, dst in field_map.items()}
-    same = all(current[k] == selection[k] for k in _ROUTE_INPUT_KEYS)
-    if same:
-        return {
-            "ok": True, "action": "route-select", "state_file": str(state_file),
-            "resumed": True, "selection": selection, "ledger_appended": False,
-        }
 
-    if current["phase"] and current["phase"] == selection["phase"]:
-        old_rank = _route_rank(current["model"], current["effort"])
-        new_rank = _route_rank(selection["model"], selection["effort"])
-        codex_change = (
-            current["host"] == "codex" or current["route"] == "cli:codex"
-            or selection["host"] == "codex" or selection["route"] == "cli:codex"
-        )
-        if codex_change and (old_rank is None or new_rank is None):
-            raise ContractError(
-                f"refusing noncanonical Codex route change for in-flight phase {selection['phase']!r}: "
-                f"{current['model']}/{current['effort']} -> {selection['model']}/{selection['effort']}; "
-                "same-phase changes must use an authorized model/effort pair")
-        if old_rank is not None and new_rank is not None and new_rank < old_rank:
-            raise ContractError(
-                f"refusing route downgrade for in-flight phase {selection['phase']!r}: "
-                f"{current['model']}/{current['effort']} -> {selection['model']}/{selection['effort']}")
-        # The owner authorizes immediate Low -> High for newly discovered
-        # sensitive work. A reason is still recorded; no intermediate run or
-        # permission checkpoint is needed. Same-phase downgrades remain refused.
-        if not selection["escalation_reason"]:
-            raise ContractError(
-                f"changing the persisted route for in-flight phase {selection['phase']!r} requires escalation_reason")
 
-    for src, dst in field_map.items():
-        state[dst] = selection[src] or None
-    entry = json.dumps(selection, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    ledger = _stored_list(state, "routing_ledger")
-    ledger.append(entry)
-    state["routing_ledger"] = ledger
-    write_state(state_file, state)
+def _inflight_route(state: dict, phase: str) -> dict | None:
+    """Find the latest unfinished assignment, even after an intervening route."""
+    for raw in reversed(_stored_list(state, "routing_ledger")):
+        try:
+            entry = json.loads(raw)
+        except (ValueError, TypeError) as exc:
+            raise ContractError("unreadable routing ledger") from exc
+        if not isinstance(entry, dict):
+            raise ContractError("invalid routing ledger entry")
+        if entry.get("phase_done") in _ROUTE_CHECKPOINTS.get(phase, ()):
+            return None
+        if entry.get("phase") == phase:
+            return entry
+    return None
+
+
+def _check_effort_floor(current: dict, selection: dict) -> None:
+    if current.get("host") == "codex" or current.get("route") == "cli:codex" or (
+        selection["host"] == "codex" or selection["route"] == "cli:codex"
+    ):
+        old_rank = EFFORT_RANK.get(current.get("effort"))
+        new_rank = EFFORT_RANK.get(selection["effort"])
+        if old_rank is None or new_rank is None:
+            raise ContractError("invalid in-flight effort")
+        if new_rank < old_rank:
+            raise ContractError(f"refusing effort downgrade for in-flight phase {selection['phase']!r}")
+    if current.get("effort") != selection["effort"] and not selection["escalation_reason"]:
+        raise ContractError("changing in-flight effort requires escalation_reason")
+    if not set(current.get("risk_domains", [])).issubset(selection["risk_domains"]):
+        raise ContractError("cannot remove in-flight risk domains")
+
+
+def validated_launch_route(state: dict) -> dict:
+    recorded = _validate_route_selection(current_route(state))
+    prior = _inflight_route(state, recorded["phase"])
+    if prior:
+        _check_effort_floor(prior, recorded)
+    return recorded
+
+
+def cmd_route_select(state_file: Path, payload: dict, *, catalog_entries=None) -> dict:
+    """Return a verified launch selection. Persist work facts only."""
+    state = _read_existing(state_file)
+    current = current_route(state)
+    selection = _validate_route_selection(payload)
+    codex = selection["host"] == "codex" or selection["route"] == "cli:codex"
+    prior = _inflight_route(state, selection["phase"])
+    if prior:
+        _check_effort_floor(prior, selection)
+    if current["phase"] == selection["phase"]:
+        _check_effort_floor(current, selection)
+
+    launch = dict(selection)
+    if codex:
+        try:
+            launch["model"] = _model_policy().resolve(
+                catalog_entries, phase=selection["phase"], nested=selection["route"] == "subagent")
+        except ValueError as exc:
+            raise ContractError(str(exc)) from exc
+
+    resumed = current == selection
+    if not resumed:
+        for key, value in selection.items():
+            field = key if key == "escalation_reason" else "selected_" + key
+            state[field] = value if key == "risk_domains" else value or None
+        entry = json.dumps(selection, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        ledger = _stored_list(state, "routing_ledger")
+        if (current["phase"] and current["phase"] != selection["phase"]
+                and not _inflight_route(state, current["phase"])):
+            # An interrupted record may have only flat work facts. Keep its
+            # unfinished effort floor when a different delegate takes over.
+            ledger.append(json.dumps(current, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+        ledger.append(entry)
+        state["routing_ledger"] = ledger
+        write_state(state_file, state)
     return {
         "ok": True, "action": "route-select", "state_file": str(state_file),
-        "resumed": False, "selection": selection, "ledger_appended": True,
+        "resumed": resumed, "selection": launch, "ledger_appended": not resumed,
     }
 
 
@@ -1435,7 +1476,7 @@ def _run_self_test() -> int:  # noqa: C901 — fixture-driven, intentionally exh
             assert mst["legacy_note"] == "keep me", "unknown legacy field dropped"
             assert mst["code_review_iterations"] == 2 and mst["convergence_unverified"] is True, (
                 "pre-0.27 fields must be preserved verbatim as extras")
-            assert mst["review_unverified"] is False, "a legacy field must not feed the new one"
+            assert mst["review_unverified"] is True and mst["legacy_review_resume"] is True, mst
             assert mst["build"] == default_build() and mst["retro"] == default_retro(), mst
             # a legacy phase8 sub-key already in the file is tolerated on read (merge keeps
             # it; the patch validator only guards NEW writes) and the six live markers resolve
@@ -2084,28 +2125,28 @@ def _run_self_test() -> int:  # noqa: C901 — fixture-driven, intentionally exh
             # downgrades, and pins intrinsically sensitive security work.
             routef = tmp / "state" / "5-1-route.yaml"
             cmd_init(routef, {"story_key": "5-1-route"})
-            terra = {"phase": "followup_review", "role": "primary-reviewer",
-                     "profile": "standard", "model": "gpt-6.1-sol",
+            review = {"phase": "followup_review", "role": "primary-reviewer",
+                     "profile": "standard",
                      "effort": "high", "host": "codex", "tier": "subagents",
                      "route": "subagent", "escalation_reason": ""}
-            r1 = cmd_route_select(routef, terra)
-            r2 = cmd_route_select(routef, terra)
+            r1 = cmd_route_select(routef, review)
+            r2 = cmd_route_select(routef, review)
             assert r1["ledger_appended"] is True and r2["resumed"] is True, (r1, r2)
             rv = full_state(load_state(routef))
-            assert len(rv["routing_ledger"]) == 1 and rv["selected_model"] == "gpt-6.1-sol", rv
+            assert len(rv["routing_ledger"]) == 1 and "selected_model" not in rv, rv
             try:
-                cmd_route_select(routef, {**terra, "model": "gpt-6.1-sol", "effort": "medium",
+                cmd_route_select(routef, {**review, "effort": "medium",
                                           "escalation_reason": "cheaper retry"})
                 assert False, "route downgrade must fail"
             except ContractError as exc:
                 assert "downgrade" in str(exc), exc
-            critical = {**terra, "phase": "security_layer", "role": "security-reviewer",
-                        "profile": "critical", "model": "gpt-6.1-sol", "effort": "high",
+            critical = {**review, "phase": "security_layer", "role": "security-reviewer",
+                        "profile": "critical", "effort": "high",
                         "escalation_reason": "follow-up remained unresolved"}
             rc = cmd_route_select(routef, critical)
             assert rc["ledger_appended"] is True, rc
             try:
-                cmd_route_select(routef, {**critical, "model": "gpt-6.1-sol", "effort": "medium"})
+                cmd_route_select(routef, {**critical, "effort": "medium"})
                 assert False, "critical downgrade must fail"
             except ContractError as exc:
                 assert "governed Codex phase" in str(exc), exc
@@ -2113,24 +2154,24 @@ def _run_self_test() -> int:  # noqa: C901 — fixture-driven, intentionally exh
             # Direct Low -> High is authorized, reasoned, persisted and resumable.
             ladderf = tmp / "state" / "5-2-ladder.yaml"
             cmd_init(ladderf, {"story_key": "5-2-ladder"})
-            luna = {"phase": "narrow_triage", "role": "triage",
-                    "profile": "light", "model": "gpt-6.1-sol",
+            triage = {"phase": "narrow_triage", "role": "triage",
+                    "profile": "light",
                     "effort": "low", "host": "codex", "tier": "subagents",
                     "route": "subagent", "escalation_reason": ""}
-            cmd_route_select(ladderf, luna)
-            terra_step = {**luna, "role": "primary-reviewer", "profile": "standard",
-                          "model": "gpt-6.1-sol", "effort": "medium",
+            cmd_route_select(ladderf, triage)
+            medium_step = {**triage, "role": "primary-reviewer", "profile": "standard",
+                          "effort": "medium",
                           "escalation_reason": "triage remained unresolved"}
-            sol_step = {**terra_step, "role": "conflict-resolver", "profile": "critical",
-                        "model": "gpt-6.1-sol", "effort": "high",
+            high_step = {**medium_step, "role": "conflict-resolver", "profile": "critical",
+                        "effort": "high",
                         "escalation_reason": "Medium review left a policy conflict"}
-            cmd_route_select(ladderf, terra_step)
-            cmd_route_select(ladderf, sol_step)
-            resumed = cmd_route_select(ladderf, sol_step)
+            cmd_route_select(ladderf, medium_step)
+            cmd_route_select(ladderf, high_step)
+            resumed = cmd_route_select(ladderf, high_step)
             ladder = full_state(load_state(ladderf))
             assert resumed["resumed"] is True and resumed["ledger_appended"] is False, resumed
             assert len(ladder["routing_ledger"]) == 3, ladder["routing_ledger"]
-            assert ladder["selected_model"] == "gpt-6.1-sol" and ladder["selected_effort"] == "high", ladder
+            assert ladder["selected_effort"] == "high", ladder
             assert ladder["escalation_reason"] == "Medium review left a policy conflict", ladder
 
         print("SELF-TEST PASSED (all assertions)")
@@ -2178,7 +2219,7 @@ def main(argv=None) -> int:
     add("init", js=True)
     add("set", js=True)
     add("phase-done", js=False, phase={"type": int, "required": True})
-    add("route-select", js=True)
+    add("route-select", js=True, model_catalog={"help": "Fresh executing native-host catalog JSON; omit for the Codex CLI account catalog"})
     add("timing-start")
     add("timing-pause")
     add("report-section", js=True,
@@ -2200,13 +2241,17 @@ def main(argv=None) -> int:
 
     args = parser.parse_args(argv)
     if args.self_test:
-        return _run_self_test()
+        from unittest.mock import patch
+        module = _model_policy()
+        entries = [{"slug": module.configured_model(), "multi_agent_version": "v2", "visibility": "list", "supported_in_api": True}]
+        with patch.object(module, "catalog", return_value=entries):
+            return _run_self_test()
     if not args.cmd:
         parser.error("a subcommand is required (or --self-test)")
 
     try:
         payload = _load_json_arg(getattr(args, "json_arg", None))
-        if args.cmd in ("init", "set", "phase-done") and payload.get("status") == "done":
+        if args.cmd in ("init", "set", "phase-done") and payload and payload.get("status") == "done":
             from delivery_gate import require_for_transition
             errors = require_for_transition(args.state_file, Path(args.state_file).stem)
             if errors:
@@ -2219,7 +2264,9 @@ def main(argv=None) -> int:
         elif args.cmd == "phase-done":
             result = cmd_phase_done(Path(args.state_file), args.phase, payload)
         elif args.cmd == "route-select":
-            result = cmd_route_select(Path(args.state_file), payload)
+            read_catalog = _model_policy().read_catalog
+            entries = read_catalog(args.model_catalog) if args.model_catalog else None
+            result = cmd_route_select(Path(args.state_file), payload, catalog_entries=entries)
         elif args.cmd == "timing-start":
             result = cmd_timing_start(Path(args.state_file))
         elif args.cmd == "timing-pause":
@@ -2229,7 +2276,7 @@ def main(argv=None) -> int:
                                         payload, args.overwrite_confirmed,
                                         args.allow_missing_state, args.epic,
                                         args.story_source, args.story_id, args.spec_folder)
-    except ContractError as exc:
+    except (ContractError, ValueError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 1
     except UsageError as exc:

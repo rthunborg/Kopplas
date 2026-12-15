@@ -38,6 +38,7 @@ import {
 } from "../../factories/tenants";
 import { isLocalStackReachable } from "../../support/test-env";
 import { skipUnlessStack } from "../../support/stack-gate";
+import { assertRecoveryIsolation } from "./admin-recovery-isolation";
 import {
   TENANT_TABLES,
   anonRowFor,
@@ -71,6 +72,7 @@ describe("Anonymous (no-session) anon-key path is fully isolated — data-driven
     describe(`table: ${table}`, () => {
       it(`[P0] SELECT: an anonymous caller reads ZERO ${table} rows`, async (testCtx) => {
         if (skipUnlessStack(testCtx, stackUp)) return;
+        if (table === "admin_recovery_private.intents") return assertRecoveryIsolation(fixture, "anon", "SELECT");
         const { data, error } = await anon.from(table).select("*");
         // `anon` has NO SELECT grant on these tables (the migrations grant SELECT
         // only to `authenticated`), so the read is denied at the privilege layer
@@ -84,6 +86,7 @@ describe("Anonymous (no-session) anon-key path is fully isolated — data-driven
 
       it(`[P0] INSERT: an anonymous caller CANNOT write a ${table} row`, async (testCtx) => {
         if (skipUnlessStack(testCtx, stackUp)) return;
+        if (table === "admin_recovery_private.intents") return assertRecoveryIsolation(fixture, "anon", "INSERT");
         const { data, error } = await anon
           .from(table)
           .insert(anonRowFor(table, ctx))
@@ -97,6 +100,7 @@ describe("Anonymous (no-session) anon-key path is fully isolated — data-driven
 
       it(`[P0] UPDATE: an anonymous caller CANNOT update existing ${table} rows`, async (testCtx) => {
         if (skipUnlessStack(testCtx, stackUp)) return;
+        if (table === "admin_recovery_private.intents") return assertRecoveryIsolation(fixture, "anon", "UPDATE");
         const { column, value } = anonFilterFor(table, ctx);
         const { data, error } = await anon
           .from(table)
@@ -112,6 +116,7 @@ describe("Anonymous (no-session) anon-key path is fully isolated — data-driven
 
       it(`[P0] DELETE: an anonymous caller CANNOT delete ${table} rows`, async (testCtx) => {
         if (skipUnlessStack(testCtx, stackUp)) return;
+        if (table === "admin_recovery_private.intents") return assertRecoveryIsolation(fixture, "anon", "DELETE");
         const { column, value } = anonFilterFor(table, ctx);
         const { data, error } = await anon
           .from(table)

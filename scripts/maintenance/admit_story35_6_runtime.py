@@ -28,6 +28,15 @@ def local_module(name):
     return module
 
 
+def load_proof_validator():
+    path = ROOT / 'scripts/maintenance/adopt_stopped_coordinator_context.py'
+    spec = importlib.util.spec_from_file_location('runtime_committed_cold_proof', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+cold_proof = load_proof_validator()
 engine = local_module('parallel_run')
 state_api = local_module('state_update')
 require, keys = engine.require, engine.keys
@@ -52,10 +61,39 @@ OLD_PATHS = [
 CI_JOBS = ['contracts (ubuntu-latest)', 'contracts (windows-latest)']
 FIELDS = ['schema_version', 'request_id', 'run_id', 'story_id', 'owner', 'worker',
           'expected_generation', 'expected_plan_hash', 'expected_integration_sha',
-          'checkpoint_sha', 'qualified_main_sha', 'workflow_version', 'add_write_paths',
+          'checkpoint_sha', 'qualified_main_sha', 'add_write_paths',
           'add_conflict_domains', 'reason', 'scope_approval_ref', 'reviewed_tooling_sha',
           'tool_sha256', 'tooling_author', 'tooling_review', 'tooling_ci', 'quiescence',
           'ownership_inventory', 'own_state', 'publication', 'admission_review']
+
+# One approved allocation, not a general reservation editing API. Hashes bind
+# private authority bytes without publishing their contents or filesystem paths.
+PAGE = OLD_PATHS[0]
+E15_CASE = {
+    'holder': '01a120bb-ec6d-7611-9dde-ca64bc8e280f',
+    'coordinator': '01a19bf5-183b-7ae1-ab86-8bd5804dcb6f',
+    'worker': '01a19c88-3c36-76f1-918b-88a00e4d222f',
+    'claim_identity_digest': '91e5f065185558b66132ee5e3e6e1727995de4100f366ced9cfdad26208f6a76',
+    'plan_hash': '35e66e9cc33cb261a4896e6ebb98930fd307e8ad480c2ecda8a13744e0780b15',
+    'base': '9a47b3fa2d593803ae4d780dba3b4c7c7cd10f16',
+    'published': '8406d23e96a6f98e1a4760f4cd1056a8bc2cf6d5',
+    'checkpoint': '09026f0a312fd0f9a4ec793a7eb0f3cb8d881f75',
+    'page_blob': 'c9509522de65163beef444030fcf31d289e5b9a2',
+    'holder_checkpoint': 'cbc34e1d2ca7fe96f295458608206cb5e29363a3',
+    'holder_blob': 'a5a66e33a694a114ba2aa25f9db98ac7d8b057c4',
+    'source_run': 'e35-8-producer-safety-20261112',
+    'source_plan_hash': '736186ecd96d9c57038549fb03008f5c979dfd15d781d30e8f3059738b4a3e39',
+    'original': 'e46b91a1dcc8c7070cd9b33efa12828991afba88d8a82436d397976b52bd3e59',
+    'remainder': '48d7a5948559654a335790d9a5686087749656b4ed8e677c9505fa9791149931',
+    'diagnostics': ['194130dd864dca766092d223f9b50724b0368e42474e08d9135a413022a10ee1',
+                    '498c69ac46cb65b07dad6d4373a4479051d653435806a28d8ed5cfd856ed8971'],
+    'authorities': {
+        'consent': '3cff28ea45406421412c36640253ce0303065c6c5faed06e0b558d3c86851dcc',
+        'proposal': '8f053472ee52561e58cd8bbcf7cc7cad71d87630b044ea2c592b4a9657418d3f',
+        'holder_review': '5da27d977d8d380e48e8d613a53eecfce5c522c6187dcc83f4262b366a0c6ef4',
+        'counterrecord': 'b46e30aead89615c72b8c287825b01a7a8a4fd1a22b120822c118f7cd4294125',
+    },
+}
 
 
 def tool_hash():
@@ -158,10 +196,9 @@ def qualified_cold_adapter(repo, r, snapshots):
     module_path = ROOT / relative
     require(module_path.read_bytes().replace(b'\r\n', b'\n') == data,
             'Cold proof validator must match reviewed tooling source')
-    spec = importlib.util.spec_from_file_location('runtime_committed_cold_proof', module_path)
-    module = importlib.util.module_from_spec(spec)
-    exec(compile(data, str(module_path), 'exec', dont_inherit=True), module.__dict__)
-    return module
+    # Never execute bytes recovered from a historical Git blob or a candidate.
+    require(module_path.resolve() == Path(cold_proof.__file__).resolve(), 'Unexpected proof validator path')
+    return cold_proof
 
 
 def committed_protocol_fence(db, repo, r, p, c, snapshots):
@@ -185,9 +222,7 @@ def committed_protocol_fence(db, repo, r, p, c, snapshots):
         require(engine.digest(request) == row['request_hash'] and
                 request['request_id'] == row['request_id'] and context['proposal'] == request['proposal'] and
                 engine.digest(before) == request['proposal']['expected_snapshot'], 'Cold audit digest changed')
-        require(after == cold.expected_after(before, context), 'Cold audit conservation failed')
-        old_run, _, old_plan = cold.target(before)
-        new_run, new_claim, new_plan = cold.target(after)
+        old_plan, new_claim, new_plan = cold.verify_transition(before, after, context)
         original_plan = parse_raw_json(base64.b64decode(context['original_plan_raw'], validate=True))
         old_state = base64.b64decode(context['old_state'], validate=True)
         new_state = base64.b64decode(context['new_state'], validate=True)
@@ -201,14 +236,15 @@ def committed_protocol_fence(db, repo, r, p, c, snapshots):
         cold_source = capture(repo, {'commit': cold_revision,
             'path': 'scripts/maintenance/adopt_stopped_coordinator_context.py',
             'sha256': request['proposal']['tool_sha256']}, snapshots)
-        require(cold_source == Path(cold.__file__).read_bytes().replace(b'\r\n', b'\n'),
-                'Cold audit requires the qualified protocol validator source')
-        require(old_run['owner'] == cold.OLD and old_plan['workflow_version'] == cold.BEFORE_PIN and
-                new_run['owner'] == p['coordinator'] == cold.NEW and new_plan == p and
+        require(hashlib.sha256(cold_source).hexdigest() == cold.SOURCE_SHA256,
+                'Cold audit requires the original qualified handoff source')
+        require(new_plan == p and
                 new_claim == dict(c) and c['worker'] == cold.WORKER and c['generation'] == 1,
                 'Cold audit does not bind this current assignment')
         proof = response.get('protocol_fence')
         require(isinstance(proof, dict), 'Committed protocol fence receipt required')
+        keys(context['protocol_eligibility'], ['before_workflow', 'after_workflow', 'scheduler_queue',
+                                               'custody_sha256', 'expires'])
         expected = dict(kind='committed-protocol-quarantine', run=RUN, story=STORY,
                         old_owner=cold.OLD, coordinator=cold.NEW, worker=cold.WORKER,
                         generation=1, state='blocked', request_digest=row['request_hash'],
@@ -222,7 +258,11 @@ def committed_protocol_fence(db, repo, r, p, c, snapshots):
                 response['request_digest'] == row['request_hash'], 'Cold protocol result changed')
         packet = engine.story_pr_assignment(p, c)
         packet.update(effective_plan_hash=engine.digest(p), succession_request=row['request_id'])
-        require(response['packet'] == packet, 'Cold assignment packet changed')
+        archived = response['packet']
+        require(isinstance(archived, dict) and
+                {k: v for k, v in archived.items() if k not in
+                 {'model', 'model_seed', 'model_family', 'model_selection_policy', 'workflow_version'}} == packet,
+                'Cold assignment packet changed')
         require(all(w['identity'] not in {cold.OLD, cold.RETIRED_SUCCESSOR}
                     for w in parse_raw_json(capture(None, {'path': q['evidence_path'],
                         'sha256': q['evidence_sha256']}, snapshots))['writers']),
@@ -252,8 +292,7 @@ def qualify_tooling(repo, p, c, r, snapshots, forbidden):
     require(engine.branch(root).startswith('codex/') and engine.sha(root, 'HEAD') == r['reviewed_tooling_sha'],
             'Tooling HEAD must equal independently reviewed SHA')
     require(r['tool_sha256'] == tool_hash(), 'Reviewed adapter hash mismatch')
-    require(engine.workflow_version(root) == p['workflow_version'] ==
-            engine.workflow_version(root, r['reviewed_tooling_sha']), 'Tooling changed the pinned workflow')
+    require(engine.current_controller(repo) == root, 'Admission must use the current approved controller')
     require(engine.ancestor(repo, r['reviewed_tooling_sha'], r['qualified_main_sha']),
             'Reviewed tooling must already be on qualified main')
     require(text(r['tooling_author']), 'Tooling author required')
@@ -276,7 +315,9 @@ def store_snapshot(db, repo):
     """
     store = {}
     for table in ['runs', 'claims', 'journal', 'verifications', 'story_pr_publications', 'claim_amendments']:
-        values = [dict(row) for row in db.execute('SELECT * FROM ' + table)]
+        # The controller's connection fence is not part of a work receipt.
+        columns = 'run, epic, owner, plan, plan_hash, state, final_sha' if table == 'runs' else '*'
+        values = [dict(row) for row in db.execute('SELECT ' + columns + ' FROM ' + table)]
         store[table] = sorted(values, key=engine.canonical)
     trees = []
     for wt in sorted(engine.worktrees(repo), key=str):
@@ -427,7 +468,6 @@ def finalized_closure(db, repo, entry, authorities, main, snapshots):
     claims = engine.rows(db, row['run'])
     require(set(claims) == set(subject['story_keys']) and checks.get('__final__') == final, 'Missing finalized claims/final verification')
     commits = {plan['base_sha'], final}
-    require(engine.workflow_version(repo, plan['base_sha']) == plan['workflow_version'], 'Historical workflow pin mismatch')
     for story in plan['stories']:
         content = engine.source_blob(repo, plan['base_sha'], story['spec_path'])
         require(hashlib.sha256(content).hexdigest() == story['spec_revision'], 'Historical approved spec pin mismatch')
@@ -460,7 +500,7 @@ def custody_window(attestation):
             'Current custody observation/quiet interval is stale or uncertain')
 
 
-def current_custody(repo, entry, inventory, p, r, snapshots):
+def current_custody(repo, entry, inventory, p, r, snapshots, prospective=None):
     """Exact E15 alternative: operator facts, not a historical-success proxy."""
     subject, scope = entry['subject'], entry['scope']
     proof = entry['proof']['current_custody']
@@ -545,8 +585,14 @@ def current_custody(repo, entry, inventory, p, r, snapshots):
                     'Current writing/queued execution lacks complete live reservation')
             target = copy.deepcopy(engine.story(p, STORY))
             target['write_paths'] += r['add_write_paths']; target['conflict_domains'] += r['add_conflict_domains']
-            require(all(not engine.conflicts(target, allocation[0]) for allocation in assigned),
+            # Keep actual 368 rights in coverage/record unions. Only the exact
+            # reviewed page handoff changes the prospective conflict comparison.
+            effective = lambda allocation: (prospective['remainder'] if prospective is not None and
+                allocation[0] == prospective['original'] else allocation[0])
+            require(all(not engine.conflicts(target, effective(allocation)) for allocation in assigned),
                     'Current custody overlaps admission scope')
+            if prospective is not None and any(engine.digest(allocation[0]) in E15_CASE['diagnostics'] for allocation in assigned):
+                require(not record['queued'] and not record['background'], 'Stopped E15 diagnostic copy has queued/background work')
             covered.update(references)
         records[identity] = record
     require(known <= {identity for identity, record in records.items() if record['kind'] == 'actor'} and
@@ -831,7 +877,109 @@ def closed_classifications(db, repo, inventory, p, r, snapshots):
     return refs, decisions
 
 
-def ownership(db, repo, p, c, revised_story, r, snapshots):
+def customer_page_transition(db, repo, p, c, r, pub, stopped, snapshots):
+    """Stage the exact effective projection; never mutate its finalized source."""
+    if 'e15_customer_page' not in r:
+        return None
+    case = E15_CASE
+    proof = r['e15_customer_page']
+    keys(proof, list(case['authorities']) + ['current_custody', 'method_confirmation'])
+    documents = {}
+    for name, expected in case['authorities'].items():
+        require(isinstance(proof[name], dict) and proof[name].get('sha256') == expected,
+                'E15 authority hash changed: ' + name)
+        documents[name] = artifact_json(proof[name], snapshots, repo)
+    consent, proposal = documents['consent'], documents['proposal']
+    require(consent['grantor'] == proposal['grantor'] == case['holder'] and
+            consent['recipientCoordinator'] == proposal['recipientCoordinator'] == p['coordinator'] == case['coordinator'] and
+            consent['path'] == proposal['path'] == PAGE and
+            consent['proposal']['sha256'] == case['authorities']['proposal'] and
+            consent['independentHighReview']['sha256'] == case['authorities']['holder_review'],
+            'E15 consent holder, recipient or authority binding changed')
+    require(p['base_sha'] == c['base_sha'] == case['base'] and engine.digest(p) == case['plan_hash'] and
+            c['worker'] == r['worker'] == case['worker'] and c['generation'] == 1 and
+            engine.digest({field: c[field] for field in ['branch', 'worktree']}) == case['claim_identity_digest'] and
+            r['checkpoint_sha'] == case['checkpoint'] and pub['observed']['head_sha'] == case['published'],
+            'E15 exact CRM plan, worker, base or checkpoint changed')
+    require(proposal['recipientTask'] == dict(run=RUN, story=STORY, worker=case['worker'],
+            currentGeneration=1, currentState='blocked', checkpoint=case['published'], PR=PR, base=case['base']),
+            'E15 proposal task changed')
+    require(engine.git(repo, 'rev-list', '--parents', '-n', '1', case['checkpoint']).split() ==
+            [case['checkpoint'], case['published']], 'E15 bookkeeping child parent changed')
+    for commit, expected in [(case['published'], case['page_blob']), (case['checkpoint'], case['page_blob']),
+                             (case['holder_checkpoint'], case['holder_blob'])]:
+        require(engine.git(repo, 'rev-parse', commit + ':' + PAGE).strip() == expected, 'E15 page preimage changed')
+    source = db.execute('SELECT * FROM runs WHERE run=?', (case['source_run'],)).fetchone()
+    require(source is not None and source['state'] == 'finalized' and source['owner'] == case['coordinator'] and
+            source['plan_hash'] == case['source_plan_hash'], 'E15 finalized source identity changed')
+    historical = parse_raw_json(source['plan'].encode())
+    require(engine.digest(historical) == case['source_plan_hash'], 'E15 historical plan integrity changed')
+    before = proposal['nativeBefore']
+    require(before['run'] == case['source_run'] and before['runState'] == 'finalized' and
+            before['owner'] == source['owner'] and before['planHash'] == source['plan_hash'] and
+            type(before['legacyIndex']) is int and before['legacyIndex'] == 1,
+            'E15 proposal source changed')
+    original = historical['legacy_reservations'][1]
+    require(original == before['reservation'] and engine.digest(original) == case['original'] and
+            original['epic'] == '15' and original['stories'] == E15_KEYS and
+            len(original['write_paths']) == 368 and original['write_paths'].count(PAGE) == 1 and
+            len(original['conflict_domains']) == 7, 'E15 original reservation changed')
+    remainder = copy.deepcopy(original)
+    remainder['write_paths'].remove(PAGE)
+    require(remainder == proposal['prospectiveRemainder']['reservation'] and
+            engine.digest(remainder) == case['remainder'] and len(remainder['write_paths']) == 367,
+            'E15 remainder must preserve ordered paths and all seven domains')
+    require(not any(res['epic'] == '15' or set(res['stories']).intersection(E15_KEYS) or
+                    any(engine.overlap(PAGE, path) for path in res['write_paths'])
+                    for res in p['legacy_reservations']), 'E15 was unexpectedly declared in the active CRM plan')
+    counter = documents['counterrecord']
+    require(counter['root'] == case['coordinator'] and counter['holder'] == case['holder'] and counter['paths'] == [PAGE] and
+            counter['native_before']['reservation_digest'] == case['original'] and
+            counter['prospective_remainder']['reservation_digest'] == case['remainder'], 'E15 counterrecord changed')
+    inventory = artifact_json(r['ownership_inventory'], snapshots, repo)
+    custody_entry = customer_page_custody_entry(original, inventory, case['holder'], proof['current_custody'])
+    custody = current_custody(repo, custody_entry, inventory, p, r, snapshots,
+                             prospective=dict(original=original, remainder=remainder))
+    custody['meaning'] = 'Current retained E15 rights; prospective customer-page standstill only. Legacy scheduler queue UNKNOWN.'
+    confirmation = artifact_json(proof['method_confirmation'], snapshots, repo)
+    expected = dict(schema_version=1, holder=case['holder'], coordinator=p['coordinator'], worker=c['worker'],
+        run_id=RUN, story_id=STORY, path=PAGE, reviewed_tooling_sha=r['reviewed_tooling_sha'],
+        tool_sha256=r['tool_sha256'], qualified_main_sha=r['qualified_main_sha'], expected_plan_hash=engine.digest(p),
+        expected_generation=1, checkpoint_sha=r['checkpoint_sha'], publication_head_sha=case['published'],
+        claim_identity_digest=case['claim_identity_digest'],
+        current_custody_digest=engine.digest(proof['current_custody']),
+        source_plan_hash=case['source_plan_hash'], original_reservation_digest=case['original'],
+        remainder_reservation_digest=case['remainder'], confirmed=True, explicit_handback_required=True,
+        holder_standstill=True, complete_relevant_writer_inventory=True, relevant_writers_stopped=True,
+        scheduler_queue='UNKNOWN', request_facts_digest=engine.digest({k: v for k, v in r.items()
+            if k not in {'admission_review', 'e15_customer_page'}}), authorities=case['authorities'])
+    keys(confirmation, list(expected) + ['review'])
+    require({k: v for k, v in confirmation.items() if k != 'review'} == expected and
+            type(confirmation['schema_version']) is int and type(confirmation['expected_generation']) is int,
+            'E15 holder method confirmation does not bind this qualified request')
+    require(all(confirmation[field] is True for field in ['confirmed', 'explicit_handback_required',
+            'holder_standstill', 'complete_relevant_writer_inventory', 'relevant_writers_stopped']),
+            'E15 affirmative holder and writer attestations required')
+    forbidden = ({p['coordinator'], case['holder']} | {writer['identity'] for writer in stopped['writers']} |
+        set(custody['known_current_identities']) | {record['owner'] for record in custody['attestation']['records']} |
+        {operator['identity'] for operator in custody['attestation']['operators']})
+    independent_review(confirmation['review'], r['reviewed_tooling_sha'], r['tooling_author'], forbidden)
+    return dict(original=original, remainder=remainder, source_row=dict(source),
+                method_confirmation=confirmation, current_custody=custody,
+                scheduler_queue='UNKNOWN', explicit_handback_required=True)
+
+
+def customer_page_custody_entry(original, inventory, holder, proof):
+    """Current proof identity only: never an E15 closed-anchor classification."""
+    return dict(subject=dict(key='epic-15', owner=holder, source_kind='sprint', source_folder=None,
+        story_keys=E15_KEYS, branch='codex/epic-15-scheduling-time-calendar'),
+        scope={key: original[key] for key in ['write_paths', 'conflict_domains']},
+        anchors=[dict(worktree=entry['reservation']['worktree'], anchors=entry['anchors'])
+                 for entry in inventory['reservations'] if engine.digest(entry['reservation']) in
+                 {E15_CASE['original'], *E15_CASE['diagnostics']}], proof=dict(current_custody=proof))
+
+
+def ownership(db, repo, p, c, revised_story, r, snapshots, transition=None):
     inventory = artifact_json(r['ownership_inventory'], snapshots)
     require(isinstance(inventory, dict), 'Expected ownership inventory object')
     version = inventory.get('schema_version')
@@ -869,6 +1017,20 @@ def ownership(db, repo, p, c, revised_story, r, snapshots):
                     'Reviewed concurrent source independence required')
     reservations = inventory['reservations']
     require(isinstance(reservations, list), 'Ownership reservations must be an array')
+    if transition is not None:
+        digests = [engine.digest(entry['reservation']) for entry in reservations]
+        require(digests.count(E15_CASE['original']) == 1 and
+                all(digests.count(value) == 1 for value in E15_CASE['diagnostics']) and
+                E15_CASE['remainder'] not in digests, 'E15 current original and both diagnostic reservations required')
+        expected_anchors = [state_path(key) for key in E15_KEYS[:-1]] + [state_path('epic-15')]
+        for entry in reservations:
+            if engine.digest(entry['reservation']) not in E15_CASE['diagnostics']:
+                continue
+            tree = next((tree for tree in inventory['snapshot']['worktrees']
+                         if Path(tree['worktree']).resolve() == Path(entry['reservation']['worktree']).resolve()), None)
+            require(entry['source_status'] == 'stopped' and entry['anchors'] == expected_anchors and
+                    tree is not None and set(expected_anchors) <= {ref['path'] for ref in tree['anchors']},
+                    'E15 diagnostic copies require stopped preservation of all six actual anchors')
     declared = [res for op in plans for res in op['legacy_reservations']]
     require(all(any(entry.get('reservation') == res for entry in reservations) for res in declared),
             'Inventory omitted declared legacy reservation')
@@ -891,7 +1053,8 @@ def ownership(db, repo, p, c, revised_story, r, snapshots):
         seen.add(key)
         require(entry['source_status'] in {'active', 'stopped'} and text(entry['evidence_ref']) and
                 entry['independent'] is True and text(entry['independence_ref']), 'Uncertain reservation source status/independence')
-        require(not engine.conflicts(revised_story, res) and str(res['epic']) != p['epic'] and
+        effective = transition['remainder'] if transition is not None and res == transition['original'] else res
+        require(not engine.conflicts(revised_story, effective) and str(res['epic']) != p['epic'] and
                 not {STORY, '35-6'}.intersection(res['stories']), 'Admission conflicts with legacy reservation')
         engine.strings(entry['anchors'], 'reservation anchors')
     # Existing anchor recognition MUST use the old authoritative plan, because
@@ -971,7 +1134,7 @@ def read_request(a):
     request_path = Path(a.request)
     raw_request = request_path.read_bytes()
     r = parse_raw_json(raw_request)
-    keys(r, FIELDS)
+    keys(r, FIELDS, ['e15_customer_page', 'workflow_version'])
     require(type(r['schema_version']) is int and r['schema_version'] == 1, 'Unsupported request schema')
     require(text(r['request_id']) and re.fullmatch('[A-Za-z0-9][A-Za-z0-9._-]{0,127}', r['request_id']), 'Invalid request token')
     require((a.run, a.story, r['run_id'], r['story_id']) == (RUN, STORY, RUN, STORY), 'Only the approved 35.6 assignment may be admitted')
@@ -998,7 +1161,7 @@ def validate_request(db, repo, a, request_path, raw_request, r):
     require(engine.source_identity(s) == (FOLDER, '35-6') and s['write_paths'] == OLD_PATHS and DOMAIN not in s['conflict_domains'],
             'Original source/eleven-path ownership required')
     row = db.execute('SELECT * FROM runs WHERE run=?', (RUN,)).fetchone()
-    require(row['state'] == 'active' and row['plan_hash'] == r['expected_plan_hash'] and p['workflow_version'] == r['workflow_version'], 'Run plan/workflow changed')
+    require(row['state'] == 'active' and row['plan_hash'] == r['expected_plan_hash'], 'Run plan changed')
     c = engine.get_claim(db, a, worker=True)
     require(c['state'] == 'blocked' and text(c['block_reason']) and
             all(c[k] is None for k in ['evidence', 'result_sha', 'integration_sha']), 'Exact blocked unpublished claim checkpoint required')
@@ -1016,8 +1179,7 @@ def validate_request(db, repo, a, request_path, raw_request, r):
         require(engine.sha(target, 'HEAD') == r['expected_integration_sha'] and
                 engine.sha(wt, 'HEAD') == engine.sha(repo, c['branch']) == r['checkpoint_sha'], 'Exact blocked checkpoint changed')
         require(engine.story_pr_current_main(repo, p) == r['qualified_main_sha'], 'Qualified main changed')
-        require(engine.workflow_version(wt) == p['workflow_version'] and
-                engine.ancestor(repo, c['base_sha'], r['checkpoint_sha']), 'Worker workflow/base ancestry changed')
+        require(engine.ancestor(repo, c['base_sha'], r['checkpoint_sha']), 'Worker base ancestry changed')
         engine.source_pins(wt, p)
 
     git_facts()
@@ -1039,7 +1201,11 @@ def validate_request(db, repo, a, request_path, raw_request, r):
     independent_review(admission['review'], r['checkpoint_sha'], r['tooling_author'], forbidden)
     qualify_tooling(repo, p, c, r, snapshots, forbidden)
     pub = publication(repo, p, c, r, snapshots)
-    inventory, classifications = ownership(db, repo, p, c, revised_story, r, snapshots)
+    transition = customer_page_transition(db, repo, p, c, r, pub, stopped, snapshots)
+    if transition is not None:
+        revised['legacy_reservations'].append(copy.deepcopy(transition['remainder']))
+        engine.validate_plan(repo, revised)
+    inventory, classifications = ownership(db, repo, p, c, revised_story, r, snapshots, transition)
     # Recheck every external fact immediately before the transaction CAS.
     git_facts()
     qualify_tooling(repo, p, c, r, snapshots, forbidden)
@@ -1051,7 +1217,9 @@ def validate_request(db, repo, a, request_path, raw_request, r):
     for decision in classifications:
         if decision['kind'] == 'legacy-main-current-custody':
             custody_window(decision['proof']['current_custody']['attestation'])
-    return p, c, revised, stopped, pub, inventory, classifications, snapshots
+    if transition is not None:
+        custody_window(transition['current_custody']['attestation'])
+    return p, c, revised, stopped, pub, inventory, classifications, transition, snapshots
 
 
 @contextlib.contextmanager
@@ -1062,6 +1230,7 @@ def readonly_database(repo):
     db = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, isolation_level=None, timeout=30)
     db.row_factory = sqlite3.Row
     try:
+        engine.register_controller(db, repo)
         db.execute('PRAGMA query_only=ON')
         db.execute('BEGIN')
         yield db
@@ -1070,7 +1239,7 @@ def readonly_database(repo):
 
 
 def readonly_capability(db):
-    # A nonfinalized schema1 plan could reach the pinned default-RW recognizer.
+    # A nonfinalized schema1 plan could reach the default-RW recognizer.
     # Refuse it, rather than changing/duplicating that ownership predicate.
     for row in db.execute('SELECT * FROM runs'):
         plan = parse_raw_json(row['plan'].encode())
@@ -1095,6 +1264,19 @@ def validate_only(a):
                 'meaning': 'Observation only; admission requires fresh complete validation and transactional CAS.'}
 
 
+def replay_admission(prior):
+    """Return the committed allocation without replaying retired launch settings."""
+    plan = json.loads(prior['after_plan'])
+    require(engine.digest(plan) == prior['after_plan_hash'], 'Amended plan integrity failure')
+    receipt = json.loads(prior['response'])
+    packet = engine.story_pr_assignment(plan, json.loads(prior['after_claim']))
+    for field in ('amendment_request_id', 'plan_hash', 'checkpoint_sha', 'previous_base_sha'):
+        packet[field] = receipt[field]
+    if 'e15_customer_page' in receipt:
+        packet['e15_customer_page'] = receipt['e15_customer_page']
+    return {**packet, 'replayed': True}
+
+
 def admit(a):
     require(not getattr(a, 'validate_only', False), 'Validation-only flag cannot invoke mutating admission')
     repo, request_path, raw_request, r = read_request(a)
@@ -1102,8 +1284,8 @@ def admit(a):
         prior = db.execute('SELECT * FROM claim_amendments WHERE request_id=?', (r['request_id'],)).fetchone()
         if prior:
             require(prior['run'] == RUN and prior['story'] == STORY and prior['request_hash'] == engine.digest(r), 'Request token already used with different payload')
-            return {**json.loads(prior['response']), 'replayed': True}
-        p, c, revised, stopped, pub, inventory, classifications, snapshots = validate_request(
+            return replay_admission(prior)
+        p, c, revised, stopped, pub, inventory, classifications, transition, snapshots = validate_request(
             db, repo, a, request_path, raw_request, r)
         now = time.time()
         revised_hash = engine.digest(revised)
@@ -1119,6 +1301,12 @@ def admit(a):
         receipt = {'writers': stopped['writers'], 'quiescence': stopped, 'publication': pub,
                    'ownership_inventory': inventory, 'closed_classifications': classifications,
                    'raw_artifacts': [{'reference': ref, 'base64': base64.b64encode(data).decode('ascii')} for ref, data in snapshots]}
+        if transition is not None:
+            receipt['e15_customer_page'] = transition
+            response['e15_customer_page'] = dict(original_reservation_digest=E15_CASE['original'],
+                effective_reservation_digest=E15_CASE['remainder'], effective_paths=367,
+                preserved_domains=7, source_run=E15_CASE['source_run'],
+                explicit_handback_required=True, scheduler_queue='UNKNOWN')
         db.execute('INSERT INTO claim_amendments VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                    (r['request_id'], RUN, STORY, engine.digest(r), engine.canonical(p), engine.digest(p),
                     engine.canonical(revised), revised_hash, engine.canonical(c), engine.canonical(amended),

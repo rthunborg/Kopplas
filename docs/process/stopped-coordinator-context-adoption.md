@@ -1,5 +1,12 @@
 # Stopped Coordinator cold-context adoption
 
+**Closed historical operation.** The one-off command is retired. Only read-only
+verification of the committed audit remains. The instructions, model names,
+workflow hashes and examples below describe that bounded operation and grant
+no permission to repeat it. For ordinary continuation use the
+[current parallel controller](parallel-auto-bmad-contract.md) with the existing
+plan, ownership and checkpoint. Never rewrite SQLite to adopt a workflow.
+
 `scripts/maintenance/adopt_stopped_coordinator_context.py` is a once-only,
 offline maintenance operation for `e35-6-20261102` and its single blocked
 `spec-design-35-6-35-6` generation1 claim. It does not resume product work,

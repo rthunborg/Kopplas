@@ -54,6 +54,62 @@ The release operator must collect the following evidence for the exact intended
 production deployment. A historical demo, local-stack, CI, source-code, or
 catalogue result does not substitute for this hosted evidence.
 
+### Bounded signer verification while provisioning is disabled
+
+The optional `TENANT_PROVISIONING_SIGNER_VERIFICATION_CASE` is a server-only
+JSON object with exactly `caseId`, `projectRef`, `vercelProjectId`, `gitSha`,
+`environment`, `keyId`, `caseNotBefore` and `caseExpiresAt`. Use the intended
+Supabase project ref, Vercel project ID, exact reviewed Git revision and
+`production` or `preview` environment. Times are canonical UTC ISO strings.
+The case window is at most 30 minutes. Prepare the exact object and its expiry
+as part of the deployment-specific approval. Secrets stay in their existing
+stores and keep their existing variable names.
+
+This mode runs only with `NODE_ENV=production` and the literal
+`TENANT_PROVISIONING_ENABLED=false`. Its case must match the runtime
+`VERCEL_PROJECT_ID`, `VERCEL_ENV`, `VERCEL_GIT_COMMIT_SHA`, the exact hosted
+`NEXT_PUBLIC_SUPABASE_URL` and the configured attestation key ID. The runtime
+must also expose a valid `VERCEL_DEPLOYMENT_ID`. Verify those platform-provided
+bindings before the observation. Configuration cannot preselect a deployment
+ID which the provider has yet to allocate. Release approval must identify the
+actual staged deployment or explicitly authorize its creation, with an exact
+provider readback before the check.
+
+An ordinary `/operator` navigation still returns generic access denial. During
+the bounded case it first verifies the cookie-bound Auth identity and current
+database operator allow-list. Only then may the server use the existing
+authenticated `provision_tenant` RPC's `verify_signer_pairing` operation. This
+operation accepts a separate-domain proof, with its case, actor, runtime and
+project identities signed in serving-process memory. Each proof expires within
+two minutes and before its case expires. The database independently checks
+both windows and operator authorization. Its current-only internal selector
+uses the existing filtered Vault reader. The ordinary reader's current/previous
+behavior and its privileges are preserved. No tenant, membership, invitation,
+audit, Auth or storage write belongs to this operation.
+
+The private server receipt named `tenant_provisioning_signer_verification`
+contains only `MATCH`, `MISMATCH` or `UNAVAILABLE`, the approved case/runtime/
+project/key identity and observation time. No proof, signature, raw error,
+actor identity, secret or secret fingerprint is emitted. A match applies only
+to that serving deployment and the Vault reached by its bound Supabase client.
+The same navigation remains denied to normal operator functionality. Missing
+configuration, an invalid identity binding, absent authorization, an expired
+case or an unverifiable result never enables provisioning.
+
+Qualification must first run in the isolated protected Preview, including
+current-pair matching, a controlled unmatched pair, expiry, authorization,
+current-only lookup, unchanged ACLs and read-only transaction conservation.
+Preserve the existing provisioning regression results. A production forward
+migration, deployment, diagnostic configuration and runtime invocation are
+distinct effects requiring the exact reviewed release approval. Firewall
+publication remains governed by its existing owner-controlled procedure.
+
+Let the case expire in the same deployment and confirm that it then performs
+the original early denial. Removing it by redeploying would change the exact
+runtime whose key pairing was observed. Refresh affected bindings for any
+subsequent deployment or key change. Retain the successful synthetic signed
+provisioning result separately from invitation delivery and real onboarding.
+
 ### 1. Deployment and Decision 8A boundary
 
 - Identify the deployed application revision and the matched hosted database
@@ -141,6 +197,12 @@ The platform/security programme supplies redacted hosted verification of ADR-B01
   Watch the first 24 hours and keep a reviewed log-mode rollback available.
   Agent work may stage rules, but publication remains user-owned under the
   [Vercel firewall skill](https://github.com/vercel/vercel-plugin/blob/main/skills/vercel-firewall/SKILL.md).
+  A staging route must be demonstrated to create a draft, with positive readback
+  that the active configuration is unchanged and the intended draft is present.
+  Do not use the generic firewall REST/CLI API fallback for staging after an
+  access refusal. It published version 3 during the recorded ADR-B010 rehearsal;
+  the owner restored version 2. Preserve that incident and use the demonstrated
+  draft workflow before presenting the next owner publication decision.
 - App CORS: same-origin operator pages/Server Actions, Next Origin versus
   Host/X-Forwarded-Host validation, no additional allowed origins or permissive
   ACAO. One-use operator grant cookies are HttpOnly, SameSite=Strict, Secure
@@ -202,3 +264,16 @@ does not assert that any production secret pairing, rotation, TLS,
 encryption-at-rest, rate limiting, CORS, security headers, or release approval
 has been configured or verified. Those hosted facts must be proven at the
 release checkpoint above.
+
+## Suggested Review Order
+
+1. Review the generated forward migration's exact current-function insertion
+   and filtered-reader selector. Confirm the original RPC body, owner and ACLs
+   are conserved and the new branch has no write or invitation path.
+2. Review `resolve-platform-operator.ts` for sealed runtime identity, both expiry
+   windows, current authentication, allow-list checks, safe receipts and generic
+   denial. Missing case configuration must retain the original early return.
+3. Inspect the focused unit and integration results, particularly execution in
+   a database `READ ONLY` transaction and a previous-only key which cannot
+   satisfy this check. Hosted verification and production release facts remain
+   in the private, deployment-bound release record.

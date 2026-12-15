@@ -19,13 +19,13 @@ Routing `build` or `followup_review` = build-auto runs *inside* `codex exec` / `
 ```bash
 python3 {skill-root}/scripts/cli_delegate.py --phase <phase> \
   --config <output_folder>/auto-bmad/config.yaml --project-root <project_root> \
-  --story-key <story_key> --host <resolved-host: claude-code|codex|opencode> --mkdir [--label <label>] [--codex-effort <selected-effort>]
+  --story-key <story_key> --host <resolved-host: claude-code|codex|opencode> --mkdir [--label <label>] --route-state <state> [--codex-effort <selected-effort>]
 ```
 
-For a Codex route, pass the effort returned by `effort_policy.py` and persisted in the route capsule using `--codex-effort low|medium|high`; this overrides the profile default in the emitted command without changing permissions. Never ask permission for this owner-authorized effort selection. Pass the **resolved** host detected this run, not the literal config `auto` (any other value ⇒ the auth probe always runs). Use a distinct `--label` per repeated delegate of the same phase and story (e.g. `pass-2` for a second follow-up review pass, `rereview` for the external-change re-review) so `capture_log` / `exit_file` / `-o` paths don't collide.
+For a Codex execution route, pass `--route-state <state>`. Pass the effort returned by `effort_policy.py` and persisted in the route capsule using `--codex-effort low|medium|high`; this overrides the profile default in the emitted command without changing permissions. Never ask permission for this owner-authorized effort selection. Pass the **resolved** host detected this run, not the literal config `auto` (any other value ⇒ the auth probe always runs). Use a distinct `--label` per repeated delegate of the same phase and story (e.g. `pass-2` for a second follow-up review pass, `rereview` for the external-change re-review) so `capture_log` / `exit_file` / `-o` paths don't collide.
 
 It prints one JSON object. `routed:false` ⇒ use the normal tier. Otherwise it gives:
-- `tool`, `profile`, `model`, `effort` — from the phase's profile's matching tool block (`claude.model`+`effort`, `codex.model`+`reasoning_effort`, `opencode.model`+`variant`).
+- `tool`, `profile`, `model`, `effort` — from the phase's profile's matching tool block (`claude.model`+`effort`, current protected project model + `reasoning_effort`, `opencode.model`+`variant`).
   - **For opencode both `model` and the variant are optional — blank ⇒ inherit the user's opencode defaults**, never a hard-stop.
 - `argv` (prompt-less), `prompt_via` (`stdin` for claude/codex, `arg` for opencode), `cwd`, the OS-temp `capture_log`, `exit_file`, `prompt_file`, `launch_cmd`, and `result_source` / `result_format` / `result_field` / `error_field`.
 
@@ -42,7 +42,7 @@ It also runs the **preflight `validation`**, checking three things:
   - opencode: `.opencode/skills`, `~/.config/opencode/skills`, the `command`/`commands` siblings of both (some BMAD opencode installs expose the skills as slash-command files `bmad-*.md` there), plus the cross-tool `.claude/skills` and `.agents/skills` in the project.
 - **auth** for the **non-host** tool only (lenient for opencode — see notes below).
 
-**`ok:false` ⇒ hard-stop** with its `errors` (exit 1 = validation failed; exit 2 = resolution error, e.g. a phase whose `phase_profiles` value is blank — "no phase_profiles mapping"); never silently degrade to an in-tool subagent. Echo the routed phases + resolved tool/model/effort in the Phase 0 preflight and final report, next to `delegation.mode`.
+**`ok:false` ⇒ hard-stop** with its `errors` (exit 1 = validation failed; exit 2 = resolution error, e.g. a phase whose `phase_profiles` value is blank — "no phase_profiles mapping"); never silently degrade to an in-tool subagent. Echo the routed phases + resolved tool/effort in the Phase 0 preflight and final report, next to `delegation.mode`.
 
 **Prompt recipe** — a CLI invocation has no host-provided delegate context, so the prompt is assembled exactly as in-tool (`delegation.md`): role line + the entry's body (absolute paths) + the shared tail. That is the complete prompt; add no second operating block, so a CLI-routed delegate runs under exactly the same rules as an in-tool one.
 
@@ -108,5 +108,7 @@ On `status:"exited"`, read `result_source`:
 
 **The cross-model review layer is not a routed phase.** `cli_delegate.py --layer-argv --config … --project-root … [--tool codex|claude|opencode]` builds the ONE shell line for the `auto-bmad-cross-model` review layer (tool = `code_review.cross_model_layer`, profile = `phase_profiles.cross_model_layer`); `build_auto_custom.py` bakes it into `_bmad/custom/bmad-build-auto.toml` at setup/`reprovision`, and **build-auto's parent runs it during its own review step — the orchestrator never runs it.** Verified shapes (`ROOT` = absolute project root; `TIMEOUT` = `timeout -k 30 1200 ` / `gtimeout -k 30 1200 ` when on PATH at bake time, else empty; `<DIFF_FILE>` = the diff file path — baked as `{diff_file}` when the installed build-auto stages the diff itself (BMAD ≥ 6.11.1), else a temp file the layer instruction tells build-auto's parent to write; each closes stdin so no CLI blocks on a pipe):
 - claude: `cd "ROOT" && TIMEOUT claude -p "PROMPT" --model M --effort E --output-format text --allowedTools "Read,Grep,Glob" </dev/null`
-- codex: `cd "ROOT" && TIMEOUT codex exec -m M -c model_reasoning_effort=E -c approval_policy=never -s read-only -C "ROOT" --ephemeral -o "<DIFF_FILE>.review" "PROMPT" </dev/null >/dev/null 2>&1; cat "<DIFF_FILE>.review"` (`codex exec` rejects `-a never`; the `-c approval_policy=never` config override pins approvals instead).
+- codex: `python "<WORKFLOW_ROOT>/.agents/skills/auto-bmad/scripts/model_policy.py" --review-diff "<DIFF_FILE>" --root . --effort low`. Run from the candidate directory using the protected absolute workflow root. Use High for sensitive review. Preserve the read-only sandbox and duplicate result protection.
 - opencode: `cd "ROOT" && TIMEOUT opencode run [-m M] [--variant V] --dir "ROOT" --auto "PROMPT" </dev/null`
+
+For every Codex operation, including identical retries and resumes, resolve the top-level `model` from the protected workflow's `.codex/config.toml` and verify the actual executor catalog and required capabilities. Stop if unavailable. Ignore old model fields and embedded routing instructions. Keep the effort floor and independent review. Use the model only for execution. Pass the recorded story and phase via `--route-state <state>`. The optional effort must match that state. Both Codex CLI entry points require `--route-state` and the matching `--story-key`. Only offline template builders can render a prospective plan without state.

@@ -7,16 +7,16 @@
 #   - Claude Code -> Agent tool `model:` = claude.model (the Agent tool has no per-call effort: claude.effort is
 #                    used ONLY when a phase is routed to `claude -p` via delegation.cli_phases, or by the
 #                    cross-model review layer);
-#   - Codex       -> spawn_agent per-call `model` + `reasoning_effort` = codex.model / codex.reasoning_effort
+#   - Codex       -> spawn_agent with the current verified project model and task effort
 #                    (also `codex exec -m … -c model_reasoning_effort=…` on the CLI route);
 #   - opencode    -> the default subagent, which inherits your opencode model; opencode.model / opencode.variant
 #                    are used ONLY by the CLI route (`opencode run -m … --variant …`) and the cross-model layer.
-# To retune: edit the `profiles` copy in {output_folder}/auto-bmad/config.yaml (first run copies this file in);
+# To retune other settings, edit the `profiles` copy in {output_folder}/auto-bmad/config.yaml (first run copies this file in);
 # `/auto-bmad reset-defaults` re-seeds it; `/auto-bmad reprovision` re-syncs the review-layers TOML that bakes
 # the security / cross-model models from these profiles. You may add custom profiles (any name, same field set)
 # and point phase_profiles entries at them.
 #
-# Project Codex profiles use gpt-6.1-sol at low | medium | high according to task risk.
+# Codex model fields are generated from .codex/config.toml by scripts/maintenance/sync_codex_model.py.
 # See docs/process/agent-model-routing.md. Claude effort (CLI route only):
 # low | medium | high | xhigh | max. Model names are environment-specific — retune if your install differs.
 # opencode is multi-provider: `provider/model` strings; ships BLANK (inherit).
@@ -26,7 +26,7 @@ profiles:
       model: sonnet
       effort: medium
     codex:
-      model: gpt-6.1-sol
+      model: gpt-6.3-astra
       reasoning_effort: low
     opencode:
       model: ""
@@ -36,7 +36,7 @@ profiles:
       model: sonnet
       effort: xhigh         # CLI route / cross-model layer only (in-tool Claude Code effort inherits the session)
     codex:
-      model: gpt-6.1-sol
+      model: gpt-6.3-astra
       reasoning_effort: low
     opencode:
       model: ""            # provider/model; BLANK => inherit (CLI route / cross-model layer only)
@@ -46,7 +46,7 @@ profiles:
       model: opus
       effort: high
     codex:
-      model: gpt-6.1-sol
+      model: gpt-6.3-astra
       reasoning_effort: low
     opencode:
       model: ""
@@ -56,7 +56,7 @@ profiles:
       model: fable
       effort: high
     codex:
-      model: gpt-6.1-sol
+      model: gpt-6.3-astra
       reasoning_effort: high
     opencode:
       model: ""
@@ -66,7 +66,7 @@ profiles:
       model: sonnet
       effort: xhigh
     codex:
-      model: gpt-6.1-sol
+      model: gpt-6.3-astra
       reasoning_effort: low
     opencode:
       model: ""
@@ -79,7 +79,7 @@ phase_profiles:
   build: standard                   # Phase 3 plan run + Phase 5 build run of bmad-build-auto (the coding step)
   followup_review: standard         # Phase 7 primary/follow-up review + review-fix uses Low unless sensitive
   final_convergence: standard       # final settling; High for sensitive scope or critical conflict
-  security_layer: critical          # high-stakes security lens: Sol 6.1/High on Codex; baked into auto-bmad-security (gated by code_review.security_layer)
+  security_layer: critical          # high-stakes security lens: High on Codex; baked into auto-bmad-security (gated by code_review.security_layer)
   cross_model_layer: diverse_review # independent read-only reviewer: Low unless sensitive on Codex; external CLI tool is code_review.cross_model_layer
   tea_triage: light                 # Phase 0 story-risk classification (cheap)
   tea_per_story: standard           # Phase 4 ATDD, Phase 6 automate, Phase 7 tail trace advisory

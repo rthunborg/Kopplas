@@ -249,7 +249,7 @@ perform the existing per-story report/checkpoint/push/create-PR route on its own
 claimed branch. This is the narrow exception to schema-1 worker Phase 8/9's
 publication prohibition. Keep immutable publication_identity_json and durable
 publication_operation_json, current-head validators and all existing executable
-CI/review/visual/authorization wrappers. A pending draft or open PR remains pending.
+CI/review/Preview/authorization wrappers. A pending draft or open PR remains pending.
 Never execute worker aggregate Phase 8 gates, global ledger reconciliation,
 retrospective, aggregate completion, main merge or deployment. No sibling or
 aggregate state is staged. Schema-1 and ordinary sequential ownership are unchanged.

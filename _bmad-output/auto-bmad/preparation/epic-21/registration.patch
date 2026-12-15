@@ -1,0 +1,12 @@
+--- a/_bmad-output/implementation-artifacts/sprint-status.yaml
++++ b/_bmad-output/implementation-artifacts/sprint-status.yaml
+@@ -315,3 +315,8 @@
+   epic-20-retrospective: done
+-  epic-21: backlog  # Rentals — 6 candidates; feeds E26; migration story [gated: N-1]
++  epic-21: backlog  # Rentals — 5 FR110 stories; 21.6 void; feeds E26
++  21-1-rentals-activation-and-item-register: backlog
++  21-2-quick-rental: backlog
++  21-3-grouped-orders-and-lifecycle: backlog
++  21-4-delivery-notes-and-return-pdfs: backlog
++  21-5-history-availability-and-billing-records: backlog
+   epic-21-retrospective: optional

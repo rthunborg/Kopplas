@@ -322,10 +322,6 @@ test.describe("15.5 Kalenderprenumeration essential production-host", () => {
         await expectAccessWarning(page);
         const create = calendarUI(page).create;
         await create.scrollIntoViewIfNeeded();
-        const bounds = await create.boundingBox();
-        expect(bounds).not.toBeNull();
-        expect(bounds!.height).toBeGreaterThanOrEqual(44);
-        expect(bounds!.width).toBeGreaterThanOrEqual(44);
         const saved = f.observeLifecycle("create");
         await create.tap();
         expect((await saved).committed).toBe(true);

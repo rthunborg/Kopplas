@@ -9,17 +9,7 @@ create replacement resources, request secrets in chat or treat account inspectio
 as credential installation. Merge, deployment, protection bypass and expansion
 of the autonomous file policy remain outside this authorization.
 
-**Operational state remains disabled/unqualified.** The startup repair in
-[#103](https://github.com/rthunborg/Kopplas/pull/103) and visual gate in
-[#109](https://github.com/rthunborg/Kopplas/pull/109) are not on trusted main.
-Technical/bootstrap evidence is still required before re-enablement or a paid
-attempt. See the [runtime integration and concrete configuration proposal](../quality/frontend-runtime-integration-2026-10-26.md)
-and [dated activation evidence](../quality/frontend-activation-2026-10-26.md).
-
-Frontend PR publication also follows the [screenshot handoff](../quality/frontend-pr-screenshots.md):
-durable actual-application desktop and 360px captures embedded in the PR, genuine
-feedback replies and refreshed evidence after changes. Use an honest nonvisual
-reason for tooling-only work; never substitute fake capture or expand fixer eligibility.
+The trusted main workflow accepts eligible human PR comments and polls submitted reviews. Verify the current workflow state, agent-fix label and PR_FIX_ENABLED and PR_FIX_PUBLISH before relying on automation. Preserve all reviewer, file, credential and publication limits. For UI follow [MVP policy](mvp.md). Historical rollout records below describe earlier states.
 
 ## Existing resources — verified read-only 2026-10-26
 
@@ -46,7 +36,7 @@ decision: **keep grants unchanged; reduction is not a prerequisite**. Preserve
 the five-permission minted-token contract and runtime/file/current-head safeguards.
 The owner selected sole-maintainer policy B on 2026-10-26 and authorized exact
 reviewed application after trusted bootstrap: PR-only, zero native approvals,
-strict five ordinary jobs plus visual acceptance, resolved conversations and no
+required ordinary jobs and applicable Preview OK, resolved conversations and no
 App/admin bypass. Fresh-chat independent review and actual producer/controller/head
 checks remain process requirements, not GitHub workflow-identity enforcement.
 Authorship is the actual GitHub account; different agent sessions sharing it are
@@ -57,7 +47,7 @@ not independent native reviewers. No protection has been applied.
 Spending/activation authorization and reuse of the existing credential are
 established; billing readiness is not. Authenticated read-only inspection on
 2026-10-26 verified an existing candidate project, service-account membership,
-`gpt-6.1-sol` allowed-model status and displayed inherited model rate limits.
+the then-selected model's allowed status and displayed inherited rate limits.
 The inspected account did not establish billing readiness. The stored credential's
 organization/project mapping remains unproven. The owner confirms the inspected
 Kopplas PR Fixer project is intended and chooses free tier until the provider
@@ -87,7 +77,10 @@ workflow/file/time/attempt limits, which are not dollar caps.
 1. Reconcile #103's confirmed four-file scope from an owned isolated checkout,
    preserving its original worktree/PR. Qualify its exact-source credential-free
    preflight and current-main runtime-input equivalence, retaining immutable home/config/schema checks,
-   exact CLI `0.162.1`, no model turn, no protected environment or credentials.
+   the historical CLI `0.162.1`, no model turn, no protected environment or credentials.
+   For current execution verify the generated trusted-main model against the actual
+   hosted account and qualify the proposed CLI/proxy 0.177.3 separately.
+   Historical startup results do not establish current hosted readiness.
    Reconcile #103/#109 without duplicating or absorbing another owner's PR.
    This startup proof now passed at #103 head `989eac74` in run `40367858227`.
    Its normal CI failed on old-ancestry dependency audit; full CI needs the
@@ -133,7 +126,7 @@ workflow/file/time/attempt limits, which are not dollar caps.
    main workflow or restore automatic processing before the prescribed proof.
 6. Execute the bounded authorized live pilot only when the dry run and technical
    prerequisites pass. Verify exact-head App publication, state ownership,
-   complete fresh PR CI, visual acceptance where applicable, replies and re-review.
+   complete fresh PR CI, owner Preview OK for UI, replies and re-review.
    The current ordinary required CI jobs are `checkpoint-admission`, `verify`,
    `db`, `recovery-storage-loader`, `e2e`; `dashboard-e2e` is a separate optional
    release-validation job. Pilot scenario limits remain in the runbook.

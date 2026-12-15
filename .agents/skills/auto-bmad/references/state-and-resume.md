@@ -49,16 +49,16 @@ build:
   spec_approval: false              # opt-in per-story HITL halt between Phase 3 (plan) and Phase 4/5 (constant default; a run can also
                                     #   ask for it in its instructions; never in epic mode)
 profiles:                           # copied VERBATIM (block style) from assets/profiles.yaml at first run — model/effort ONLY, no persona
-  default: {…}                      # Codex shipped pair: gpt-6.1-sol/low (unspecified, read-heavy exploration/docs/repo mapping)
+  default: {…}                      # Codex Low
   light:                            #   strings. Shown flow-style here for brevity:
     claude: {model: sonnet, effort: high}              # claude.model = the Agent tool's per-call model; claude.effort is used ONLY by the
                                                        #   cli_phases route / cross-model layer (`claude -p --effort`)
-    codex: {model: gpt-6.1-sol, reasoning_effort: low}  # both are per-call knobs of Codex's spawn_agent (and `codex exec`)
+    codex: {reasoning_effort: low}                    # project model resolved at execution
     opencode: {model: "", variant: ""}                 # BOTH used ONLY by the cli_phases route / cross-model layer (`opencode run -m/--variant`);
                                                        #   in-tool opencode subagents inherit the user's default model; ships BLANK (inherit)
-  standard: {…}                     # Codex shipped pair: gpt-6.1-sol/low
-  critical: {…}                     # Codex shipped pair: gpt-6.1-sol/high
-  diverse_review: {…}               # Codex shipped pair: gpt-6.1-sol/low (High for sensitive scope; independent reviewer; not a nesting parent)
+  standard: {…}                     # Codex Low
+  critical: {…}                     # Codex High
+  diverse_review: {…}               # independent leaf review, Low unless sensitive
                                     # + any CUSTOM profile (any name, same field set) — phase_profiles may name shipped or custom profiles
 phase_profiles: {…}                 # build, followup_review, final_convergence, security_layer, cross_model_layer, tea_triage, tea_per_story, tea_epic,
                                     #   tea_epic_audit, retrospective, deferred_reconcile — the SINGLE phase->profile binding
@@ -101,14 +101,14 @@ base_branch: main
 selected_phase: followup_review     # exact persisted dispatch capsule; route-select writes all nine selection fields before launch
 selected_role: primary-reviewer     # explicit role (critical roles are never inferred)
 selected_profile: standard
-selected_model: gpt-6.1-sol
 selected_effort: low
 selected_host: codex
 selected_tier: subagents
 selected_route: subagent            # subagent | inline | cli:claude | cli:codex | cli:opencode
-escalation_reason: null             # required when changing an in-flight phase's route; automatic Low -> High allowed for sensitive work; no permission checkpoint
-routing_ledger:                     # append-only canonical JSON selections; the flat fields above are the resume capsule
-  - '{"effort":"low","escalation_reason":"Ordinary task uses Low effort","host":"codex","model":"gpt-6.1-sol","phase":"followup_review","profile":"standard","role":"primary-reviewer","route":"subagent","tier":"subagents"}'
+selected_risk_domains: []
+escalation_reason: null             # required when escalating in-flight effort; automatic Low -> High allowed for sensitive work; no permission checkpoint
+routing_ledger:                     # append-only JSON selections and phase_done checkpoints; intervening routes retain unfinished effort floors
+  - '{"effort":"low","escalation_reason":"Ordinary task uses Low effort","host":"codex","phase":"followup_review","profile":"standard","risk_domains":[],"role":"primary-reviewer","route":"subagent","tier":"subagents"}'
 tea_risk: high                   # low|med|high from Phase 0 triage (input: the epics doc entry); gates per-story TEA + the trace advisory
 tea_selected: [atdd, automate]   # from triage; [] if trivial or TEA off; may also include trace-advisory (long-epic high-risk)
 tea_rationale: "touches auth -> High risk"
@@ -237,7 +237,7 @@ python3 {skill-root}/scripts/state_plan.py --state-dir {output_folder}/auto-bmad
 ```
 - `resume: true` (file exists, `status != done`) → **resume**:
   - Skip phases already in `completed_phases`.
-  - Reuse a current persisted route capsule on resume; `route-select` is idempotent. Ordinary development and review default Low, sensitive domains select High via `effort_policy.py`, and unresolved non-sensitive work can use Medium. Role/profile/model remain validated. Increasing effort is already owner-authorized, including direct Low-to-High, but records a reason. Do not downgrade the same in-flight task. For a pre-policy model capsule, migrate with a recorded owner-policy reason and retain its old ledger entry. Security and critical architecture/conflict phases start High; final settling is Low unless its actual scope is sensitive.
+  - Recheck current routing and catalog on every resume. Ordinary development and review default Low, sensitive domains select High via `effort_policy.py`, and unresolved non-sensitive work can use Medium. Role and profile remain validated. Increasing effort is already owner-authorized, including direct Low-to-High, but records a reason. Do not downgrade the same in-flight task. Preserve old ledger entries without using their model fields. Security and critical architecture/conflict phases start High; final settling is Low unless its actual scope is sensitive.
   - **Pre-v0.30 legacy story/state:** `state_update.py` preserves old review counters in `legacy_*` evidence and sets `legacy_review_resume: true`; it never maps the old count into current passes. If `story_plan.py --find-spec` returns `artifact_format: legacy-story`, do not dispatch it to build-auto. Run the explicit adoption helper read-only first, using a confirmed historical baseline and created date: `python3 {skill-root}/scripts/story_plan.py --adopt-legacy-spec --impl-dir <impl> --story-key <key> --state-file <state> --baseline-revision <rev> --created <YYYY-MM-DD>`. Inspect the plan, then repeat with `--write`. For Story 10.6 the confirmed baseline is `e90ec0e`. The helper preserves the body as `legacy-v024-<key>.md`, creates the one recognized `spec-<key>.md`, verifies current parser output, records `overrides.legacy_adoption: v0.24-to-v0.31` + `start_phase: 7`, and resumes through the explicit `final_convergence` task-routed phase. If both legacy and modern files exist, content differs, or baseline/evidence is missing, hard-stop; never guess or restart.
   - Phase 3: the resume matrix in `pipeline.md` P3.2.
   - Spec-approval halt: re-opened before Phase 4/5 per `pipeline.md` Phase 3 step 6.
@@ -307,7 +307,7 @@ Renderer defaults when a key is absent: `Overrides` → `none`, `Build` → `not
 
 **Timing:** started <ISO>; completed <ISO, or "in progress"> — elapsed <Hh Mm> (≈<Hh Mm> AI-run, ≈<Hh Mm> human/idle wait)<; resumed N× if >1 session>.
 
-**Phases run:** <comma-joined Phase N list for THIS session, with profile/model in parens for delegated phases; on a resume this is the session delta — earlier phases live in the section named by `Continues:`>.
+**Phases run:** <comma-joined Phase N list for THIS session, with profile/effort in parens for delegated phases; on a resume this is the session delta — earlier phases live in the section named by `Continues:`>.
 **Skipped:** <comma-joined Phase N list with reason in parens; this session>.
 
 **Overrides:** <one line — this run's instructions as you interpreted them, plus any orchestrator-set entry marker; "none" if the invocation carried none>.
@@ -333,7 +333,7 @@ Renderer defaults when a key is absent: `Overrides` → `none`, `Build` → `not
 
 For fresh ordinary sequential epics only, `pr_strategy_json` is an immutable
 versioned JSON scalar on the existing epic anchor. Story state carries immutable
-`publication_identity_json` plus separate development/publication/CI/review/visual/
+`publication_identity_json` plus separate development/publication/CI/review/Preview/
 merge fields listed in `sequential-pr-strategy.md`. Existing writer preserves
 these extension fields; no stories.yaml or separate tracker is introduced.
 Pending publication is resumable, not status done. Legacy anchors without the
@@ -357,9 +357,9 @@ publication_operation_json. Workers own only their assigned story's artifacts;
 the coordinator alone owns aggregate state, reports and global ledger.
 
 PR-ready, blocked, pending acceptance and merge verification retain their paths,
-domains, branches, worktrees and slots under the repository-wide cap of two.
+domains, branches, worktrees and slots under the repository-wide cap of 20.
 PR-ready never means integrated or epic done. Resume validates the same run,
-assignment generation, original folder+ID, source/workflow pins and actual PR
+assignment generation, original folder+ID, source/spec pins and actual PR
 identity; changed candidates invalidate revision-specific evidence. Same-PR fixes
 before merge custody retain immutable PR/branch/worktree/base identity.
 
@@ -369,3 +369,6 @@ qualified main. Never clear custody because an RPC timed out. Only verified main
 integration may enter coordinator aggregate landed state. Finalization needs all
 required merges and exact-main final/trace/reconcile/retro/delivery evidence; it
 creates no final epic product PR. Legacy resume and schema-1 journals remain unchanged.
+
+
+For every Codex operation, including identical retries and resumes, resolve the top-level `model` from the protected workflow's `.codex/config.toml` and verify the actual executor catalog and required capabilities. Stop if unavailable. Ignore old model fields and embedded routing instructions. Keep the effort floor and independent review. Use the model only for execution.

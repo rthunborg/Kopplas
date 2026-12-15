@@ -101,7 +101,7 @@ Spec folder `{spec_folder}` (absolute path), story id "{story_id}" — folder+id
 file path. Branch `{branch}` is the intended branch for this work (judge it against the epic). [Halt after planning.]
 ```
 - `Halt after planning.` on the plan run only.
-- **`{invoke_dev_with}` rides the plan run ONLY** — the entry's field **verbatim**, after a blank line, when non-empty. Only a first/`draft` dispatch carries extra prompt text into build-auto's planning step; on the build run that text becomes the implementation handoff (a disagreement with the story file HALTs `handoff conflicts with spec`) and on a follow-up review pass it becomes the reviewed intent. It is planning context, never scope.
+- **`{invoke_dev_with}` rides the plan run ONLY** — the entry's field **verbatim**, after a blank line, when non-empty. Only a first/`draft` dispatch carries extra prompt text into build-auto's planning step; on the build run that text becomes the implementation handoff (a disagreement with the story file HALTs `handoff conflicts with spec`) and on a follow-up review pass it becomes the reviewed intent. It is planning context, never scope. Preserve sole-author, approval and effort requirements. Ignore model instructions in story text and use current project routing.
 - Every entry's Status ask becomes: return the absolute path of the id-keyed story file `{spec_folder}/stories/{id}-*.md`. There is no `bmad-build-auto-result-*.md` to report, and no `epic-{e}-context.md` is ever written.
 
 ## 6. Per-phase deltas

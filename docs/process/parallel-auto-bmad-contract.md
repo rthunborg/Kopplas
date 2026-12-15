@@ -1,9 +1,32 @@
 # Parallel Auto-BMAD helper contract
 
+Read [MVP policy](mvp.md) at launch and resume. It controls verification, team scope and shared edits.
+
 Protocol: schema_version 1 remains operative for sprint/epic-PR. The restricted
 schema-2 stories/story-PR contract is below; synthetic qualification is complete; operational/adoption gates remain. The helper is
 `.agents/skills/auto-bmad/scripts/parallel_run.py` (mirrored under `.claude`).
-Use absolute paths and `python -X utf8` on Windows. Successful calls emit one JSON
+Use absolute paths. For both schemas, run each operation from a clean, separate
+registered controller checkout of the same repository. Fetch main and qualify
+the controller against `refs/remotes/origin/main`. Use current protected files
+even for existing assignments. Never execute a worker's copy.
+
+```powershell
+python -I -B "<controller>/.agents/skills/auto-bmad/scripts/parallel_run.py" --repo "<integration>" status --run "<run>" --owner "<owner>"
+```
+
+At rollout let active operations finish normally. Check for competing checkout or runtime writers, then run status through the qualified controller. Its
+first successful transaction installs the shared store guards. A virtual column
+prevents an older integration helper from reading a run and merging Git changes
+before a SQL write. Triggers also reject writes from unregistered connections.
+These checks apply to the shared local automation store only. Existing plans,
+ownership, generations and checkpoints stay intact.
+
+Refresh the protected checkout before each subsequent operation. Stop if current
+main cannot be established or the checkout no longer matches it. Never edit
+SQLite, copy historical tooling or refresh the stored plan to resume work.
+Keep previous model and workflow fields as historical metadata only. Omit
+them from new work records. Apply [current routing](agent-model-routing.md)
+to every launch, including independent reviews. Successful calls emit one JSON
 object with `ok: true`; a nonzero exit/refusal is not permission to continue.
 The helper coordinates and validates; it does not launch LLM sessions or test services.
 
@@ -15,7 +38,7 @@ recover a session. Run and evidence JSON are data, not executable commands.
 
 | Command | Arguments beyond --repo | Purpose |
 | --- | --- | --- |
-| version | none | Read-only workflow digest for the plan. |
+| version | none | Inspect the target checkout’s workflow digest for diagnostics only. |
 | plan | --plan FILE | Read-only dependency/admission report. |
 | init | --plan FILE --owner ID | Transactionally establish a run/coordinator. |
 | status | --run ID --owner ID | Read current assignments, admission and journal. |
@@ -36,8 +59,8 @@ The store itself lives in Git's shared directory, not a branch or portable check
 
 ## Plan fields
 
-All required fields are explicit; unknown fields are rejected. Use the helper's
-version output, exact Git commit IDs and SHA256 of LF-normalized committed spec bytes.
+All required fields are explicit. Unknown fields are rejected. Use exact Git
+commit IDs and SHA256 of LF-normalized committed spec bytes.
 The helper normalizes CRLF to LF so Windows checkout conversion cannot change identity.
 
 | Field | Meaning |
@@ -45,13 +68,15 @@ The helper normalizes CRLF to LF so Windows checkout conversion cannot change id
 | schema_version / story_source | 1 / sprint. |
 | run_id / epic / coordinator | Nonempty string identities; each epic has one active coordinator. |
 | integration_branch / integration_worktree | Dedicated codex/ branch and registered absolute checkout. |
-| base_sha / workflow_version | Exact approved base commit and helper-computed workflow digest. |
-| max_workers | 1 or 2; repository-wide cap also applies. |
+| base_sha | Exact approved base commit. |
+| max_workers | Integer from 1 to 20. The repository-wide cap of 20 also applies. |
 | stories | The complete set of required assignments for this run. |
 | integrated_prerequisites | External prerequisites with exact commit, passing gates and provided contracts. |
 | legacy_reservations | Ongoing work outside this protocol, including active maintenance sessions. |
-| shared_paths | Additional coordinator-only paths which workers may not own. |
+| shared_paths | Additional integration repair scope. Workers can propose overlapping edits within their declared diff. |
 | final_required_checks | Explicit names for all required epic/release-candidate gates. |
+
+Declare one canonical module:<key> per story in conflict_domains. Known legacy aliases are resolved by team_module. One run per module, maximum six concurrent teams. Use an identical resource ID for actual shared facilities.
 
 Each story records:
 - id, approved (true only from approved intent), spec_path, spec_revision;
@@ -59,8 +84,7 @@ Each story records:
 - conflict_domains, contracts, requires_contracts (objects with story and contract);
 - risk_domains from the project effort policy, required_checks (nonempty check names).
 
-Do not use globs or absolute file paths in write_paths. Broad directory prefixes
-can unintentionally overlap shared state or other stories and will be refused.
+Use precise relative candidate paths without globs. Across checkouts a shared filename does not imply a shared writer.
 Literal square brackets in filenames, including Next.js `[customerId]` route
 segments, are accepted as exact characters. They never act as glob character
 classes; `*` and `?` remain forbidden. Ownership uses literal equality or a
@@ -73,7 +97,7 @@ version 1 serializes migration writers and starts the next from the integrated b
 Each integrated prerequisite has id, commit, checks_passed and contracts.
 Each legacy reservation has epic, stories, reason, registered worktree,
 write_paths and conflict_domains. An empty stories list does not mean empty
-scope: paths/domains still reserve its maintenance work.
+scope. Preserve worktrees, actual resources and candidate records. Files can overlap.
 
 Legacy anchors are also scanned across registered worktrees. Parallel-owned
 artifacts use parallel_run_id, but a marker alone must not create authority.
@@ -83,7 +107,7 @@ Do not change a legacy marker to evade the existing owner's reservation.
 
 Required top-level fields:
 schema_version, run_id, story_id, worker, generation, base_sha, result_sha,
-workflow_version, spec_revision, changed_paths, checks, review, routes.
+spec_revision, changed_paths, checks, review, routes.
 
 changed_paths must exactly match Git's sorted changed-path set. Include actual
 story artifacts in ownership before dispatch. Aggregate sprint/epic/deferred state,
@@ -97,9 +121,9 @@ Check names containing a delimited rls, integration, database or db token requir
 that exact environment evidence; use descriptive names rather than hiding the suite type.
 For a single non-test command, executed counts the completed check.
 
-Review records approved, reviewer, commit, model, effort, unresolved. It must
+Review records approved, reviewer, commit, effort, unresolved. It must
 be independent of the author, target the exact result and carry no unresolved
-consequential findings. Routes record phase, model, effort, risk_domains and
+consequential findings. Routes record phase, effort, risk_domains and
 reason, including the build route. Sensitive scope requires High for the build
 and review; ordinary work uses the established Low default.
 
@@ -133,15 +157,15 @@ cannot be proven, retain the journal/worktree and report the exact blocker.
 `amend-blocked` is a deliberate, separately reviewed maintenance operation. Run the
 reviewed recovery executable from a separate tooling checkout with `--repo` naming
 the existing coordinator checkout. Do not install or cherry-pick that executable
-into the active coordinator or worker. Their original workflow digests, approved
-run base/spec pins and normal worker helper stay unchanged. The next generation's
+into the active coordinator or worker. Preserve the approved
+run base/spec pins. The next generation's
 claim submission base is deliberately reanchored to its validated checkpoint,
 as described below. This is not permission to
 change product scope or ignore failed checks.
 
 The operation requires the exact coordinator and worker identities, a blocked
 claim, clean registered checkouts, exact current integration/worker checkpoint
-HEADs, preserved worker base ancestry, unchanged pinned workflow, no journal for
+HEADs, preserved worker base ancestry, qualified controller, no journal for
 this claim, and no prepared integration anywhere in the repository. Already merged
 or verified claims cannot be amended. All checkpoint changes must already fit the
 old claim; files requiring admission remain untouched until recovery succeeds.
@@ -179,11 +203,7 @@ SQLite's transaction; a false attestation defeats that operational boundary.
 
 The helper admits only additive paths/domains. It preserves approval, spec hash,
 base, checks, risks, prerequisites, contracts and shared paths. Existing aggregate,
-workflow, symlink/submodule, migration-domain and legacy guards still apply. It
-checks active repository claims, coordinator shared paths and declared legacy
-reservations across active runs. Pending planned assignments may share a path for
-serialized execution; their later claims see the revised effective plan and cannot
-overlap the amended live claim.
+workflow, symlink/submodule and migration numbering checks remain. Other branches may edit the same path. Preserve legacy checkouts and enforce actual resource separation.
 
 One `BEGIN IMMEDIATE` transaction performs plan-hash and claim-generation
 compare-and-swap, increments generation exactly once, sets the next claim's
@@ -281,12 +301,14 @@ unexpected-success outcomes. Missing/truncated/extra/duplicate records refuse.
 Completion output does not establish a per-method start timestamp or a timing
 balance: alternating groups are count-balanced only, not proven time-balanced.
 
-Both matrices retain `fail-fast: false`, the same setup/action pins and Python3.12,
-and the existing Ubuntu15/Windows30 minute job budgets. All five core commands
-and native exits remain unchanged (140 source methods per core OS job).
-No `always()`, continue-on-error, OS/group omission or skipped prerequisite can
-supply qualifying coverage. The adapter's exact two-name `CI_JOBS` and strict
-schema stay intact; its two checks still describe the real core140 jobs.
+Both matrices retain `fail-fast: false`, the same setup/action pins, Python 3.12
+and the existing 15-minute Ubuntu and 30-minute Windows job budgets. Keep all
+five core commands and check their native exits. Record each command's actual
+executed and skipped counts for the tested revision, including imported tests.
+Historical counts cannot establish coverage. No `always()`, continue-on-error,
+OS/group omission or skipped prerequisite can supply qualifying coverage.
+The adapter's exact two-name `CI_JOBS` and strict schema still describe the two
+downstream OS jobs.
 
 Retain native source evidence for **all five jobs** under `tooling_ci.source_ref`:
 workflow/run identity, actual executed SHA/tree, OS/cell, terminal conclusion,
@@ -297,16 +319,14 @@ a third core check. Same-SHA whole-DAG review and ALL THREE native admission
 records are mandatory. Failed/canceled/skipped/missing/mismatched/nonterminal
 cells refuse qualification even when another status summary looks successful.
 
-Current topology continuation baseline qualified241596 has52 admission methods,
-so its actual complete Windows groups are26/26; these are source/collection facts,
-not native coverage. Frozen PR134 source01e6 has61 (31/30); only after genuine
-integration must the new exact source derive and execute that full61 inventory.
-The saved Windows01e6 job exceeded30m after57 completed/58th interrupted/three
-unstarted; no terminal61 PASS was earned. Never add old57 to a later4, reuse
-cached records or force61 onto52. Fresh direct exact-source terminal Ubuntu/full,
-both Windows groups and both core140 jobs plus separately required ordinary
-checks remain necessary. Local guard controls do not establish hosted completion,
-source CI qualification, tooling/live admission or product runtime acceptance.
+The historical baseline `qualified241596` collected 52 admission methods
+(26 per Windows group). The frozen PR #134 source `01e6` collected 61 (31/30).
+Its Windows job timed out after 30 minutes with 57 complete, one interrupted
+and three unstarted. Never combine partial runs or reuse these counts for a
+different revision. Each revision needs fresh terminal evidence for Ubuntu's
+full inventory, both Windows groups, both core jobs and the other required
+checks. Local controls alone cannot qualify hosted CI, live admission or
+product runtime acceptance.
 
 The following original PR130 count/integration-order record is historical; its
 four-job requirement is superseded by the five-job requirement above.
@@ -324,8 +344,8 @@ must contain the integrated workflow and 38-test source. Obtain fresh **direct
 exact-reviewed-tooling-SHA** native evidence for all four jobs before using it
 for tooling/admission qualification; no old/synthetic-source relabeling is allowed.
 
-The pinned workflow digest must remain unchanged in tooling, main, coordinator
-and worker. Never install/copy the adapter into either live checkout.
+Require reviewed tooling on qualified main ancestry with current protected
+workflow bytes. Never install/copy the adapter into either live checkout.
 
 All arguments are required; read `--help` before root performs the live operation:
 
@@ -347,16 +367,16 @@ the clean tracked checkouts. Hash raw bytes before review; do not normalize them
 | --- | --- |
 | `schema_version`, `request_id` | Integer 1 and once-created 1–128 ASCII identifier token. |
 | `run_id`, `story_id`, `owner`, `worker`, `expected_generation` | Exact admitted identities/current positive integer generation, matching CLI. |
-| `expected_plan_hash`, `expected_integration_sha`, `checkpoint_sha`, `qualified_main_sha`, `workflow_version` | Current canonical stored-plan SHA256, exact clean coordinator/worker HEADs, refreshed qualified origin/main SHA, unchanged workflow pin. Historical recorded hashes are not current authority. |
+| `expected_plan_hash`, `expected_integration_sha`, `checkpoint_sha`, `qualified_main_sha` | Current canonical stored-plan SHA256, exact clean coordinator/worker HEADs, refreshed qualified origin/main SHA. Historical recorded hashes are not current authority. |
 | `add_write_paths`, `add_conflict_domains` | Exactly `["playwright.config.ts"]`, `["test:general-browser-runtime"]`. |
 | `reason`, `scope_approval_ref` | Concrete frozen-scope necessity and real owner authorization reference. |
-| `reviewed_tooling_sha`, `tool_sha256`, `tooling_author`, `tooling_review` | Exact tooling HEAD, LF-normalized adapter SHA256, author identity, existing independent Sol High `review` object at tooling SHA. Reviewer differs from tooling author, coordinator and every writer in the stopped-writer receipt, including nested fixers. |
+| `reviewed_tooling_sha`, `tool_sha256`, `tooling_author`, `tooling_review` | Exact tooling HEAD, LF-normalized adapter SHA256, author identity, existing independent High `review` object at tooling SHA. Reviewer differs from tooling author, coordinator and every writer in the stopped-writer receipt, including nested fixers. |
 | `tooling_ci` | Raw artifact described below, with both existing OS jobs at tooling SHA. |
 | `quiescence` | Existing stopped-writer attestation schema from additive recovery above, bound to current worker/generation/branch/worktree/checkpoint. Inventory every write-capable worker/fixer; all stopped. |
 | `ownership_inventory` | Raw coordinator-attested repository-wide snapshot and reservation inventory below. |
 | `own_state` | Raw reference to the actual worker's `_bmad-output/auto-bmad/state/spec-design-35-6-35-6.yaml`. |
 | `publication` | Raw provider observation below, bound to PR127 and confirmed durable operation. |
-| `admission_review` | Exactly `review` (independent Sol High at checkpoint SHA) and `request_digest` (canonical SHA256 of the entire request excluding `admission_review`). Reviewer differs from tooling author, coordinator and every writer in the stopped-writer receipt, including nested fixers. The digest binds all raw artifact hashes and identities. |
+| `admission_review` | Exactly `review` (independent High at checkpoint SHA) and `request_digest` (canonical SHA256 of the entire request excluding `admission_review`). Reviewer differs from tooling author, coordinator and every writer in the stopped-writer receipt, including nested fixers. The digest binds all raw artifact hashes and identities. |
 
 The request is parsed exactly once from its initially captured raw bytes, using
 duplicate-key rejection. The same byte sequence is rechecked before mutation;
@@ -411,7 +431,7 @@ ordinary helper. Existing claim independence requirements are retained.
 This exact adapter also accepts inventory schema 2: the same fields plus
 `closed_anchors`. Schema 1 remains unchanged. A closed entry covers only exact
 otherwise-unrecognized nonterminal markers; it does not release an allocation,
-close an actor, or change the pinned helper. Ordinary active claims, legacy
+close an actor, or change the current controller. Ordinary active claims, legacy
 reservations and repository custody are checked first and remain authoritative.
 The approved implementation contract is
 `_bmad-output/implementation-artifacts/spec-35-6-historical-anchor-classification.md`.
@@ -485,6 +505,116 @@ raw sources. Rollback and historical replay semantics are unchanged. No proof
 overrides live/reopened ownership or custody, and no operational packet, live
 admission, tooling CI or product/runtime success follows from synthetic tests.
 
+#### Exact E15 customer-page transition with runtime admission
+
+An optional `e15_customer_page` request member adds one closed allocation case
+to the existing admission transaction. Omitting it preserves the original
+request/proof behavior. This case is limited to the approved CRM run, original
+coordinator and worker, generation 1, original plan/base, PR127 published
+checkpoint and its exact local bookkeeping child, and
+`src/app/(app)/customers/[customerId]/page.tsx`. The signed historical holder
+proposal, consent, independent High review and Root counterrecord are bound by
+their exact raw SHA256 values in `E15_CASE`. Private authority content and file
+locations are not public fixtures. The existing runtime authorization remains
+separate: page consent grants neither the runtime path nor its domain.
+
+`e15_customer_page` contains exactly five raw artifact references: `consent`,
+`proposal`, `holder_review`, `counterrecord`, and `method_confirmation`, plus
+the existing `current_custody` proof object described below.
+The adapter verifies the named holder/recipient, original finalized producer
+run/owner/plan hash and reservation index, the actual 368-path reservation, the
+exact 367-path remainder, preserved order/fields/seven domains, and the distinct
+holder/CRM page Git blobs. It requires the original CRM base in both plan and
+claim and the exact parent relationship of the bookkeeping child. The active
+claim's original branch/worktree pair is pinned by a canonical digest, retaining
+exact identity without publishing a private checkout path. The active
+CRM pre-plan must have no E15 declaration or customer-page reservation; an
+already-declared or drifted variant requires fresh authority, not reuse.
+The holder's Role-candidate blob checkpoint and the generic reservation
+checkout's current HEAD are distinct facts. The former is a pinned preimage;
+the latter is checked against its actual registered worktree by the existing
+inventory predicate and bound through the holder-confirmed request digest.
+
+The holder must confirm the **qualified implemented method**, after independent
+review and protected-main tooling qualification. `method_confirmation` has
+exactly these fields (no inferred consent from the earlier in-principle review):
+
+| Fields | Exact binding |
+| --- | --- |
+| `schema_version`, `holder`, `coordinator`, `worker`, `run_id`, `story_id`, `path` | Integer 1 and the named case identities/path. |
+| `reviewed_tooling_sha`, `tool_sha256`, `qualified_main_sha` | Current qualified tooling revision, normalized adapter source hash and qualified main. |
+| `expected_plan_hash`, `expected_generation`, `checkpoint_sha`, `publication_head_sha` | Exact original CRM plan, integer 1, bookkeeping checkpoint and published PR127 checkpoint. |
+| `claim_identity_digest` | Canonical digest of the exact original claim's `branch` and `worktree`. |
+| `current_custody_digest` | Canonical digest of the exact `current_custody` proof object and raw attestation reference. |
+| `source_plan_hash`, `original_reservation_digest`, `remainder_reservation_digest` | Exact finalized source and approved 368-to-367 allocation. |
+| `authorities` | Exact four-name raw authority hash map from `E15_CASE`. |
+| `request_facts_digest` | Canonical digest of the whole request excluding only `admission_review` and `e15_customer_page`; binds current ownership, source, writer and provider evidence without a self-reference. The outer independent admission review binds this confirmation and every authority reference. |
+| `confirmed`, `holder_standstill`, `complete_relevant_writer_inventory`, `relevant_writers_stopped`, `explicit_handback_required` | All literal `true`; actual scoped holder confirmation and current complete relevant writer evidence are required. |
+| `scheduler_queue` | Literal `UNKNOWN`; no scheduler completeness is manufactured. |
+| `review` | Existing independent High review at exact tooling SHA, separate from tooling author, holder, coordinator and stopped writers. |
+
+These are captured operational attestations, not cryptographic authentication
+of their authors. Root and the independent reviewer must verify the actual
+holder's issuance, current complete writer/custody evidence and reference
+authenticity. A field claiming to be the holder does not replace that evidence.
+
+The opted-in `current_custody` uses the existing proof/attestation/host-observation
+schemas in the current-custody alternative below, without classifying E15 closed.
+`customer_page_custody_entry` derives its subject, original full scope and captured
+generic/diagnostic anchor identities. All original 368 rights remain in actual
+allocation coverage and raw record unions. Only the final prospective conflict
+comparison substitutes the verified 367 remainder for that one allocation.
+Every other claim and reservation retains its actual scope. Both stopped
+diagnostic copies also require no queued/background work in these observations.
+
+The complete raw actor, host assignment, execution and external-writer evidence,
+known-actor coverage and independent-review rules remain enforced. The existing
+`custody_window` requires a current interval of at most 900 seconds and a quiet
+interval attestation through CAS; it runs initially and again after all final
+source/readback checks immediately before CAS. Expiry, uncertainty or changed
+raw evidence refuses. This current scoped proof is distinct from the retained
+committed no-reopen protocol proof; neither establishes an empty or inspected
+legacy scheduler queue, which remains `UNKNOWN`.
+
+Current inventory must still contain the full original 368 reservation and
+both exact retained stopped diagnostic-copy reservation shapes. Supplying the
+prospective 367 as current inventory refuses. Both copies must remain `stopped`,
+with exactly their five story markers
+and epic marker declared and present in their actual captured worktrees.
+Existing full ownership checks still validate all registered worktrees, current HEADs, native claims, shared
+paths, domains, source independence and anchors; neither generic E15 nor its
+diagnostic copies may be classified closed to evade those checks. Only the
+verified original reservation is evaluated against its prospective remainder
+for the staged allocation. Every other reservation is checked unchanged.
+
+Run the ordinary read-only `--validate-only` command first. A successful dry run
+performs no schema initialization or writes and is an observation, not admission.
+Apply repeats the complete predicate and immediate source/inventory/writer
+rechecks under the native `BEGIN IMMEDIATE` transaction. One CRM plan CAS appends
+the exact remainder to existing legacy reservations, while one claim CAS advances
+the blocked generation to 2 and the existing immutable amendment audit records
+the original source row, before/after allocation, method confirmation, full
+inventory and captured raw evidence. The finalized historical plan/reservation,
+unrelated declarations and other store rows are untouched. No native helper or
+plan rewrite is needed: after commit its ordinary reservation checks
+consume the effective 367 paths and all seven domains in the stored active plan.
+
+Refusal, drift, competing owners or a failed CAS/audit write rolls the entire
+transaction back, retaining generation 1 and original rights. A request-token
+replay returns the original allocation and checkpoint without obsolete launch
+settings. The stored response remains immutable. Changed payloads refuse. Replay neither revalidates current custody nor grants another transition.
+
+Before source continuation, Root reads back the effective reservation, original
+finalized row/hash, generation/base/assignment, full inventory and immutable
+audit against the reviewed request, then obtains the unchanged native helper
+heartbeat and explicit worker acknowledgement. The worker receives the amended
+allocation only after those readbacks; no direct store edits or live-plan-file
+rewrites substitute for this route. Existing source/assertion compatibility,
+runtime/browser obligations and separate release gates remain. Holder reentry
+requires explicit fresh coordinator handback, including after completion or
+expiry. Local synthetic transaction tests do not establish protected-main CI,
+actual holder method confirmation, live activation or product readiness.
+
 #### Exact E15 current-custody alternative
 
 `legacy-main-current-custody` is a separate strict discriminator for only the
@@ -549,8 +679,8 @@ source authenticity and the no-new-overlapping-assignment interval through CAS.
 Unchanged files prove integrity, not a fresh provider query. Independent High
 request review binds all these facts and remains independent of relevant actors,
 owners and operators. Final snapshot/raw-byte/window rechecks, the existing
-two-row CAS, rollback and lossless append-only audit remain mandatory; no marker,
-store schema, pinned helper, source pin or product configuration is changed.
+two-row CAS, rollback and lossless append-only audit remain mandatory.
+This custody decision leaves markers, source pins and product configuration intact.
 
 #### Native checkpoint count metadata
 
@@ -574,7 +704,7 @@ python -X utf8 <qualified-tooling>/scripts/maintenance/admit_story35_6_runtime.p
 ```
 
 This is a newly supported adapter operation; neither invoking admission and
-rolling it back nor calling the pinned helper's `database` is a read-only route.
+rolling it back nor calling the current controller's `database` is a read-only route.
 It opens the existing caller store by SQLite URI `mode=ro`, sets connection-local
 `query_only`, and uses a read transaction with no schema initialization/DDL.
 Before shared validation, it queries ALL actual run rows on that connection and
@@ -585,7 +715,7 @@ released. Finalized schema1 proof uses caller SELECTs and remains supported;
 reachable schema2 recognizers already open their nested connections by URI ro.
 The restriction is read-only-only: normal admission retains schema1 coexistence
 and uses its original fresh write transaction. Neither recognizer is copied or
-monkeypatched; the helper/workflow pins remain unchanged.
+monkeypatched; the approved source pins remain unchanged.
 
 All tooling SHA/hash/CI, current-main/source, independent review, exact blocked
 claim/publication, full original scope/reservations, raw source and current quiet
@@ -621,7 +751,7 @@ read-only PASS. This command does not grant live mutation or product/runtime pro
    integration fields. Any target submission/publication, journal or verification,
    prepared repository integration or unresolved PR merge custody refuses.
 3. Capture current inventory, raw own state, provider facts and writer statuses.
-   Have an independent Sol High reviewer inspect the complete strict request and
+   Have an independent High reviewer inspect the complete strict request and
    raw hashes; retain native source evidence and the full reviewed payload.
 4. Root invokes the separately qualified adapter once. It validates the complete
    old-base-to-checkpoint diff against the original eleven paths first. Legacy
@@ -639,7 +769,7 @@ read-only PASS. This command does not grant live mutation or product/runtime pro
    append-only triggers protect this audit. A failure rolls all three back. The
    adapter performs no Git mutation, claim transfer/release or writer restart.
 6. Save the full schema-2 response as a new assignment outside tracked files.
-   Obtain a fresh heartbeat using the original pinned helper and new generation
+   Obtain a fresh heartbeat using the current controller and new generation
    before root restarts writers. Old-generation heartbeat/block/submit refuse.
    Preserve review history and run every ordinary exact-final-result gate; no
    runtime, list-read/retry, product CI or readiness result is waived here.
@@ -649,7 +779,7 @@ wrapper, which preserves the original PR identity before normal helper
 submission. This adapter does not change the original helper's direct-submit
 publication boundary or add a new publication authority.
 
-An identical token/payload retry returns only its immutable historical response
+An identical token/payload retry returns the recorded allocation without obsolete launch settings
 with `replayed: true`, without new mutation or fresh qualification. Changed
 payloads and competing stale plan/generation requests refuse. Always heartbeat
 the receipt generation before treating it as current authority. SQLite cannot
@@ -671,15 +801,15 @@ consequential finding can use this exception. Skipped bodies have **no coverage
 credit**; actual executed/skipped counts remain in the final evidence and audit.
 
 Invoke only the clean, separately committed/reviewed maintenance executable after
-its independent Sol High review and exact-tooling-SHA CI pass, against the existing
+its independent High review and exact-tooling-SHA CI pass, against the existing
 coordinator checkout. Do not copy it into the active workflow or invoke the command
 from a live coordinator/worker. The helper requires a registered same-repository
-maintenance checkout whose HEAD equals the recorded reviewed tooling SHA; its
-LF-normalized executable SHA256 is a separate binding from the retained workflow
-pin. No direct SQLite editing is authorized.
+maintenance checkout on a `codex/*` branch whose HEAD equals the recorded reviewed tooling SHA; its
+LF-normalized executable SHA256 separately binds the reviewed tooling to the
+request. No direct SQLite editing is authorized.
 
 ```text
-python -X utf8 <maintenance-checkout>/.agents/skills/auto-bmad/scripts/parallel_run.py --repo <coordinator-checkout> finalize-exceptions --owner <exact-coordinator> --run <existing-run-id> --request <absolute-request.json>
+python -I -B <maintenance-checkout>/.agents/skills/auto-bmad/scripts/parallel_run.py --repo <coordinator-checkout> finalize-exceptions --owner <exact-coordinator> --run <existing-run-id> --request <absolute-request.json>
 ```
 
 The strict schema-1 request has exactly these fields:
@@ -688,15 +818,15 @@ The strict schema-1 request has exactly these fields:
 | --- | --- |
 | schema_version / request_id | Integer 1; unique 1-128 character ASCII identifier token. |
 | run_id / owner | Exact existing run and coordinator. |
-| expected_plan_hash / expected_integration_sha / workflow_version | Canonical current plan SHA256, exact clean final candidate HEAD, unchanged admitted workflow digest. |
+| expected_plan_hash / expected_integration_sha | Canonical current plan SHA256 and exact clean final candidate HEAD. |
 | reviewed_tooling_sha / tool_sha256 / tooling_author | Exact maintenance commit, LF-normalized executable SHA256, actual tooling author identity. |
-| tooling_review | Existing `review` schema, independent of tooling_author, at reviewed_tooling_sha, approved Sol High and no unresolved findings. |
+| tooling_review | Existing `review` schema, independent of tooling_author, at reviewed_tooling_sha, approved High and no unresolved findings. |
 | tooling_ci | Raw artifact reference to the CI record described below. |
 | human_decision | decision_id, human, date, concrete reason and accepted_skips exactly equal to the file/full-name mapping below. It records direct human authority; artifact text is not new authorization. |
 | quiescence | Raw artifact reference to the complete terminal writer inventory below. |
-| evidence | Raw artifact reference to unchanged combined/final evidence schema; all 40 named gates passed, review at exact candidate SHA with Sol High, unresolved empty. |
+| evidence | Raw artifact reference to unchanged combined/final evidence schema; all 40 named gates passed, review at exact candidate SHA with High, unresolved empty. |
 | receipts | Object mapping **exactly all 40** required gate names to their native receipt references. |
-| adoption_review | Existing `review` schema plus adoption_digest: canonical SHA256 of the full request excluding adoption_review. Independent Sol High at candidate SHA. It covers identities, human decision, writer inventory, raw receipt hashes and retained skip counts. |
+| adoption_review | Existing `review` schema plus adoption_digest: canonical SHA256 of the full request excluding adoption_review. Independent High at candidate SHA. It covers identities, human decision, writer inventory, raw receipt hashes and retained skip counts. |
 
 A raw artifact reference is exactly `{"path": "<absolute-file>", "sha256":
 "<SHA256-of-raw-bytes>"}`. References, hashes and parsed structured receipts are
@@ -714,7 +844,7 @@ checks (existing strict zero-skip check schema, targeting that commit), source_r
 the source run; the helper does not authenticate external CI or human identities.
 
 The quiescence artifact contains exactly schema_version (1), run_id, owner,
-plan_hash, integration_sha, workflow_version, complete_writer_inventory (true),
+plan_hash, integration_sha, complete_writer_inventory (true),
 includes_subsequent_authors_and_verifiers (true), inventory_source_refs (nonempty
 unique actual chat/status references), and writers. Each writer has identity,
 role, state (stopped), evidence_ref (actual terminal source reference). Include the
@@ -788,16 +918,17 @@ all Documents, CI, performance, trace/NFR/test-review, reconciliation, retrospec
 and completion checks. It requires exactly every planned claim verified integrated,
 matching recorded verification SHAs and result/integration/prerequisite ancestry.
 A prepared integration anywhere in the shared store refuses. Current clean candidate
-branch/HEAD, workflow, tooling identity and receipt bytes are rechecked before CAS.
+branch/HEAD, controller qualification, tooling identity and receipt bytes are rechecked before CAS.
 
 One `BEGIN IMMEDIATE` transaction changes only runs.state/final_sha and inserts the
 ordinary __final__ verification plus one append-only finalization_adoptions record.
 The audit retains the original run/plan/hash, claims and verifications, complete
 request, structured native/framework cases, writer inventory, raw hashes, final
 evidence and response. Triggers reject audit update/deletion. Failure rolls these
-changes back together. Same token and identical payload replay the retained response
-once; any changed payload or competing token after finalization refuses. Replay is
-a historical receipt, not an assertion that the worktree has remained unchanged.
+changes back together. An identical request token and payload replay the
+recorded result without obsolete launch settings. The original audit is
+immutable. Changed payloads and competing tokens after finalization refuse.
+Recheck the worktree before relying on a historical receipt.
 Publication/merge and sprint/report updates remain the coordinator's separate work
 under existing approvals. This API has not been applied to the live run merely
 because its implementation or synthetic tests pass.
@@ -876,7 +1007,6 @@ request = {
     "run_id": identity["run_id"], "owner": identity["owner"],
     "expected_plan_hash": identity["plan_hash"],
     "expected_integration_sha": identity["integration_sha"],
-    "workflow_version": identity["workflow_version"],
     "reviewed_tooling_sha": tool.sha(maintenance, "HEAD"),
     "tool_sha256": tool.recovery_tool_sha256(),
     "tooling_author": identity["tooling_author"],
@@ -890,7 +1020,7 @@ request = {
         for name in sorted(tool.FINALIZATION_CHECKS)
     },
 }
-# Give this complete material and digest to the independent Sol High reviewer.
+# Give this complete material and digest to the independent High reviewer.
 adoption_digest = tool.digest(request)
 print("Adoption digest:", adoption_digest)
 adoption_review = tool.read_json(receipts / "independent-adoption-review.json")
@@ -920,9 +1050,8 @@ JSON response. Do not treat this assembly example as a check execution or approv
 This section overrides only schema-1 source/publication/base/integration behavior
 for an explicit reviewed schema-2 plan. All existing owner/generation checks,
 common-Git SQLite authority, legacy reservations, declared paths/domains, evidence
-integrity and the repository-wide cap of two remain. Pending PR-ready, blocked and
-merge-verification claims retain reservations. Existing schema-1 APIs and pinned
-fixtures remain supported; no active-run conversion or new scheduler/fixer machine.
+integrity and the repository-wide cap of 20 apply to both schemas. Pending PR-ready, blocked and
+merge-verification claims retain reservations. Use the same controller for existing schema-1 work without converting active runs.
 See [the reviewed adapter plan](spec-parallel-pr-plan-2026-11-02.md) for the source
 and merge-custody decisions. Always inspect current helper subcommand help before
 constructing an operational request; JSON artifacts are data, not authorization.
@@ -973,7 +1102,7 @@ Workers reuse the existing per-story story-PR pipeline and publication validator
 including immutable publication_identity_json and durable publication_operation_json.
 This is the explicit exception to worker Phase 8/9 publication prohibition and the
 sequential reference's fresh-only scope. Preserve per-story delivery/closeout
-wrappers, operational CI/review/visual/authorization gates and frontend evidence;
+wrappers, operational CI/review/Preview/authorization gates;
 aggregate trace/reconcile/archive/retrospective and ledger remain coordinator-only.
 
 Submission retains worker evidence and adds provider-observed publication bound
@@ -1010,12 +1139,53 @@ and ownership evidence before admission.
 Auto-BMAD has no customize.toml surface for these step changes: retain the existing
 project extension/mirrors without invented configuration or global modifications.
 
+### Coordinator integration of a submitted UI candidate
+
+Use `submit-integrated --run RUN --owner OWNER --story KEY --evidence FILE` from
+the qualified controller with the same `--repo` as other schema-2 commands.
+This operation records an already observed publication. It grants no push,
+merge, deployment or worker authority. Ordinary worker submit stays unchanged.
+
+The initial claim must be blocked and unsubmitted. Preserve its registered
+branch, generation and clean checkpoint. Use a separate clean registered
+`codex/` integration checkout. The result must have exactly two ordered parents,
+the prior public PR head and current qualified main. The worker must retain
+the prior head and assignment base. Compare the original PR delta against its
+merge base and the result against current main. Require identical path sets,
+unchanged submitted content except explicitly reconciled two-sided test
+changes, and no protected workflow edits. Review each such test for preserved
+functional coverage. Product overlaps require separate resolution.
+
+Use the schema-2 submission evidence with the original worker identity and
+base, result-bound checks, independent High review, actual build route and
+High `integration` route including `critical-conflict`. Supply the following
+additional evidence.
+
+- `integrator` contains absolute `worktree`, local `branch`, `worker_head`,
+  `main`, exact sorted `reconciled_tests` and `prior_publication`. The latter
+  contains `repository`, `pr_number`, `pr_url`, `head_branch`, `base_branch`,
+  `head` and `observation_ref`. The published branch stays the existing PR
+  branch. Verify both observations independently with the provider.
+- `quiescence` uses the merge evidence format and includes the stopped worker,
+  Coordinator as integration writer and every delegate. Refresh at merge
+  preparation. The independent reviewer must be absent from both the submitted
+  and refreshed writer inventories, including delegated conflict fixers.
+  The controller checks identities and supplied evidence,
+  while the Coordinator verifies actual writer state.
+
+If main advances before merge intent, a fresh submission may supersede a
+PR-ready integrated result with the prior result as first parent, advanced
+main as second parent, unchanged worker checkpoint and new evidence. The
+controller retains earlier evidence. Merge preparation, observation and
+post-merge verification check both checkout identities. Existing Preview OK,
+agent-fix, merge authorization, exact provider parents and final checks apply.
+
 ### Exact schema-2 command/payload additions
 
 ```text
-python -X utf8 <skill-root>/scripts/parallel_run.py --repo <control-root> claim --run <run> --owner <owner> --story <canonical-key> --worker <worker> --branch <branch> --worktree <worker-root> --expected-head <qualified-main-sha>
-python -X utf8 <skill-root>/scripts/parallel_run.py --repo <control-root> prepare-pr-merge --run <run> --owner <owner> --story <canonical-key> --expected-head <candidate-sha> --expected-main <qualified-main-sha> --evidence <absolute-evidence.json>
-python -X utf8 <skill-root>/scripts/parallel_run.py --repo <control-root> observe-pr-merge --run <run> --owner <owner> --story <canonical-key> --request <absolute-observation.json>
+python -I -B "<controller>/.agents/skills/auto-bmad/scripts/parallel_run.py" --repo <control-root> claim --run <run> --owner <owner> --story <canonical-key> --worker <worker> --branch <branch> --worktree <worker-root> --expected-head <qualified-main-sha>
+python -I -B "<controller>/.agents/skills/auto-bmad/scripts/parallel_run.py" --repo <control-root> prepare-pr-merge --run <run> --owner <owner> --story <canonical-key> --expected-head <candidate-sha> --expected-main <qualified-main-sha> --evidence <absolute-evidence.json>
+python -I -B "<controller>/.agents/skills/auto-bmad/scripts/parallel_run.py" --repo <control-root> observe-pr-merge --run <run> --owner <owner> --story <canonical-key> --request <absolute-observation.json>
 ```
 
 These are templates, not commands to launch a product pilot. Retain exact actual
@@ -1129,7 +1299,7 @@ tests/readers/helpers, dependencies and PRIMARY remain unchanged.
 
 The fixed-run private recovery amendment of 2026-11-20 adds an executable custody
 alternative only for `e35-6-20261102` / `spec-design-35-6-35-6`. Its development and
-qualification authority preserves the separate live cold-transfer decision.
+qualification authority never permits another cold transfer. Only the committed audit may be verified.
 
 For runtime admission, `quiescence.kind = committed-protocol-quarantine` adds
 `cold_request_id` and `cold_request_digest` to the existing coordinator,
@@ -1147,8 +1317,8 @@ Missing, altered, wrong-run or stale proof refuses. Source and external evidence
 are captured and independently rechecked immediately before compare-and-swap.
 The ordinary stopped-quiescence request shape remains available.
 
-A valid cold proof carries the scheduler state `UNKNOWN` and the distinct old /
-installed workflow pins. The current owner/pin checks reject the retired old
+The closed historical cold proof recorded scheduler state `UNKNOWN` and distinct old /
+installed workflow pins. The one-off command is retired. Current owner checks reject the retired old
 assignment. The subsequent runtime transition increments the existing claim to
 generation 2 through its existing audit and request/review gates. Old generation
 validation continues through the generic helper. The proof neither releases
@@ -1156,5 +1326,5 @@ unrelated reservations nor resolves their ownership classifications.
 
 Current boot, named actor/command/handle observations and independently reviewed
 exact requests are real execution inputs. Synthetic adapter fixtures establish
-code behavior only. Runtime tests, visual acceptance, PR qualification and
+code behavior only. Runtime tests, applicable Preview OK, PR qualification and
 release validation retain their recorded requirements.

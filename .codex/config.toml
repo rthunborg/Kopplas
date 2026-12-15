@@ -1,5 +1,6 @@
-model = "gpt-6.1-sol"
+model = "gpt-6.3-astra"
 model_reasoning_effort = "low"
+# After changing model above, run python scripts/maintenance/sync_codex_model.py.
 
 approval_policy = "on-request"
 sandbox_mode = "workspace-write"
@@ -16,7 +17,7 @@ network_access = true
 [agents]
 max_threads = 4
 max_depth = 1
-default_subagent_model = "gpt-6.1-sol"
+default_subagent_model = "gpt-6.3-astra"
 default_subagent_reasoning_effort = "low"
 
 [agents.docs-writer]

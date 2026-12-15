@@ -1,3 +1,15 @@
+{{- $continuation := false -}}
+{{- $initial := printf "%sinvite/accept?purpose=membership-invitation-v1&deadline=" .SiteURL -}}
+{{- if .RedirectTo -}}{{- if ge (len .RedirectTo) (len $initial) -}}{{- if eq (slice .RedirectTo 0 (len $initial)) $initial -}}{{- $continuation = true -}}{{- end -}}{{- end -}}{{- end -}}
+{{- if $continuation -}}
 <h2>Fortsätt till Kopplas</h2>
+<p>Öppna länken för att fortsätta. Om den gäller en inbjudan kontrolleras den efter inloggning.</p>
+<p><a href="{{ .RedirectTo }}">Fortsätt</a></p>
+{{- else if eq .RedirectTo (printf "%sinvite/accept?purpose=membership-invitation-auth-v1" .SiteURL) -}}
+<h2>Verifiera din inloggning till Kopplas</h2>
+<p>Ange engångskoden på sidan: {{ .Token }}</p>
+<p>Koden är kortlivad. Den ändrar inte en eventuell inbjudans giltighetstid.</p>
+{{- else -}}<h2>Fortsätt till Kopplas</h2>
 <p>Följ länken för att logga in och bekräfta din åtkomst till företaget.</p>
 <p><a href="{{ .ConfirmationURL }}">Fortsätt</a></p>
+{{end}}

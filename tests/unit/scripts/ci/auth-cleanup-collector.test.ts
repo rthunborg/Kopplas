@@ -94,9 +94,7 @@ test("workflow collection is failure-only before unchanged teardown and cannot g
 test("only exact collector steps are inverted; original workflow hash and unrelated drift protection remain", () => {
   const workflow = readFileSync(new URL("../../../../.github/workflows/ci.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
   const start = workflow.indexOf("      - name: Capture bounded owned Auth cleanup failure facts"), end = workflow.indexOf("      - name: Stop local Supabase stack", start), span = workflow.slice(start,end);
-  const inverse = (source: string) => createHash("sha256").update(projectCalendarFeedCiCommands(source)
-    .replace(/      # FIXED-APPLICATION-INPUT-BEGIN\n[\s\S]*?      # FIXED-APPLICATION-INPUT-END\n/, "")
-    .replace(/\n  # FIXED-APPLICATION-JOB-BEGIN\n[\s\S]*?  # FIXED-APPLICATION-JOB-END\n$/, "")).digest("hex");
+  const inverse = (source: string) => createHash("sha256").update(projectCalendarFeedCiCommands(source)).digest("hex");
   assert.equal(inverse(workflow), "48adc320f459b648212ee87950facc76cdda306bb0a14e72f2786c67c2c689e0");
   assert.notEqual(inverse("# unrelated drift\n"+workflow), "48adc320f459b648212ee87950facc76cdda306bb0a14e72f2786c67c2c689e0");
   for (const drift of [workflow.replace(span,""), workflow.replace(span,span+span), workflow.replace("run: node --experimental-strip-types scripts/ci/auth-cleanup-collector.mjs", "run: node scripts/ci/auth-cleanup-collector.mjs"), workflow.replace("      - name: Capture bounded owned Auth cleanup failure facts\n        if: ${{ failure()", "      - name: Capture bounded owned Auth cleanup failure facts\n        if: ${{ always()")]) assert.throws(() => projectCalendarFeedCiCommands(drift), /Auth cleanup exact diagnostic/);

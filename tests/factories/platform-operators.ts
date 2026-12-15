@@ -667,3 +667,189 @@ export async function assertProvisioningTenantIsolation(): Promise<Record<string
   const { data } = await client.from("tenants").select("id").eq("id", fixture.base.tenantB.id);
   return { foreignDigestUnchanged: true, foreignExistenceLeaked: (data?.length ?? 0) > 0, foreignBusinessDataReturned: false };
 }
+
+
+// ADR-B010 render-only fixture: local signed RPC outcomes, never invitation delivery.
+import { assertLocalStack, LOCAL_SUPABASE_URL, LOCAL_SUPABASE_DB_URL } from "../support/test-env";
+
+let requestedRenderFixtureActive = false;
+
+export interface RequestedInviteRenderFixture {
+  readonly tenantId: string;
+  readonly requestId: string;
+  readonly membershipId: string;
+  readonly legalName: string;
+  readonly operator: FixtureUser;
+  readonly attempt: 1 | 3;
+  readonly readDigest: () => Promise<string>;
+  readonly cleanup: () => Promise<void>;
+}
+
+/** Owns a fresh local fixture; no cached actor, shared seed or provider adapter is adopted. */
+export async function createRequestedInviteRenderFixture(attempt: 1 | 3): Promise<RequestedInviteRenderFixture> {
+  assertLocalStack();
+  const loopback = new Set(["127.0.0.1", "localhost", "[::1]"]);
+  if (!loopback.has(new URL(LOCAL_SUPABASE_URL).hostname)
+      || !loopback.has(new URL(LOCAL_SUPABASE_DB_URL).hostname)
+      || (attempt !== 1 && attempt !== 3) || requestedRenderFixtureActive
+      || current !== null || localInvitationTokens.size !== 0) {
+    throw new Error("REQUESTED_RENDER_FIXTURE_NOT_ISOLATED");
+  }
+  requestedRenderFixtureActive = true;
+  const input = { ...await createStrictProvisioningRequest(), legal_name: `SYNTHETIC requested invite attempt ${attempt}` };
+  const owned = await createPlatformOperatorFixture();
+  const previousLast = lastProvisionedTenantId;
+  current = owned;
+  let tenantId: string | null = null;
+  let cleaned = false;
+  let provisionStarted = false;
+  let provisionConfirmed = false;
+  const ownRequest = async () => {
+    const rows = await adminQuery<{ tenant_id: string }>(
+      "select tenant_id from public.tenant_provisioning_requests where request_id=$1::uuid and actor_user_id=$2::uuid",
+      [input.request_id, owned.operator.id],
+    );
+    if (rows.length > 1 || (tenantId && rows[0] && rows[0].tenant_id !== tenantId)) {
+      throw new Error("REQUESTED_RENDER_CUSTODY_MISMATCH");
+    }
+    return rows[0]?.tenant_id ?? tenantId;
+  };
+  const cleanup = async () => {
+    if (cleaned) return;
+    if (current !== owned || localInvitationTokens.size !== 0) throw new Error("REQUESTED_RENDER_CUSTODY_MISMATCH");
+    // Reconcile only this already-generated request after an uncertain provision response.
+    // If that read fails, retain actor/base custody instead of deleting a possible owner.
+    const resolved = await ownRequest();
+    if (provisionStarted && !provisionConfirmed && !resolved) {
+      throw new Error("REQUESTED_RENDER_PROVISION_OUTCOME_UNRESOLVED");
+    }
+    if (resolved) {
+      tenantId = resolved;
+      await cleanupProvisionedTenantFixture(resolved);
+    }
+    try {
+      await cleanupPlatformOperatorFixture(owned);
+      const tenantIds = [owned.base.tenantA.id, owned.base.tenantB.id, ...(tenantId ? [tenantId] : [])];
+      const userIds = [owned.base.adminA.id, owned.base.adminB.id, owned.base.orphanUser.id];
+      const [remaining] = await adminQuery<{ roots: number; users: number; operators: number; requests: number; audits: number; memberships: number; invites: number; operations: number }>(
+        `select
+          (select count(*)::integer from public.tenants where id=any($1::uuid[])) as roots,
+          (select count(*)::integer from auth.users where id=any($2::uuid[])) as users,
+          (select count(*)::integer from public.platform_operators where user_id=any($2::uuid[])) as operators,
+          (select count(*)::integer from public.tenant_provisioning_requests where request_id=$3::uuid or tenant_id=any($1::uuid[])) as requests,
+          (select count(*)::integer from public.audit_events where tenant_id=any($1::uuid[])) as audits,
+          (select count(*)::integer from public.tenant_memberships where tenant_id=any($1::uuid[])) as memberships,
+          (select count(*)::integer from public.tenant_provisioning_invites where tenant_id=any($1::uuid[])) as invites,
+          (select count(*)::integer from public.membership_admin_operations where tenant_id=any($1::uuid[])) as operations`,
+        [tenantIds, userIds, input.request_id],
+      );
+      if (!remaining || Object.values(remaining).some((count) => count !== 0)) {
+        // The legacy base cleanup is best effort. Do not equate return with verified removal.
+        if (current === null) current = owned;
+        throw new Error("REQUESTED_RENDER_CLEANUP_NOT_VERIFIED");
+      }
+    } catch {
+      if (current === null) current = owned;
+      throw new Error("REQUESTED_RENDER_CLEANUP_NOT_VERIFIED");
+    }
+    if (lastProvisionedTenantId === tenantId) lastProvisionedTenantId = previousLast;
+    cleaned = true;
+    requestedRenderFixtureActive = false;
+  };
+  try {
+    provisionStarted = true;
+    const provisioned = await executeApprovedProvisioning(input);
+    tenantId = provisioned.tenantId;
+    provisionConfirmed = true;
+    if (await ownRequest() !== tenantId || provisioned.providerCallCount !== 0) {
+      throw new Error("REQUESTED_RENDER_PROVISION_MISMATCH");
+    }
+    const client = await makePlatformOperatorClient(owned.operator);
+    for (let generation = 1; generation <= attempt; generation += 1) {
+      const reservation = await reserveFirstDispatchForTest(owned, tenantId, randomBytes(32).toString("base64url"));
+      const data = reservation.data;
+      if (data.tenantId !== tenantId || data.requestId !== input.request_id
+          || data.dispatchGeneration !== generation || data.approvalGeneration !== 1
+          || typeof data.reservationId !== "string" || typeof data.membershipId !== "string"
+          || data.role !== "tenant_admin" || data.normalizedEmail !== input.first_admin_email) {
+        throw new Error("REQUESTED_RENDER_RESERVATION_MISMATCH");
+      }
+      const issuedAt = new Date().toISOString();
+      const attestation: ProvisioningAttestation = {
+        action: "record_requested", actorUserId: owned.operator.id,
+        requestId: input.request_id, requestHash: String(data.requestHash),
+        organizationNumber: String(data.organizationNumber), previewHash: String(data.previewHash),
+        firstAdminEmail: "", explicitApproval: false,
+        baselineId: String(data.baselineId), baselineVersion: Number(data.baselineVersion),
+        baselineContentHash: String(data.baselineContentHash), tokenHash: reservation.tokenHash,
+        reservationId: data.reservationId, dispatchGeneration: generation, approvalGeneration: 1,
+        outcome: "requested", keyId: LOCAL_TEST_PROVISIONING_ATTESTATION_KEY_ID, issuedAt,
+        expiresAt: new Date(Date.parse(issuedAt) + 120_000).toISOString(),
+      };
+      const recorded: { data: unknown; error: unknown } = await client.rpc("provision_tenant", { p_action: "record_requested", p_request: {
+        tenant_id: tenantId, reservation_id: data.reservationId, dispatch_generation: generation,
+        attestation, attestation_signature: signProvisioningAttestation(attestation, LOCAL_TEST_PROVISIONING_ATTESTATION_SECRET),
+      } });
+      const recordedData = recorded.data;
+      if (recorded.error || !recordedData || typeof recordedData !== "object"
+          || !("tenantId" in recordedData) || recordedData.tenantId !== tenantId
+          || !("provisioningState" in recordedData) || recordedData.provisioningState !== "first_admin_invite_requested"
+          || !("attemptNumber" in recordedData) || recordedData.attemptNumber !== generation) throw new Error("REQUESTED_RENDER_RECORD_DENIED");
+    }
+    const [state] = await adminQuery<{ membership_id: string; valid: boolean }>(
+      `select i.membership_id, (
+        t.provisioning_state='first_admin_invite_requested' and r.provisioning_state=t.provisioning_state
+        and r.request_id=$2::uuid and r.actor_user_id=$3::uuid
+        and i.dispatch_generation=$4 and i.approval_generation=1 and r.approval_generation=1
+        and i.outcome='requested' and m.status='invited' and m.role='tenant_admin'
+        and m.user_id is null and i.normalized_email=$5 and m.invited_email=$5
+        and i.expires_at>statement_timestamp() and m.invitation_expires_at>statement_timestamp()
+        and i.expires_at=m.invitation_expires_at and o.outcome='succeeded' and o.superseded_at is null
+        and o.membership_id=m.id and o.tenant_id=t.id
+        and not exists(select 1 from public.membership_admin_operations pending where pending.tenant_id=t.id and pending.outcome='pending')
+      ) as valid from public.tenants t
+      join public.tenant_provisioning_requests r on r.tenant_id=t.id
+      join public.tenant_provisioning_invites i on i.tenant_id=t.id
+      join public.tenant_memberships m on m.id=i.membership_id and m.tenant_id=t.id
+      join public.membership_admin_operations o on o.id=i.reservation_id
+      where t.id=$1::uuid`,
+      [tenantId, input.request_id, owned.operator.id, attempt, input.first_admin_email],
+    );
+    const reconciled = await client.rpc("provision_tenant", { p_action: "reconcile", p_request: { tenant_id: tenantId } });
+    const projection = await client.rpc("operator_console_projection", { p_tenant_id: tenantId });
+    if (!state?.valid || reconciled.error || reconciled.data?.invitationExpired !== false
+        || reconciled.data?.dispatchGeneration !== attempt || reconciled.data?.reservationOutcome !== "requested"
+        || projection.error || projection.data?.length !== 1 || projection.data[0]?.first_admin_state !== "requested") {
+      throw new Error("REQUESTED_RENDER_STATE_MISMATCH");
+    }
+    const retainedTenantId = tenantId;
+    const readDigest = async () => {
+      // Raw fixture rows/capability hashes remain local RAM; only their digest reaches assertions.
+      const rows = await adminQuery<{ facts: unknown }>(
+        `select jsonb_build_object('tenant',to_jsonb(t),'request',to_jsonb(r),'invite',to_jsonb(i),'membership',to_jsonb(m),
+          'operations',(select jsonb_agg(to_jsonb(o) order by o.id) from public.membership_admin_operations o where o.tenant_id=t.id),
+          'audits',(select jsonb_agg(to_jsonb(a) order by a.id) from public.audit_events a where a.tenant_id=t.id)) as facts
+         from public.tenants t join public.tenant_provisioning_requests r on r.tenant_id=t.id
+         join public.tenant_provisioning_invites i on i.tenant_id=t.id
+         join public.tenant_memberships m on m.id=i.membership_id and m.tenant_id=t.id
+         where t.id=$1::uuid and r.request_id=$2::uuid and r.actor_user_id=$3::uuid`,
+        [retainedTenantId, input.request_id, owned.operator.id],
+      );
+      if (rows.length !== 1) throw new Error("REQUESTED_RENDER_SNAPSHOT_MISSING");
+      return createHash("sha256").update(JSON.stringify(rows[0].facts)).digest("hex");
+    };
+    return { tenantId, requestId: input.request_id, membershipId: state.membership_id,
+      legalName: input.legal_name, operator: owned.operator, attempt, readDigest, cleanup };
+  } catch {
+    // Do not leak signed RPC payloads/credentials through fixture error causes.
+    try { await cleanup(); } catch {
+      throw Object.assign(new AggregateError([new Error("REQUESTED_RENDER_SETUP_FAILED"), new Error("REQUESTED_RENDER_CLEANUP_NOT_VERIFIED")],
+        "REQUESTED_RENDER_SETUP_AND_CLEANUP_FAILED"), {
+        fixtureCustody: { requestId: input.request_id, tenantId, operatorId: owned.operator.id,
+          baseTenantIds: [owned.base.tenantA.id, owned.base.tenantB.id] },
+        cleanup,
+      });
+    }
+    throw new Error("REQUESTED_RENDER_SETUP_FAILED");
+  }
+}

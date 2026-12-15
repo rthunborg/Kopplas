@@ -1,5 +1,5 @@
 import { provisioningCommandTestHooks } from "@/server/commands/provisioning/provision-tenant";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { describe, expect, test } from "vitest";
 import { canonicalizeProvisioningRequest, createProvisioningPreview } from "@/server/commands/provisioning/validation";
 import { signProvisioningAttestation, type ProvisioningAttestation } from "@/server/provisioning/attestation";
@@ -24,6 +24,131 @@ import {
   LOCAL_TEST_PROVISIONING_ATTESTATION_SECRET,
 } from "../../support/test-env";
 import { skipUnlessStack } from "../../support/stack-gate";
+
+function signerPairingSignature(proof: Record<string, string>, secret: string) {
+  const fields = [proof.domain, proof.action, proof.actorUserId, proof.caseId, proof.projectRef,
+    proof.vercelProjectId, proof.deploymentId, proof.gitSha, proof.environment, proof.keyId,
+    proof.caseNotBefore, proof.caseExpiresAt, proof.issuedAt, proof.expiresAt];
+  return createHmac("sha256", secret).update(fields.map((value) => `${Buffer.byteLength(value, "utf8")}:${value}`).join(""), "utf8").digest("hex");
+}
+
+function signerPairingRequest(actorUserId: string, keyId = LOCAL_TEST_PROVISIONING_ATTESTATION_KEY_ID, secret = LOCAL_TEST_PROVISIONING_ATTESTATION_SECRET) {
+  const now = Date.now();
+  const proof = {
+    domain: "kopplas.provisioning.signer-pairing.v1", action: "verify_signer_pairing", actorUserId,
+    caseId: crypto.randomUUID(), projectRef: "abcdefghijklmnopqrst", vercelProjectId: "prj_LocalPairing",
+    deploymentId: "dpl_LocalPairing", gitSha: "3".repeat(40), environment: "preview", keyId,
+    caseNotBefore: new Date(now - 1000).toISOString(), caseExpiresAt: new Date(now + 300_000).toISOString(),
+    issuedAt: new Date(now).toISOString(), expiresAt: new Date(now + 120_000).toISOString(),
+  };
+  return { proof, signature: signerPairingSignature(proof, secret) };
+}
+
+/** READ ONLY also prevents unexpected writes outside the explicitly counted tables. */
+async function callPairingInReadOnlyTransaction(actorUserId: string, request: ReturnType<typeof signerPairingRequest>) {
+  return adminSession(async ({ query }) => {
+    const snapshot = `select
+      (select count(*) from public.tenants) as tenants,
+      (select count(*) from public.tenant_memberships) as memberships,
+      (select count(*) from public.membership_roles) as roles,
+      (select count(*) from public.tenant_provisioning_requests) as requests,
+      (select count(*) from public.tenant_provisioning_invites) as invites,
+      (select count(*) from public.membership_admin_operations) as operations,
+      (select count(*) from public.company_settings) as settings,
+      (select count(*) from public.audit_events) as audit,
+      (select count(*) from auth.users) as auth_users,
+      (select count(*) from storage.objects) as objects`;
+    await query("begin isolation level repeatable read read only");
+    try {
+      const before = await query(snapshot);
+      await query("select set_config('request.jwt.claims',$1,true)", [JSON.stringify({ sub: actorUserId, role: "authenticated" })]);
+      await query("set local role authenticated");
+      const [result] = await query<{ result: Record<string, unknown>; read_only: string }>(
+        "select public.provision_tenant('verify_signer_pairing',$1::jsonb) as result,current_setting('transaction_read_only') as read_only",
+        [JSON.stringify(request)],
+      );
+      expect(result.read_only).toBe("on");
+      await query("reset role");
+      expect(await query(snapshot)).toEqual(before);
+      await query("commit");
+      return result.result;
+    } catch (error) {
+      await query("rollback");
+      throw error;
+    }
+  });
+}
+
+describe("ADR-B010 expiring signer pairing", () => {
+  test("matches the current local pair in a read-only authenticated transaction with unchanged business/Auth/storage counts", async (testCtx) => {
+    if (skipUnlessStack(testCtx, await isLocalStackReachable())) return;
+    const fixture = await createPlatformOperatorFixture();
+    try {
+      const request = signerPairingRequest(fixture.operator.id);
+      const result = await callPairingInReadOnlyTransaction(fixture.operator.id, request);
+      const { caseId, projectRef, vercelProjectId, deploymentId, gitSha, environment, keyId, caseNotBefore, caseExpiresAt } = request.proof;
+      expect(result).toEqual({ matched: true, caseId, projectRef, vercelProjectId, deploymentId, gitSha, environment, keyId, caseNotBefore, caseExpiresAt });
+      expect(JSON.stringify(result)).not.toContain(request.signature);
+      expect(JSON.stringify(result)).not.toContain(LOCAL_TEST_PROVISIONING_ATTESTATION_SECRET);
+      const mismatch = signerPairingRequest(fixture.operator.id, keyId, "local-independent-comparison-secret-of-32-bytes");
+      expect(await callPairingInReadOnlyTransaction(fixture.operator.id, mismatch)).toMatchObject({ matched: false });
+    } finally {
+      await cleanupPlatformOperatorFixture(fixture);
+    }
+  });
+
+  test("requires the current operator and independently enforces the closed proof and case windows", async (testCtx) => {
+    if (skipUnlessStack(testCtx, await isLocalStackReachable())) return;
+    const fixture = await createPlatformOperatorFixture();
+    try {
+      await expect(callPairingInReadOnlyTransaction(fixture.orphan.id, signerPairingRequest(fixture.orphan.id))).rejects.toMatchObject({ code: "42501" });
+      const expired = signerPairingRequest(fixture.operator.id);
+      expired.proof.caseNotBefore = new Date(Date.now() - 600_000).toISOString();
+      expired.proof.caseExpiresAt = new Date(Date.now() - 300_000).toISOString();
+      expired.signature = signerPairingSignature(expired.proof, LOCAL_TEST_PROVISIONING_ATTESTATION_SECRET);
+      await expect(callPairingInReadOnlyTransaction(fixture.operator.id, expired)).rejects.toMatchObject({ code: "42501" });
+      const excessiveWindow = signerPairingRequest(fixture.operator.id);
+      excessiveWindow.proof.caseExpiresAt = new Date(Date.now() + 1_800_001).toISOString();
+      excessiveWindow.signature = signerPairingSignature(excessiveWindow.proof, LOCAL_TEST_PROVISIONING_ATTESTATION_SECRET);
+      await expect(callPairingInReadOnlyTransaction(fixture.operator.id, excessiveWindow)).rejects.toMatchObject({ code: "42501" });
+    } finally {
+      await cleanupPlatformOperatorFixture(fixture);
+    }
+  });
+
+  test("keeps existing reader/RPC privileges and refuses a previous-only key for pairing", async (testCtx) => {
+    if (skipUnlessStack(testCtx, await isLocalStackReachable())) return;
+    const fixture = await createPlatformOperatorFixture();
+    const keyId = `pairing_${crypto.randomUUID().replaceAll("-", "")}`;
+    const secret = "local-previous-only-pairing-secret-with-32-bytes";
+    let vaultId: string | undefined;
+    try {
+      const [created] = await adminQuery<{ id: string }>(
+        "select vault.create_secret($1,$2) as id", [secret, `tenant_provisioning_attestation_previous_${keyId}`],
+      );
+      vaultId = created.id;
+      const [reader] = await adminQuery<{ ordinary_previous_preserved: boolean; diagnostic_current_only: boolean }>(
+        "select public.provisioning_attestation_secret($1)=$2 as ordinary_previous_preserved,public.provisioning_attestation_secret('pairing-current:' || $1) is null as diagnostic_current_only", [keyId, secret],
+      );
+      expect(reader).toEqual({ ordinary_previous_preserved: true, diagnostic_current_only: true });
+      expect(await callPairingInReadOnlyTransaction(fixture.operator.id, signerPairingRequest(fixture.operator.id, keyId, secret))).toMatchObject({ matched: false });
+      const [privileges] = await adminQuery<Record<string, boolean>>(`select
+        has_function_privilege('authenticated','public.provision_tenant(text,jsonb)','execute') as authenticated_rpc,
+        not has_function_privilege('anon','public.provision_tenant(text,jsonb)','execute') as no_anon_rpc,
+        not has_function_privilege('service_role','public.provision_tenant(text,jsonb)','execute') as no_service_rpc,
+        not has_function_privilege('authenticated','public.provisioning_attestation_secret(text)','execute') as no_user_reader,
+        not has_function_privilege('anon','public.provisioning_attestation_secret(text)','execute') as no_anon_reader,
+        not has_function_privilege('service_role','public.provisioning_attestation_secret(text)','execute') as no_service_reader,
+        has_function_privilege('provisioning_function_owner','public.provisioning_attestation_secret(text)','execute') as existing_owner_reader,
+        (select proowner='provisioning_function_owner'::regrole and prosecdef and proconfig=array['search_path=""'] from pg_proc where oid='public.provision_tenant(text,jsonb)'::regprocedure) as rpc_owner_and_search_path,
+        (select proowner='postgres'::regrole and prosecdef and proconfig=array['search_path=""'] from pg_proc where oid='public.provisioning_attestation_secret(text)'::regprocedure) as reader_owner_and_search_path`);
+      expect(Object.values(privileges)).toEqual(Array(9).fill(true));
+    } finally {
+      if (vaultId) await adminQuery("delete from vault.secrets where id=$1::uuid", [vaultId]);
+      await cleanupPlatformOperatorFixture(fixture);
+    }
+  });
+});
 
 function approvedProvisioningPayload(input: StrictProvisioningRequest, actorUserId: string) {
   const canonical = canonicalizeProvisioningRequest(input);
@@ -486,5 +611,62 @@ describe("PR72 approved invitation recovery", () => {
         await cleanupPlatformOperatorFixture(fixture);
       }
     });
+  }
+});
+
+
+test("[P0] first-admin fresh dispatch starts 168 hours once; outcomes and reconciliation retain the committed clock", async (testCtx) => {
+  if (skipUnlessStack(testCtx, await isLocalStackReachable())) return;
+  const fixture = await createPlatformOperatorFixture();
+  const input = { ...await createStrictProvisioningRequest(), first_admin_email: fixture.orphan.email };
+  const client = await makePlatformOperatorClient(fixture.operator);
+  const proof = approvedProvisioningPayload(input, fixture.operator.id);
+  const previousKey = process.env.TENANT_PROVISIONING_ATTESTATION_KEY_ID;
+  const previousSecret = process.env.TENANT_PROVISIONING_ATTESTATION_HMAC_SECRET;
+  process.env.TENANT_PROVISIONING_ATTESTATION_KEY_ID = LOCAL_TEST_PROVISIONING_ATTESTATION_KEY_ID;
+  process.env.TENANT_PROVISIONING_ATTESTATION_HMAC_SECRET = LOCAL_TEST_PROVISIONING_ATTESTATION_SECRET;
+  try {
+    const created = await client.rpc("provision_tenant", { p_action: "provision", p_request: proof });
+    expect(created.error).toBeNull();
+    const tenantId = created.data.tenantId as string;
+    const snapshot = () => adminQuery<{ issued: string; expires: string; aligned: boolean }>(
+      `select m.invited_at::text as issued,m.invitation_expires_at::text as expires,
+
+        m.invitation_expires_at=i.expires_at as aligned
+       from public.tenant_provisioning_invites i join public.tenant_memberships m on m.id=i.membership_id
+       where i.tenant_id=$1`, [tenantId]);
+    expect((await snapshot())[0]).toMatchObject({ aligned: true });
+    const [originalIssue] = await snapshot();
+    for (const outcome of ["failed", "unknown", "requested"] as const) {
+      let reservedClock: Awaited<ReturnType<typeof snapshot>> | undefined;
+      const result = await provisioningCommandTestHooks.retryFirstAdminInviteWithDependencies({ tenantId }, {
+        client, deliverInvitation: async () => {
+          reservedClock = await snapshot();
+          expect(reservedClock[0]).toMatchObject({ aligned: true, issued: originalIssue.issued });
+          const [operation] = await adminQuery<{ aligned: boolean; issue_live: boolean }>(
+            `select o.invitation_expires_at=i.expires_at as aligned,
+              (o.invitation_expires_at-interval '168 hours') between clock_timestamp()-interval '1 minute' and clock_timestamp() as issue_live
+             from public.tenant_provisioning_invites i
+             join public.membership_admin_operations o on o.id=i.reservation_id where i.tenant_id=$1`, [tenantId]);
+          expect(operation).toEqual({ aligned: true, issue_live: true });
+          return outcome;
+        },
+      });
+      expect(result.ok).toBe(true);
+      expect(reservedClock).toBeDefined();
+      expect(await snapshot()).toEqual(reservedClock);
+      expect((await client.rpc("provision_tenant", { p_action: "reconcile", p_request: { tenant_id: tenantId } })).error).toBeNull();
+      expect(await snapshot()).toEqual(reservedClock);
+    }
+    let additionalDelivery = 0;
+    expect(await provisioningCommandTestHooks.retryFirstAdminInviteWithDependencies({ tenantId }, {
+      client, deliverInvitation: async () => { additionalDelivery += 1; return "requested" as const; },
+    })).toMatchObject({ ok: false, code: "PREVIEW_STALE" });
+    expect(additionalDelivery).toBe(0);
+  } finally {
+    if (previousKey === undefined) delete process.env.TENANT_PROVISIONING_ATTESTATION_KEY_ID; else process.env.TENANT_PROVISIONING_ATTESTATION_KEY_ID = previousKey;
+    if (previousSecret === undefined) delete process.env.TENANT_PROVISIONING_ATTESTATION_HMAC_SECRET; else process.env.TENANT_PROVISIONING_ATTESTATION_HMAC_SECRET = previousSecret;
+    await cleanupProvisionedRequest(input.request_id);
+    await cleanupPlatformOperatorFixture(fixture);
   }
 });

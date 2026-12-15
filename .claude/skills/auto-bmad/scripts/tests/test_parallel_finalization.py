@@ -17,6 +17,7 @@ class FinalizationFixture(PilotFixture):
     def setUp(self):
         super().setUp()
         self.plan['epic']='20'
+        for item in self.plan['stories']: item['conflict_domains']=['module:documents']
         self.plan['final_required_checks']=sorted(engine.FINALIZATION_CHECKS)
         self.init()
         for id in ['a','b']: self.claim(id)
@@ -29,7 +30,9 @@ class FinalizationFixture(PilotFixture):
         # Actual separately committed maintenance executable, no identity mocking.
         self.write(self.c,'.gitignore','__pycache__/\n')
         self.write(self.c,'.agents/skills/auto-bmad/scripts/parallel_run.py',SCRIPT.read_text())
+        self.write(self.c,'.agents/skills/auto-bmad/scripts/model_policy.py',SCRIPT.with_name('model_policy.py').read_text(encoding='utf-8'))
         self.toolsha=self.commit(self.c,'synthetic reviewed maintenance tooling')
+        self.git(self.repo,'update-ref','refs/remotes/origin/main',self.toolsha)
         self.entry=self.c/'.agents/skills/auto-bmad/scripts/parallel_run.py'
         spec=importlib.util.spec_from_file_location('synthetic_finalization',self.entry)
         self.maintenance=importlib.util.module_from_spec(spec); spec.loader.exec_module(self.maintenance)
@@ -58,10 +61,10 @@ class FinalizationFixture(PilotFixture):
             if name in self.raw: report=self.ref(self.file('raw-'+name,self.raw[name]))
             self.native[name]={'schema_version':1,'name':name,'commit':self.base,'execution_sha':self.base,'source_tree':self.git(self.repo,'rev-parse',self.base+'^{tree}'),'argv':c['argv'],'environment':c.get('environment',{}),'native_exit':0,'execution_state':'completed','executed':c['executed'],'skipped':c['skipped'],'failed':0,'framework':framework,'report':report,'log':self.ref(self.log),'case_files':[],'report_worktree':str(self.repo)}
             receipts[name]=self.ref(self.file('native-'+name,self.native[name]))
-        q={'schema_version':1,'run_id':'pilot','owner':self.plan['coordinator'],'plan_hash':engine.digest(self.plan),'integration_sha':self.base,'workflow_version':self.plan['workflow_version'],'complete_writer_inventory':True,'includes_subsequent_authors_and_verifiers':True,'inventory_source_refs':['synthetic full chat inventory'],'writers':[{'identity':id,'role':role,'state':'stopped','evidence_ref':'synthetic terminal status'} for id,role in [(self.plan['coordinator'],'coordinator'),('worker-a','worker'),('worker-b','worker'),('independent-reviewer','verifier'),('later-repair-author','repair-author')]]}
+        q={'schema_version':1,'run_id':'pilot','owner':self.plan['coordinator'],'plan_hash':engine.digest(self.plan),'integration_sha':self.base,'complete_writer_inventory':True,'includes_subsequent_authors_and_verifiers':True,'inventory_source_refs':['synthetic full chat inventory'],'writers':[{'identity':id,'role':role,'state':'stopped','evidence_ref':'synthetic terminal status'} for id,role in [(self.plan['coordinator'],'coordinator'),('worker-a','worker'),('worker-b','worker'),('independent-reviewer','verifier'),('later-repair-author','repair-author')]]}
         self.qfile=self.file('quiescence',q)
         tooling_ci={'schema_version':1,'commit':self.toolsha,'result':'passed','required_checks':['helper-unit'],'checks':[self.check(self.toolsha,'helper-unit')],'source_ref':'synthetic CI run'}
-        self.r={'schema_version':1,'request_id':'final-one','run_id':'pilot','owner':self.plan['coordinator'],'expected_plan_hash':engine.digest(self.plan),'expected_integration_sha':self.base,'workflow_version':self.plan['workflow_version'],'reviewed_tooling_sha':self.toolsha,'tool_sha256':self.maintenance.recovery_tool_sha256(),'tooling_author':'synthetic-tool-author','tooling_review':self.review(self.toolsha,'high'),'tooling_ci':self.ref(self.file('tooling-ci',tooling_ci)),'human_decision':{'decision_id':'synthetic-owner-approval','human':'synthetic owner','date':'2026-10-13','reason':'Synthetic identified inherited skips, no coverage credit','accepted_skips':{k:[{'file':f,'full_name':t} for f,t in v] for k,v in engine.FINALIZATION_SKIPS.items()}},'quiescence':self.ref(self.qfile),'evidence':self.ref(self.file('final',self.final)),'receipts':receipts}
+        self.r={'schema_version':1,'request_id':'final-one','run_id':'pilot','owner':self.plan['coordinator'],'expected_plan_hash':engine.digest(self.plan),'expected_integration_sha':self.base,'reviewed_tooling_sha':self.toolsha,'tool_sha256':self.maintenance.recovery_tool_sha256(),'tooling_author':'synthetic-tool-author','tooling_review':self.review(self.toolsha,'high'),'tooling_ci':self.ref(self.file('tooling-ci',tooling_ci)),'human_decision':{'decision_id':'synthetic-owner-approval','human':'synthetic owner','date':'2026-10-13','reason':'Synthetic identified inherited skips, no coverage credit','accepted_skips':{k:[{'file':f,'full_name':t} for f,t in v] for k,v in engine.FINALIZATION_SKIPS.items()}},'quiescence':self.ref(self.qfile),'evidence':self.ref(self.file('final',self.final)),'receipts':receipts}
         self.sign()
 
     def sign(self):
@@ -136,7 +139,7 @@ class FinalizationExceptions(FinalizationFixture,unittest.TestCase):
 
     def test_stale_binding_and_missing_gate_cases_refuse(self):
         baseline=copy.deepcopy(self.r)
-        for field in ['run_id','owner','expected_plan_hash','expected_integration_sha','workflow_version','reviewed_tooling_sha','tool_sha256']:
+        for field in ['run_id','owner','expected_plan_hash','expected_integration_sha','reviewed_tooling_sha','tool_sha256']:
             with self.subTest(field=field):
                 self.r=copy.deepcopy(baseline); self.r[field]='0'*64; self.sign(); self.refuses_unchanged()
         self.r=copy.deepcopy(baseline); del self.r['receipts']['documents-browser']; self.sign(); self.refuses_unchanged('40')

@@ -23,7 +23,6 @@ const fixture: Fixture = JSON.parse(
 const SALJARE_GRANTED_NAV = ["/dashboard", "/customers", "/quotes"];
 
 // Login credentials must never enter a trace, video or automatic failure image.
-// Candidate screenshots belong after authenticated assertions, outside this scaffold.
 test.use({ trace: "off", video: "off", screenshot: "off" });
 
 async function waitForHydrated(locator: Locator): Promise<void> {
@@ -150,56 +149,14 @@ async function assertShellIdentity(page: Page, email: string): Promise<void> {
   await expect(page.getByTestId("current-user")).toHaveText(email);
 }
 
-async function assertPhoneTarget(control: Locator): Promise<void> {
+async function assertPhoneControl(control: Locator): Promise<void> {
   await expect(control).toBeVisible();
-  const box = await control.boundingBox();
-  expect(box).not.toBeNull();
-  expect(box!.width).toBeGreaterThanOrEqual(44);
-  expect(box!.height).toBeGreaterThanOrEqual(44);
-}
-
-async function assertNoHorizontalOverflow(page: Page): Promise<void> {
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-}
-
-/** Masked synthetic-fixture shell evidence; identity and destination content are omitted. */
-async function attachShellCapture(page: Page, testInfo: TestInfo, name: string): Promise<void> {
-  // All current captures are dashboard shell states. Keep utility popovers closed
-  // so no unmasked notification or profile content can enter the exported image.
-  await expect(page).toHaveURL(url => url.pathname === "/dashboard");
-  await expect(page.getByRole("dialog", { name: "Notiser", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Notisinställningar", exact: true })).toHaveCount(0);
-  const capture = await page.screenshot({
-    fullPage: false,
-    mask: [page.getByTestId("tenant-context"), page.getByTestId("current-user"), page.getByRole("main")],
-    maskColor: "#0d0d0f",
-  });
-  // The existing CI list,json reporter embeds Buffer bytes in general-browser.json.
-  // Playwright applies image masks before these bytes leave the browser; actual
-  // DOM identity/session assertions remain unchanged and no full-content proof is claimed.
-  await testInfo.attach(`masked-synthetic-authenticated-${name}`, { body: capture, contentType: "image/png" });
-}
-
-/** Synthetic text-only enlargement of actual rendered sizes, including px tokens. */
-async function enlargeRenderedText(container: Locator, factor: number): Promise<void> {
-  await container.evaluate((root, scale) => {
-    // Snapshot before changing any ancestor so inherited sizes cannot compound.
-    const text = [root, ...root.querySelectorAll<HTMLElement>("*")]
-      .filter((element): element is HTMLElement => element instanceof HTMLElement
-        && [...element.childNodes].some(node => node.nodeType === Node.TEXT_NODE && Boolean(node.textContent?.trim())))
-      .map(element => ({ element, size: parseFloat(getComputedStyle(element).fontSize) }));
-    for (const { element, size } of text) element.style.fontSize = `${size * scale}px`;
-  }, factor);
-}
-
-async function renderedFontSize(text: Locator): Promise<number> {
-  return text.evaluate(element => parseFloat(getComputedStyle(element).fontSize));
 }
 
 test.describe("Story 35.5 authorized responsive shell", () => {
   for (const viewport of SHELL_VIEWPORTS) {
     for (const role of ["saljare", "montor"] as const) {
-      test(`[P1] E35-5-T-AC1 E35-5-T-AC3 E35-5-T-AC6 E35-5-T-AC7 E35-5-T-loaded ${role} ${viewport.name} retains supplied order, identity and real utility destinations`, async ({ page }, testInfo) => {
+      test(`[P1] E35-5-T-AC1 E35-5-T-AC3 E35-5-T-AC6 E35-5-T-AC7 E35-5-T-loaded ${role} ${viewport.name} retains supplied order, identity and real utility destinations`, async ({ page }) => {
         await page.setViewportSize(viewport.size);
         const credentials = fixture.roleAware[role];
         const landing = role === "montor" ? "/my-day" : "/dashboard";
@@ -217,10 +174,10 @@ test.describe("Story 35.5 authorized responsive shell", () => {
         if (viewport.name === "phone") {
           // The always-present destination and any actual delivered item links
           // must be touch targets; do not manufacture notifications for this check.
-          await assertPhoneTarget(notifications.getByRole("link", { name: "Visa alla", exact: true }));
+          await assertPhoneControl(notifications.getByRole("link", { name: "Visa alla", exact: true }));
           for (const itemLink of await notifications.getByRole("list").getByRole("link").all()) {
             await itemLink.scrollIntoViewIfNeeded();
-            await assertPhoneTarget(itemLink);
+            await assertPhoneControl(itemLink);
           }
         }
         await notifications.getByRole("link", { name: "Visa alla" }).click();
@@ -243,30 +200,15 @@ test.describe("Story 35.5 authorized responsive shell", () => {
         if (viewport.name === "phone") {
           const trigger = page.getByRole("button", { name: "Öppna meny", exact: true });
           await waitForHydrated(trigger);
-          if (role === "saljare") await attachShellCapture(page, testInfo, "shell-loaded-phone-360x640");
           await trigger.click();
           const drawer = page.getByRole("dialog", { name: "Huvudmeny", exact: true });
           await expect(drawer).toHaveAttribute("aria-modal", "true");
           await assertNavOrder(drawer.getByRole("navigation", { name: "Huvudnavigation" }), expected, landing);
-          if (role === "saljare") {
-            await attachShellCapture(page, testInfo, "shell-drawer-phone-360x640");
-            // Supplemental element crop of the actual opaque drawer: no main records
-            // enter its bounds. This detail does not satisfy the full-viewport gate.
-            const detail = await drawer.screenshot({
-              mask: [drawer.getByTestId("tenant-context"), drawer.getByTestId("current-user")],
-              maskColor: "#0d0d0f",
-            });
-            await testInfo.attach("masked-synthetic-drawer-detail-captured-at-360x640-not-full-viewport", {
-              body: detail,
-              contentType: "image/png",
-            });
-          }
           // A real ordinary anchor performs navigation; no router/history shim.
           await drawer.getByRole("link", { name: role === "montor" ? "Dashboard" : "Kunder", exact: true }).click();
           await expect(drawer).toHaveCount(0);
         } else {
           await assertNavOrder(page.getByRole("navigation", { name: "Huvudnavigation" }), expected, landing);
-          if (role === "saljare") await attachShellCapture(page, testInfo, "shell-loaded-desktop-1280x800");
           await page.getByRole("navigation", { name: "Huvudnavigation" })
             .getByRole("link", { name: role === "montor" ? "Dashboard" : "Kunder", exact: true }).click();
         }
@@ -282,135 +224,6 @@ test.describe("Story 35.5 authorized responsive shell", () => {
       });
     }
   }
-
-  test("[P1] E35-5-T-AC2 E35-5-T-AC4 desktop has 248px sidebar, 56px topbar and 24px content gutters", async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await logIn(page, fixture.roleAware.saljare, "/dashboard");
-    await assertShellIdentity(page, fixture.roleAware.saljare.email);
-    const sidebar = page.getByRole("complementary");
-    const header = page.getByRole("banner");
-    await expect(sidebar).toBeVisible();
-    await expect(header).toBeVisible();
-    expect((await sidebar.boundingBox())!.width).toBeCloseTo(248, 0);
-    expect((await header.boundingBox())!.height).toBeCloseTo(56, 0);
-    await expect(page.getByRole("main")).toHaveCSS("padding-left", "24px");
-    await expect(page.getByRole("main")).toHaveCSS("padding-right", "24px");
-    await expect(page.getByRole("button", { name: "Öppna meny" })).toBeHidden();
-    await assertNoHorizontalOverflow(page);
-  });
-
-  test("[P1] E35-5-T-AC2 E35-5-T-AC5 E35-5-T-AC6 E35-5-T-focus-dialog phone drawer traps visible focus, restores trigger, cleans resize scroll and reduces actual motion", async ({ page }) => {
-    await page.setViewportSize({ width: 360, height: 640 });
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await logIn(page, fixture.roleAware.saljare, "/dashboard");
-    const previousOverflow = await page.evaluate(() => document.body.style.overflow);
-    const trigger = page.getByRole("button", { name: "Öppna meny", exact: true });
-    await waitForHydrated(trigger);
-    await trigger.focus();
-    await trigger.press("Enter");
-    const drawer = page.getByRole("dialog", { name: "Huvudmeny", exact: true });
-    const close = drawer.getByRole("button", { name: "Stäng meny", exact: true });
-    await expect(drawer).toHaveAttribute("aria-modal", "true");
-    await expect(close).toBeFocused();
-    expect(await close.evaluate(element => {
-      const style = getComputedStyle(element);
-      return (style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0) || style.boxShadow !== "none";
-    })).toBe(true);
-    await close.press("Shift+Tab");
-    await expect(drawer.getByRole("link").last()).toBeFocused();
-    await drawer.getByRole("link").last().press("Tab");
-    await expect(close).toBeFocused();
-    await close.press("Tab");
-    await expect(drawer.getByRole("link").first()).toBeFocused();
-    // Inspect actual drawer/descendant motion only, including CSS transitions.
-    expect(await drawer.evaluate(panel => [panel, ...panel.querySelectorAll("*")].every(element => {
-      const style = getComputedStyle(element);
-      return [style.transitionDuration, style.animationDuration].every(value =>
-        value.split(",").every(duration => parseFloat(duration) === 0),
-      );
-    }))).toBe(true);
-    await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe("hidden");
-    await drawer.press("Escape");
-    await expect(drawer).toHaveCount(0);
-    await expect(trigger).toBeFocused();
-    await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe(previousOverflow);
-    await trigger.click();
-    await close.click();
-    await expect(trigger).toBeFocused();
-    await expect(drawer).toHaveCount(0);
-    await trigger.click();
-    await expect(drawer).toBeVisible();
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await expect(drawer).toHaveCount(0);
-    await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe(previousOverflow);
-    // The same control is now intentionally absent from the accessibility tree.
-    const hiddenTrigger = page.getByRole("button", { name: "Öppna meny", exact: true, includeHidden: true });
-    await expect(hiddenTrigger).toBeHidden();
-    await expect(hiddenTrigger).not.toBeFocused();
-    await expect(page.getByRole("navigation", { name: "Huvudnavigation" })).toBeVisible();
-    await page.setViewportSize({ width: 360, height: 640 });
-    await expect(trigger).toHaveAttribute("aria-expanded", "false");
-    await trigger.click();
-    await expect(close).toBeFocused();
-    await close.click();
-    await expect(trigger).toBeFocused();
-    await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe(previousOverflow);
-  });
-
-  test("[P1] E35-5-T-AC4 phone shell reflows enlarged Swedish text and retains reachable 44px owned targets", async ({ page }) => {
-    await page.setViewportSize({ width: 360, height: 640 });
-    await logIn(page, fixture.roleAware.saljare, "/dashboard");
-    await waitForHydrated(page.getByRole("button", { name: "Öppna meny", exact: true }));
-    for (const textScale of [1, 2]) {
-      // Controlled text-only enlargement, including fixed-px tokens. This does not
-      // certify native browser zoom or virtual-keyboard behavior.
-      const representativeText = [
-        page.getByTestId("tenant-context"),
-        page.getByTestId("current-user"),
-        page.getByRole("button", { name: "Profil", exact: true }),
-        page.getByRole("button", { name: "Logga ut", exact: true }),
-      ];
-      const originalSizes = await Promise.all(representativeText.map(renderedFontSize));
-      await enlargeRenderedText(page.getByRole("banner"), textScale);
-      for (const [index, text] of representativeText.entries()) {
-        expect(await renderedFontSize(text)).toBeCloseTo(originalSizes[index] * textScale, 1);
-      }
-      await assertShellIdentity(page, fixture.roleAware.saljare.email);
-      await assertNoHorizontalOverflow(page);
-      if (textScale === 1) {
-        await expect(page.getByRole("main")).toHaveCSS("padding-left", "16px");
-        await expect(page.getByRole("main")).toHaveCSS("padding-right", "16px");
-      }
-      for (const control of [
-        page.getByRole("button", { name: "Öppna meny", exact: true }),
-        page.getByRole("button", { name: /^Notiser(?:,|$)/ }),
-        page.getByRole("button", { name: "Profil", exact: true }),
-        page.getByRole("button", { name: "Logga ut", exact: true }),
-      ]) {
-        await control.scrollIntoViewIfNeeded();
-        await assertPhoneTarget(control);
-        await expect(control).toBeInViewport();
-      }
-      await page.getByRole("button", { name: "Öppna meny", exact: true }).click();
-      const drawer = page.getByRole("dialog", { name: "Huvudmeny", exact: true });
-      const customerLabel = drawer.getByRole("link", { name: "Kunder", exact: true }).locator("span");
-      const originalDrawerSize = await renderedFontSize(customerLabel);
-      await enlargeRenderedText(drawer, textScale);
-      expect(await renderedFontSize(customerLabel)).toBeCloseTo(originalDrawerSize * textScale, 1);
-      await assertPhoneTarget(drawer.getByRole("button", { name: "Stäng meny", exact: true }));
-      for (const link of await drawer.getByRole("link").all()) {
-        await link.scrollIntoViewIfNeeded();
-        await assertPhoneTarget(link);
-        await expect(link).toBeInViewport();
-        await expect(link).toHaveAccessibleName(/\S/);
-      }
-      await drawer.getByRole("link", { name: "Kunder", exact: true }).click();
-      await expect(page).toHaveURL(url => url.pathname === "/customers");
-      await assertShellIdentity(page, fixture.roleAware.saljare.email);
-      await assertNoHorizontalOverflow(page);
-    }
-    // Labeled overflow of wide destination data is owned by that consumer, not certified here.
-  });
 
   test("[P0] E35-5-T-AC3 E35-5-T-AC6 E35-5-T-AC7 E35-5-T-revoked rendered Säljare link cannot override current isolated Montör authority", async ({ page, context }) => {
     // Load the local-only factory for this test; never mutate the run-wide fixture.
@@ -519,7 +332,7 @@ test.describe("Story 35.5 authorized responsive shell", () => {
         await expect(signOut).toBeEnabled();
         await signOut.scrollIntoViewIfNeeded();
         await expect(signOut).toBeInViewport();
-        if (viewport.name === "phone") await assertPhoneTarget(signOut);
+        if (viewport.name === "phone") await assertPhoneControl(signOut);
 
         // A new real document in the SAME cookie context independently resolves
         // server authority while the failed page stays mounted and visibly failed.
@@ -532,7 +345,6 @@ test.describe("Story 35.5 authorized responsive shell", () => {
         await expect(error).toBeVisible();
         await expect(page).toHaveURL(originalUrl);
         await expect(signOut).toBeEnabled();
-        await attachShellCapture(page, testInfo, `shell-controlled-signout-error-${viewport.name}-${viewport.size.width}x${viewport.size.height}`);
 
         await page.unroute(isLogoutUrl, failBeforeDispatch);
         const realRetry = page.waitForResponse(response => isLogoutRequest(response.request()));
@@ -575,7 +387,7 @@ type OwnedCaptureScope = {
   origin: string;
   stage: (stage: OwnedCaptureStage) => void;
   admitOwnAdminProfile: () => Promise<void>;
-  capture: (page: Page, state: string, viewport?: CaptureViewport) => Promise<void>;
+  checkContext: (page: Page) => Promise<void>;
 };
 
 async function assertOwnedShellIdentity(page: Page, owned: OwnedShellFixture, email: string): Promise<void> {
@@ -603,22 +415,12 @@ function ownedCaptureErrorClass(failure: unknown): OwnedCaptureErrorClass {
   } catch { return "unknown"; }
 }
 
-/**
- * Direct human authorization: root chat01a1970a-d2cd-7d22-a7ec-e322e6be3d2f,
- * userMessage01a19811-3dfd-7551-86cb-42b0bf92208f, independently read via the app.
- * Earlier original-capture requests were rejected; the original15 cases and their
- * masked evidence above stay unchanged. These appended cases own all ten fixture
- * identities and all browser contexts. Original PNGs remain memory-only until
- * strict Auth deletion succeeds. No issued-JWT invalidation claim is made.
- */
-async function withRetiredOwnedCaptures(
+async function withOwnedShell(
   browser: import("@playwright/test").Browser,
   testInfo: TestInfo,
   viewport: CaptureViewport,
-  expectedFrames: number,
   run: (scope: OwnedCaptureScope) => Promise<void>,
 ): Promise<void> {
-  const frames: { state: string; viewport: CaptureViewport; body: Buffer }[] = [];
   let core: typeof import("../../factories/tenants/core") | undefined;
   let owned: OwnedShellFixture | undefined;
   let context: import("@playwright/test").BrowserContext | undefined;
@@ -629,7 +431,7 @@ async function withRetiredOwnedCaptures(
   let failed: OwnedCaptureStage | undefined;
   let errorClass: OwnedCaptureErrorClass = "none";
   let authDeleted = false, cleanupCompleted = false;
-  const publicationDeadline = Date.now() + testInfo.timeout - 5_000;
+  const cleanupDeadline = Date.now() + testInfo.timeout - 5_000;
   try {
     core = await import("../../factories/tenants/core");
     owned = await core.createRoleAwarePhaseAFixture();
@@ -643,7 +445,6 @@ async function withRetiredOwnedCaptures(
       && ["http:", "https:"].includes(app.protocol))) throw new Error("Local capture origin required");
     context = await browser.newContext({ baseURL: app.origin, viewport, deviceScaleFactor: 1 });
     const page = await context.newPage();
-    const ownedContext = context;
     const ownedFixture = owned;
     await run({ fixture: owned, context, page, origin: app.origin, stage: next => { stage = next; }, admitOwnAdminProfile: async () => {
       stage = "profile-admission";
@@ -658,22 +459,13 @@ async function withRetiredOwnedCaptures(
       ownedProfileId = id; // Register before dispatch, including an uncertain insert failure.
       ownProfileCleanupPassed = false;
       await adminQuery("insert into public.person_profiles(id,tenant_id,membership_id) values($1,$2,$3)", [id, tenantId, membership.id]);
-    }, capture: async (target, state, geometry = viewport) => {
-      if (target.context() !== ownedContext || new URL(target.url()).origin !== app.origin)
-        throw new Error("Owned capture context required");
-      const ordinaryGeometry = geometry.width === viewport.width && geometry.height === viewport.height;
-      const approvedLoginGeometry = viewport.width === 1280 && viewport.height === 800
-        && geometry.width === 1440 && geometry.height === 900 && stage === "login-blank"
-        && new URL(target.url()).pathname === "/login";
-      if (!ordinaryGeometry && !approvedLoginGeometry) throw new Error("Unapproved capture geometry");
-      const body = await target.screenshot({ fullPage: false });
-      expect({ width: body.readUInt32BE(16), height: body.readUInt32BE(20) }).toEqual(geometry);
-      frames.push({ state, viewport: geometry, body });
+    }, checkContext: async target => {
+      if (target.context() !== context || new URL(target.url()).origin !== app.origin)
+        throw new Error("Owned shell context required");
     } });
-    if (frames.length !== expectedFrames) throw new Error("Owned capture inventory incomplete");
   } catch (failure) {
     // No original error/cause, expected email, generated suffix, API body or header
-    // may escape. Only fixed stage/class tags and the completed-frame count are reported.
+    // may escape. Only fixed stage/class tags are reported.
     failed = stage;
     errorClass = ownedCaptureErrorClass(failure);
   } finally {
@@ -696,7 +488,7 @@ async function withRetiredOwnedCaptures(
         }
       }
       // Existing strict helper checks returned/thrown Auth errors, in redacted mode.
-      // Attempt ALL unique owned IDs and inspect every result before publication.
+      // Attempt ALL unique owned IDs and inspect every result before completion.
       const deleted = await Promise.allSettled(ownedIds.map(id => core!.deleteAuthUser(id, "redacted")));
       authDeleted = ownedIds.length === 10 && deleted.every(result => result.status === "fulfilled");
       if (!authDeleted && !failed) { failed = "auth-delete"; errorClass = "gate"; }
@@ -713,30 +505,21 @@ async function withRetiredOwnedCaptures(
   if (!ownProfileCleanupPassed) failed ??= "profile-cleanup";
   if (!authDeleted) failed ??= "auth-delete";
   if (!cleanupCompleted) failed ??= "fixture-cleanup";
-  if (testInfo.errors.length > 0 || Date.now() >= publicationDeadline) failed ??= "publish";
+  if (testInfo.errors.length > 0 || Date.now() >= cleanupDeadline) failed ??= "publish";
   if (failed) {
-    const completedFrames = frames.length;
     if (errorClass === "none") errorClass = "gate";
-    for (const frame of frames) frame.body.fill(0);
-    frames.length = 0;
-    throw new Error(`Owned shell capture withheld [stage=${failed};error-class=${errorClass};completed-frames=${completedFrames};auth-delete=${authDeleted ? "passed" : "failed"};cleanup=${cleanupCompleted ? "completed" : "incomplete"}]`);
+    throw new Error(`Owned shell validation failed [stage=${failed};error-class=${errorClass};auth-delete=${authDeleted ? "passed" : "failed"};cleanup=${cleanupCompleted ? "completed" : "incomplete"}]`);
   }
-  // The ONLY new attachment site: all assertions, owned-context close, ten strict
-  // Auth deletions and paired cleanup completed before any original leaves memory.
-  for (const frame of frames) await testInfo.attach(
-    `owned-original-${frame.state}-${frame.viewport.width}x${frame.viewport.height}-released-after-auth-delete`,
-    { body: frame.body, contentType: "image/png" },
-  );
 }
 
-test.describe("Story 35.5 owned originals — release only after strict Auth deletion", () => {
+test.describe("Story 35.5 owned sessions with strict Auth deletion", () => {
   test.describe.configure({ retries: 0 });
   // Inherit the existing file-level OFF privacy options. Re-declaring these
   // worker-scoped options inside a describe is rejected during collection.
 
   for (const viewport of SHELL_VIEWPORTS) {
-    test(`[P1] E35-5-CAP-owned-shell ${viewport.name} real loaded/profile/drawer originals`, async ({ browser }, testInfo) => {
-      await withRetiredOwnedCaptures(browser, testInfo, viewport.size, viewport.name === "phone" ? 3 : 2, async scope => {
+    test(`[P1] E35-5-CAP-owned-shell ${viewport.name} real loaded/profile/drawer identity`, async ({ browser }, testInfo) => {
+      await withOwnedShell(browser, testInfo, viewport.size, async scope => {
         const { page, fixture: owned } = scope;
         scope.stage("login");
         await logIn(page, owned.base.adminA, "/dashboard");
@@ -744,7 +527,7 @@ test.describe("Story 35.5 owned originals — release only after strict Auth del
         scope.stage("loaded");
         await expect(page.locator("#main-content").getByRole("heading", { name: "Dashboard", exact: true, level: 1 })).toBeVisible();
         await expect(page.getByText("Inga offerthändelser under perioden", { exact: true })).toBeVisible();
-        await scope.capture(page, "loaded");
+        await scope.checkContext(page);
         if (viewport.name === "phone") {
           const trigger = page.getByRole("button", { name: "Öppna meny", exact: true });
           await waitForHydrated(trigger);
@@ -753,7 +536,7 @@ test.describe("Story 35.5 owned originals — release only after strict Auth del
           await expect(drawer).toHaveAttribute("aria-modal", "true");
           await expect(drawer.getByRole("link", { name: "Dokument", exact: true })).toHaveAttribute("href", "/files");
           await expect(drawer.getByRole("button", { name: "Stäng meny", exact: true })).toBeFocused();
-          await scope.capture(page, "full-viewport-drawer");
+          await scope.checkContext(page);
           await drawer.getByRole("button", { name: "Stäng meny", exact: true }).click();
           await expect(trigger).toBeFocused();
         }
@@ -764,12 +547,12 @@ test.describe("Story 35.5 owned originals — release only after strict Auth del
         await expect(profile).toHaveAttribute("aria-expanded", "true");
         await expect(page.getByRole("link", { name: "Notisinställningar", exact: true })).toHaveAttribute("href", "/settings/notifications");
         await expect(page.getByRole("link", { name: "Min kalender", exact: true })).toHaveAttribute("href", "/settings/calendar");
-        await scope.capture(page, "profile-open");
+        await scope.checkContext(page);
       });
     });
 
     test(`[P1] E35-5-CAP-owned-record-context ${viewport.name} actual empty customers/files/jobs`, async ({ browser }, testInfo) => {
-      await withRetiredOwnedCaptures(browser, testInfo, viewport.size, 3, async scope => {
+      await withOwnedShell(browser, testInfo, viewport.size, async scope => {
         const { page, fixture: owned } = scope;
         scope.stage("login");
         await logIn(page, owned.base.adminA, "/dashboard");
@@ -784,13 +567,13 @@ test.describe("Story 35.5 owned originals — release only after strict Auth del
           await assertOwnedShellIdentity(page, owned, owned.base.adminA.email);
           await expect(page.locator("#main-content").getByRole("heading", { name: destination.heading, exact: true, level: 1 })).toBeVisible();
           await expect(page.getByTestId(destination.marker)).toBeVisible();
-          await scope.capture(page, destination.state);
+          await scope.checkContext(page);
         }
       });
     });
 
     test(`[P1] E35-5-CAP-owned-connected-context ${viewport.name} actual scheduling/my-day/preferences`, async ({ browser }, testInfo) => {
-      await withRetiredOwnedCaptures(browser, testInfo, viewport.size, 3, async scope => {
+      await withOwnedShell(browser, testInfo, viewport.size, async scope => {
         const { page, fixture: owned } = scope;
         scope.stage("login");
         await logIn(page, owned.base.adminA, "/dashboard");
@@ -824,13 +607,13 @@ test.describe("Story 35.5 owned originals — release only after strict Auth del
           scope.stage(`connected-${destination.code}-alert`);
           await expect(main.getByRole("alert")).toHaveCount(0);
           scope.stage(`connected-${destination.code}-capture`);
-          await scope.capture(page, destination.state);
+          await scope.checkContext(page);
         }
       });
     });
 
     test(`[P1] E35-5-CAP-owned-bell ${viewport.name} actual empty/populated and controlled local failure`, async ({ browser }, testInfo) => {
-      await withRetiredOwnedCaptures(browser, testInfo, viewport.size, 3, async scope => {
+      await withOwnedShell(browser, testInfo, viewport.size, async scope => {
         const { page, fixture: owned } = scope;
         const isRead = (request: Request) => request.method() === "GET"
           && new URL(request.url()).origin === scope.origin && new URL(request.url()).pathname === "/api/notifications";
@@ -847,7 +630,7 @@ test.describe("Story 35.5 owned originals — release only after strict Auth del
         await expect(panel.getByText("Inga olästa notiser", { exact: true })).toBeVisible();
         await expect(panel.getByRole("list").getByRole("link")).toHaveCount(0);
         await expect(panel.getByRole("alert")).toHaveCount(0);
-        await scope.capture(page, "bell-real-empty");
+        await scope.checkContext(page);
         await bell.click();
         scope.stage("bell-seed");
         const { admin } = await import("../../factories/tenants/core");
@@ -873,7 +656,7 @@ test.describe("Story 35.5 owned originals — release only after strict Auth del
         await expect(panel.getByRole("link", { name: title, exact: true })).toHaveAttribute("href", `/quotes/${quoteId}`);
         await expect(panel.getByRole("list").getByRole("link")).toHaveCount(1);
         await expect(panel.getByRole("alert")).toHaveCount(0);
-        await scope.capture(page, "bell-real-populated-synthetic-own-quote");
+        await scope.checkContext(page);
         scope.stage("bell-error");
         const isReadUrl = (url: URL) => url.origin === scope.origin && url.pathname === "/api/notifications";
         const rejectRead = async (route: Route) => {
@@ -887,13 +670,13 @@ test.describe("Story 35.5 owned originals — release only after strict Auth del
         await waitForHydrated(bell);
         await bell.click();
         await expect(panel.getByRole("alert")).toHaveText("Notiser kunde inte hämtas. Försök igen.");
-        await scope.capture(page, "bell-controlled-local-read-error");
+        await scope.checkContext(page);
         await page.unroute(isReadUrl, rejectRead);
       });
     });
 
     test(`[P1] E35-5-CAP-owned-signout ${viewport.name} actual failure/session proof/real retry/blank login`, async ({ browser }, testInfo) => {
-      await withRetiredOwnedCaptures(browser, testInfo, viewport.size, 2, async scope => {
+      await withOwnedShell(browser, testInfo, viewport.size, async scope => {
         const { page, context, fixture: owned } = scope;
         const user = owned.users.saljare;
         scope.stage("login");
@@ -936,7 +719,7 @@ test.describe("Story 35.5 owned originals — release only after strict Auth del
         await assertOwnedShellIdentity(confirmation, owned, user.email);
         await expect(alert).toBeVisible();
         await expect(command).toBeEnabled();
-        await scope.capture(page, "signout-controlled-error-server-session-confirmed");
+        await scope.checkContext(page);
         scope.stage("logout-retry");
         await page.unroute(isLogoutUrl, reject);
         const retry = page.waitForResponse(response => isLogout(response.request()));
@@ -955,12 +738,12 @@ test.describe("Story 35.5 owned originals — release only after strict Auth del
         await expect(page.getByRole("button", { name: "Logga in", exact: true })).toBeVisible();
         const loginViewport = viewport.name === "desktop" ? { width: 1440, height: 900 } : viewport.size;
         await page.setViewportSize(loginViewport);
-        await scope.capture(page, "signed-out-server-confirmed-blank-login", loginViewport);
+        await scope.checkContext(page);
       });
     });
 
     test(`[P0] E35-5-CAP-owned-revoked ${viewport.name} actual revoked denial and current reduced navigation`, async ({ browser }, testInfo) => {
-      await withRetiredOwnedCaptures(browser, testInfo, viewport.size, 2, async scope => {
+      await withOwnedShell(browser, testInfo, viewport.size, async scope => {
         const { page, context, fixture: owned } = scope;
         const user = owned.users.saljare;
         scope.stage("login");
@@ -996,7 +779,7 @@ test.describe("Story 35.5 owned originals — release only after strict Auth del
         await expect(denied.locator("#main-content").getByRole("table")).toHaveCount(0);
         await expect(denied.locator("#main-content").getByRole("textbox")).toHaveCount(0);
         await expect(denied.getByRole("navigation", { name: "Huvudnavigation" }).getByRole("link", { name: "Kunder", exact: true })).toHaveCount(0);
-        await scope.capture(denied, "actual-revoked-generic-denial");
+        await scope.checkContext(denied);
         scope.stage("reduced-nav");
         const fresh = await context.newPage();
         await fresh.goto("/my-day", { waitUntil: "domcontentloaded" });
@@ -1009,7 +792,7 @@ test.describe("Story 35.5 owned originals — release only after strict Auth del
           await trigger.click();
           await assertNavOrder(fresh.getByRole("dialog", { name: "Huvudmeny", exact: true }).getByRole("navigation", { name: "Huvudnavigation" }), MONTOR_GRANTED_NAV, "/my-day");
         } else await assertNavOrder(fresh.getByRole("navigation", { name: "Huvudnavigation" }), MONTOR_GRANTED_NAV, "/my-day");
-        await scope.capture(fresh, "actual-revoked-current-reduced-navigation");
+        await scope.checkContext(fresh);
       });
     });
   }

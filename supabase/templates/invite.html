@@ -1,3 +1,14 @@
+{{- $deadline := "" -}}
+{{- $initial := printf "%sinvite/accept?purpose=membership-invitation-v1&deadline=" .SiteURL -}}
+{{- if .RedirectTo -}}{{- if ge (len .RedirectTo) (len $initial) -}}{{- if eq (slice .RedirectTo 0 (len $initial)) $initial -}}
+{{- $tail := slice .RedirectTo (len $initial) -}}
+{{- if ge (len $tail) 28 -}}{{- if eq (slice $tail 27 28) "&" -}}{{- $deadline = slice $tail 0 27 -}}{{- end -}}{{- end -}}
+{{- end -}}{{- end -}}{{- end -}}
+{{- if $deadline -}}
 <h2>Du har bjudits in till Kopplas</h2>
+<p>Inbjudans registrerade sista giltighetstid är {{ $deadline }} (UTC). Den aktuella inbjudan kontrolleras efter inloggning.</p>
+<p><a href="{{ .RedirectTo }}">Öppna inbjudan</a></p>
+{{- else -}}<h2>Du har bjudits in till Kopplas</h2>
 <p>Följ länken för att logga in och bekräfta din åtkomst till företaget.</p>
 <p><a href="{{ .ConfirmationURL }}">Acceptera inbjudan</a></p>
+{{end}}

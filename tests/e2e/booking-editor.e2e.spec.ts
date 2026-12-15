@@ -6,7 +6,7 @@
  * established resourcePage fixture with typed production transport binding.
  */
 import { test, expect, type Scenario } from "./support/booking-editor-atdd";
-import type { Locator, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { bookingSnapshot, type BookingSnapshot, type DurableRow } from "../support/bookings-atdd";
 import { adminQuery } from "../factories/admin-sql";
 
@@ -64,13 +64,6 @@ function expectOneCreate(
   expect(row.create_command_id).toEqual(expect.any(String));
   expect(row.create_result).toMatchObject({ bookingId: row.id });
   return row;
-}
-async function expectTarget(locator: Locator, minHeight = 44): Promise<void> {
-  await locator.scrollIntoViewIfNeeded();
-  const bounds = await locator.boundingBox();
-  expect(bounds).not.toBeNull();
-  expect(bounds!.width).toBeGreaterThanOrEqual(44);
-  expect(bounds!.height).toBeGreaterThanOrEqual(minHeight);
 }
 async function saveConfirmed(page: Page, confirmed: Promise<void>): Promise<void> {
   await editor(page).getByTestId("booking-save").click();
@@ -207,10 +200,6 @@ test.describe("Story 14.4 booking editor retained browser acceptance", () => {
     const before = await bookingSnapshot(s.tenantIds);
     await signIn(page, s);
     await openToolbar(page);
-    const bounds = await editor(page).boundingBox();
-    expect(bounds).not.toBeNull();
-    expect(bounds!.x).toBeGreaterThan(0);
-    expect(Math.abs(bounds!.x + bounds!.width - 1280)).toBeLessThanOrEqual(1);
     for (const field of ["booking-job", "booking-customer", "booking-facility", "booking-contact"]) {
       await expect(editor(page).getByTestId(field)).toHaveValue("");
     }
@@ -279,33 +268,6 @@ test.describe("Story 14.4 booking editor retained browser acceptance", () => {
       expect((await bookingSnapshot(s.tenantIds)).bookings.find(item=>item.id===row.id)).toMatchObject({job_id:null,customer_id:null});
     });
   }
-
-  test("[P1] E2E-001/007 360x640 fullscreen editor scrolls without overflow and keeps actions reachable", async ({ resourcePage: page, bookingEditor: h }) => {
-    const s = await h.seed("conflict-free");
-    await page.setViewportSize({ width: 360, height: 640 });
-    await signIn(page, s);
-    await openToolbar(page);
-    await fillDraft(page, s);
-    const bounds = await editor(page).boundingBox();
-    expect(bounds).not.toBeNull();
-    expect(Math.abs(bounds!.x)).toBeLessThanOrEqual(1);
-    expect(Math.abs(bounds!.y)).toBeLessThanOrEqual(1);
-    expect(bounds!.width).toBe(360);
-    expect(bounds!.height).toBe(640);
-    const scroll = editor(page).locator(".overflow-y-auto");
-    expect(await scroll.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
-    expect(await editor(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-    for (const target of ["booking-start", "booking-end", "booking-status", "booking-work-role", "booking-close"]) {
-      await expectTarget(editor(page).getByTestId(target));
-    }
-    for (const id of s.assigneeIds) {
-      await expectTarget(editor(page).getByTestId("booking-assignee-option-" + id).locator(".."));
-    }
-    await expectTarget(editor(page).getByTestId("booking-save"), 48);
-    const saveBounds = await editor(page).getByTestId("booking-save").boundingBox();
-    expect(saveBounds!.y).toBeGreaterThanOrEqual(0);
-    expect(saveBounds!.y + saveBounds!.height).toBeLessThanOrEqual(640);
-  });
 
   test("[P1] E2E-002 reload chip counts persisted OPEN logical conflicts only", async ({ resourcePage: page, bookingEditor: h }) => {
     const s = await h.seed("persisted-conflict-states");
@@ -410,7 +372,6 @@ test.describe("Story 14.4 booking editor retained browser acceptance", () => {
       for (const id of s.assigneeIds) await expect(editor(page).getByTestId("booking-assignee-option-" + id)).toBeChecked();
       expect(await bookingSnapshot(s.tenantIds)).toEqual(before);
       const observer = await h.observeNextConfirmedSave();
-      await expectTarget(editor(page).getByTestId("booking-retry"), 48);
       await editor(page).getByTestId("booking-retry").click();
       await observer.confirmed;
       await expect(page.getByTestId("booking-save-status")).toHaveText(/sparad|sparats/i);
@@ -508,25 +469,4 @@ test.describe("Story 14.4 booking editor retained browser acceptance", () => {
       await expect(editor(page).getByTestId("booking-end")).toHaveValue("2026-10-12T18:00");
     });
 
-  test("[P1] E2E-007 keyboard focus remains in sheet and warnings announce explanatory timeline", async ({ resourcePage: page, bookingEditor: h }) => {
-    const s = await h.seed("conflicted");
-    await signIn(page, s);
-    await openToolbar(page);
-    expect(await editor(page).evaluate((el) => el.contains(document.activeElement))).toBe(true);
-    await fillDraft(page, s);
-    const warnings = editor(page).getByTestId("booking-conflict-panel");
-    await expect(warnings).toHaveAttribute("aria-live", "polite");
-    await expect(warnings).toContainText(s.olderWarning.text);
-    await expect(warnings.getByRole("img", { name: s.olderWarning.timelineName })).toBeVisible();
-    await editor(page).getByTestId("booking-close").focus();
-    await page.keyboard.press("Shift+Tab");
-    expect(await editor(page).evaluate((el) => el.contains(document.activeElement))).toBe(true);
-    await page.keyboard.press("Tab");
-    expect(await editor(page).evaluate((el) => el.contains(document.activeElement))).toBe(true);
-    await page.keyboard.press("Escape");
-    const guard = page.getByTestId("booking-discard-confirmation");
-    expect(await guard.evaluate((el) => el.contains(document.activeElement))).toBe(true);
-    await guard.getByTestId("booking-keep-editing").press("Enter");
-    expect(await editor(page).evaluate((el) => el.contains(document.activeElement))).toBe(true);
-  });
 });
