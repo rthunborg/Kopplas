@@ -75,13 +75,22 @@ phase defaults, task-specific overrides and session reload limits.
 
 Read [MVP policy](docs/process/mvp.md) at launch and resume. Include its path in each handoff. Preserve independent review and truthful evidence under [development completion](docs/process/development-completion-policy.md).
 
+## Local resource management
+
+Use Resource Guard for managed resources when its hooks are enabled. If the
+hooks are explicitly disabled, manage resources locally without requiring Guard
+admission or context. This also applies to the Guard steps in
+[local setup](docs/process/local-setup.md). Missing context alone does not mean
+the hooks are disabled. In either mode, isolate resources by project, verify
+ownership and clean up only resources you own.
+
 ## Parallel development ownership
 
 Use [the current controller](docs/process/parallel-auto-bmad.md) for concurrent assignments. Separate writable branches and worktrees may overlap in paths. One team per module, six teams maximum. One integrator handles shared changes and migration numbering. Preserve actual shared resources and existing assignments.
 
 ## Code Review Rules
 
-- Future completed implementation stories must contain one author-written `## Suggested Review Order`, following [the project convention](docs/process/review-order.md). The implementation/fix author refreshes rationale, verified stops and evidence after fixes; reviewers check it against the final change. Use the project BMAD hooks and section scaffold; do not backfill historical stories. The auto-bmad root delegates this work and never authors story code or spec content.
+- Future completed implementation stories must contain one author-written `## Suggested Review Order`, following [the project convention](docs/process/review-order.md). The implementation/fix author refreshes rationale, verified stops and evidence after fixes; reviewers check it against the final change. Use the section scaffold and any enabled project BMAD hooks; do not backfill historical stories. The auto-bmad root delegates this work and never authors story code or spec content.
 
 - Report concrete, production-reachable defects introduced by the PR that affect correctness, security, tenant isolation, data integrity, or customer-visible output. Before reporting a missing guard, verify whether an enforced downstream validator, database constraint, trigger, or authorized wrapper already blocks the path; if it does, report only an identified bypass.
 - On follow-up commits, prioritize regressions in changed lines and unresolved consequential findings. After three completed review rounds, do not start another broad pass; limit follow-up review to regressions in the latest fixes and unresolved serious findings. Distinguish a reachable defect from optional defense-in-depth by naming the caller, authorization level, and invariant bypass.
