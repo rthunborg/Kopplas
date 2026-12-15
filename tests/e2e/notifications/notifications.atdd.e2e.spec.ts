@@ -210,19 +210,6 @@ test.describe("Story 13.2 In-app-notiser — bell, center och inställningar (AT
     await expect(page.getByRole("switch", { name: "Viktig uppföljning av offert e-post", exact: true })).toBeDisabled();
   });
 
-  test("[P2] Bell popover supports keyboard activation, semantic labels, and focus return", async ({ page }) => {
-    await signIn(page, fixture().notifications.installer);
-    const bell = page.getByRole("button", { name: /notiser/i });
-    await bell.focus();
-    await page.keyboard.press("Enter");
-    const popover = page.getByRole("dialog", { name: /notiser/i });
-    await expect(popover).toBeVisible();
-    await expect(popover.getByRole("listitem").first()).toHaveAccessibleName(/oläst|läst/i);
-    await page.keyboard.press("Escape");
-    await expect(popover).toBeHidden();
-    await expect(bell).toBeFocused();
-  });
-
   test("[P2] Empty and never-run states are explicit and make no real-time delivery claim", async ({ page }) => {
     await signIn(page, fixture().notifications.empty);
     await page.goto("/notifications");

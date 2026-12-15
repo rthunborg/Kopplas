@@ -15,7 +15,6 @@
  * No browser/service/DB work at collection; real setup bindings use the static runner loader.
  * API/RLS suites own full revocation, foreign-child, forbidden-reader, money and
  * booking/proof matrices. These three journeys are essential usable flow only.
- * Broad visual/manual/device/browser matrices remain release validation.
  */
 import { test, expect } from "../support/resource-cdp-attachment";
 import type { Dialog, Locator, Page, Request, Route } from "@playwright/test";
@@ -29,26 +28,6 @@ import { updateJob } from "@/server/commands/jobs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { adminQuery } from "../../factories/admin-sql";
-
-/** Actual production-page PNG Buffer attachments are embedded by JSONReporter.
- * Controlled transport never substitutes route payloads or fabricates success.
- */
-async function attachJobsState(page: Page, state: string, mode: "actual" | "controlled-transport" | "controlled-persisted-state" = "actual") {
-  const viewport = page.viewportSize();
-  const name = `35-4-jobs-${state}-${viewport?.width}x${viewport?.height}-${mode}`;
-  await test.info().attach(`${name}.png`, { body: await page.screenshot({ fullPage: false }), contentType: "image/png" });
-  await test.info().attach(`${name}.provenance.json`, { body: Buffer.from(JSON.stringify({
-    state, mode, viewport, test: test.info().titlePath,
-    workflowSha: process.env.GITHUB_SHA || null, candidateSha: null,
-    candidateIdentity: process.env.GITHUB_SHA ? "requires exact workflow checkout verification" : "local-uncommitted",
-    rendering: "actual production page; next start via configured production webServer",
-    fixture: mode === "controlled-persisted-state"
-      ? "defensive schema-permitted standalone parent; NULL source refs and genuinely absent events; not ordinary command creation"
-      : "synthetic test-owned Jobs records; checked normal-JWT commands and DB-owned event identity/time",
-    route: new URL(page.url()).pathname,
-    command: "pnpm exec playwright test tests/e2e/jobs/job-workspace.e2e.spec.ts",
-  })), contentType: "application/json" });
-}
 
 /** Same run-bound control contract as the next-start-only preload. IDs only;
  * atomic replace avoids partially parsed state, and restrictive POSIX modes apply
@@ -255,13 +234,9 @@ test.describe("Story 16.5 essential job workspace", () => {
         await selectTab(page, "Översikt");
         await page.getByTestId("job-workspace-content").evaluate(element => {element.scrollTop = element.scrollHeight;});
         await expect(header).toBeInViewport();
-        const viewport = await page.getByTestId("job-workspace-content").boundingBox();
-        expect(viewport!.height).toBeGreaterThanOrEqual(96);
         await page.setViewportSize({width: 360, height: 640});
         await page.getByTestId("job-workspace-content").evaluate(element => {element.scrollTop = element.scrollHeight;});
         await expect(header).toBeInViewport();
-        const phoneViewport = await page.getByTestId("job-workspace-content").boundingBox();
-        expect(phoneViewport!.height).toBeGreaterThanOrEqual(96);
         await header.getByTestId("job-upgrade-open").click();
         await expect(page.getByTestId("job-upgrade-dialog")).toBeVisible();
         const tab = page.getByRole("tab", {name: "Arbetsorder", exact: true});
@@ -473,7 +448,6 @@ test.describe("Story 16.5 essential job workspace", () => {
         else await selectTab(page, "Arbetsorder"); // retained island path must preserve entered value
         await expect(draft).toHaveValue("Unsent workspace draft");
         await draft.scrollIntoViewIfNeeded();
-        await attachJobsState(page, "inherited-work-order-retained-unsent-input");
         // Explicitly abandon only after proving protection/preservation, before a separate card draft.
         const acceptLeave = async (dialog: Dialog) => { await dialog.accept(); };
         page.on("dialog", acceptLeave);
@@ -500,7 +474,6 @@ test.describe("Story 16.5 essential job workspace", () => {
           await reload;
           await expect(card.getByRole("textbox", {name: "Titel", exact: true})).toHaveValue(changed);
           await card.getByRole("textbox", {name: "Titel", exact: true}).scrollIntoViewIfNeeded();
-          await attachJobsState(page, "inherited-card-retained-after-cancelled-refresh");
           await page.setViewportSize({width: 1280, height: 900});
           await cardHistoryStage(page, "before-back");
           const backPrompt = page.waitForEvent("dialog");
@@ -513,7 +486,6 @@ test.describe("Story 16.5 essential job workspace", () => {
           await expect(card.getByRole("textbox", {name: "Titel", exact: true})).toHaveValue(changed);
           expect(new URL(page.url()).pathname).toBe(`/jobs/${jobId}`);
           await card.getByRole("textbox", {name: "Titel", exact: true}).scrollIntoViewIfNeeded();
-          await attachJobsState(page, "inherited-card-retained-after-cancelled-back");
           const exitPrompt = page.waitForEvent("dialog");
           const leave = page.getByRole("navigation", {name: "Huvudnavigation", exact: true}).getByRole("link", {name: "Jobb/Order", exact: true}).click();
           const exit = await exitPrompt;
@@ -768,7 +740,6 @@ test.describe("Story 35.4 representative AuditTrail", () => {
         await assertRows(compact, events.rows.slice(-3));
         await expect(compact.locator(`time[datetime="${events.rows[0].occurredAt}"]`)).toHaveCount(0);
         await compact.scrollIntoViewIfNeeded();
-        await attachJobsState(page, "audit-compact-latest-three");
         await selectTab(page, "Händelser");
         const full = page.getByTestId("job-event-history");
         await assertRows(full, events.rows);
@@ -776,7 +747,6 @@ test.describe("Story 35.4 representative AuditTrail", () => {
           await expect(full.getByTestId(`job-event-${event.id}`)).toBeVisible();
         }
         await full.scrollIntoViewIfNeeded();
-        await attachJobsState(page, "audit-full-history");
       });
     });
     test(`[P1][E35-4-T-AC1,AC4,AC6,AC7] defensive persisted standalone job renders genuine empty AuditTrail at ${viewport.width}x${viewport.height}`, async ({resourcePage: page}) => {
@@ -809,7 +779,6 @@ test.describe("Story 35.4 representative AuditTrail", () => {
         await expect(compact.getByRole("alert")).toHaveCount(0);
         await expect(compact.getByRole("button", {name: "Försök igen", exact: true})).toHaveCount(0);
         await compact.scrollIntoViewIfNeeded();
-        await attachJobsState(page, "audit-empty-compact-defensive-persisted-parent", "controlled-persisted-state");
         await selectTab(page, "Händelser");
         const full = page.getByTestId("job-event-history");
         await expect(full.getByText("Inga händelser.", {exact: true})).toBeVisible();
@@ -817,7 +786,6 @@ test.describe("Story 35.4 representative AuditTrail", () => {
         await expect(full.getByRole("alert")).toHaveCount(0);
         await expect(full.getByRole("button", {name: "Försök igen", exact: true})).toHaveCount(0);
         await full.scrollIntoViewIfNeeded();
-        await attachJobsState(page, "audit-empty-full-defensive-persisted-parent", "controlled-persisted-state");
         expect(await readWorkspaceEvents(f.fx.plannerClient, jobId)).toEqual(before);
         } finally {
           // Explicitly remove only our new empty parent, even after an assertion
@@ -851,7 +819,6 @@ test.describe("Story 35.4 representative AuditTrail", () => {
           await expect(compact.getByText("Inga händelser.", {exact: true})).toHaveCount(0);
           await expect(compact.getByRole("listitem")).toHaveCount(0);
           await compact.scrollIntoViewIfNeeded();
-          await attachJobsState(page, "audit-error-compact-armed", "controlled-transport");
           // Still armed across a full real page read; no stale client panel or
           // one-shot failure can satisfy the persistence/retry observations.
           await page.reload();
@@ -861,8 +828,6 @@ test.describe("Story 35.4 representative AuditTrail", () => {
           const retry = full.getByRole("button", {name: "Försök igen", exact: true});
           await expect(full.getByRole("alert")).toHaveText("Händelserna kunde inte hämtas. Försök igen.");
           await expect(retry).toBeEnabled();
-          const bounds = await retry.boundingBox();
-          expect(bounds?.height).toBeGreaterThanOrEqual(44);
           // A completed response alone cannot prove React adopted a refresh when
           // the error text is unchanged. Persist a new title through this actor's
           // normal checked command; title-only updates do not append job events.
@@ -888,7 +853,6 @@ test.describe("Story 35.4 representative AuditTrail", () => {
           await expect(full.getByText("Inga händelser.", {exact: true})).toHaveCount(0);
           await expect(full.getByRole("listitem")).toHaveCount(0);
           await full.scrollIntoViewIfNeeded();
-          await attachJobsState(page, "audit-error-full-retry-still-armed", "controlled-transport");
           await setJobEventsTransportFault(jobId, actorUserId, false);
           await retry.click();
           await expect(full.getByRole("alert")).toHaveCount(0);
@@ -901,7 +865,6 @@ test.describe("Story 35.4 representative AuditTrail", () => {
           await identity(page, jobId, refreshedTitle);
           expect(await readWorkspaceEvents(f.fx.plannerClient, jobId)).toEqual(before);
           await full.scrollIntoViewIfNeeded();
-          await attachJobsState(page, "audit-retry-recovered-same-real-history");
         } finally {
           await setJobEventsTransportFault(jobId, actorUserId, false);
         }

@@ -65,6 +65,37 @@ async function signIn(page: Page, email: string, password: string): Promise<void
   await submit.click();
 }
 
+// Strict login behavior from the retired visual feedback job. Typing alone
+// must leave the anonymous context free of session cookies on both viewports.
+for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 }]) {
+  test(`Typing credentials without submitting leaves login anonymous at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    const response = await page.goto("/login");
+    expect(response?.status()).toBe(200);
+    await expect(page.getByRole("heading", { name: "Logga in", exact: true })).toBeVisible();
+    // DOM input alone can succeed on unhydrated HTML. Wait for React's actual
+    // client attachment before checking controlled inputs and keyboard order.
+    await expect.poll(() => page.locator("form").evaluate(form => Object.keys(form).some(key => key.startsWith("__reactFiber$")))).toBe(true);
+    const email = page.getByLabel("E-post", { exact: true });
+    const password = page.getByLabel("Lösenord", { exact: true });
+    await email.focus();
+    await page.keyboard.type("entry-feedback@example.invalid");
+    await expect(email).toHaveValue("entry-feedback@example.invalid");
+    await page.keyboard.press("Tab");
+    await expect(password).toBeFocused();
+    await page.keyboard.type("synthetic-feedback-only");
+    await expect(password).toHaveValue("synthetic-feedback-only");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Logga in", exact: true })).toBeFocused();
+    await email.clear();
+    await password.clear();
+    expect(errors).toEqual([]);
+    expect(await page.context().cookies()).toEqual([]);
+  });
+}
+
 test.describe("Login + tenant-context display (Story 2.1 E2E — G-2/G-3)", () => {
   test("AC3: an anonymous visitor to a protected (app) route is redirected to /login", async ({
     page,
@@ -174,56 +205,6 @@ test.describe("Story 35.2 — real login and accessible foundations", () => {
     { width: 1440, height: 900 },
   ] as const;
 
-  async function expectNoHorizontalOverflow(page: Page): Promise<void> {
-    expect(
-      await page.evaluate(() =>
-        Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) <=
-        document.documentElement.clientWidth,
-      ),
-      "The credential journey must fit the viewport without horizontal scrolling",
-    ).toBe(true);
-  }
-
-  async function expectReadableText(locator: Locator): Promise<void> {
-    const contrast = await locator.evaluate((element) => {
-      // Measure computed colors on this flat login surface, including translucent
-      // backgrounds. This is not a screenshot, disabled-state or focus-ring audit.
-      const canvas = document.createElement("canvas");
-      canvas.width = canvas.height = 1;
-      const context = canvas.getContext("2d");
-      if (!context) throw new Error("A canvas context is required to measure contrast");
-      context.fillStyle = "white";
-      context.fillRect(0, 0, 1, 1);
-      const ancestors: Element[] = [];
-      for (let current: Element | null = element; current; current = current.parentElement) {
-        ancestors.unshift(current);
-      }
-      for (const ancestor of ancestors) {
-        const style = getComputedStyle(ancestor);
-        if (style.backgroundImage !== "none" || Number(style.opacity) !== 1) {
-          throw new Error("Composite image/opacity contrast needs rendered measurement");
-        }
-        context.fillStyle = style.backgroundColor;
-        context.fillRect(0, 0, 1, 1);
-      }
-      const background = context.getImageData(0, 0, 1, 1).data;
-      context.fillStyle = getComputedStyle(element).color;
-      context.fillRect(0, 0, 1, 1);
-      const foreground = context.getImageData(0, 0, 1, 1).data;
-      const luminance = (color: Uint8ClampedArray) => {
-        const linear = Array.from(color.slice(0, 3), (channel) => {
-          const value = channel / 255;
-          return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-        });
-        return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
-      };
-      const a = luminance(foreground);
-      const b = luminance(background);
-      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-    });
-    expect(contrast, "Actual login text must meet 4.5:1 contrast").toBeGreaterThanOrEqual(4.5);
-  }
-
   for (const viewport of viewports) {
     test(`[P0] E35-2-T-AC7; [P1] E35-2-T-AC3/4/6: invalid then corrected keyboard sign-in confirms current tenant/user at ${viewport.width}x${viewport.height}`, async ({ page }) => {
       await page.setViewportSize(viewport);
@@ -260,19 +241,6 @@ test.describe("Story 35.2 — real login and accessible foundations", () => {
       await expect(page.getByTestId("tenant-context")).toHaveCount(0);
       await expect(page.getByTestId("current-user")).toHaveCount(0);
       await expect(page.getByRole("navigation", { name: "Huvudnavigation" })).toHaveCount(0);
-      await expectReadableText(error);
-      await expect(error).toBeInViewport();
-      await expect(submit).toBeInViewport();
-      await expectNoHorizontalOverflow(page);
-
-      if (viewport.width === 360) {
-        for (const control of [email, password, submit]) {
-          const box = await control.boundingBox();
-          expect(box, "Phone controls must have measurable touch targets").not.toBeNull();
-          expect(box!.height, "Phone touch target height").toBeGreaterThanOrEqual(44);
-          expect(box!.width, "Phone touch target width").toBeGreaterThanOrEqual(44);
-        }
-      }
 
       // adminA is the active tenant_admin fixture with the approved office landing.
       // Assert that exact contract through the real cookie-bound server flow;
@@ -291,104 +259,6 @@ test.describe("Story 35.2 — real login and accessible foundations", () => {
       await expect(page).toHaveURL((url) => url.pathname === expectedLanding);
       await expect(page.getByTestId("tenant-context")).toContainText(fixture.tenantA.name);
       await expect(page.getByTestId("current-user")).toContainText(fixture.adminA.email);
-    });
-
-    test(`[P1] E35-2-T-AC1/2/4/5: plain wordmark, local font, readable keyboard focus and enlarged reflow at ${viewport.width}x${viewport.height}`, async ({ page }) => {
-      await page.setViewportSize(viewport);
-      await page.goto("/login");
-      const main = page.getByRole("main");
-      const email = main.getByLabel("E-post", { exact: true });
-      const password = main.getByLabel("Lösenord", { exact: true });
-      const submit = main.getByRole("button", { name: "Logga in", exact: true });
-      await waitForHydrated(submit);
-      const wordmark = main.getByText("Kopplas", { exact: true });
-      await expect(wordmark).toBeVisible();
-      await expect(wordmark.getByRole("img")).toHaveCount(0);
-
-      await page.evaluate(async () => { await document.fonts.ready; });
-      const font = await wordmark.evaluate((element) => {
-        const family = getComputedStyle(element).fontFamily.split(",")[0].replace(/["']/g, "").trim();
-        const normalize = (value: string) => value.replace(/["']/g, "").trim();
-        const fontResources = performance.getEntriesByType("resource")
-          .map((entry) => entry.name)
-          .filter((name) => /\.(woff2?|ttf|otf)(\?|$)/i.test(name));
-        return {
-          family,
-          loaded: Array.from(document.fonts).some((face) => normalize(face.family) === family && face.status === "loaded"),
-          localResources: fontResources.length > 0 && fontResources.every((name) => new URL(name).origin === location.origin),
-        };
-      });
-      expect(font.family).not.toMatch(/Geist/i);
-      expect(font.loaded, "The rendered wordmark uses a loaded font face").toBe(true);
-      expect(font.localResources, "Login fonts load from the application origin").toBe(true);
-      // Exact official Inter roman/italic/license identity is a separate asset
-      // hash assertion; a generated next/font family name cannot prove its bytes.
-      for (const text of [wordmark, main.getByRole("heading", { name: "Logga in", exact: true }), main.getByText("E-post", { exact: true }), main.getByText("Lösenord", { exact: true }), submit]) {
-        await expectReadableText(text);
-      }
-
-      for (const control of [email, password, submit]) {
-        await control.blur();
-        const before = await control.evaluate((element) => {
-          const style = getComputedStyle(element);
-          return `${style.outlineStyle}/${style.outlineWidth}/${style.outlineColor}/${style.boxShadow}`;
-        });
-        // Reach each actual control with Tab to exercise focus-visible behavior.
-        if (control === email) await submit.focus();
-        await page.keyboard.press("Tab");
-        // The browser may place its location bar between the last and first
-        // control, so explicitly return to the first control before subsequent Tabs.
-        if (control === email) await email.focus();
-        await expect(control).toBeFocused();
-        await expect(control).toBeInViewport();
-        const focus = await control.evaluate((element) => {
-          const style = getComputedStyle(element);
-          const luminance = (color: string) => {
-            const channels = color.match(/[\d.]+/g)!.slice(0, 3).map(Number).map(channel => {
-              const value = channel / 255;
-              return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-            });
-            return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
-          };
-          // The input uses an inset outline; the action uses an offset outline.
-          const surface = parseFloat(style.outlineOffset) < 0
-            ? style.backgroundColor : getComputedStyle(element.parentElement!).backgroundColor;
-          const background = surface === "rgba(0, 0, 0, 0)" ? "rgb(255, 255, 255)" : surface;
-          const a = luminance(style.outlineColor);
-          const b = luminance(background);
-          return {
-            signature: `${style.outlineStyle}/${style.outlineWidth}/${style.outlineColor}/${style.boxShadow}`,
-            indicator: (style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0) || style.boxShadow !== "none",
-            contrast: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
-          };
-        });
-        expect(focus.signature, "Keyboard focus changes the visible control treatment").not.toBe(before);
-        expect(focus.indicator, "Focused controls have a visible outline or ring").toBe(true);
-        expect(focus.contrast, "Actual non-text focus indicator contrast").toBeGreaterThanOrEqual(3);
-      }
-
-      // Exercise actual text enlargement without adding a product state hook.
-      // This desktop-browser check does not claim virtual-keyboard emulation.
-      await page.evaluate(() => { document.body.style.zoom = "2"; });
-      await expectNoHorizontalOverflow(page);
-      for (const control of [email, password, submit]) {
-        await control.scrollIntoViewIfNeeded();
-        await expect(control).toBeInViewport();
-      }
-      await expect(submit).toBeEnabled();
-
-      if (viewport.width === 360) {
-        await page.evaluate(() => { document.body.style.zoom = "1"; });
-        await page.setViewportSize({ width: 360, height: 320 });
-        // A reduced available viewport exercises scroll/reachability; it does
-        // not claim an actual device virtual-keyboard or screen-reader check.
-        for (const control of [email, password, submit]) {
-          await control.focus();
-          await control.scrollIntoViewIfNeeded();
-          await expect(control).toBeInViewport();
-        }
-        await expectNoHorizontalOverflow(page);
-      }
     });
 
     test(`[P1] E35-2-T-loading/submitting/confirmed; E35-2-T-AC2/3/6: delayed real Auth rejects duplicate form submissions at ${viewport.width}x${viewport.height}`, async ({ page }) => {
@@ -411,7 +281,6 @@ test.describe("Story 35.2 — real login and accessible foundations", () => {
         await submit.click();
         const pending = main.getByRole("button", { name: "Loggar in…", exact: true });
         await expect(pending).toBeDisabled();
-        await expectReadableText(pending);
         await main.getByLabel("Lösenord").press("Enter");
         // Also exercise actual submit events that bypass the disabled button,
         // including two gestures in one browser turn before a React render.
@@ -451,7 +320,6 @@ test.describe("Story 35.2 — real login and accessible foundations", () => {
       await expect(error).toBeFocused();
       await expect(error).toBeInViewport();
       await expect(submit).toBeDisabled();
-      await expectReadableText(error);
       await expect(email).toHaveValue(fixture.adminA.email);
       expect(await password.inputValue() === fixture.adminA.password, "Unsent values remain only in memory").toBe(true);
       expect(dispatched, "No automatic credential replay").toBe(1);

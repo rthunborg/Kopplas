@@ -15,6 +15,7 @@ import time
 
 VERSION = 1
 REPOSITORY_WORKER_LIMIT = 20
+REPOSITORY_TEAM_LIMIT = 6
 SENSITIVE = {'tenant-isolation','tenancy','provisioning','rbac','permissions','authentication','authorization','security','rls','secrets','public-tokens','money-tax','transactional-integrity','critical-conflict'}
 WORKFLOW_PATHS = ['.agents/skills/auto-bmad/', '.claude/skills/auto-bmad/', '_bmad/custom/', '_bmad-output/auto-bmad/config.yaml', '_bmad/bmm/config.yaml', '_bmad/core/config.yaml', '.codex/config.toml', '.claude/settings.json']
 # Keep the old digest inputs stable only for authenticating historical plan data.
@@ -169,7 +170,7 @@ def legacy_conflicts(repo,plan,s=None):
     ids = {s['id']} if s else {x['id'] for x in plan['stories']}
     for reservation in plan['legacy_reservations']:
         targets=[s] if s else plan['stories']
-        if str(reservation['epic'])==str(plan['epic']) or ids.intersection(reservation['stories']) or any(conflicts(x,reservation) for x in targets):
+        if str(reservation['epic'])==str(plan['epic']) or ids.intersection(reservation['stories']) or any(resource_conflict(x,reservation) for x in targets):
             collisions.append({'source':'reservation','path':reservation['worktree'],'reason':reservation['reason']})
     for wt in worktrees(repo):
         require(wt.is_dir(),'Registered worktree missing; cannot scan legacy ownership: '+str(wt))
@@ -216,7 +217,8 @@ def validate_plan(repo,p):
         require(s['write_paths'] and s['required_checks'],'Ownership and required checks cannot be empty')
         for token in s['write_paths']:
             path_token(token)
-            require(not any(overlap(token,x) for x in AGGREGATE+p['shared_paths']),'Worker ownership includes aggregate/shared state: '+token)
+            require(not any(overlap(token,x) for x in AGGREGATE),'Worker ownership includes aggregate/shared state: '+token)
+        team_module(p,s)
         if any(overlap(x,'supabase/migrations/') for x in s['write_paths']):
             require('schema:migrations' in s['conflict_domains'],'Migration ownership requires schema:migrations conflict domain; migrations are serialized')
         require(set(s['risk_domains']) <= SENSITIVE|{'ordinary'},'Unknown risk domain')
@@ -267,8 +269,72 @@ def validate_plan(repo,p):
         require(blob.returncode==0 and hashlib.sha256(blob.stdout.replace(b'\r\n',b'\n')).hexdigest()==s['spec_revision'],'Approved spec revision mismatch: '+s['id'])
     return p
 
-def conflicts(a,b):
-    return bool({x.casefold() for x in a['conflict_domains']} & {x.casefold() for x in b['conflict_domains']}) or any(overlap(x,y) for x in a['write_paths'] for y in b['write_paths'])
+MODULE_ALIASES = {'spec-design-35-6':'crm', '35.6':'crm', '35-6':'crm',
+                  'spec-design-35-7':'settings', 'spec-design-35-8':'calculations',
+                  '35.8':'calculations', '35-8':'calculations', 'spec-design-35-14':'dashboard',
+                  '19':'dashboard', '19.2':'dashboard', '19-2':'dashboard',
+                  '15':'scheduling', '20':'documents', '21':'rentals', '24':'panels'}
+
+def team_module(plan,item,fresh=False):
+    """Keep retained plans readable. New teams declare an unambiguous module."""
+    names=[x.strip().casefold()[7:] for x in item['conflict_domains'] if x.strip().casefold().startswith('module:')]
+    require(len(names)<=1 and all(re.fullmatch(r'[a-z0-9][a-z0-9._-]*',n) for n in names),
+            'Declare a single canonical module:<key>')
+    epic=plan['epic'].strip().casefold()
+    known=MODULE_ALIASES.get(epic)
+    if names:
+        key=MODULE_ALIASES.get(names[0],names[0])
+        require(not known or known==key,'Declared module differs from canonical module')
+        return key
+    require(not fresh or known,'New teams must declare module:<key>')
+    return known or epic
+
+def exclusive_domains(item):
+    # File scope constrains the candidate diff. Only actual mutable resources
+    # and final migration numbering need cross-checkout serialization.
+    result=set()
+    for domain in item['conflict_domains']:
+        key=domain.strip().casefold()
+        if key in {'migrations','schema:migrations'}:
+            result.add('schema:migrations')
+        elif key in {'shared fixtures','tests:shared-fixtures-resources'}:
+            result.add('resource:shared-fixtures')
+        elif key.startswith(('resource:','runtime:','browser:','database:','port:','service:')) or (
+                key.startswith(('test:','tests:')) and key.endswith('-runtime')):
+            # The existing 35.6 claim uses test:general-browser-runtime.
+            # Namespace aliases must denote the same physical resource. A
+            # separately provisioned CI runner has its own resource identity.
+            name=key.split(':',1)[1].strip()
+            require(name,'Empty resource identity')
+            if key=='browser:general' or name in {'general-browser','browser:general'}:
+                name='general-browser-runtime'
+            result.add('resource:'+name)
+    return result
+
+def resource_conflict(a,b):
+    return bool(exclusive_domains(a) & exclusive_domains(b))
+
+def check_legacy_checkout(db,p,worktree):
+    for plan in [p,*(json.loads(row[0]) for row in db.execute("SELECT plan FROM runs WHERE state!='finalized'"))]:
+        require(all(Path(r['worktree']).resolve()!=worktree for r in plan['legacy_reservations']),
+                'Legacy checkout already in use')
+
+def admit_team(db,p,s,active,worktree):
+    # Both schemas call this under the same BEGIN IMMEDIATE as the insert.
+    # Blocked and PR-ready candidates keep their identities. No row is retired.
+    check_legacy_checkout(db,p,worktree)
+    module=team_module(p,s)
+    teams=set()
+    for row in active:
+        other=json.loads(row['plan'])
+        key=team_module(other,story(other,row['story']))
+        require(key!=module or row['run']==p['run_id'],'Module already has a team')
+        teams.add((row['run'],key))
+        require(Path(row['worktree']).resolve()!=worktree,'Worker checkout already in use')
+    require(len(teams | {(p['run_id'],module)})<=REPOSITORY_TEAM_LIMIT,'Repository team capacity reached')
+    for row in db.execute("SELECT plan FROM runs WHERE state!='finalized'"):
+        for legacy in json.loads(row[0])['legacy_reservations']:
+            require(not resource_conflict(s,legacy),'Shared resource or migration numbering in use')
 
 def report(repo,p,claims=None):
     if p.get('schema_version')==2: return stories_pr_report(repo,p,claims)
@@ -289,7 +355,7 @@ def report(repo,p,claims=None):
         if reasons: blocked[s['id']]=reasons
         else: ready.append(s['id'])
     stories = {s['id']:s for s in p['stories']}
-    pairs = [[a,b] for i,a in enumerate(ready) for b in ready[i+1:] if not conflicts(stories[a],stories[b])]
+    pairs = [[a,b] for i,a in enumerate(ready) for b in ready[i+1:] if not resource_conflict(stories[a],stories[b])]
     return {'schema_version':VERSION,'run_id':p['run_id'],'integration_head':head,'ready':ready,'ready_pairs':pairs,'blocked':blocked,'legacy_conflicts':collisions}
 
 SCHEMA = '''
@@ -356,6 +422,26 @@ def protect_store(db):
                 BEFORE {action} ON {table} WHEN current_parallel_controller() IS NOT 1
                 BEGIN SELECT RAISE(ABORT,'Current controller required'); END""")
 
+def integration_occupancy(db,controller):
+    # Check both directions in the same transaction, including new runs/claims.
+    active=db.execute("SELECT worktree,branch,evidence FROM claims WHERE state!='integrated'").fetchall()
+    bindings=[json.loads(r['evidence']).get('integrator') for r in active if r['evidence']]
+    if not any(bindings): return
+    paths={controller.resolve()}
+    branches=set()
+    def remember(path,ref=None):
+        paths.add(Path(path).resolve())
+        if ref: branches.add(ref.casefold())
+    for r in active: remember(r['worktree'],r['branch'])
+    for row in db.execute("SELECT plan FROM runs WHERE state!='finalized'"):
+        plan=json.loads(row[0])
+        remember(plan['integration_worktree'],plan['integration_branch'])
+        for legacy in plan['legacy_reservations']: remember(legacy['worktree'],legacy.get('branch'))
+    for b in filter(None,bindings):
+        require(Path(b['worktree']).resolve() not in paths and b['branch'].casefold() not in branches,
+                'Integrator checkout or branch already in use')
+        remember(b['worktree'],b['branch'])
+
 @contextlib.contextmanager
 def database(repo):
     path=common(repo)/'auto-bmad-parallel.sqlite3'
@@ -375,6 +461,7 @@ def database(repo):
             occupied.append(plan['integration_worktree'])
         require(all(Path(wt).resolve()!=root for wt in occupied),'Controller checkout already assigned')
         yield conn
+        if conn.total_changes: integration_occupancy(conn,root)
         conn.execute('COMMIT')
     except Exception:
         if conn.in_transaction: conn.execute('ROLLBACK')
@@ -448,7 +535,7 @@ def validate_diff(repo,p,c,base,result,repair=False):
     tokens=story(p,c['story'])['write_paths']+(p['shared_paths'] if repair else [])
     require(paths and all(any(covers(token,path) for token in tokens) for path in paths),'Changed paths outside assigned ownership')
     if not repair:
-        require(not any(covers(token,path) for token in AGGREGATE+p['shared_paths'] for path in paths),'Worker modified aggregate/shared state')
+        require(not any(covers(token,path) for token in AGGREGATE for path in paths),'Worker modified aggregate/shared state')
     for commit in [base,result]:
         tree=git(repo,'ls-tree','-r','-z',commit,'--',*paths)
         require(not any(x.startswith('120000 ') or x.startswith('160000 ') for x in tree.split('\x00')),'Symlink/submodule changes are unsupported')
@@ -500,7 +587,10 @@ def validate_evidence(repo,p,c,e):
     paths=validate_diff(repo,p,c,c['base_sha'],result)
     require(e['changed_paths']==paths,'Evidence changed_paths do not match Git diff')
     require(paths and all(any(covers(token,path) for token in s['write_paths']) for path in paths),'Worker changed paths outside assigned ownership')
-    require(not any(covers(token,path) for token in AGGREGATE+p['shared_paths'] for path in paths),'Worker modified aggregate/shared state')
+    result_checks(s,c,e,result)
+    return result
+
+def result_checks(s,c,e,result):
     checks(e['checks'],s['required_checks'],result)
     review(e['review'],result,c['worker'],s['risk_domains'])
     require(isinstance(e['routes'],list) and e['routes'],'Missing recorded routes')
@@ -511,7 +601,6 @@ def validate_evidence(repo,p,c,e):
         strings(r['risk_domains'],'route risk_domains')
         require(set(s['risk_domains']) <= set(r['risk_domains']) and set(r['risk_domains']) <= SENSITIVE|{'ordinary'},'Risk domains omitted or unknown')
         require(not set(r['risk_domains'])&SENSITIVE or r['effort']=='high','Sensitive route requires high effort')
-    return result
 
 def combined_evidence(p,c,e,head,final=False):
     keys(e,['schema_version','run_id','integration_sha','checks','review','unresolved'])
@@ -530,7 +619,8 @@ def integrate(a):
         require(branch(target)==p['integration_branch'],'Integration branch identity changed')
         journal=db.execute('SELECT * FROM journal WHERE run=? AND story=?',(a.run,a.story)).fetchone()
         head=sha(target,'HEAD')
-        require(not db.execute("SELECT 1 FROM journal WHERE run=? AND story!=? AND state='prepared'",(a.run,a.story)).fetchone(),'Another integration requires recovery')
+        require(not db.execute("SELECT 1 FROM journal WHERE (run!=? OR story!=?) AND state='prepared'",(a.run,a.story)).fetchone(),'Another integration requires recovery')
+        require(not db.execute("SELECT 1 FROM story_pr_publications WHERE state IN ('merge-prepared','merged')").fetchone(),'Repository has unresolved merge custody')
         if journal:
             j=dict(journal)
             require(c['result_sha']==j['result_sha'],'Integration result changed')
@@ -548,9 +638,16 @@ def integrate(a):
         else:
             require(c['state']=='ready-for-integration','Worker result not ready')
             require(a.expected_head==head,'Integration HEAD changed; refresh expected-head')
-            require(not db.execute("SELECT 1 FROM claims WHERE run=? AND state='awaiting-verification'",(a.run,)).fetchone(),'Verify previous integration before merging another result')
+            require(not db.execute("SELECT 1 FROM claims WHERE state='awaiting-verification'").fetchone(),'Verify previous integration before merging another result')
             validate_evidence(a.repo,p,c,json.loads(c['evidence']))
             before=head; result=c['result_sha']
+            # Identical edits from another branch can yield an empty merge
+            # even when the candidate itself has a valid non-empty diff.
+            preview=git(target,'merge-tree','--write-tree',before,result,check=False)
+            require(preview.returncode in (0,1),'Cannot determine integration tree')
+            if preview.returncode==0:
+                require(preview.stdout.strip()!=git(target,'rev-parse',before+'^{tree}'),
+                        'Candidate already represented in integration tree; reconcile before merge')
             db.execute('INSERT INTO journal VALUES(?,?,?,?,NULL,?)',(a.run,a.story,before,result,'prepared'))
             db.execute("UPDATE claims SET state='integrating' WHERE run=? AND story=?",(a.run,a.story))
     with database(a.repo) as db:
@@ -666,17 +763,17 @@ def amend_blocked(a):
                 require(not any(x.startswith('120000 ') or x.startswith('160000 ') for x in tree.split('\x00')),'Symlink/submodule ownership is unsupported')
                 require(not (root/token).is_dir(),'Additional ownership must name a file')
         require(not {x.casefold() for x in domains}&{x.casefold() for x in s['conflict_domains']},'Additional conflict domain is already declared')
+        require(team_module(p,s)==team_module(p,{'conflict_domains':s['conflict_domains']+domains}),'Amendment cannot change module team')
         s['write_paths']+=additions; s['conflict_domains']+=domains
         validate_plan(a.repo,revised)
         require(not legacy_conflicts(a.repo,revised,s),'Legacy ownership collision during amendment')
         for other in db.execute("SELECT c.*,r.plan,r.plan_hash FROM claims c JOIN runs r ON c.run=r.run WHERE c.state!='integrated'"):
             if other['run']==a.run and other['story']==a.story: continue
             op=json.loads(other['plan']); require(digest(op)==other['plan_hash'],'Other run plan integrity failure')
-            require(not conflicts(s,story(op,other['story'])),'Amendment conflicts with repository claim ownership')
+            require(not resource_conflict(s,story(op,other['story'])),'Amendment conflicts with repository claim ownership')
         for other in db.execute("SELECT plan,plan_hash FROM runs WHERE state!='finalized'"):
             op=json.loads(other['plan']); require(digest(op)==other['plan_hash'],'Other run plan integrity failure')
-            require(not any(overlap(token,shared) for token in s['write_paths'] for shared in op['shared_paths']),'Amendment overlaps coordinator shared ownership')
-            require(not any(conflicts(s,reservation) for reservation in op['legacy_reservations']),'Amendment conflicts with declared legacy reservation')
+            require(not any(resource_conflict(s,reservation) for reservation in op['legacy_reservations']),'Amendment conflicts with declared legacy reservation')
         # Git cannot join the database transaction. Recheck the quiesced checkpoints
         # immediately before CAS; coordinator attestation covers continued silence.
         clean(target); clean(wt)
@@ -1072,10 +1169,16 @@ def story_pr_registered_anchor(repo,p,wt,anchor):
         except Refusal: return False
         return content==anchor.read_bytes().replace(b'\r\n',b'\n') and scalar(content.decode('utf-8-sig'),'parallel_run_id')==p['run_id']
 
-def story_pr_legacy_conflicts(repo,p,s):
+def conflicts(a,b):
+    # Historical 35.6 maintenance adapter contracts compare the original
+    # reservation bytes and semantics. Normal plan/claim paths use only
+    # resource_conflict, preserving that adapter's pre-existing constraints.
+    return bool({x.casefold() for x in a['conflict_domains']} & {x.casefold() for x in b['conflict_domains']}) or any(overlap(x,y) for x in a['write_paths'] for y in b['write_paths'])
+
+def story_pr_legacy_conflicts(repo,p,s,collision=conflicts):
     collisions=[]; identity=source_identity(s)
     for r in p['legacy_reservations']:
-        if str(r['epic'])==p['epic'] or s['id'] in r['stories'] or s['source']['story_id'] in r['stories'] or conflicts(s,r):
+        if str(r['epic'])==p['epic'] or s['id'] in r['stories'] or s['source']['story_id'] in r['stories'] or collision(s,r):
             collisions.append({'source':'reservation','path':r['worktree'],'reason':r['reason']})
     for wt in worktrees(repo):
         require(wt.is_dir(),'Registered worktree missing; cannot scan legacy ownership: '+str(wt))
@@ -1098,7 +1201,7 @@ def stories_pr_report(repo,p,claims=None):
     claims=claims or {}; head=story_pr_current_main(repo,p); ready=[]; blocked={}; collisions=[]
     external={e['id']:e for e in p['integrated_prerequisites']}
     for s in p['stories']:
-        reasons=[]; old=story_pr_legacy_conflicts(repo,p,s); collisions.extend(old)
+        reasons=[]; old=story_pr_legacy_conflicts(repo,p,s,resource_conflict); collisions.extend(old)
         if old: reasons.append('legacy ownership collision')
         if s['id'] in claims: reasons.append('already claimed: '+claims[s['id']]['state'])
         for dep in s['prerequisites']:
@@ -1108,7 +1211,7 @@ def stories_pr_report(repo,p,claims=None):
         if reasons: blocked[s['id']]=reasons
         else: ready.append(s['id'])
     byid={s['id']:s for s in p['stories']}
-    pairs=[[a,b] for i,a in enumerate(ready) for b in ready[i+1:] if not conflicts(byid[a],byid[b]) and byid[a].get('independent_of_pending',False) and byid[b].get('independent_of_pending',False)]
+    pairs=[[a,b] for i,a in enumerate(ready) for b in ready[i+1:] if not resource_conflict(byid[a],byid[b]) and byid[a].get('independent_of_pending',False) and byid[b].get('independent_of_pending',False)]
     return {'schema_version':2,'run_id':p['run_id'],'qualified_main_sha':head,'ready':ready,'ready_pairs':pairs,'blocked':blocked,'legacy_conflicts':collisions}
 
 def story_pr_assignment(p, c):
@@ -1116,6 +1219,11 @@ def story_pr_assignment(p, c):
     s = result['story']
     result.update(schema_version=2,story_source='stories',publication_strategy='story-pr',repository=p['repository'],base_branch='main',source=copy.deepcopy(s['source']),source_namespace=s['source']['spec_folder'].casefold(),worker_phases=['test','build','independent-review','review-fix','publish-story-pr'],forbidden_phases=['epic-reconciliation','epic-finalization','merge-base'])
     return result
+
+def retain_ui_scope(previous,current):
+    for field in ('visible_ui','actual_frontend'):
+        require(previous.get(field) is not True or current.get(field) is True,
+                'Current-head publication cannot drop submitted UI scope: '+field)
 
 def story_pr_publication(p,c,observation,head,merging=False):
     require(isinstance(observation,dict),'Publication observation required')
@@ -1136,6 +1244,99 @@ def story_pr_evidence(repo,p,c,e):
     source_pins(c['worktree'],p); story_pr_publication(p,c,e['publication'],result)
     return result
 
+def require_stopped_pr_writers(q,required,*,reviewer=None):
+    keys(q,['complete_writer_inventory','writers'])
+    require(q['complete_writer_inventory'] is True and isinstance(q['writers'],list) and q['writers'],'Complete stopped writer inventory required')
+    identities=[]
+    for writer in q['writers']:
+        keys(writer,['identity','state','evidence_ref'])
+        require(all(isinstance(writer[k],str) and writer[k].strip() for k in ['identity','evidence_ref']) and writer['state']=='stopped','Merge requires stopped writers with evidence')
+        identities.append(writer['identity'])
+    require(set(required)<=set(identities) and len(identities)==len(set(identities)),'Claim worker missing or duplicate writer inventory')
+    if reviewer is not None:
+        require(all(writer.strip()!=reviewer.strip() for writer in identities),'Integration reviewer must be independent of all writers')
+
+def integrated_checkout(repo,p,c,e):
+    b=e['integrator']
+    keys(b,['worktree','branch','worker_head','main','prior_publication','reconciled_tests'])
+    require(isinstance(b['worktree'],str) and Path(b['worktree']).is_absolute(),'Absolute integration checkout required')
+    wt=Path(b['worktree']).resolve()
+    require(wt in worktrees(repo) and common(wt)==common(repo) and wt not in
+            {Path(c['worktree']).resolve(),Path(p['integration_worktree']).resolve(),top(_CONTROLLER_FILE.parent)},
+            'Separate registered integrator checkout required')
+    clean(wt); clean(c['worktree'])
+    require(branch(wt)==b['branch'] and b['branch'].startswith('codex/') and b['branch']!=c['branch'],
+            'Integrator branch identity changed')
+    require(sha(c['worktree'],'HEAD')==b['worker_head']==sha(repo,'refs/heads/'+c['branch']),
+            'Retained worker checkpoint changed')
+    head=sha(wt,'HEAD')
+    require(head==e['result_sha']==sha(repo,'refs/heads/'+b['branch']),'Integrator result moved')
+    return head
+
+def integrated_delta(repo,p,c,prior,main,head,reconciled):
+    require(git(repo,'rev-list','--parents','-n','1',head).split()==[head,prior,main],
+            'Expected submitted PR and qualified main as ordered parents')
+    base=git(repo,'merge-base',prior,main)
+    # A submitted PR may precede a later worker checkpoint on updated main.
+    require(ancestor(repo,c['base_sha'],main) and
+            (ancestor(repo,base,c['base_sha']) or ancestor(repo,c['base_sha'],base)),
+            'PR and assignment must share qualified main history')
+    original=validate_diff(repo,p,c,base,prior)
+    paths=validate_diff(repo,p,c,main,head)
+    require(original==paths and not any(covers(t,x) for x in paths for t in PROTECTED),
+            'Integrated scope or protected workflow changed')
+    # Preserve every submitted blob outside an explicitly reviewed test conflict.
+    overlap=set(changed(repo,base,main)) & set(original)
+    require(reconciled==sorted(overlap) and all(x.startswith('tests/') for x in overlap),
+            'Only exact overlapping tests may be reconciled')
+    require(not ((set(changed(repo,prior,head)) & set(original))-overlap),
+            'Submitted non-conflict content changed')
+    return paths
+
+def integrated_evidence(repo,p,c,e,main,history):
+    keys(e,['schema_version','run_id','story_id','worker','generation','base_sha','result_sha','spec_revision',
+            'changed_paths','checks','review','routes','publication','integrator','quiescence'])
+    s=story(p,c['story'])
+    require(type(e['schema_version']) is int and e['schema_version']==2 and type(e['generation']) is int
+            and (e['run_id'],e['story_id'],e['worker'],e['generation'],e['base_sha'],e['spec_revision'])==
+            (p['run_id'],c['story'],c['worker'],c['generation'],c['base_sha'],s['spec_revision']),
+            'Integrated assignment mismatch')
+    head=integrated_checkout(repo,p,c,e)
+    b=e['integrator']; prior=b['prior_publication']
+    require(isinstance(prior,dict) and b['main']==main,'Stale integration base')
+    keys(prior,['repository','pr_number','pr_url','head_branch','base_branch','head','observation_ref'])
+    obs=e['publication']
+    story_pr_publication(p,c,obs,head)
+    require(isinstance(prior['head'],str) and re.fullmatch('[a-f0-9]{40}',prior['head']) and type(prior['pr_number']) is int,'Invalid prior PR head or number')
+    require(all(prior[k]==obs[k] for k in ('repository','pr_number','pr_url','head_branch','base_branch'))
+            and isinstance(prior['observation_ref'],str) and prior['observation_ref'].strip()
+            and prior['observation_ref']!=obs['observation_ref'],'Prior PR identity or observation mismatch')
+    if history:
+        previous=history[-1]
+        require(prior['head']==previous['result_sha'] and b['worker_head']==previous['integrator']['worker_head']
+                and ancestor(repo,previous['integrator']['main'],main) and previous['integrator']['main']!=main,
+                'Supersession requires the previous result, retained worker and advanced main')
+    else:
+        require(ancestor(repo,prior['head'],b['worker_head']),'Public source outside retained worker history')
+    require(ancestor(repo,c['base_sha'],b['worker_head']),'Worker checkpoint lost assignment ancestry')
+    paths=integrated_delta(repo,p,c,prior['head'],main,head,b['reconciled_tests'])
+    require(paths==e['changed_paths'],'Integrated path evidence mismatch')
+    require(obs['visible_ui'] is True and obs['actual_frontend'] is True,'Integrated UI scope required')
+    source_pins(c['worktree'],p)
+    source_pins(repo,p,False,head)
+    result_checks(s,c,e,head)
+    require(any(r['phase']=='integration' and r['effort']=='high' and 'critical-conflict' in r['risk_domains']
+                for r in e['routes']),'High integration route required')
+    review(e['review'],head,p['coordinator'],['critical-conflict'])
+    require_stopped_pr_writers(e['quiescence'],[c['worker'],p['coordinator']],reviewer=e['review']['reviewer'])
+    return head
+
+def frozen_head(repo,p,c):
+    e=json.loads(c['evidence'])
+    if 'integrator' in e:
+        return integrated_checkout(repo,p,c,e)
+    return sha(c['worktree'],'HEAD')
+
 def story_pr_combined(p,c,e,head,final=False):
     require(e.get('schema_version')==2 and type(e.get('schema_version')) is int,'Unsupported schema 2 combined evidence')
     combined_evidence(p,c,{**e,'schema_version':1},head,final)
@@ -1153,6 +1354,7 @@ def execute_story_pr(a):
             existing=db.execute('SELECT * FROM runs WHERE run=?',(p['run_id'],)).fetchone()
             if existing: require(existing['owner']==a.owner and existing['plan_hash']==digest(p),'Run already owned or plan changed')
             else:
+                for item in p['stories']: team_module(p,item,fresh=True)
                 own_sources={source_identity(s) for s in p['stories']}
                 own_keys={s['id'].casefold() for s in p['stories']}
                 own_folders={story_pr_module('story_plan').spec_slug_for(s['source']['spec_folder']).casefold() for s in p['stories']}
@@ -1164,6 +1366,7 @@ def execute_story_pr(a):
                         require(not own_keys.intersection(s['id'].casefold() for s in other['stories']),'Source artifact key already owned')
                         require(not own_folders.intersection(story_pr_module('story_plan').spec_slug_for(s['source']['spec_folder']).casefold() for s in other['stories']),'Source aggregate artifact namespace already owned')
                 require(not db.execute("SELECT 1 FROM claims WHERE worktree=? AND state!='integrated'",(str(Path(p['integration_worktree']).resolve()),)).fetchone(),'Coordinator checkout owned by worker')
+                check_legacy_checkout(db,p,Path(p['integration_worktree']).resolve())
                 db.execute('INSERT INTO runs VALUES(?,?,?,?,?,?,NULL)',(p['run_id'],p['epic'],a.owner,canonical(p),digest(p),'active'))
             return {'schema_version':2,'run_id':p['run_id'],'state':'active','store':str(common(a.repo)/'auto-bmad-parallel.sqlite3')}
         p=get_run(db,a); require(p['schema_version']==2,'Wrong protocol dispatch')
@@ -1178,9 +1381,10 @@ def execute_story_pr(a):
             require(a.story in admission['ready'],'Story not ready: '+canonical(admission['blocked'].get(a.story,[])))
             active=[dict(r) for r in db.execute("SELECT c.*,r.plan FROM claims c JOIN runs r ON c.run=r.run WHERE c.state!='integrated'")]
             require(sum(c['run']==a.run for c in active)<p['max_workers'] and len(active)<REPOSITORY_WORKER_LIMIT,'Worker capacity reached; pending and blocked claims retain ownership')
+            admit_team(db,p,s,active,Path(a.worktree).resolve())
             for other in active:
                 op=json.loads(other['plan']); os=story(op,other['story'])
-                require(not conflicts(s,os),'Ownership path or semantic conflict')
+                require(not resource_conflict(s,os),'Shared resource or migration numbering in use')
                 require(other['worker']!=a.worker,'Worker already owns active assignment')
                 if op.get('schema_version')==2:
                     require(source_identity(s)!=source_identity(os),'Canonical source already claimed')
@@ -1198,47 +1402,70 @@ def execute_story_pr(a):
             db.execute('INSERT INTO claims VALUES(?,?,?,?,?,?,?,?,?,NULL,NULL,NULL,NULL)',(a.run,a.story,a.worker,1,a.branch,str(wt),head,time.time(),'claimed'))
             claimed=get_claim(db,a)
             return story_pr_assignment(p,claimed)
-        if a.command in {'heartbeat','block','submit'}:
-            c=get_claim(db,a,worker=True)
-            require(c['state'] in {'claimed','running','blocked','pr-ready'},'Worker frozen during merge custody or after integration')
-            worker_workflow(c)
-            source_pins(c['worktree'],p)
-            require(ancestor(a.repo,c['base_sha'],sha(c['worktree'],'HEAD')),'Worker no longer descends from claimed base')
-            if a.command=='heartbeat': db.execute('UPDATE claims SET heartbeat=?,state=? WHERE run=? AND story=?',(time.time(),'running' if c['state']=='claimed' else c['state'],a.run,a.story))
-            elif a.command=='block':
-                require(a.reason and a.reason.strip(),'Block needs reason')
-                db.execute("UPDATE claims SET state='blocked',block_reason=?,heartbeat=? WHERE run=? AND story=?",(a.reason,time.time(),a.run,a.story))
+        if a.command in {'heartbeat','block','submit','submit-integrated'}:
+            if a.command=='submit-integrated':
+                c=get_claim(db,a)
+                history=[]
+                if c['state']=='pr-ready' and c['evidence']:
+                    previous=json.loads(c['evidence'])
+                    pub=db.execute('SELECT * FROM story_pr_publications WHERE run=? AND story=?',(a.run,a.story)).fetchone()
+                    require('integrator' in previous and pub and pub['state']=='pr-ready' and not pub['intent_json']
+                            and pub['head_sha']==c['result_sha']==previous['result_sha'],'Not a replaceable integration')
+                    history=previous.pop('superseded',[])+[previous]
+                else:
+                    require(c['state']=='blocked' and not c['result_sha'] and not c['evidence'],
+                            'Integrator requires a blocked, unsubmitted assignment')
+                e=read_json(a.evidence)
+                result=integrated_evidence(a.repo,p,c,e,story_pr_current_main(a.repo,p),history)
+                if history: e['superseded']=history
+                obs=e['publication']
             else:
-                clean(c['worktree']); e=read_json(a.evidence); result=story_pr_evidence(a.repo,p,c,e); obs=e['publication']
+                c=get_claim(db,a,worker=True)
+                require(c['state'] in {'claimed','running','blocked','pr-ready'},'Worker frozen during merge custody or after integration')
+                require(not c['evidence'] or 'integrator' not in json.loads(c['evidence']),'Integrator result is frozen')
+                worker_workflow(c)
+                source_pins(c['worktree'],p)
+                require(ancestor(a.repo,c['base_sha'],sha(c['worktree'],'HEAD')),'Worker no longer descends from claimed base')
+                if a.command=='heartbeat': db.execute('UPDATE claims SET heartbeat=?,state=? WHERE run=? AND story=?',(time.time(),'running' if c['state']=='claimed' else c['state'],a.run,a.story))
+                elif a.command=='block':
+                    require(a.reason and a.reason.strip(),'Block needs reason')
+                    db.execute("UPDATE claims SET state='blocked',block_reason=?,heartbeat=? WHERE run=? AND story=?",(a.reason,time.time(),a.run,a.story))
+                else:
+                    clean(c['worktree']); e=read_json(a.evidence); result=story_pr_evidence(a.repo,p,c,e); obs=e['publication']
+            if a.command in {'submit','submit-integrated'}:
                 old=db.execute('SELECT * FROM story_pr_publications WHERE run=? AND story=?',(a.run,a.story)).fetchone()
                 if old:
                     require(old['state']=='pr-ready','Publication frozen during merge custody')
+                    if old['head_sha']==result: retain_ui_scope(json.loads(old['observation_json']),obs)
                     require(all(old[k]==obs[j] for k,j in [('repository','repository'),('pr_number','pr_number'),('pr_url','pr_url'),('branch','head_branch'),('base_branch','base_branch')]),'PR identity is immutable; reconcile existing artifacts')
                     db.execute('UPDATE story_pr_publications SET head_sha=?,observation_json=?,verification_json=NULL WHERE run=? AND story=?',(result,canonical(obs),a.run,a.story))
                 else: db.execute('INSERT INTO story_pr_publications VALUES(?,?,?,?,?,?,?,?,?,NULL,?,NULL,NULL)',(a.run,a.story,p['repository'],obs['pr_number'],obs['pr_url'],c['branch'],'main',result,'pr-ready',canonical(obs)))
-                db.execute("UPDATE claims SET state='pr-ready',result_sha=?,evidence=?,heartbeat=?,block_reason=NULL WHERE run=? AND story=?",(result,evidence_json(e),time.time(),a.run,a.story))
+                db.execute("UPDATE claims SET state='pr-ready',result_sha=?,evidence=?,heartbeat=?,block_reason=? WHERE run=? AND story=?",(result,evidence_json(e),time.time(),c['block_reason'] if 'integrator' in e else None,a.run,a.story))
             return story_pr_assignment(p,get_claim(db,a))
         if a.command=='prepare-pr-merge':
             c=get_claim(db,a); pub=db.execute('SELECT * FROM story_pr_publications WHERE run=? AND story=?',(a.run,a.story)).fetchone()
             require(c['state']=='pr-ready' and pub and pub['state']=='pr-ready','Story PR is not ready for merge preparation')
             require(not db.execute("SELECT 1 FROM story_pr_publications WHERE state IN ('merge-prepared','merged')").fetchone(),'Repository has unresolved merge custody')
             require(not db.execute("SELECT 1 FROM journal WHERE state='prepared'").fetchone(),'Repository has uncertain legacy integration')
-            clean(c['worktree']); head=sha(c['worktree'],'HEAD'); main=story_pr_current_main(a.repo,p)
+            require(not db.execute("SELECT 1 FROM claims WHERE state='awaiting-verification'").fetchone(),'Verify previous integration before merging another result')
+            clean(c['worktree']); head=frozen_head(a.repo,p,c); main=story_pr_current_main(a.repo,p)
             require(a.expected_head==head==c['result_sha']==pub['head_sha'] and a.expected_main==main,'Candidate or qualified main changed before merge')
-            story_pr_evidence(a.repo,p,c,json.loads(c['evidence']))
+            recorded=json.loads(c['evidence'])
+            if 'integrator' in recorded:
+                history=recorded.pop('superseded',[])
+                integrated_evidence(a.repo,p,c,recorded,main,history)
+            else:
+                story_pr_evidence(a.repo,p,c,recorded)
             e=read_json(a.evidence); keys(e,['schema_version','run_id','story_id','worker','generation','request_id','publication','quiescence'])
             require(type(e['schema_version']) is int and e['schema_version']==2 and e['run_id']==a.run and e['story_id']==a.story and e['worker']==c['worker'] and type(e['generation']) is int and e['generation']==c['generation'],'Merge intent identity mismatch')
             require(isinstance(e['request_id'],str) and e['request_id'].strip(),'Once-created merge request token required')
             obs=e['publication']; story_pr_publication(p,c,obs,head,True)
+            retain_ui_scope(json.loads(c['evidence'])['publication'],obs)
             require(obs['pr_number']==pub['pr_number'] and obs['pr_url']==pub['pr_url'],'Prepared PR differs from stored immutable identity')
-            q=e['quiescence']; keys(q,['complete_writer_inventory','writers'])
-            require(q['complete_writer_inventory'] is True and isinstance(q['writers'],list) and q['writers'],'Complete stopped writer inventory required')
-            identities=[]
-            for writer in q['writers']:
-                keys(writer,['identity','state','evidence_ref'])
-                require(all(isinstance(writer[k],str) and writer[k].strip() for k in ['identity','evidence_ref']) and writer['state']=='stopped','Merge requires stopped writers with evidence')
-                identities.append(writer['identity'])
-            require(c['worker'] in identities and len(identities)==len(set(identities)),'Claim worker missing or duplicate writer inventory')
+            if 'integrator' in recorded:
+                require_stopped_pr_writers(e['quiescence'],[c['worker'],p['coordinator']],reviewer=recorded['review']['reviewer'])
+            else:
+                require_stopped_pr_writers(e['quiescence'],[c['worker']])
             intent={**e,'expected_head':head,'expected_main':main,'repository':p['repository'],'pr_number':pub['pr_number'],'pr_url':pub['pr_url'],'head_branch':c['branch'],'base_branch':'main'}
             db.execute("UPDATE story_pr_publications SET state='merge-prepared',intent_json=? WHERE run=? AND story=?",(canonical(intent),a.run,a.story))
             db.execute("UPDATE claims SET state='merge-prepared' WHERE run=? AND story=?",(a.run,a.story))
@@ -1252,7 +1479,7 @@ def execute_story_pr(a):
             require(type(r['schema_version']) is int and r['schema_version']==2 and r['merged'] is True and type(r['generation']) is int and type(r['pr_number']) is int,'Provider must confirm actual merged PR')
             for field in ['request_id','run_id','story_id','generation','repository','pr_number','pr_url','head_branch','base_branch']:
                 require(r[field]==intent[field],'Merge observation '+field+' mismatch')
-            require(r['head_sha']==intent['expected_head'] and sha(c['worktree'],'HEAD')==r['head_sha'],'Observed candidate drifted from frozen head')
+            require(r['head_sha']==intent['expected_head'] and frozen_head(a.repo,p,c)==r['head_sha'],'Observed candidate drifted from frozen head')
             require(isinstance(r['observation_ref'],str) and r['observation_ref'].strip(),'Independent actual provider merge observation required')
             main=story_pr_current_main(a.repo,p); require(r['qualified_main_sha']==main,'Qualified main changed during merge observation')
             merge=sha(a.repo,r['merge_sha']); require(merge==r['merge_sha'],'Exact provider merge SHA required')
@@ -1268,7 +1495,7 @@ def execute_story_pr(a):
             clean(c['worktree']); main=story_pr_current_main(a.repo,p); require(ancestor(a.repo,pub['merge_sha'],main),'Observed merge missing from qualified main')
             intent=json.loads(pub['intent_json'])
             require(git(a.repo,'rev-list','--parents','-n','1',pub['merge_sha']).split()[1:]==[intent['expected_main'],intent['expected_head']],'Stored merge parent identity changed')
-            require(sha(c['worktree'],'HEAD')==intent['expected_head'],'Frozen branch changed after provider merge')
+            require(frozen_head(a.repo,p,c)==intent['expected_head'],'Frozen branch changed after provider merge')
             e=read_json(a.evidence); story_pr_combined(p,c,e,main)
             db.execute('INSERT OR REPLACE INTO verifications VALUES(?,?,?,?)',(a.run,a.story,main,evidence_json(e)))
             db.execute("UPDATE story_pr_publications SET state='verified',verification_json=? WHERE run=? AND story=?",(evidence_json(e),a.run,a.story))
@@ -1302,6 +1529,7 @@ def execute(a):
             require(Path(a.worktree).resolve()!=root,'Controller cannot be a worker checkout')
     _STORY_PR_MODULES.clear()
     if stories_pr_requested(a): return execute_story_pr(a)
+    require(a.command!='submit-integrated','Integrator submission requires schema 2')
     if a.command=='version': return {'schema_version':VERSION,'workflow_version':workflow_version(a.repo)}
     if a.command=='plan':
         return report(a.repo,validate_plan(a.repo,a.submitted_plan))
@@ -1316,10 +1544,12 @@ def execute(a):
             if existing:
                 require(existing['owner']==a.owner and existing['plan_hash']==digest(p),'Run already owned or plan changed')
             else:
+                for item in p['stories']: team_module(p,item,fresh=True)
                 for other in db.execute("SELECT plan FROM runs WHERE state!='finalized'"):
                     other=json.loads(other['plan'])
                     require(other['integration_branch']!=p['integration_branch'] and Path(other['integration_worktree']).resolve()!=Path(p['integration_worktree']).resolve(),'Integration branch/worktree already owned')
                 require(not any(Path(x['worktree']).resolve()==Path(p['integration_worktree']).resolve() for x in db.execute("SELECT worktree FROM claims WHERE state!='integrated'")),'Integration worktree already owned by worker')
+                check_legacy_checkout(db,p,Path(p['integration_worktree']).resolve())
                 db.execute('INSERT INTO runs VALUES(?,?,?,?,?,?,NULL)',(p['run_id'],p['epic'],a.owner,canonical(p),digest(p),'active'))
             return {'run_id':p['run_id'],'state':'active','store':str(common(a.repo)/'auto-bmad-parallel.sqlite3')}
         p=get_run(db,a)
@@ -1334,9 +1564,10 @@ def execute(a):
             all_claims=[dict(x) for x in db.execute("SELECT c.*, r.plan FROM claims c JOIN runs r ON c.run=r.run WHERE c.state!='integrated'")]
             require(sum(x['run']==a.run for x in all_claims)<p['max_workers'],'Worker capacity reached; blocked claims retain ownership')
             require(len(all_claims)<REPOSITORY_WORKER_LIMIT,'Repository worker capacity reached')
+            admit_team(db,p,s,all_claims,Path(a.worktree).resolve())
             for other in all_claims:
                 require(other['story']!=a.story,'Story already owned across repository')
-                require(not conflicts(s,story(json.loads(other['plan']),other['story'])),'Ownership path or semantic conflict')
+                require(not resource_conflict(s,story(json.loads(other['plan']),other['story'])),'Shared resource or migration numbering in use')
                 require(other['worker']!=a.worker,'Worker already owns an active assignment')
             wt=Path(a.worktree).resolve()
             require(not any(Path(json.loads(r['plan'])['integration_worktree']).resolve()==wt for r in db.execute("SELECT plan FROM runs WHERE state!='finalized'")),'Worker worktree owned by a coordinator')
@@ -1402,12 +1633,12 @@ def parser():
     p=JsonParser(description=__doc__)
     p.add_argument('--repo',default='.')
     sub=p.add_subparsers(dest='command',required=True)
-    for name in ['version','plan','init','status','claim','heartbeat','block','submit','integrate','repair','verify','finalize','amend-blocked','finalize-exceptions','prepare-pr-merge','observe-pr-merge']:
+    for name in ['version','plan','init','status','claim','heartbeat','block','submit','submit-integrated','integrate','repair','verify','finalize','amend-blocked','finalize-exceptions','prepare-pr-merge','observe-pr-merge']:
         cmd=sub.add_parser(name)
         if name in {'plan','init'}: cmd.add_argument('--plan',required=True)
         if name not in {'version','plan'}: cmd.add_argument('--owner',required=True)
         if name not in {'version','plan','init'}: cmd.add_argument('--run',required=True)
-        if name in {'claim','heartbeat','block','submit','integrate','repair','verify','amend-blocked','prepare-pr-merge','observe-pr-merge'}: cmd.add_argument('--story',required=True)
+        if name in {'claim','heartbeat','block','submit','submit-integrated','integrate','repair','verify','amend-blocked','prepare-pr-merge','observe-pr-merge'}: cmd.add_argument('--story',required=True)
         if name=='finalize-exceptions': cmd.add_argument('--request',required=True)
         if name=='amend-blocked':
             cmd.add_argument('--worker',required=True); cmd.add_argument('--generation',type=int,required=True); cmd.add_argument('--request',required=True)
@@ -1417,7 +1648,7 @@ def parser():
             cmd.add_argument('--branch',required=True); cmd.add_argument('--worktree',required=True)
             cmd.add_argument('--expected-head')
         if name=='block': cmd.add_argument('--reason',required=True)
-        if name in {'submit','repair','verify','finalize'}: cmd.add_argument('--evidence',required=True)
+        if name in {'submit','submit-integrated','repair','verify','finalize'}: cmd.add_argument('--evidence',required=True)
         if name in {'integrate','repair'}: cmd.add_argument('--expected-head',required=True)
         if name=='prepare-pr-merge':
             cmd.add_argument('--expected-head',required=True); cmd.add_argument('--expected-main',required=True); cmd.add_argument('--evidence',required=True)

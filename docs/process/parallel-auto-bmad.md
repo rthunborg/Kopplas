@@ -1,5 +1,7 @@
 # Running Auto-BMAD work in parallel
 
+Read [MVP policy](mvp.md) at launch and resume. It controls verification, team scope and shared edits.
+
 The parallel workflow is opt-in. Ordinary `/auto-bmad epic --epic N` remains sequential.
 Use one coordinator chat and up to twenty worker chats in separate Git worktrees.
 Schema 1 supports sprint stories and one epic PR. The restricted
@@ -81,33 +83,9 @@ Containers/test data use the resource guard. Workers need separate mutable test
 resources or exclusive test scheduling; worktrees alone do not isolate databases.
 Nested reviewers and tests consume machine capacity, so start with five workers.
 
-### Register backlog entries in a shared sprint file
+### Shared entries
 
-The coordinator may register approved backlog keys and their exact epic comment
-in a separate, exclusively controlled worktree, index and branch. Use this
-procedure only when existing rights permit that operation. Story ownership,
-checkpoints and reservations stay with their holders. All path, prefix and
-domain checks still apply. Stop if a retained claim conflicts with the
-proposed scope, a writer competes, or re-entry exclusion cannot be enforced
-throughout the window. Consent alone cannot override a denial.
-
-1. Record each affected holder's agreement and preserved checkpoint. Verify
-   stopped writers and empty queues for the scope. Bind a sole coordinator,
-   UTC start and cutoff, qualified base, fresh target and ref, sprint blob,
-   exact keys and comment, expected result, checks and recovery plan.
-2. Recheck immediately before writing. Require exclusive creation and guarded
-   index and ref updates. Independently verify the staged and committed trees,
-   including separately authorized planning files. Verify ordered backlog
-   discovery, excluded keys and unchanged unrelated entries and statuses.
-3. At cutoff, interruption or drift, stop and preserve both versions. Reconcile
-   partial results before any recovery. Use a reviewed inverse only on the
-   owned, unchanged result. Record verified handback and holder acknowledgment.
-   Re-entry requires fresh admission. Publication and integration retain their
-   own gates. Rebind the next batch to the actual integrated base.
-
-This procedure provides no key-level lock or permission to edit worker files,
-shared behavior or lifecycle state. See [#181](https://github.com/rthunborg/Kopplas/pull/181)
-and [#182](https://github.com/rthunborg/Kopplas/pull/182) for consecutive registrations.
+Use normal branches for backlog changes. Run the canonical picker for story selection. No separate registration, reservation, return or timed approval is needed. The integrator reconciles duplicate keys and behavioral conflicts before integration.
 
 ### Ordinary PR CI and retained resources
 
@@ -204,9 +182,9 @@ Coordinators and workers follow [development completion policy](development-comp
 
 **IN:** explicitly reviewed stories-mode plans using original spec folders and
 source IDs, isolated main-based worker branches, and one main-target PR per story.
-The same SQLite owner/claim/generation authority reserves paths/domains and at most
-two slots across both protocol versions. Pending PRs, blockers and merge verification
-retain their reservations. The coordinator control branch is not the product base.
+The controller preserves assignment identity, branches and actual resource exclusion.
+Different worktrees may overlap in file paths. Keep one team per module and at most
+six teams. The coordinator control branch is not the product base.
 **DEFERRED:** product enrollment, automatic scheduling/fixer machinery and active-run
 upgrades. This does not change existing sequential or schema-1 sessions.
 
@@ -225,8 +203,8 @@ auto-detection or invent sprint IDs for these assignments. Use the helper's curr
 subcommand help and [schema-2 contract](parallel-auto-bmad-contract.md#restricted-schema-2-stories--story-pr-contract).
 
 A schema-2 worker reuses the existing per-story completion and checkpoint-PR route,
-including durable publication intent, required labels/screenshots, exact-head
-CI/review/visual wrappers and independent review. It owns only its own story
+including durable publication intent, required labels and Preview links, exact-head
+CI/review/Preview wrappers and independent review. It owns only its own story
 spec/state/report and declared paths. The coordinator owns every aggregate output,
 ledger reconciliation and retrospective. A published PR-ready result is pending,
 not integrated. Real prerequisites must be verified merged on current qualified

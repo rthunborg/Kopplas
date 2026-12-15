@@ -159,7 +159,7 @@ _LAYER_CLAUDE_TOOLS = "Read,Grep,Glob"
 # must stay free of `"`, `$`, backticks and backslashes — and of `'''`, the TOML literal-string fence
 # build_auto_custom.py wraps the instruction in. _check_prompt_shell_safe() enforces this.
 CROSS_MODEL_REVIEW_PROMPT = (
-    "You are an independent code reviewer using the configured diverse-review model/profile. Read the unified diff at "
+    "You are an independent code reviewer using the configured diverse-review model/profile. Apply docs/process/mvp.md to the current scope. Read the unified diff at "
     "<DIFF_FILE> completely - it is the full change under review - and review it; you may read files "
     "in the current repository that the diff references, read-only. Look for what is missing, not "
     "only what is wrong: correctness bugs, unhandled edge cases, regressions, missing or weak tests, "

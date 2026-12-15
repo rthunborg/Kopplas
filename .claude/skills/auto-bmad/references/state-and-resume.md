@@ -333,7 +333,7 @@ Renderer defaults when a key is absent: `Overrides` → `none`, `Build` → `not
 
 For fresh ordinary sequential epics only, `pr_strategy_json` is an immutable
 versioned JSON scalar on the existing epic anchor. Story state carries immutable
-`publication_identity_json` plus separate development/publication/CI/review/visual/
+`publication_identity_json` plus separate development/publication/CI/review/Preview/
 merge fields listed in `sequential-pr-strategy.md`. Existing writer preserves
 these extension fields; no stories.yaml or separate tracker is introduced.
 Pending publication is resumable, not status done. Legacy anchors without the

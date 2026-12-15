@@ -17,6 +17,7 @@ class FinalizationFixture(PilotFixture):
     def setUp(self):
         super().setUp()
         self.plan['epic']='20'
+        for item in self.plan['stories']: item['conflict_domains']=['module:documents']
         self.plan['final_required_checks']=sorted(engine.FINALIZATION_CHECKS)
         self.init()
         for id in ['a','b']: self.claim(id)

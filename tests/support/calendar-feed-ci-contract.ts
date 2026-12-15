@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { projectCiPerformanceChanges } from "./ci-performance-contract";
 
 const wrapperPath = new URL("../../scripts/ci/with-calendar-feed-runtime.mjs", import.meta.url);
-const wrapperSha256 = "a2e7708ce5f1a6c94caab061ff298be7305e3d5364b0d0be52ff69bbd49fc348";
+const wrapperSha256 = "9545338da04b7ad6ed8166abad634447a6e83f01be0835503334b5c0d15d2784";
 const integrationArgs = ["run", "test:int", "--reporter=default", "--reporter=github-actions", "--reporter=json", "--reporter=./scripts/ci/reporters/closed-integration-errors.mjs", "--outputFile=test-results/full-integration.json"];
 const browserArgs = ["run", "test:smoke"];
 const releaseBrowserArgs = ["run", "test:e2e", "--reporter=list,json"];
@@ -50,7 +50,7 @@ const causeProofInverse: readonly [string, string][] = [
     "    inputs:\n"
   ],
   [
-    "          CHECKPOINT_ID: ${{ inputs.checkpoint_id }}\n          CAUSE_PROOF: ${{ inputs.calendar_feed_cause_proof || false }}\n          RELEASE_VALIDATION: ${{ inputs.release_validation || false }}\n          OTHER_DIAGNOSTICS: ${{ inputs.native_stream_probe || inputs.fixed_chromium_paired_probe || inputs.fixed_chromium_application_verification || false }}\n",
+    "          CHECKPOINT_ID: ${{ inputs.checkpoint_id }}\n          CAUSE_PROOF: ${{ inputs.calendar_feed_cause_proof || false }}\n          RELEASE_VALIDATION: ${{ inputs.release_validation || false }}\n          OTHER_DIAGNOSTICS: ${{ inputs.native_stream_probe || inputs.fixed_chromium_paired_probe || false }}\n",
     "          CHECKPOINT_ID: ${{ inputs.checkpoint_id }}\n"
   ],
   [
@@ -488,7 +488,104 @@ export function projectCalendarFeedCiCommands(workflow: string, wrapperSource = 
   literalArgs(source, "CAUSE_PROOF_ARGS", ["exec","vitest","run","tests/integration/commands/calendar-feed.int.test.ts","--maxWorkers=1","--no-file-parallelism","--testNamePattern=^15[.]5-DIAG001$","--reporter=default","--reporter=github-actions","--reporter=json","--outputFile=test-results/calendar-feed-cause-proof/native.json"]);
   // Compose independently reviewed finite inverses before the historical
   // calendar/fixed-browser projection. Preserve every unrelated workflow byte.
-  let projected = projectStorageSourceMailExclusion(projectTemporaryPicomatchAudit(projectDbStartupFacts(projectCiPerformanceChanges(workflow))));
+  // Check the whole routing delta before projecting the legacy command contracts.
+  const routing = [
+    [
+      [
+        "  verify:",
+        "    name: build-and-unit",
+        "    outputs:",
+        "      scope: ${{ steps.browser_scope.outputs.scope }}",
+        "      dashboard: ${{ steps.browser_scope.outputs.dashboard }}",
+        "    needs: [checkpoint-admission]",
+      ].join("\n"),
+      [
+        "  verify:",
+        "    needs: [checkpoint-admission]",
+      ].join("\n"),
+    ],
+    [
+      [
+        "          fetch-depth: 0",
+        "",
+        "      - name: Classify exact candidate for Strict browser coverage",
+        "        id: browser_scope",
+        "        env:",
+        "          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}",
+        "          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}",
+        "        run: node scripts/ci/browser-scope.mjs",
+        "",
+      ].join("\n"),
+      "",
+    ],
+    [
+      "    if: ${{ needs.verify.outputs.scope != 'fast' && !(github.event_name == 'workflow_dispatch' && inputs.calendar_feed_cause_proof) }}",
+      "    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.calendar_feed_cause_proof) }}",
+    ],
+    [
+      [
+        "      STRICT_BROWSER_SCOPE: ${{ needs.verify.outputs.scope }}",
+        "",
+      ].join("\n"),
+      "",
+    ],
+    [
+      [
+        "  dashboard-e2e:",
+        "    if: ${{ needs.verify.outputs.dashboard == 'true' || (github.event_name == 'workflow_dispatch' && inputs.release_validation) }}",
+      ].join("\n"),
+      [
+        "  dashboard-e2e:",
+        "    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_validation }}",
+      ].join("\n"),
+    ],
+    [
+      [
+        "  browser-verdict:",
+        "    name: verify",
+        "    if: ${{ always() }}",
+        "    needs: [verify, e2e, dashboard-e2e]",
+        "    runs-on: ubuntu-latest",
+        "    timeout-minutes: 2",
+        "    steps:",
+        "      - name: Require build and every selected browser result",
+        "        env:",
+        "          BUILD: ${{ needs.verify.result }}",
+        "          SCOPE: ${{ needs.verify.outputs.scope }}",
+        "          DASHBOARD: ${{ needs.verify.outputs.dashboard }}",
+        "          GENERAL_RESULT: ${{ needs.e2e.result }}",
+        "          DASHBOARD_RESULT: ${{ needs.dashboard-e2e.result }}",
+        "          RELEASE: ${{ inputs.release_validation || false }}",
+        "          CAUSE: ${{ inputs.calendar_feed_cause_proof || false }}",
+        "        shell: bash",
+        "        run: |",
+        "          set -euo pipefail",
+        "          test \"$BUILD\" = success",
+        "          general=success",
+        "          dashboard=skipped",
+        "          case \"$GITHUB_EVENT_NAME/$SCOPE/$DASHBOARD\" in",
+        "            workflow_dispatch/dispatch/false)",
+        "              if [ \"$CAUSE\" = true ]; then general=skipped; fi",
+        "              if [ \"$RELEASE\" = true ]; then dashboard=success; fi ;;",
+        "            pull_request/fast/false|push/fast/false) general=skipped ;;",
+        "            pull_request/strict/true|push/strict/true) dashboard=success ;;",
+        "            pull_request/*/false|push/*/false)",
+        "              case \"$SCOPE\" in auth|pricing|calculations|crm|jobs|calendar) ;; *) exit 1 ;; esac ;;",
+        "            *) exit 1 ;;",
+        "          esac",
+        "          test \"$GENERAL_RESULT\" = \"$general\"",
+        "          test \"$DASHBOARD_RESULT\" = \"$dashboard\"",
+        "",
+      ].join("\n"),
+      "",
+    ],
+  ] as const;
+  let routed = workflow.replaceAll("\r\n", "\n");
+  for (const [current, previous] of routing) {
+    assert.equal(routed.split(current).length - 1, 1, "exact Strict browser routing fragment");
+    routed = routed.replace(current, () => previous);
+  }
+  let projected = projectStorageSourceMailExclusion(projectTemporaryPicomatchAudit(projectDbStartupFacts(projectCiPerformanceChanges(routed))));
   assert.equal(projected.split(authCleanupEntry).length - 1, 1, "Auth cleanup exact diagnostic workflow fragment");
   const collectorSource = readFileSync(new URL("../../scripts/ci/auth-cleanup-collector.mjs", import.meta.url), "utf8").replaceAll("\r\n", "\n");
   assert.equal(createHash("sha256").update(collectorSource).digest("hex"), authCleanupCollectorSha256, "Auth cleanup reviewed collector source");

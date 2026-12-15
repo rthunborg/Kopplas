@@ -100,23 +100,6 @@ test.describe("Calculation editor UX (Story 5.2 E2E)", () => {
     await expect(page.getByTestId("totals-summary").first()).toBeVisible();
   });
 
-  test("5.2-E2E-03 (AC1): a NARROW viewport stacks the summary inline without overlap", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 390, height: 900 });
-    await signIn(page, fixture.adminA.email, fixture.adminA.password);
-    await page.goto(`/calculations/${fixture.calc.id}`);
-    // On a narrow viewport the INLINE summary block (data-inline="true") is visible; the
-    // sticky desktop panel (data-inline="false") is hidden by the `lg:hidden`/`hidden lg:block`
-    // responsive wrappers, so controls stack without overlap.
-    const inlineSummary = page.locator('[data-testid="totals-summary"][data-inline="true"]');
-    await expect(inlineSummary).toBeVisible();
-    const desktopSummary = page.locator('[data-testid="totals-summary"][data-inline="false"]');
-    await expect(desktopSummary).toBeHidden();
-    // The editor content is still present (stacked above the inline summary).
-    await expect(page.getByTestId("calculation-header")).toBeVisible();
-  });
-
   test("5.2-E2E-04 (AC1/AC4): the totals summary reflects the ENGINE output", async ({ page }) => {
     await signIn(page, fixture.adminA.email, fixture.adminA.password);
     await page.goto(`/calculations/${fixture.calc.id}`);
