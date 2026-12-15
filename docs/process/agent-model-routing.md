@@ -23,6 +23,23 @@ boilerplate. If investigation discovers a sensitive boundary, escalate before
 implementing, judging or fixing that part. Mixed tasks use High for the sensitive
 scope; do not drop required coverage or weaken a validator to keep work at Low.
 
+## Fast for project launches
+
+Request Fast when available for the current model. Keep the assigned effort,
+approval policy and isolation unchanged. Never restart an active turn for speed.
+
+- Select Fast on Desktop creation or before the next turn on resume. Check
+  the returned setting. Native children inherit the parent speed where supported.
+- Trusted checkouts request Fast in project configuration. For direct CLI
+  resumes check the executing catalog for priority before explicitly passing
+  `-c service_tier=fast`. Review this project default when switching models.
+- Phase, layer and independent CLI review use the same catalog as model
+  selection. Without a matching priority offer they omit the explicit override.
+  A project default may still apply. Neither a request nor a catalog entry
+  proves delivered speed.
+- Hosted PR feedback uses separate trusted settings. Local defaults do not
+  establish its service tier.
+
 ## Select the current model on every operation
 
 Read the top-level `model` in the protected workflow's `.codex/config.toml` once
