@@ -28,10 +28,12 @@ async function signIn(page: Page, credentials = fixture.operator): Promise<void>
   await page.getByLabel("E-post").fill(credentials.email);
   await page.getByLabel("Lösenord").fill(credentials.password);
   await submit.click();
-  // The login client refreshes the cookie-bound session before its canonical
-  // dashboard navigation. Wait for that navigation before testing another
-  // server-rendered protected route.
-  await expect(page).toHaveURL(/\/dashboard/);
+  if (credentials === fixture.membershiplessOperator) {
+    await expect(page).toHaveURL(url => url.pathname === "/");
+    await expect(page.getByRole("alert").getByRole("heading", { name: "Ingen åtkomst" })).toBeVisible();
+  } else {
+    await expect(page).toHaveURL(url => url.pathname === "/dashboard");
+  }
 }
 
 function uniqueOrganisationNumber(): string {
