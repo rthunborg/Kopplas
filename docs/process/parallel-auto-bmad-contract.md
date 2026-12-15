@@ -1168,7 +1168,9 @@ additional evidence.
   branch. Verify both observations independently with the provider.
 - `quiescence` uses the merge evidence format and includes the stopped worker,
   Coordinator as integration writer and every delegate. Refresh at merge
-  preparation. The controller checks identities and supplied evidence,
+  preparation. The independent reviewer must be absent from both the submitted
+  and refreshed writer inventories, including delegated conflict fixers.
+  The controller checks identities and supplied evidence,
   while the Coordinator verifies actual writer state.
 
 If main advances before merge intent, a fresh submission may supersede a

@@ -1213,6 +1213,22 @@ class StoriesPrCustody(StoriesPrFixture, unittest.TestCase):
         self.assertEqual(engine.sha(self.a,'HEAD'),e['integrator']['worker_head'])
         self.assertFalse((self.c/'src/a/private.txt').exists())
 
+    def test_integrator_excludes_delegated_writers_from_review_at_submit_and_merge(self):
+        evidence,merge=self.integration_fixture()
+        head=evidence['result_sha']
+        fixer={'identity':'conflict-fixer','state':'stopped','evidence_ref':'delegate-stop'}
+        evidence['quiescence']['writers'].append(fixer)
+        self_review=copy.deepcopy(evidence)
+        self_review['review']['reviewer']=' conflict-fixer '
+        with self.assertRaisesRegex(engine.Refusal,'independent of all writers'):
+            self.bind(self_review)
+        self.assertEqual(self.bind(evidence)['state'],'pr-ready')
+        refreshed=copy.deepcopy(merge)
+        refreshed['quiescence']['writers'].append({**fixer,'identity':evidence['review']['reviewer']})
+        with self.assertRaisesRegex(engine.Refusal,'independent of all writers'):
+            self.prepare('a',head,refreshed)
+        self.assertEqual(self.prepare('a',head,merge)['state'],'merge-prepared')
+
     def test_integrator_rejects_stale_incomplete_or_unreviewed_results(self):
         e,_=self.integration_fixture()
         for key,value in [('generation',2),('routes',e['routes'][:1]),('checks',[]),('review',self.review(e['result_sha'])),

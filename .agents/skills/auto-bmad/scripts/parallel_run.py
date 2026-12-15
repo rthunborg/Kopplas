@@ -1244,7 +1244,7 @@ def story_pr_evidence(repo,p,c,e):
     source_pins(c['worktree'],p); story_pr_publication(p,c,e['publication'],result)
     return result
 
-def require_stopped_pr_writers(q,required):
+def require_stopped_pr_writers(q,required,*,reviewer=None):
     keys(q,['complete_writer_inventory','writers'])
     require(q['complete_writer_inventory'] is True and isinstance(q['writers'],list) and q['writers'],'Complete stopped writer inventory required')
     identities=[]
@@ -1253,6 +1253,8 @@ def require_stopped_pr_writers(q,required):
         require(all(isinstance(writer[k],str) and writer[k].strip() for k in ['identity','evidence_ref']) and writer['state']=='stopped','Merge requires stopped writers with evidence')
         identities.append(writer['identity'])
     require(set(required)<=set(identities) and len(identities)==len(set(identities)),'Claim worker missing or duplicate writer inventory')
+    if reviewer is not None:
+        require(all(writer.strip()!=reviewer.strip() for writer in identities),'Integration reviewer must be independent of all writers')
 
 def integrated_checkout(repo,p,c,e):
     b=e['integrator']
@@ -1322,11 +1324,11 @@ def integrated_evidence(repo,p,c,e,main,history):
     require(obs['visible_ui'] is True and obs['actual_frontend'] is True,'Integrated UI scope required')
     source_pins(c['worktree'],p)
     source_pins(repo,p,False,head)
-    require_stopped_pr_writers(e['quiescence'],[c['worker'],p['coordinator']])
     result_checks(s,c,e,head)
     require(any(r['phase']=='integration' and r['effort']=='high' and 'critical-conflict' in r['risk_domains']
                 for r in e['routes']),'High integration route required')
     review(e['review'],head,p['coordinator'],['critical-conflict'])
+    require_stopped_pr_writers(e['quiescence'],[c['worker'],p['coordinator']],reviewer=e['review']['reviewer'])
     return head
 
 def frozen_head(repo,p,c):
@@ -1460,7 +1462,10 @@ def execute_story_pr(a):
             obs=e['publication']; story_pr_publication(p,c,obs,head,True)
             retain_ui_scope(json.loads(c['evidence'])['publication'],obs)
             require(obs['pr_number']==pub['pr_number'] and obs['pr_url']==pub['pr_url'],'Prepared PR differs from stored immutable identity')
-            require_stopped_pr_writers(e['quiescence'],[c['worker'],p['coordinator']] if 'integrator' in recorded else [c['worker']])
+            if 'integrator' in recorded:
+                require_stopped_pr_writers(e['quiescence'],[c['worker'],p['coordinator']],reviewer=recorded['review']['reviewer'])
+            else:
+                require_stopped_pr_writers(e['quiescence'],[c['worker']])
             intent={**e,'expected_head':head,'expected_main':main,'repository':p['repository'],'pr_number':pub['pr_number'],'pr_url':pub['pr_url'],'head_branch':c['branch'],'base_branch':'main'}
             db.execute("UPDATE story_pr_publications SET state='merge-prepared',intent_json=? WHERE run=? AND story=?",(canonical(intent),a.run,a.story))
             db.execute("UPDATE claims SET state='merge-prepared' WHERE run=? AND story=?",(a.run,a.story))
