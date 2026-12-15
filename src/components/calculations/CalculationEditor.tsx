@@ -3,11 +3,10 @@
 /**
  * Calculation editor island (Story 5.2, Task 4.2 / AC1-AC6) — the heart of this story.
  *
- * Desktop layout (UX §5): a record header (title + status), a customer-context block, a
- * section/row workspace, and a persistent totals/readiness summary panel on the right. On a
- * narrow viewport the summary becomes an INLINE block BELOW the editor and controls stack
- * without overlap (responsive via Tailwind `lg:` breakpoints — NO horizontal-precision
- * dragging for core work).
+ * Match the populated Jobb → Kalkyl hierarchy using the existing calculation route.
+ * Keep the workspace full width, with desktop metrics above the sections and the
+ * narrow inline summary next to the review steps. All reorder actions remain
+ * available by keyboard and touch.
  *
  * Every displayed total comes from the pure `totals.ts` (engine-backed) — NEVER inline math
  * in this island. Section/row create/edit/archive/reorder wire to the Task 3 server actions
@@ -328,7 +327,7 @@ export function CalculationEditor({
         if (destination.origin !== location.origin || (destination.pathname === location.pathname && destination.search === location.search)) return;
         if (!confirmDeparture()) { event.preventDefault(); event.stopPropagation(); }
       }}
-      className="flex min-w-0 flex-col gap-6 break-words p-4 sm:p-6 [&_input]:min-w-0 [&_select]:min-w-0 [&_select]:max-w-full">
+      className="flex min-w-0 flex-col gap-6 break-words [&_input]:min-w-0 [&_select]:min-w-0 [&_select]:max-w-full">
       {[titleOperation, sectionOperation, archiveOperation, reorderOperation].map((operation, index) => (
         <span key={index} hidden data-editor-dirty={operation.hasDraftChanges} data-editor-protected={operation.hasProtectedOperation} />
       ))}
@@ -342,13 +341,14 @@ export function CalculationEditor({
       {/* Record header (title + status) + customer context. */}
       <header
         data-testid="calculation-header"
-        className="flex flex-col gap-4 rounded-card border border-border-default bg-card p-4"
+        className="grid min-w-0 items-center gap-x-6 gap-y-2 border-b border-border-subtle pb-5 xl:grid-cols-2"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="break-words text-title font-medium text-text-primary">{header.title}</h1>
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+          <p className="w-full text-micro uppercase text-text-tertiary">Vald kalkyl</p>
+          <h1 className="min-w-0 break-words text-ds-24 leading-tight font-medium tracking-tight text-text-primary">{header.title}</h1>
           <span
             data-testid="calculation-status"
-            className="rounded-full border border-border-strong px-3 py-1 text-caption font-medium text-text-secondary"
+            className="rounded-chip bg-active px-2.5 py-1 text-micro uppercase text-text-secondary"
           >
             {STATUS_LABELS[header.status] ?? header.status}
           </span>
@@ -356,30 +356,30 @@ export function CalculationEditor({
 
         <dl
           data-testid="customer-context"
-          className="grid grid-cols-1 gap-2 text-label sm:grid-cols-3"
+          className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-label text-text-secondary xl:col-start-1 [&>div]:min-w-0"
         >
           <div>
-            <dt className="text-text-tertiary">Kund</dt>
-            <dd className="font-medium text-text-primary">
+            <dt className="sr-only">Kund</dt>
+            <dd className="break-words">
               {customer.customer_display_name ?? "—"}
             </dd>
           </div>
           {customer.facility_name && (
             <div>
-              <dt className="text-text-tertiary">Anläggning</dt>
-              <dd className="font-medium text-text-primary">{customer.facility_name}</dd>
+              <dt className="sr-only">Anläggning</dt>
+              <dd className="break-words">{customer.facility_name}</dd>
             </div>
           )}
           {customer.contact_name && (
             <div>
-              <dt className="text-text-tertiary">Kontakt</dt>
-              <dd className="font-medium text-text-primary">{customer.contact_name}</dd>
+              <dt className="sr-only">Kontakt</dt>
+              <dd className="break-words">{customer.contact_name}</dd>
             </div>
           )}
         </dl>
 
         {/* Rename the calc + change status. */}
-        <form {...titleOperation.formProps} action={titleAction} className="flex flex-col gap-3" noValidate>{titleOperation.recovery}
+        <form {...titleOperation.formProps} action={titleAction} className="flex min-w-0 flex-col gap-3 xl:col-start-2 xl:row-span-2 xl:row-start-1" noValidate>{titleOperation.recovery}
           <input type="hidden" name="id" value={header.id} />
           <FormErrorSummary message={titleMine ? titleState.formError : null} fieldErrors={titleMine ? titleState.fieldErrors : undefined} />
           {titleMine && titleState.status === "success" && (
@@ -414,16 +414,23 @@ export function CalculationEditor({
         </form>
       </header>
 
-      <TaxSettingsPanel
-        headerFacts={headerFacts}
-        calculationId={header.id}
-        value={header.tax_input_snapshot}
-        fixedPriceScopeRows={fixedPriceScopeRows}
-      />
+      <div className="hidden lg:block">
+        {calcTotal.ok && view ? (
+          <TotalsSummary total={calcTotal.value} view={view} />
+        ) : (
+          <TotalsFailure />
+        )}
+      </div>
 
-      {/* Workspace: sections (left/center) + totals summary (right on desktop). */}
-      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-        <div className="flex min-w-0 flex-1 flex-col gap-4">
+      {/* Full-width workspace, without a side rail competing with editable columns. */}
+      <div className="flex min-w-0 flex-col gap-6">
+        <div className="flex min-w-0 flex-col gap-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-section font-medium text-text-primary">Kalkylrader</h2>
+            <span className="text-micro uppercase tabular-nums text-text-tertiary">
+              {sections.length} {sections.length === 1 ? "sektion" : "sektioner"} · {activeRowCount} {activeRowCount === 1 ? "rad" : "rader"}
+            </span>
+          </div>
           {sectionReorderError && (
             <p
               role="alert"
@@ -453,51 +460,53 @@ export function CalculationEditor({
           ) : (
             sections.map((section, index) => (
               <div key={section.id} className="flex flex-col gap-2">
-                <div className="flex items-center gap-2">
-                  <form {...reorderOperation.formProps} action={sectionReorderAction}>{reorderOperation.recovery}
-                    <input
-                      type="hidden"
-                      name="calculation_id"
-                      value={header.id}
-                    />
-                    <input
-                      type="hidden"
-                      name="ordered_section_ids"
-                      value={moveUp(orderedSectionIds, index).join(",")}
-                    />
-                    <button
-                      type="submit"
-                      aria-label="Flytta sektion upp"
-                      data-testid="section-move-up"
-                      disabled={index === 0}
-                      className="min-h-control-lg min-w-control-lg rounded-control border border-border-strong px-2 py-1 text-caption text-text-secondary hover:bg-sunken disabled:bg-inset disabled:text-text-disabled focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
-                    >
-                      ↑
-                    </button>
-                  </form>
-                  <form {...reorderOperation.formProps} action={sectionReorderAction}>{reorderOperation.recovery}
-                    <input
-                      type="hidden"
-                      name="calculation_id"
-                      value={header.id}
-                    />
-                    <input
-                      type="hidden"
-                      name="ordered_section_ids"
-                      value={moveDown(orderedSectionIds, index).join(",")}
-                    />
-                    <button
-                      type="submit"
-                      aria-label="Flytta sektion ned"
-                      data-testid="section-move-down"
-                      disabled={index === sections.length - 1}
-                      className="min-h-control-lg min-w-control-lg rounded-control border border-border-strong px-2 py-1 text-caption text-text-secondary hover:bg-sunken disabled:bg-inset disabled:text-text-disabled focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
-                    >
-                      ↓
-                    </button>
-                  </form>
-                </div>
                 <SectionEditor
+                  reorderControls={
+                    <div className="flex min-w-0 flex-wrap items-center gap-2 [&>form]:min-w-0">
+                      <form {...reorderOperation.formProps} action={sectionReorderAction}>{reorderOperation.recovery}
+                        <input
+                          type="hidden"
+                          name="calculation_id"
+                          value={header.id}
+                        />
+                        <input
+                          type="hidden"
+                          name="ordered_section_ids"
+                          value={moveUp(orderedSectionIds, index).join(",")}
+                        />
+                        <button
+                          type="submit"
+                          aria-label="Flytta sektion upp"
+                          data-testid="section-move-up"
+                          disabled={index === 0}
+                          className="min-h-control-lg min-w-control-lg rounded-control border border-border-strong px-2 py-1 text-caption text-text-secondary hover:bg-sunken disabled:bg-inset disabled:text-text-disabled focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+                        >
+                          ↑
+                        </button>
+                      </form>
+                      <form {...reorderOperation.formProps} action={sectionReorderAction}>{reorderOperation.recovery}
+                        <input
+                          type="hidden"
+                          name="calculation_id"
+                          value={header.id}
+                        />
+                        <input
+                          type="hidden"
+                          name="ordered_section_ids"
+                          value={moveDown(orderedSectionIds, index).join(",")}
+                        />
+                        <button
+                          type="submit"
+                          aria-label="Flytta sektion ned"
+                          data-testid="section-move-down"
+                          disabled={index === sections.length - 1}
+                          className="min-h-control-lg min-w-control-lg rounded-control border border-border-strong px-2 py-1 text-caption text-text-secondary hover:bg-sunken disabled:bg-inset disabled:text-text-disabled focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+                        >
+                          ↓
+                        </button>
+                      </form>
+                    </div>
+                  }
                   headerFacts={headerFacts}
                   section={section}
                   calculationId={header.id}
@@ -549,31 +558,31 @@ export function CalculationEditor({
               type="button"
               data-testid="add-section"
               onClick={() => setShowAddSection(true)}
-              className="min-h-control-lg min-w-control-lg self-start rounded-control border border-dashed border-border-strong px-4 py-2 text-body text-text-secondary hover:bg-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+              className="inline-flex min-h-control-lg min-w-control-lg items-center gap-2 self-start rounded-control border border-border-default bg-card px-4 py-2 text-label font-medium text-text-primary hover:bg-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
             >
-              Lägg till sektion
+              <span aria-hidden="true">＋</span> Lägg till sektion
             </button>
           )}
         </div>
 
-        {/* One mounted quote owner; only the stateless summaries have viewport variants. */}
-        <div className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-6 lg:w-80 lg:shrink-0">
-          <div className="hidden flex-col gap-4 lg:flex">
-            {calcTotal.ok && view ? (
-              <TotalsSummary total={calcTotal.value} view={view} />
-            ) : (
-              <TotalsFailure />
-            )}
-            <ReadinessSummary report={readinessReport} />
-          </div>
-          <div className="flex flex-col gap-4 lg:hidden">
-            {calcTotal.ok && view ? (
-              <TotalsSummary total={calcTotal.value} view={view} inline />
-            ) : (
-              <TotalsFailure inline />
-            )}
-            <ReadinessSummary report={readinessReport} inline />
-          </div>
+        <div className="lg:hidden">
+          {calcTotal.ok && view ? (
+            <TotalsSummary total={calcTotal.value} view={view} inline />
+          ) : (
+            <TotalsFailure inline />
+          )}
+        </div>
+
+        <TaxSettingsPanel
+          headerFacts={headerFacts}
+          calculationId={header.id}
+          value={header.tax_input_snapshot}
+          fixedPriceScopeRows={fixedPriceScopeRows}
+        />
+
+        {/* One mounted quote owner at every width, alongside its actual readiness report. */}
+        <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          <ReadinessSummary report={readinessReport} />
           <PreQuotePreview
             confirmDeparture={confirmDeparture}
             detail={detail}
@@ -627,10 +636,7 @@ function TotalsFailure({ inline = false }: { readonly inline?: boolean }) {
       data-testid="totals-summary-error"
       data-inline={inline ? "true" : "false"}
       aria-label="Summering kunde inte beräknas"
-      className={[
-        "flex flex-col gap-2 rounded-card border border-risk-text bg-risk-surface p-4",
-        inline ? "" : "lg:sticky lg:top-6",
-      ].join(" ")}
+      className="flex flex-col gap-2 rounded-card border border-risk-text bg-risk-surface p-4"
     >
       <h2 className="text-section font-medium text-risk-text">Summering</h2>
       <p className="text-label text-risk-text">

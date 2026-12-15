@@ -11,7 +11,7 @@
  * ordered-id array (pure `ordering.ts`) and sends it to `reorderRows` (R-503) — never a
  * client loop of single UPDATEs.
  */
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useEditorOperation } from "./CalculationList";
 import { projectEditorFacts, SECTION_FACTS, ROW_FACTS } from "@/features/calculations/editor-operation";
 import { FormErrorSummary, SelectField, TextField } from "@/components/crm/FormField";
@@ -43,6 +43,7 @@ const DISPLAY_MODE_OPTIONS = [
 ] as const;
 
 export function SectionEditor({
+  reorderControls,
   headerFacts,
   section,
   calculationId,
@@ -51,6 +52,7 @@ export function SectionEditor({
   policyEffectiveDate,
   canAddRow,
 }: {
+  readonly reorderControls: ReactNode;
   readonly headerFacts: Record<string, unknown>;
   readonly section: CalculationSectionRow;
   readonly calculationId: string;
@@ -127,11 +129,27 @@ export function SectionEditor({
     <section
       data-testid="section-editor"
       aria-label={section.title ?? "Namnlös sektion"}
-      className="flex flex-col gap-4 rounded-card border border-border-default bg-card p-4"
+      className="flex min-w-0 flex-col gap-4 rounded-card border border-border-subtle bg-card p-4"
     >
-      <h2 data-testid="section-title" className="-mx-4 -mt-4 rounded-t-card border-t border-border-strong bg-active px-4 py-3 text-section font-medium text-text-primary">
-        {section.title ?? "Namnlös sektion"}
-      </h2>
+      <header className="-mx-4 -mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border-default px-4 py-3">
+        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h2 data-testid="section-title" className="min-w-0 text-section font-medium text-text-primary">
+            {section.title ?? "Namnlös sektion"}
+          </h2>
+          <span className="text-caption uppercase tracking-wide text-text-tertiary">
+            {section.rows.length} {section.rows.length === 1 ? "rad" : "rader"}
+          </span>
+        </div>
+        {sectionTotal.ok && (
+          <p className="text-table tabular-nums text-text-secondary">
+            Sektionssumma:{" "}
+            <span data-testid="section-total" className="font-medium text-text-primary">
+              {oreToKronorString(sectionTotal.value.grossOre)} kr
+            </span>
+          </p>
+        )}
+        {reorderControls}
+      </header>
 
       {lifecycleError && (
         <p
@@ -155,7 +173,7 @@ export function SectionEditor({
             Sektionen har sparats.
           </p>
         )}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end [&>div]:min-w-0">
           <TextField
             name="title"
             label="Sektionstitel"
@@ -169,8 +187,6 @@ export function SectionEditor({
             error={rerr("display_mode")}
             options={[...DISPLAY_MODE_OPTIONS]}
           />
-        </div>
-        <div className="flex justify-end">
           <button
             type="submit"
             disabled={renamePending}
@@ -183,14 +199,17 @@ export function SectionEditor({
 
       {/* Rows. */}
       <div className="flex flex-col gap-3">
-        <h3 className="text-section font-medium text-text-secondary">Rader</h3>
+        <h3 className="sr-only">Rader</h3>
         {!hasRows ? (
           <p className="text-label text-text-secondary">Inga rader ännu i den här sektionen.</p>
         ) : (
-          <ul className="flex flex-col gap-3">
+          <ul className="-mx-4 divide-y divide-border-default border-y border-border-default">
             {section.rows.map((row, index) => (
-              <li key={row.id} className="flex flex-col gap-2">
-                <div className="flex items-center gap-2">
+              <li key={row.id} className="grid min-w-0 grid-cols-1 items-start gap-3 px-4 py-3 xl:grid-cols-[fit-content(28%)_minmax(0,1fr)]">
+                <div className="flex min-w-0 flex-wrap items-center gap-2 [&>form]:min-w-0 xl:grid xl:grid-cols-2 xl:gap-1 xl:[&_button[type=submit]]:min-h-control-md xl:[&_button[type=submit]]:min-w-control-md">
+                  <span className="mr-auto text-micro uppercase tabular-nums text-text-tertiary xl:col-span-2">
+                    Rad {index + 1}
+                  </span>
                   <form {...reorderOperation.formProps} action={reorderAction}>{reorderOperation.recovery}
                     <input type="hidden" name="section_id" value={section.id} />
                     <input type="hidden" name="calculation_id" value={calculationId} />
@@ -249,15 +268,6 @@ export function SectionEditor({
           </ul>
         )}
 
-        {sectionTotal.ok && (
-          <p className="text-label text-text-secondary">
-            Sektionssumma:{" "}
-            <span data-testid="section-total" className="font-medium">
-              {oreToKronorString(sectionTotal.value.grossOre)} kr
-            </span>
-          </p>
-        )}
-
         {showAddRow && canAddRow ? (
           <RowEditor
                   headerFacts={headerFacts}
@@ -274,9 +284,9 @@ export function SectionEditor({
             data-testid="add-row"
             disabled={!canAddRow}
             onClick={() => setShowAddRow(true)}
-            className="min-h-control-lg min-w-control-lg self-start rounded-control border border-dashed border-border-strong px-3 py-2 text-body text-text-secondary hover:bg-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink disabled:cursor-not-allowed disabled:bg-inset disabled:text-text-disabled"
+            className="inline-flex min-h-control-lg min-w-control-lg items-center gap-2 self-start rounded-control px-3 py-2 text-label font-medium text-text-secondary hover:bg-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink disabled:cursor-not-allowed disabled:bg-inset disabled:text-text-disabled"
           >
-            Lägg till rad
+            <span aria-hidden="true">＋</span> Lägg till rad
           </button>
         )}
       </div>

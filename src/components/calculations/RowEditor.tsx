@@ -335,7 +335,13 @@ export function RowEditor({
     <form {...rowOperation.formProps}
       action={formAction}
       data-testid={isUpdate ? "row-edit-form" : "row-create-form"}
-      className="flex min-w-0 flex-col gap-4 rounded-card border border-border-default bg-inset p-4"
+      className={[
+        "flex min-w-0 flex-col gap-3 text-table [&_label]:text-caption",
+        "[&_input[type=text]]:border [&_input[type=text]]:border-border-default [&_input[type=text]]:bg-page",
+        "[&_select]:border [&_select]:border-border-default [&_select]:bg-page",
+        "xl:[&_input[type=text]]:min-h-control-md xl:[&_input[type=text]]:px-2 xl:[&_input[type=text]]:py-1 xl:[&_input[type=text]]:text-table",
+        "xl:[&_select]:min-h-control-md xl:[&_select]:px-2 xl:[&_select]:py-1 xl:[&_select]:text-table",
+      ].join(" ")}
       noValidate
     >{rowOperation.recovery}
       {/* Hidden routing fields so the action can target the section + revalidate the calc. */}
@@ -394,7 +400,13 @@ export function RowEditor({
         <input type="hidden" name="source_clear" value="true" />
       )}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div className="grid min-w-0 grid-cols-1 gap-2.5 tabular-nums sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[minmax(0,2fr)_minmax(0,1.3fr)_repeat(2,minmax(0,0.8fr))_repeat(4,minmax(0,1fr))_minmax(0,1.4fr)] [&>div]:min-w-0 [&_input:not([name=unit])]:text-right">
+        <div className="flex flex-col gap-1">
+          <span className="text-caption font-medium text-text-secondary">Beskrivning</span>
+          <span className="break-words text-label font-medium text-text-primary xl:py-1.5">
+            {row ? row.description || row.label || "—" : "Ny rad"}
+          </span>
+        </div>
         <SelectField
           name="row_type"
           label="Radtyp"
@@ -453,6 +465,20 @@ export function RowEditor({
           )}
           error={err("vat_percent")}
         />
+        {lineTotal && lineTotal.ok && lineDisplay && (
+          <p className="flex min-w-0 flex-col gap-1 text-caption text-text-secondary xl:text-right">
+            Radsumma
+            <span data-testid="row-line-total" className="text-ds-14 font-medium text-text-primary xl:pt-1.5">
+              {oreToKronorString(lineDisplay.primaryOre)} kr
+            </span>
+            <span data-testid="row-line-total-qualifier" className="text-caption text-text-tertiary">
+              {posture === "company_excl" ? "(exkl. moms)" : "(inkl. moms)"}
+            </span>
+          </p>
+        )}
+      </div>
+
+      <div className="grid min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3 [&>div]:min-w-0">
         <SelectField
           name="vat_type"
           label="Momstyp"
@@ -478,42 +504,42 @@ export function RowEditor({
             ...deductionClassificationOptions,
           ]}
         />
+
+        {/* Pricing-source selection (Story 5.3, AC1/AC2/AC6). Offered for labor (work roles)
+            and material (articles); "manual / no source" is always available + the default.
+            Picking a source prefills the price above; the provenance line explains where the
+            price came from (read from the row's FROZEN captured columns, never a live re-read).
+            Swedish labels only — NO öre/supplier/import jargon. */}
+        {(rowType === "labor" || rowType === "material") && (
+          <div className="flex flex-col gap-2">
+            <SelectField
+              key={`source-${rowType}`}
+              name="row_source_ref"
+              testId="row-source-select"
+              label={rowType === "labor" ? "Prislista (arbetsroll)" : "Prislista (artikel)"}
+              defaultValue={sourceValue}
+              options={sourceSelectOptions}
+              onChange={onSourceChange}
+            />
+            {provenance && provenance.name && (
+              <p
+                data-testid="row-source-provenance"
+                className="text-caption text-text-secondary"
+              >
+                Källa: <span className="font-medium">{provenance.name}</span>
+                {provenance.priceOre != null && (
+                  <> · {oreToKronorString(provenance.priceOre)} kr</>
+                )}
+                {provenance.capturedAt && (
+                  <> · v. {provenance.capturedAt.slice(0, 10)}</>
+                )}
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Pricing-source selection (Story 5.3, AC1/AC2/AC6). Offered for labor (work roles)
-          and material (articles); "manual / no source" is always available + the default.
-          Picking a source prefills the price above; the provenance line explains where the
-          price came from (read from the row's FROZEN captured columns, never a live re-read).
-          Swedish labels only — NO öre/supplier/import jargon. */}
-      {(rowType === "labor" || rowType === "material") && (
-        <div className="flex flex-col gap-2">
-          <SelectField
-            key={`source-${rowType}`}
-            name="row_source_ref"
-            testId="row-source-select"
-            label={rowType === "labor" ? "Prislista (arbetsroll)" : "Prislista (artikel)"}
-            defaultValue={sourceValue}
-            options={sourceSelectOptions}
-            onChange={onSourceChange}
-          />
-          {provenance && provenance.name && (
-            <p
-              data-testid="row-source-provenance"
-              className="text-caption text-text-secondary"
-            >
-              Källa: <span className="font-medium">{provenance.name}</span>
-              {provenance.priceOre != null && (
-                <> · {oreToKronorString(provenance.priceOre)} kr</>
-              )}
-              {provenance.capturedAt && (
-                <> · v. {provenance.capturedAt.slice(0, 10)}</>
-              )}
-            </p>
-          )}
-        </div>
-      )}
-
-      <fieldset className="flex flex-wrap gap-4">
+      <fieldset className="flex min-w-0 flex-wrap gap-x-5 gap-y-1">
         <legend className="sr-only">Synlighet, fakturainkludering och tillval</legend>
         <FlagField name="is_hidden" label="Dold rad" defaultChecked={checked("is_hidden", row?.is_hidden ?? false)} />
         <FlagField
@@ -539,44 +565,34 @@ export function RowEditor({
         />
       </fieldset>
 
-      <TextField
-        name="label"
-        label="Etikett (visas i offert)"
-        defaultValue={v("label", row?.label ?? "")}
-        error={err("label")}
-      />
-      <TextField
-        name="description"
-        label="Beskrivning (visas i offert)"
-        defaultValue={v("description", row?.description ?? "")}
-        error={err("description")}
-      />
-      <TextField
-        name="internal_note"
-        label="Intern notering"
-        defaultValue={v("internal_note", row?.internal_note ?? "")}
-        error={err("internal_note")}
-      />
-      <TextField
-        name="quote_note"
-        label="Notering i offert"
-        defaultValue={v("quote_note", row?.quote_note ?? "")}
-        error={err("quote_note")}
-      />
+      <div className="grid min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-4 [&>div]:min-w-0">
+        <TextField
+          name="label"
+          label="Etikett (visas i offert)"
+          defaultValue={v("label", row?.label ?? "")}
+          error={err("label")}
+        />
+        <TextField
+          name="description"
+          label="Beskrivning (visas i offert)"
+          defaultValue={v("description", row?.description ?? "")}
+          error={err("description")}
+        />
+        <TextField
+          name="internal_note"
+          label="Intern notering"
+          defaultValue={v("internal_note", row?.internal_note ?? "")}
+          error={err("internal_note")}
+        />
+        <TextField
+          name="quote_note"
+          label="Notering i offert"
+          defaultValue={v("quote_note", row?.quote_note ?? "")}
+          error={err("quote_note")}
+        />
+      </div>
 
-      {lineTotal && lineTotal.ok && lineDisplay && (
-        <p className="text-label text-text-secondary">
-          Radsumma:{" "}
-          <span data-testid="row-line-total" className="font-medium">
-            {oreToKronorString(lineDisplay.primaryOre)} kr
-          </span>{" "}
-          <span data-testid="row-line-total-qualifier" className="text-caption text-text-tertiary">
-            {posture === "company_excl" ? "(exkl. moms)" : "(inkl. moms)"}
-          </span>
-        </p>
-      )}
-
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2 xl:[&_button]:min-h-control-md xl:[&_button]:py-1 xl:[&_button]:text-label">
         <button
           type="submit"
           disabled={pending}

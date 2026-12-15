@@ -29,6 +29,16 @@ followup_review_recommended: true
 
 # Story 35.8: Calculation Editor And Review
 
+## Owner amendment · 15 December 2026 · PR #168
+
+The visual target is **Jobb → PRJ-2026-0184, Byte av alla armaturer → Kalkyl**, populated, no rows selected. See `docs/design/claude-design/v1/handoff/Verksamhetssystem.dc.html` (`fas1`, lines 784–989, populated sections at 4684, phase selector at 8539) and the sibling `design-system-source/components/core/Metric.jsx`. Compare that state with **Kalkyler → open a populated calculation** at `/calculations/[calculationId]` on the exact Preview. Production keeps its own authorized record and route.
+
+1. Replace the narrow sticky summary and stacked desktop row forms with the export’s full-width rhythm, a horizontal metric strip, section headers with counts and compact aligned row fields. Keep the 360×640 layout stacked with accessible controls and errors.
+2. Show the authoritative net, VAT and gross totals. The existing engine supplies no equivalent cost-by-type, profit or margin projection. Omit those metrics, simulated presence, import, unsupported drag operations and fictitious job phases. Keep explicit save/cancel, keyboard reorder, tax settings, attached files, readiness and a single quote preview.
+3. Preserve AC1–AC7 functional safeguards, including permissions, integer öre, tax, review invalidation, departure protection and server-confirmed outcomes. Run applicable Strict checks under `docs/process/mvp.md`. Pair the current Preview with the export above for Rasmus to check rows, save/cancel and quote preview. Owner OK remains outstanding.
+
+The status and proof records below describe earlier checkpoints. The current MVP policy governs verification and acceptance.
+
 ## Status
 
 `in-review`: presentation source and eight earlier product corrections are written and independently reviewed. Different independent High changed-case review returned no findings on the earlier frozen hosted corrective delta; actual509 subsequently passed28/30 design cases, with both Forward cases failing both attempts. Different independent High review returned no findings on the earlier frozen native Forward witness/loading/revocation source. Actual420 subsequently passed30/34 design cases, including both loading cases; Forward2 and revoked2 failed both attempts. The strict accepted-event sequence and static fixture-import corrections below are source/static only and **UNRUN** on a new candidate, pending different High changed-case review. This technical source checkpoint is not final Build Auto completion. `development_complete=false`; `release_ready=false`; `followup_review_recommended=true`. Remaining Phase6 proof and the two compatibility prerequisites below remain unpassed.
@@ -88,12 +98,15 @@ Refreshed for the finite three-file loading correction on state-only route a446c
 
 ### Connected list and editor composition
 
-The existing consumers now use accepted semantic tokens, 44px actions and phone stacking. Local search filters only the already-authorized rows, preserving their original destination and identity; failed reads do not become empty/no-match results (AC1/AC4/AC6).
+For the December amendment, compare the export’s selected calculation with the metric strip and row grid. Controls stack on phones with 44px targets. Local search filters only the already-authorized rows, preserving their original destination and identity; failed reads do not become empty/no-match results (AC1/AC4/AC6).
 
 - `src/components/calculations/CalculationList.tsx:54` — `const visibleRows`: filters current authorized title/customer projections.
 - `src/components/calculations/CalculationList.tsx:207` — `Inga träffar`: distinguishes filtered results and offers reset.
-- `src/components/calculations/CalculationEditor.tsx:425` — `lg:flex-row`: retains responsive editor/summary composition.
-- `src/components/calculations/CalculationEditor.tsx:337` — `min-h-control-lg min-w-control-lg`: loaded return link retains a 44px target.
+- `src/components/calculations/CalculationEditor.tsx:417` — `hidden lg:block`: desktop metrics precede the full-width workspace.
+- `src/components/calculations/TotalsSummary.tsx:38` — `summary-net`: displays engine results in the responsive metric strip.
+- `src/components/calculations/SectionEditor.tsx:136` — `section-title`: keeps record identity separate from counts, sum and reorder controls.
+- `src/components/calculations/RowEditor.tsx:403` — `tabular-nums`: aligns pricing fields while retaining labeled inputs and associated errors.
+- `src/components/calculations/CalculationEditor.tsx:336` — `min-h-control-lg min-w-control-lg`: loaded return link retains a 44px target.
 - `src/app/(app)/calculations/[calculationId]/page.tsx:66` — `min-h-control-lg min-w-control-lg`: failed-read return link retains a 44px target.
 - `src/app/(app)/calculations/[calculationId]/page.tsx:89` — `min-h-control-lg min-w-control-lg`: not-found return link retains a 44px target.
 
@@ -101,15 +114,15 @@ The existing consumers now use accepted semantic tokens, 44px actions and phone 
 
 Existing FormErrorSummary already supports field links, so callers supply their real errors rather than adding another summary primitive. Corrections #6/#7 target the genuine fixed-price checkbox by unique ID while preserving its same-name hidden companion and submitted semantics; associated errors enable the guarded focus path. Correction #9 enlarges the existing associated row label without changing selection. The native confirmation retains Cancel entry, Escape, trigger restoration and its unique consequence description (#10). Hosted evidence exposed endpoint wrapping failure; the corrective handler wraps only Tab from Confirm and Shift+Tab from Cancel, preserving native modal behavior and all original focus assertions (AC4/AC5). Its new-candidate behavior remains unverified.
 
-- `src/components/calculations/RowEditor.tsx:371` — `fieldErrors={mine ? state.fieldErrors : undefined}`: exposes actual correction links.
+- `src/components/calculations/RowEditor.tsx:377` — `fieldErrors={mine ? state.fieldErrors : undefined}`: exposes actual correction links.
 - `src/components/calculations/CalculationList.tsx:345` — `Validation focus`: High correction #5 limits focus to the still-current submitted draft and focus owner; presentation-only request capture and blur cleanup are below.
-- `src/components/calculations/SectionEditor.tsx:82` — `const dialog`: opens native confirmation and retains its invoking trigger.
-- `src/components/calculations/SectionEditor.tsx:308` — `onKeyDown`: wraps only the two local keyboard endpoints.
-- `src/components/calculations/SectionEditor.tsx:318` — `role="alertdialog"`: names the existing section-removal decision.
+- `src/components/calculations/SectionEditor.tsx:84` — `const dialog`: opens native confirmation and retains its invoking trigger.
+- `src/components/calculations/SectionEditor.tsx:318` — `onKeyDown`: wraps only the two local keyboard endpoints.
+- `src/components/calculations/SectionEditor.tsx:328` — `role="alertdialog"`: names the existing section-removal decision.
 - `src/components/calculations/TaxSettingsPanel.tsx:202` — `[genuineFixedPriceControlId]`: summary correction resolves the visible checkbox by ID.
 - `src/components/calculations/TaxSettingsPanel.tsx:404` — `aria-describedby`: links the invalid checkbox to its unique inline error.
 - `src/components/calculations/TaxSettingsPanel.tsx:465` — `min-h-control-lg`: associated row labels retain 44px targets.
-- `src/components/calculations/SectionEditor.tsx:321` — `aria-describedby={archiveConsequenceId}`: exposes the removal consequence as the dialog description.
+- `src/components/calculations/SectionEditor.tsx:331` — `aria-describedby={archiveConsequenceId}`: exposes the removal consequence as the dialog description.
 - `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:387` — `E35-8-T-focus-dialog`: retains wrap, description, Escape, restoration and persisted-row assertions.
 
 ### Protected departure — High fix author
@@ -122,8 +135,8 @@ Mounted roots aggregate conservative dirty and protected-operation markers for o
 - `src/components/calculations/CalculationList.tsx:133` — `showCreate && createOperation.hasDraftChanges`: correction #3 exposes ordinary create dirtiness only while controls remain mounted, keeping operation protection independent.
 - `src/components/calculations/CalculationList.tsx:285` — `function confirmMatchingDraft`: existing revision equality is unchanged; marker exposure at the return does not alter it.
 - `src/components/calculations/CalculationList.tsx:384` — `const hasProtectedOperation`: separates pending/recovery/retained-handle protection from conservative draft state without changing authority.
-- `src/components/calculations/CalculationEditor.tsx:118` — `const confirmDeparture`: aggregates all mounted editor drafts, with owned-link capture and the single preview callback below.
-- `src/components/calculations/CalculationEditor.tsx:559` — `One mounted quote owner`: correction #4 keeps one controller across responsive placement; only stateless summaries have viewport variants.
+- `src/components/calculations/CalculationEditor.tsx:117` — `const confirmDeparture`: aggregates all mounted editor drafts, with owned-link capture and the single preview callback below.
+- `src/components/calculations/CalculationEditor.tsx:583` — `One mounted quote owner`: one quote controller and readiness report serve both layouts.
 - `src/components/calculations/PreQuotePreview.tsx:103` — `createState.status`: once-per-confirmed-result automatic departure uses the aggregate root decision; the checked destination stays accessible after cancel.
 - `src/components/calculations/PreQuotePreview.tsx:203` — `const closing`: protects preview-form unmount before changing reviewed proof or visibility.
 

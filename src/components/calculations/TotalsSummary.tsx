@@ -21,7 +21,7 @@ export function TotalsSummary({
 }: {
   readonly total: SectionTotal;
   readonly view: VatDisplayView;
-  /** True → render as an inline block (narrow viewport) rather than a sticky side panel. */
+  /** True for the narrow summary below the workspace. */
   readonly inline?: boolean;
 }) {
   return (
@@ -29,28 +29,25 @@ export function TotalsSummary({
       data-testid="totals-summary"
       data-inline={inline ? "true" : "false"}
       aria-label="Summering"
-      className={[
-        "flex flex-col gap-3 rounded-card border border-border-default bg-sunken p-4",
-        inline ? "" : "lg:sticky lg:top-6",
-      ].join(" ")}
+      className="flex min-w-0 flex-col gap-3"
     >
       <h2 className="text-section font-medium text-text-primary">Summering</h2>
-      <dl className="flex flex-col gap-3 text-label tabular-nums">
-        <div className="flex items-center justify-between">
-          <dt className="text-text-secondary">Netto (exkl. moms)</dt>
-          <dd data-testid="summary-net" className="font-semibold text-text-primary">
+      <dl className="grid min-w-0 grid-cols-1 divide-y divide-border-subtle rounded-sheet border border-border-subtle bg-card tabular-nums sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+        <div className="min-w-0 p-4 lg:p-5">
+          <dt className="text-micro uppercase text-text-tertiary">Netto (exkl. moms)</dt>
+          <dd data-testid="summary-net" className="mt-1.5 text-ds-24 leading-tight font-semibold tracking-tight text-text-primary">
             {oreToKronorString(total.netOre)} kr
           </dd>
         </div>
-        <div className="flex items-center justify-between">
-          <dt className="text-text-secondary">Moms</dt>
-          <dd data-testid="summary-vat" className="font-semibold text-text-primary">
+        <div className="min-w-0 p-4 lg:p-5">
+          <dt className="text-micro uppercase text-text-tertiary">Moms</dt>
+          <dd data-testid="summary-vat" className="mt-1.5 text-ds-24 leading-tight font-semibold tracking-tight text-text-primary">
             {oreToKronorString(total.vatOre)} kr
           </dd>
         </div>
-        <div className="flex items-center justify-between border-t border-border-default pt-2">
-          <dt className="text-text-primary">Totalt (inkl. moms)</dt>
-          <dd data-testid="summary-gross" className="font-semibold text-text-primary">
+        <div className="min-w-0 p-4 lg:p-5">
+          <dt className="text-micro uppercase text-text-tertiary">Totalt (inkl. moms)</dt>
+          <dd data-testid="summary-gross" className="mt-1.5 text-ds-24 leading-tight font-semibold tracking-tight text-text-primary">
             {oreToKronorString(total.grossOre)} kr
           </dd>
         </div>
