@@ -202,13 +202,14 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
       await expect(retry).toHaveAttribute("href", "/customers");
       await waitForHydrated(retry);
 
-      // A new held attempt proves the actual link starts a fresh server read,
-      // rather than accepting a cached failure or substituting page.reload().
+      // Locator assertions wait for pending navigation, which itself needs our release.
+      const failedDocument = await retry.evaluateHandle(link => link.ownerDocument);
       const attempt = arm("hold");
       hold = attempt;
       let clickStarted = false;
       page.on("requestfinished", recordRetryFinished);
-      retryFinished = page.waitForRequest(request => clickStarted && request.method() === "GET"
+      retryFinished = page.waitForRequest(request => clickStarted && request.isNavigationRequest()
+        && request.frame() === page.mainFrame() && request.method() === "GET"
         && customersUrl?.(new URL(request.url())) === true && !isPrefetch(request), { timeout: 15_000 })
         .then(async request => {
           selectedRetry = request;
@@ -218,8 +219,7 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
           retryStage.responseSeen = true;
           retryStage.responseOk = response.ok();
           retryStage.finished = await response.finished() === null;
-          // Headers may arrive during the hold. Only the exact request's terminal
-          // event records whether it finished after release.
+          // Headers may arrive during the hold. Credit only the exact terminal event.
           retryConfirmed = retryCompletions.get(request) === true && retryStage.responseOk && retryStage.finished;
           return retryStage.finished;
         }).catch(() => false);
@@ -228,9 +228,9 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
       await retry.click({ noWaitAfter: true });
       await expect.poll(() => retryObserved).toBe(true);
       await expect.poll(() => readControl(attempt.held) === "held").toBe(true);
-      await expect(page.getByTestId("customers-table-body")).toHaveCount(0);
+      expect(await failedDocument.evaluate(doc => doc.querySelectorAll('[data-testid="customers-table-body"]').length)).toBe(0);
       releaseHold(attempt);
-
+      await failedDocument.dispose();
       await expect(page).toHaveURL(/\/customers$/);
       await expect(page.getByTestId("customers-failed")).toHaveCount(0);
       await expect(page.getByTestId("customers-empty")).toHaveCount(0);
