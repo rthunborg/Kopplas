@@ -97,7 +97,7 @@ class ParallelCli(unittest.TestCase):
                                                 'spec/' + story_id + '.md',
                                                 '_bmad-output/auto-bmad/state/' +
                                                 story_id + '.yaml'],
-            'conflict_domains': [], 'contracts': ['contract-' + story_id],
+            'conflict_domains': ['module:fixture-' + story_id], 'contracts': ['contract-' + story_id],
             'requires_contracts': [], 'risk_domains': ['ordinary'],
             'required_checks': ['unit'],
         }
@@ -427,12 +427,14 @@ class ParallelCli(unittest.TestCase):
 
     def test_current_helper_amends_existing_work_without_touching_original_plan(self):
         self.plan['stories'][1]['write_paths'].append('src/shared/required.txt')
+        self.plan['stories'][1]['conflict_domains'].append('resource:shared-db')
         self.planfile = self.json_file('plan', self.plan)
         self.cli('init'); self.claim('a')
         original = self.worker_evidence('a')
         self.cli('block', story='a', worker='worker-a', generation=1,
                  reason='Frozen approved scope missing one required path')
         request = self.amendment_request(original['result_sha'])
+        request['add_conflict_domains']=['resource:shared-db']
         artifact = self.planfile.read_bytes()
         workflow = self.cli('version')['workflow_version']
         assignment = self.cli('amend-blocked', story='a', worker='worker-a', generation=1,
@@ -450,7 +452,7 @@ class ParallelCli(unittest.TestCase):
         current = self.cli('heartbeat', story='a', worker='worker-a', generation=2)
         self.assertIn('src/shared/required.txt', current['story']['write_paths'])
         self.cli('claim', story='b', worker='worker-b', branch=self.worker_branches['b'],
-                 worktree=self.workers['b'], failure='semantic conflict')
+                 worktree=self.workers['b'], failure='Shared resource')
         self.assignments['a'] = current
         self.write(self.workers['a'], 'src/shared/required.txt', 'Required admitted fixture fix\n')
         self.submit('a', self.worker_evidence('a'))

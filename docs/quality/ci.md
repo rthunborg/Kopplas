@@ -65,8 +65,7 @@ bundle containment remain required. The synthetic recovery Storage proof also
 remains required because it checks protected-row and byte integrity directly.
 Relevant new consequential defects still require focused regression evidence.
 
-Exhaustive UI journeys, dashboard proxy/fixture diagnostics and visual comparison
-are deferred from ordinary progression. A deliberate checkpoint dispatch with
+Use [MVP policy](../process/mvp.md). Retain Strict functional checks. UI-only verification is retired. A deliberate checkpoint dispatch with
 `release_validation=true` runs the full browser suite instead of smoke and adds
 `dashboard-e2e`. Its skipped state on ordinary runs is intentional. This option
 validates only; it does not authorize preview deployment, merge, production
@@ -255,12 +254,9 @@ code trusted or permit privileged secrets to be passed to it.
 - [branching-and-pr-policy.md](../process/branching-and-pr-policy.md) — PR requirements and merge gates.
 - architecture.md §18 (Test Strategy + Test Infrastructure Decisions), §19 (CI And Quality Gates).
 
-## CI performance and focused feedback
+## CI feedback
 
-Use [Fast CI feedback and cold-start diagnosis](ci-performance.md) for focused
-check selection, safe cache/fixture reuse, the early production entry-screen
-lane, timing evidence and the PR #109 integration boundary. Early feedback does
-not replace native required checks or affected-surface visual acceptance.
+Use the current workflow for commands. Retain the protected build, database, recovery and Strict functional jobs. Retire the entry screen and formal visual status contexts in the repository ruleset when adopting this policy. Never report a missing required check as passed.
 
 ## Qualification responsibilities and early feedback
 
@@ -281,15 +277,8 @@ poll a competing run merely because another owner is waiting.
 | CI / e2e | `node scripts/ci/with-calendar-feed-runtime.mjs browser`; ubuntu-latest pinned browser + production app; assigned test owner/observer | native-general-browser JSON/test names/counts and runtime provenance. Ordinary smoke versus opt-in full suite distinguished; success after real persistence. No next dev substitute. |
 | Auto-BMAD parallel contracts / runtime-admission | Exact workflow inline selection invoking tests/maintenance/test_admit_story35_6_runtime.py; ubuntu-latest all, windows-latest groups0/1; tool author/Coordinator observer | Path-filtered PR/push main or dispatch. Immutable source admission remains mandatory where adapter requires it. Preserve partition/selection, native executed/failed/skipped counts and first refusal, source/helper/workflow digests. |
 | Auto-BMAD parallel contracts / contracts | Actual parallel_run, parallel_cli, parallel_finalization, routing_migration, cli_delegate_windows_pid fixtures; ubuntu-latest/windows-latest; tool author/observer | Claims/recovery/integration and native CLI lifecycle evidence remain separate from real product runtime. Matrix partitions and current assertions unchanged. |
-| Frontend visual acceptance / assess | `node scripts/quality/frontend-controller.mjs hosted`; ubuntu-24.04 trusted base, Node24; independent reviewer/authenticated owner + Coordinator | Exact current-head evidence digest, actual production images desktop + connected360x640, relevant states and authenticated acceptance. Initial references need owner approval. Local N/A for docs/tooling does not waive frontend product gates. Current trusted provider setup/required binding must be verified, never presumed from this inventory. |
 
-CI diagnostic/release jobs dashboard-e2e, native-stream-probe,
-fixed-chromium-paired-probe, fixed-chromium-application-verification,
-feedback-scope and entry-ui-feedback retain their existing workflow conditions;
-they are not replacement required product proofs. Release_validation=true adds
-exhaustive browser/dashboard coverage under existing authorization. No trigger,
-fail-fast, check name, assertion, branch protection or evidence-reuse change is
-made here. Actual provider-required checks must all pass at the bound candidate.
+The manually requested release checks and diagnostic jobs do not replace required product checks. Verify current GitHub rules before merge. The owner reviews UI changes in Preview.
 
 ### Freeze and evidence envelope
 

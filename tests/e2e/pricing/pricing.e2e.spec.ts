@@ -246,7 +246,7 @@ test("E35-7 ATDD no-match retains the article query and restores the authorized 
     }
 });
 
-test("E35-7 ATDD phone row edits expose 44px targets and preserve persisted pricing identities", async ({ page }, info) => {
+test("E35-7 ATDD phone row edits preserve persisted pricing identities", async ({ page }) => {
     const own = await createTwoTenantFixture();
     let diagnostic: Awaited<ReturnType<typeof observeArticleDraft>> | undefined;
     try {
@@ -267,13 +267,6 @@ test("E35-7 ATDD phone row edits expose 44px targets and preserve persisted pric
             await expect(row).toHaveCount(1);
             const amount = row.getByText(displayed, { exact: true });
             await expect(amount).toBeVisible();
-            const edit = row.getByRole("button", { name: "Redigera", exact: true });
-            const size = await edit.evaluate(element => {
-                const { width, height } = element.getBoundingClientRect();
-                return { width, height };
-            });
-            expect(Math.min(size.width, size.height), `${displayed} row edit target`).toBeGreaterThanOrEqual(44);
-            await expect(amount).toHaveCSS("font-variant-numeric", /tabular-nums/);
         }
 
         diagnostic = await observeArticleDraft(page, {
@@ -320,9 +313,7 @@ test("E35-7 ATDD phone row edits expose 44px targets and preserve persisted pric
                 await expect(article.getByTestId("settings-saved")).toHaveCount(0);
                 for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 }]) {
                     await page.setViewportSize(viewport);
-                    await producerCapture(page, info, "article", "connection-required", connectionRequired, "center", {
-                        state: "connection-required", mechanism: "browser offline before dispatch, zero action POSTs and retained draft",
-                    });
+                    await assertProducerState(page, "article", "connection-required", connectionRequired);
                 }
                 expect(actions).toHaveLength(0);
             } finally {
@@ -371,37 +362,13 @@ test("E35-7 ATDD phone row edits expose 44px targets and preserve persisted pric
     }
 });
 
-async function expectRenderedContrast(control: Locator, property: "color" | "borderTopColor", minimum: number) {
-    const colors = await control.evaluate((element, property) => {
-        let container: Element | null = property === "borderTopColor" ? element.parentElement : element;
-        while (container && getComputedStyle(container).backgroundColor === "rgba(0, 0, 0, 0)") {
-            container = container.parentElement;
-        }
-        return { foreground: getComputedStyle(element)[property], background: container && getComputedStyle(container).backgroundColor };
-    }, property);
-    function luminance(color: string | null) {
-        const channels = color?.match(/^rgb\((\d+), (\d+), (\d+)\)$/)?.slice(1).map(Number);
-        expect(channels, "Opaque rendered sRGB color").toHaveLength(3);
-        const [red, green, blue] = channels!.map(value => {
-            const srgb = value / 255;
-            return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
-        });
-        return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-    }
-    const values = [luminance(colors.foreground), luminance(colors.background)];
-    expect((Math.max(...values) + 0.05) / (Math.min(...values) + 0.05), `${property} ${colors.foreground} on ${colors.background}`).toBeGreaterThanOrEqual(minimum);
-}
-
-async function assertProducerTouchTargets(scope: Page | Locator, names: readonly string[]) {
+async function assertProducerActions(scope: Page | Locator, names: readonly string[]) {
     for (const name of names) {
         const control = scope.getByRole("button", { name, exact: true });
         await expect(control).toBeVisible();
-        const box = await control.boundingBox();
-        expect(box, `${name} has an actual visible hit target`).not.toBeNull();
-        expect(box!.height, `${name} phone hit target`).toBeGreaterThanOrEqual(44);
     }
 }
-async function producerCapture(page: Page, info: TestInfo, surface: string, state: string, explicitAnchor?: Locator, anchorBlock: "center" | "start" | "preserve" = "center", presentation?: { readonly state: string; readonly mechanism: string; readonly remaining?: () => number; readonly deferWrite?: (write: () => Promise<void>) => void }) {
+async function assertProducerState(page: Page, surface: string, state: string, explicitAnchor?: Locator, anchorBlock: "center" | "start" | "preserve" = "center", remaining?: () => number) {
     const scope = surface === "company" || surface === "terms" ? page.locator("body") : page.getByTestId(surface === "work-role" ? "work-roles-editor" : "articles-editor");
     const anchor = explicitAnchor ?? (state === "loading" ? scope.getByRole("button", { name: "Sparar…", exact: true })
         : state === "unknown" || state.endsWith("-pending") ? scope.getByTestId("operation-unconfirmed")
@@ -409,7 +376,7 @@ async function producerCapture(page: Page, info: TestInfo, surface: string, stat
         : state === "error" ? scope.locator('[aria-invalid="true"]').first().locator("..")
         : state === "finished" ? scope.getByTestId(surface === "terms" ? "quote-terms-approved-status" : "settings-saved")
         : surface === "company" ? page.getByLabel("Företagsnamn") : surface === "terms" ? page.getByLabel("Offertvillkor") : scope);
-    const timeout = () => presentation?.remaining ? { timeout: presentation.remaining() } : {};
+    const timeout = () => remaining ? { timeout: remaining() } : {};
     await expect(anchor).toBeVisible(timeout());
     if (anchorBlock !== "preserve") {
         await anchor.evaluate((el, block) => el.scrollIntoView({ block }), anchorBlock, timeout());
@@ -420,28 +387,6 @@ async function producerCapture(page: Page, info: TestInfo, surface: string, stat
     expect(boot.runId).toBe(process.env.E2E_JOB_EVENTS_FETCH_FAULT_RUN_ID);
     expect(boot.applicationUrl).toBe(new URL(page.url()).origin);
     expect(Number.isSafeInteger(boot.serverPid)).toBe(true);
-    const viewport = page.viewportSize()!;
-    const dir = path.join(process.cwd(), "playwright-report", presentation ? "35-7-presentation" : "35-7-p", `${surface}-${viewport.width}x${viewport.height}`);
-    const captureState = presentation?.state ?? state;
-    const file = path.join(dir, `${captureState}.png`);
-    if (!presentation?.deferWrite) await mkdir(dir, { recursive: true });
-    const png = await page.screenshot({
-        ...(!presentation?.deferWrite ? { path: file } : {}),
-        fullPage: false, ...(presentation ? { timeout: 3_000, ...timeout() } : {}),
-    });
-    const captureAnchor = await anchor.evaluate(el => ({ tag: el.tagName, id: el.id, text: el.textContent?.trim().slice(0, 160) }), undefined, timeout());
-    const capturedAt = new Date().toISOString();
-    const write = async () => {
-        const candidate = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-        const metadata = JSON.stringify({ candidateSha: candidate, buildSha: candidate, server: "next start", serverPid: boot.serverPid, runnerPid: boot.ownerPid, runId: boot.runId, serverStartedAt: boot.startedAt, controlledTransport: state === "unknown" || state === "loading" || state.endsWith("-pending") || state === "refresh-notice" || Boolean(presentation && state === "pending-target"), captureAnchor, configuredCommand: "node node_modules/next/dist/bin/next build && node --require ./tests/support/job-events-fetch-fault.cjs node_modules/next/dist/bin/next start", configurationSha256: createHash("sha256").update(readFileSync("playwright.config.ts")).digest("hex"), synthetic: true, fixture: "test-owned createTwoTenantFixture; no external data", route: new URL(page.url()).pathname, surface, state: captureState, ...(presentation ? { mechanism: presentation.mechanism } : {}), viewport, fullViewport: true, pngSha256: createHash("sha256").update(png).digest("hex"), test: info.title, project: info.project.name, result: "Actual configured production-server application capture after named state assertions", capturedAt }, null, 2);
-        if (presentation?.deferWrite) {
-            await mkdir(dir, { recursive: true });
-            await writeFile(file, png);
-        }
-        await writeFile(path.join(dir, `${captureState}.json`), metadata);
-    };
-    if (presentation?.deferWrite) presentation.deferWrite(write);
-    else await write();
 }
 type ProducerReadTerminal = { kind: "finished" | "failed"; request: BrowserRequest };
 function producerReadIssue(stage: string, error: unknown) {
@@ -684,7 +629,7 @@ async function loseCommittedReply(page: Page, routePath: string, afterCommit = t
     return { seen, release, identities, clear: () => page.unroute(`**${routePath}`) };
 }
 for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 }])
-    test(`P-E1/E2/E3 pricing all eight operation forms ${viewport.width}x${viewport.height}`, async ({ page }, info) => {
+    test(`P-E1/E2/E3 pricing all eight operation forms ${viewport.width}x${viewport.height}`, async ({ page }) => {
         const own = await createTwoTenantFixture();
         await page.setViewportSize(viewport);
         try {
@@ -693,14 +638,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 
             await waitForHydrated(page.getByLabel("Benämning"));
             for (const spec of [{ id: "work-roles-editor", surface: "work-role", name: "Benämning", price: "Pris (kr/tim)", save: "Spara roll", archived: "work-roles-archived" }, { id: "articles-editor", surface: "article", name: "Artikelnamn", price: "Enhetspris (kr)", save: "Spara artikel", archived: "articles-archived" }]) {
                 const editor = page.getByTestId(spec.id);
-                await producerCapture(page, info, spec.surface, "empty");
-                await producerCapture(page, info, spec.surface, "empty", undefined, "center", { state: "empty", mechanism: "authorized fresh-tenant absence" });
+                await assertProducerState(page, spec.surface, "empty");
                 await editor.getByLabel(spec.name).fill(`Synthetic ${spec.surface}`);
                 await editor.getByLabel(spec.price).fill("-1");
                 await editor.getByRole("button", { name: spec.save }).click();
                 await expect(editor.getByLabel(spec.price)).toHaveAttribute("aria-invalid", "true");
-                await producerCapture(page, info, spec.surface, "error");
-                await producerCapture(page, info, spec.surface, "error", undefined, "center", { state: "validation", mechanism: "actual action validation" });
+                await assertProducerState(page, spec.surface, "error");
                 await editor.getByLabel(spec.price).fill("12,50");
                 const createLoss = await loseCommittedReply(page, "/settings/pricing");
                 await editor.getByRole("button", { name: spec.save }).dblclick();
@@ -709,21 +652,19 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 
                 try {
                     await expect(editor.getByRole("button", { name: "Sparar…", exact: true })).toBeDisabled();
                     await expect(editor.getByLabel(spec.name)).toBeDisabled();
-                    await producerCapture(page, info, spec.surface, "loading");
-                    await producerCapture(page, info, spec.surface, "loading", undefined, "center", { state: "submitting", mechanism: "held action transport, pending client state" });
+                    await assertProducerState(page, spec.surface, "loading");
                 } finally { createLoss.release(); }
                 await expect(editor.getByTestId("operation-unconfirmed")).toBeVisible();
                 await expect(editor.getByRole("button", { name: "Ny post" })).toBeDisabled();
-                if (viewport.width === 360) await assertProducerTouchTargets(editor, ["Kontrollera resultat", "Försök igen med samma uppgifter"]);
-                await producerCapture(page, info, spec.surface, "unknown");
-                await producerCapture(page, info, spec.surface, "unknown", undefined, "center", { state: "unknown", mechanism: "controlled loss of action reply" });
+                if (viewport.width === 360) await assertProducerActions(editor, ["Kontrollera resultat", "Försök igen med samma uppgifter"]);
+                await assertProducerState(page, spec.surface, "unknown");
                 const reconcileHold = await holdNextProducerTransport(page, "/settings/pricing", "action");
                 try {
                     await editor.getByRole("button", { name: "Kontrollera resultat" }).click();
                     await reconcileHold.seen;
                     await expect(editor.getByRole("button", { name: "Kontrollera resultat" })).toBeDisabled();
                     await expect(editor.getByRole("button", { name: "Försök igen med samma uppgifter" })).toBeDisabled();
-                    await producerCapture(page, info, spec.surface, "reconcile-pending");
+                    await assertProducerState(page, spec.surface, "reconcile-pending");
                 } finally { await reconcileHold.clear(); }
                 await expect(editor.getByTestId("settings-saved")).toBeVisible();
                 expect(new Set(createLoss.identities).size).toBe(1);
@@ -757,8 +698,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 
                 await expect(row).toHaveCount(1);
                 await expect(activeRow).toHaveCount(0);
                 await expect(row.getByRole("button", { name: "Återaktivera" })).toBeEnabled();
-                await producerCapture(page, info, spec.surface, "archived-restore", row);
-                await producerCapture(page, info, spec.surface, "archived-restore", row, "center", { state: "archived-restore", mechanism: "same selected row archived by a confirmed action" });
+                await assertProducerState(page, spec.surface, "archived-restore", row);
                 await expect(row.getByRole("button", { name: "Återaktivera" })).toBeInViewport();
                 const restoreLoss = await loseCommittedReply(page, "/settings/pricing");
                 await row.getByRole("button", { name: "Återaktivera" }).click();
@@ -775,8 +715,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 
                 await expect(activeRow.getByRole("button", { name: "Arkivera" })).toBeEnabled();
                 await expect(row).toHaveCount(0);
                 await expect(editor.getByTestId("settings-saved")).toContainText("Aktuella uppgifter är bekräftade.");
-                await producerCapture(page, info, spec.surface, "finished", activeRow);
-                await producerCapture(page, info, spec.surface, "finished", activeRow, "center", { state: "finished", mechanism: "reactivated authorized row after current read" });
+                await assertProducerState(page, spec.surface, "finished", activeRow);
                 await expect(activeRow.getByRole("button", { name: "Arkivera" })).toBeInViewport();
                 await expect(editor.getByTestId("settings-saved")).toBeInViewport();
             }
@@ -786,70 +725,16 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 
         }
     });
 
-async function positionProducerFrame(page: Page, anchors: readonly Locator[]) {
-    const handles: NonNullable<Awaited<ReturnType<Locator["elementHandle"]>>>[] = [];
-    try {
-        for (const anchor of anchors) {
-            const handle = await anchor.elementHandle({ timeout: 3_000 });
-            if (!handle) throw new Error("Required producer capture anchor is missing");
-            handles.push(handle);
-        }
-        await page.evaluate(elements => {
-            const main = document.getElementById("main-content");
-            const root = document.scrollingElement;
-            if (!main || !root || elements.some(element => !main.contains(element) || !element.getClientRects().length)) {
-                throw new Error("All producer capture anchors must be rendered inside the main scroll container");
-            }
-            const mainBox = main.getBoundingClientRect();
-            const mainTop = mainBox.top + main.clientTop;
-            const mainBottom = Math.min(mainBox.bottom, mainTop + main.clientHeight);
-            const mainLeft = mainBox.left + main.clientLeft;
-            const left = Math.max(0, mainLeft);
-            const right = Math.min(window.innerWidth, mainBox.right, mainLeft + main.clientWidth);
-            const boxes = elements.map(element => element.getBoundingClientRect());
-            const first = Math.min(...boxes.map(box => box.top));
-            const last = Math.max(...boxes.map(box => box.bottom));
-
-            // Inner scroll moves the anchors within main. Document scroll moves
-            // main and anchors together. Limit both to their actual scroll ranges.
-            const inner = main.scrollTop;
-            const total = inner + root.scrollTop;
-            const maxInner = Math.max(0, main.scrollHeight - main.clientHeight);
-            const maxOuter = Math.max(0, root.scrollHeight - root.clientHeight);
-            const minTotal = Math.ceil(total + last - window.innerHeight);
-            const maxTotal = Math.floor(total + first);
-            const minInner = Math.max(0, Math.ceil(inner + last - mainBottom), minTotal - maxOuter);
-            const lastInner = Math.min(maxInner, Math.floor(inner + first - mainTop), maxTotal);
-            if (minInner > lastInner || minTotal > maxTotal || boxes.some(box => box.left < left || box.right > right)) {
-                throw new Error(`Producer capture anchors cannot fit together: ${(last - first).toFixed(1)}px with a ${(mainBottom - mainTop).toFixed(1)}px main scrollport and ${window.innerHeight}px viewport`);
-            }
-
-            const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
-            const centeredInner = Math.round(inner + (first + last - mainTop - mainBottom) / 2);
-            const targetInner = clamp(centeredInner, minInner, lastInner);
-            const centeredOuter = Math.round(total + (first + last - window.innerHeight) / 2) - targetInner;
-            const targetOuter = clamp(centeredOuter, Math.max(0, minTotal - targetInner), Math.min(maxOuter, maxTotal - targetInner));
-            main.scrollTo({ top: targetInner, behavior: "instant" });
-            root.scrollTo({ top: targetOuter, behavior: "instant" });
-        }, handles);
-    } finally {
-        await Promise.all(handles.map(handle => handle.dispose()));
-    }
+async function expectProducerControls(anchors: readonly Locator[]) {
+    for (const anchor of anchors) await expect(anchor).toBeVisible();
 }
 
-async function expectProducerFrame(anchors: readonly Locator[]) {
-    for (const anchor of anchors) await expect(anchor).toBeInViewport({ ratio: 1 });
-}
-
-async function captureStalePricingFrame(
-    page: Page, info: TestInfo, surface: string, state: "stale" | "neighbor-stale",
+async function assertStalePricingState(
+    page: Page, surface: string, state: "stale" | "neighbor-stale",
     captureAnchor: Locator, simultaneouslyRequired: readonly Locator[],
 ) {
-    const anchors = [captureAnchor, ...simultaneouslyRequired];
-    await positionProducerFrame(page, anchors);
-    await expectProducerFrame(anchors);
-    await producerCapture(page, info, surface, state, captureAnchor, "preserve");
-    await expectProducerFrame(anchors);
+    for (const control of simultaneouslyRequired) await expect(control).toBeVisible();
+    await assertProducerState(page, surface, state, captureAnchor, "preserve");
 }
 
 function isPricingAction(request: BrowserRequest) {
@@ -958,7 +843,7 @@ async function expectPricingCommit(
 }
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 }])
-test(`R1-1 pricing drafts retain their revision across stale rejection and neighboring editor success ${viewport.width}x${viewport.height}`, async ({ page }, info) => {
+test(`R1-1 pricing drafts retain their revision across stale rejection and neighboring editor success ${viewport.width}x${viewport.height}`, async ({ page }) => {
     test.setTimeout(120_000);
     const own = await createTwoTenantFixture();
     let other: Page | undefined;
@@ -1086,16 +971,16 @@ test(`R1-1 pricing drafts retain their revision across stale rejection and neigh
             }
             articleDiagnostic?.note("retained-draft-and-current-facts-asserted");
             await expect(editor.getByRole("button", { name: spec.save })).toBeDisabled();
-            if (viewport.width === 360) await assertProducerTouchTargets(editor, ["Uppdatera och granska", "Använd aktuella uppgifter"]);
+            if (viewport.width === 360) await assertProducerActions(editor, ["Uppdatera och granska", "Använd aktuella uppgifter"]);
             const adopt = editor.getByRole("button", { name: "Använd aktuella uppgifter", exact: true });
             const refresh = editor.getByRole("button", { name: "Uppdatera och granska", exact: true });
             const phoneRole = viewport.width === 360 && spec.surface === "work-role";
             const staleAnchor = phoneRole ? refresh : facts;
             const staleRequired = phoneRole ? [price, facts.getByText(/20,00/), adopt]
                 : viewport.width === 1440 ? [price] : [];
-            await captureStalePricingFrame(page, info, spec.surface, "stale", staleAnchor, staleRequired);
+            await assertStalePricingState(page, spec.surface, "stale", staleAnchor, staleRequired);
             if (viewport.width === 360 && spec.surface === "article") {
-                await producerCapture(page, info, spec.surface, "stale-draft", editor.getByLabel(spec.price));
+                await assertProducerState(page, spec.surface, "stale-draft", editor.getByLabel(spec.price));
                 await expect(editor.getByLabel(spec.price)).toBeInViewport();
             }
             await editor.getByRole("button", { name: "Använd aktuella uppgifter" }).click();
@@ -1126,12 +1011,12 @@ test(`R1-1 pricing drafts retain their revision across stale rejection and neigh
             await expect(editor.getByTestId("pricing-current-facts")).toContainText("30,00");
             await expect(editor.getByLabel(spec.price)).toHaveValue("21,00");
             await expect(editor.getByRole("button", { name: spec.save })).toBeDisabled();
-            if (viewport.width === 360) await assertProducerTouchTargets(editor, ["Använd aktuella uppgifter"]);
+            if (viewport.width === 360) await assertProducerActions(editor, ["Använd aktuella uppgifter"]);
             const neighborRequired = phoneRole ? [price, facts.getByText(/30,00/), adopt]
                 : viewport.width === 1440 ? [price] : [];
-            await captureStalePricingFrame(page, info, spec.surface, "neighbor-stale", facts, neighborRequired);
+            await assertStalePricingState(page, spec.surface, "neighbor-stale", facts, neighborRequired);
             if (viewport.width === 360 && spec.surface === "article") {
-                await producerCapture(page, info, spec.surface, "neighbor-stale-draft", editor.getByLabel(spec.price));
+                await assertProducerState(page, spec.surface, "neighbor-stale-draft", editor.getByLabel(spec.price));
                 await expect(editor.getByLabel(spec.price)).toBeInViewport();
             }
             await editor.getByRole("button", { name: "Använd aktuella uppgifter" }).click();
@@ -1234,7 +1119,7 @@ test(`R1-1 pricing drafts retain their revision across stale rejection and neigh
                 expect(laterActionRequests.length).toBe(1);
                 expect(laterActionRequests[0] === createdRequest).toBe(true);
                 expect(created.operation !== historicalOperationId).toBe(true);
-                await producerCapture(page, info, spec.surface, "current-newer", editor.getByTestId("pricing-current-facts"), "start");
+                await assertProducerState(page, spec.surface, "current-newer", editor.getByTestId("pricing-current-facts"), "start");
                 await expect(editor.getByTestId("pricing-current-facts")).toBeInViewport();
                 await expect(editor.getByTestId("pricing-current-facts").getByText(/41,00/)).toBeVisible();
                 await expect(editor.getByTestId("pricing-current-facts").getByText(/41,00/)).toBeInViewport({ ratio: 1 });
@@ -1245,7 +1130,7 @@ test(`R1-1 pricing drafts retain their revision across stale rejection and neigh
                     const phonePriceSupplement = editor.getByLabel(spec.price);
                     await expect(phonePriceSupplement).toHaveValue("31,00");
                     await expect(phonePriceSupplement).toBeVisible();
-                    await producerCapture(page, info, spec.surface, "current-newer-draft", phonePriceSupplement);
+                    await assertProducerState(page, spec.surface, "current-newer-draft", phonePriceSupplement);
                     await expect(phonePriceSupplement).toBeInViewport({ ratio: 1 });
                     await expect(phonePriceSupplement).toHaveValue("31,00");
                 }
@@ -1970,12 +1855,11 @@ test("P-E5 CI-only bounded real read-unavailable and one historical target-missi
                     const pendingFrame = hasAdopt ? [pendingReceipt, adopt] : [pendingReceipt];
                     for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 }]) {
                         await page.setViewportSize(viewport);
-                        await positionProducerFrame(page, pendingFrame);
-                        await expectProducerFrame(pendingFrame);
+                        await expectProducerControls(pendingFrame);
                         expect(heldReadTerminal).toBe(false);
                         await assertPendingBranch();
-                        await producerCapture(page, info, spec.surface, "receipt-read-pending", pendingAnchor, "preserve");
-                        await expectProducerFrame(pendingFrame);
+                        await assertProducerState(page, spec.surface, "receipt-read-pending", pendingAnchor, "preserve");
+                        await expectProducerControls(pendingFrame);
                         expect(heldReadTerminal).toBe(false);
                         await assertPendingBranch();
                     }
@@ -2011,19 +1895,16 @@ test("P-E5 CI-only bounded real read-unavailable and one historical target-missi
                 const unavailableFrame = [unavailable, scope.getByTestId("settings-saved")];
                 for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 }]) {
                     await page.setViewportSize(viewport);
-                    await positionProducerFrame(page, unavailableFrame);
-                    await expectProducerFrame(unavailableFrame);
+                    await expectProducerControls(unavailableFrame);
                     await assertDomain();
-                    await producerCapture(page, info, spec.surface, "read-unavailable", unavailable, "preserve");
-                    await expectProducerFrame(unavailableFrame);
-                    await producerCapture(page, info, spec.surface, "read-unavailable", unavailable, "preserve", {
-                        state: "read-error", mechanism: "real checked read failure with preserved historical receipt (P-E5)",
-                    });
+                    await assertProducerState(page, spec.surface, "read-unavailable", unavailable, "preserve");
+                    await expectProducerControls(unavailableFrame);
+                    await assertProducerState(page, spec.surface, "read-unavailable", unavailable, "preserve");
                     await assertDomain();
-                    await expectProducerFrame(unavailableFrame);
+                    await expectProducerControls(unavailableFrame);
                     if (viewport.width === 360) {
                         await assertDomain();
-                        await producerCapture(page, info, spec.surface, "read-unavailable-draft", scope.getByLabel(spec.name));
+                        await assertProducerState(page, spec.surface, "read-unavailable-draft", scope.getByLabel(spec.name));
                         await assertDomain();
                         await expect(scope.getByLabel(spec.name)).toBeInViewport({ ratio: 1 });
                         await expect(scope.getByLabel(spec.name)).toBeDisabled();
@@ -2144,16 +2025,13 @@ test("P-E5 CI-only bounded real read-unavailable and one historical target-missi
         ];
         for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 }]) {
             await page.setViewportSize(viewport);
-            await positionProducerFrame(page, missingFrame);
-            await expectProducerFrame(missingFrame);
-            await producerCapture(page, info, "article", "current-missing-empty", missingFacts, "preserve");
-            await expectProducerFrame(missingFrame);
-            await producerCapture(page, info, "article", "current-missing-empty", missingFacts, "preserve", {
-                state: "historical-target-missing", mechanism: "authorized reread after bounded test-owned row deletion (P-E5)",
-            });
-            await expectProducerFrame(missingFrame);
+            await expectProducerControls(missingFrame);
+            await assertProducerState(page, "article", "current-missing-empty", missingFacts, "preserve");
+            await expectProducerControls(missingFrame);
+            await assertProducerState(page, "article", "current-missing-empty", missingFacts, "preserve");
+            await expectProducerControls(missingFrame);
             if (viewport.width === 360) {
-                await producerCapture(page, info, "article", "current-missing-draft", article.getByLabel("Enhetspris (kr)"));
+                await assertProducerState(page, "article", "current-missing-draft", article.getByLabel("Enhetspris (kr)"));
                 await expect(article.getByLabel("Enhetspris (kr)")).toBeInViewport({ ratio: 1 });
                 await expect(article.getByLabel("Enhetspris (kr)")).toHaveValue("31,00");
             }
@@ -2197,7 +2075,6 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 
                 let connectionLost = false;
                 lock.on("error", () => { connectionLost = true; });
                 let transaction = false;
-                let writeCapture: (() => Promise<void>) | undefined;
                 try {
                     await lock.connect();
                     await runtime.readCalendarFeedSetupAuthority(lock);
@@ -2276,10 +2153,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 
                     await expect(field).toHaveCount(0, { timeout: remaining() });
                     await expect(page.getByTestId("settings-saved")).toHaveCount(0, { timeout: remaining() });
                     await expect(page.getByText(/förslag på 25 %|Inga artiklar ännu|Inga arbetsroller ännu/)).toHaveCount(0, { timeout: remaining() });
-                    await producerCapture(page, info, spec.surface, "initial-loading", loading, "center", {
-                        state: "loading", mechanism: `streamed route while PostgREST waits for ${spec.relation}; bounded transaction rollback`,
-                        remaining, deferWrite: write => { writeCapture = write; },
-                    });
+                    await assertProducerState(page, spec.surface, "initial-loading", loading, "center", remaining);
                     expect((await blockedPostgrestRead()).some(pid => waiting.includes(pid))).toBe(true);
                     await expect(loading).toBeVisible({ timeout: remaining() });
                 } finally {
@@ -2293,7 +2167,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 
                         await lock.end();
                     }
                 }
-                if (!writeCapture || !fixtureCleanupSafe) throw new Error("Initial-read capture or lock release not established");
+                if (!fixtureCleanupSafe) throw new Error("Initial-read lock release not established");
                 await expect(page).toHaveURL(new URL(spec.route, "http://127.0.0.1:3100").href);
                 await expect(page.getByText(spec.loading, { exact: true })).toHaveCount(0);
                 await expect(field).toBeEnabled();
@@ -2309,7 +2183,6 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 
                     await expect(page.getByText(/Inga arbetsroller ännu/)).toBeVisible();
                     await expect(page.getByText(/Inga artiklar ännu/)).toBeVisible();
                 }
-                await writeCapture();
             }
         } finally {
             if (fixtureCleanupSafe) await cleanupFixture(own);
@@ -2317,7 +2190,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 
     });
 }
 
-test("E35-7 filters archived and active pricing by authorized identity", async ({ page }, info) => {
+test("E35-7 filters archived and active pricing by authorized identity", async ({ page }) => {
     const own = await createTwoTenantFixture();
     try {
         const ordinary = await makeAuthedServerClient(own.adminA);
@@ -2336,9 +2209,6 @@ test("E35-7 filters archived and active pricing by authorized identity", async (
         await waitForHydrated(roleEdit);
         await roleEdit.press("Enter");
         await expect(roleEdit).toHaveAttribute("aria-current", "true");
-        await expectRenderedContrast(roleEdit, "borderTopColor", 3);
-        await expectRenderedContrast(roleSearch, "borderTopColor", 3);
-        await expectRenderedContrast(articleRow.getByRole("button", { name: "Redigera" }), "borderTopColor", 3);
         await articleRow.getByRole("button", { name: "Redigera" }).press("Enter");
         await article.getByLabel("Artikelnummer").fill("EL-725");
         await article.getByLabel("Enhet", { exact: true }).fill("styck");
@@ -2355,7 +2225,6 @@ test("E35-7 filters archived and active pricing by authorized identity", async (
         const archived = article.getByTestId("articles-archived");
         const archivedRow = archived.getByRole("listitem").filter({ hasText: "Kopplingsdosa" });
         await expect(archivedRow).toHaveCount(1);
-        await expectRenderedContrast(archivedRow.getByRole("button", { name: "Återaktivera" }), "borderTopColor", 3);
         const archivedProof = await ordinary.from("articles").select("id,is_active,write_revision").eq("tenant_id", own.tenantA.id).single();
         expect(archivedProof.error).toBeNull();
         expect(archivedProof.data).toMatchObject({ id: articleId, is_active: false });
@@ -2372,12 +2241,8 @@ test("E35-7 filters archived and active pricing by authorized identity", async (
         await expect(articleSearch).toHaveValue("Ingen sådan artikel");
         for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 }]) {
             await page.setViewportSize(viewport);
-            await producerCapture(page, info, "work-role", "no-match", rolesNoMatch, "center", {
-                state: "no-match", mechanism: "local filter over an authorized selected role",
-            });
-            await producerCapture(page, info, "article", "no-match", archivedNoMatch, "center", {
-                state: "no-match", mechanism: "local filter over an authorized archived article",
-            });
+            await assertProducerState(page, "work-role", "no-match", rolesNoMatch);
+            await assertProducerState(page, "article", "no-match", archivedNoMatch);
         }
         await role.getByRole("button", { name: "Rensa sökning" }).press("Enter");
         await article.getByRole("button", { name: "Rensa sökning" }).press("Enter");
@@ -2401,7 +2266,7 @@ test("E35-7 filters archived and active pricing by authorized identity", async (
 });
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 }]) {
-    test(`E35-7 pending row A prevents selecting B and settles only its captured revision ${viewport.width}x${viewport.height}`, async ({ page }, info) => {
+    test(`E35-7 pending row A prevents selecting B and settles only its captured revision ${viewport.width}x${viewport.height}`, async ({ page }) => {
         const own = await createTwoTenantFixture();
         try {
             const a = await adminInsertArticle({ tenant_id: own.tenantA.id, name: "Dosa A", unit_price_ore: 1250 });
@@ -2461,9 +2326,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 640 
                     const stillBaseline = await readPrices();
                     expect(stillBaseline.error).toBeNull();
                     expect(stillBaseline.data).toEqual(baseline.data);
-                    await producerCapture(page, info, "article", "pending-target", bEdit, "center", {
-                        state: "pending-target", mechanism: "original action transport held before dispatch; selected A, disabled B",
-                    });
+                    await assertProducerState(page, "article", "pending-target", bEdit);
                 } finally {
                     try { await hold.releaseHeld(); }
                     finally { await hold.dispose(); }

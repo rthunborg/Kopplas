@@ -1,33 +1,6 @@
 # Fast CI feedback and cold-start diagnosis
 
-This is the operating guide for the bounded CI performance change of 2026-10-27.
-The task keeps Playwright and all existing consequential checks. The initial
-five-minute objective concerns useful early feedback, not permission to declare
-an arbitrary frontend change fully validated from a login-page check.
-
-## Choose checks by changed behavior
-
-During implementation, run the unit/component files that exercise the changed
-behavior, plus their direct contract tests. Changes to shared components or
-styles require representative affected consumers. Auth, permissions, tenant
-isolation, database schemas, transactional behavior, money, configuration,
-workflows, unknown files and uncertain transitive dependencies require broader
-validation. File location or the absence of a migration is not proof of safety.
-
-The additional early browser lane checks the real production login entry at
-desktop and 360x640 without credentials or backend mutations. It supplies
-rendering, hydration, interaction and screenshot evidence for that entry only.
-It does not validate an authenticated component that never appears on the page.
-A screenshot capture is not independent visual acceptance. Follow the current
-frontend quality gate and approved reference requirements for affected surfaces.
-
-Existing native `verify`, `db`, `e2e`, and `recovery-storage-loader` checks keep
-their meanings. `dashboard-e2e` retains its existing explicit release-validation
-condition. There is no success-status replacement for an unexecuted check and no
-change to branch protection. Comprehensive browser/dashboard validation remains
-available through the existing release-validation option and is required when
-the affected behavior needs that coverage. Required integration/RLS execution
-uses `SUPABASE_TEST_REQUIRED=1`; record executed, failed and skipped counts.
+Use [MVP policy](../process/mvp.md) for all launches and resumes. Keep the production build and consequential tests. The early screenshot lane is retired. The main browser job preserves Strict login, permission, money and data integrity checks. Select additional Strict suites by behavior, including the dedicated dashboard partition when applicable. Report executed, failed and skipped counts. Never treat a skipped suite as evidence.
 
 ## Safe reuse and parallel execution
 
@@ -136,7 +109,7 @@ Playwright's cleaned output directory. It records image/version, `pullMs`,
 `readyMs`, browser version and cleanup identity. Production build receipts from
 `timed-build.mjs` live in `RUNNER_TEMP/build-timing-<job>.json`. This runs the same
 Next production build and preserves failures. Native Playwright JSON records
-attempts/retries; screenshots cover only the tested entry states. Ordinary E2E
+attempts and retries. Ordinary E2E
 build/server/fixture timing remains aggregated and must be labelled accordingly.
 
 References: [official Playwright Docker/remote connection](https://playwright.dev/docs/docker),

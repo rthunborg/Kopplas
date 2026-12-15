@@ -1,5 +1,7 @@
 # Project agent model routing
 
+Read [MVP policy](mvp.md) at launch and resume. It controls verification, team scope and shared edits.
+
 The 2026-12-14 owner decision applies to all Codex sessions, including existing
 assignments, planning, coordination, named roles, generic and nested agents,
 and independent external review. Ordinary

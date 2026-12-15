@@ -32,7 +32,7 @@ For user instructions see `docs/process/parallel-auto-bmad.md`.
 
 ## Project completion policy — owner decision 2026-10-19
 
-Read `docs/process/development-completion-policy.md` before starting or resuming. Carry it into every delegate prompt. It supersedes exhaustive routine browser/visual/manual completion gates; preserve focused integrity evidence, essential smoke and independent review. The implementation/verification delegate authors the delivery record; the root validates it with `scripts/delivery_gate.py` before done flips or finalization, without reading code or authoring specs. Do not resume paused chats implicitly.
+At every launch and resume read docs/process/mvp.md and docs/process/development-completion-policy.md. Pass both pointers to each worker and reviewer. Keep Strict coverage and independent review. Use delivery_gate.py before done or finalization. Never resume parked work implicitly.
 
 ## Output discipline
 Work quietly — don't pre-announce or narrate routine reads/detections; just do them. Surface only what the user needs:

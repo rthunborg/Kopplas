@@ -1,10 +1,10 @@
 # Pull Request
 
-## Phase / Scope
+## Phase B scope
 
-- Phase:
-- Scope type: docs/process, chore/config, approved Phase A story, fix, or spike
-- Deferred scope touched? yes/no
+- Approved story, fix or MVP policy task
+- Fast or Strict effects and evidence
+- Known issues and affected dependencies
 
 ## Linked Work
 
@@ -37,22 +37,10 @@
 - SEK/VAT/ROT/grön teknik/quote snapshot impact:
 - Golden-master updates required? yes/no
 
-## Deferred-Scope Confirmation
+## Scope check
 
-Confirm this PR does not implement deferred Phase A scope unless explicitly approved:
-
-- [ ] Fortnox
-- [ ] Field-worker UX
-- [ ] Supplier APIs
-- [ ] AI jobs
-- [ ] HR
-- [ ] Rentals
-- [ ] Assets
-- [ ] DoU automation
-- [ ] Tender/FKU RAG
-- [ ] Full RBAC
+Confirm alignment with the Phase B manifest. Link any explicit owner decision for new scope.
 
 ## UI / Manual Verification
 
-If UI is touched later, include screenshots or manual verification notes here.
-
+For UI, link the Preview, give short click steps and request owner OK. Verify agent-fix. Follow docs/process/mvp.md.
