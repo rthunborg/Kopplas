@@ -1,4 +1,5 @@
 """Behavioral synthetic Git pilot. No live repository, services or worker launch."""
+from contextlib import closing
 import copy
 import hashlib
 import importlib.util
@@ -1168,6 +1169,158 @@ class StoriesPrCustody(StoriesPrFixture, unittest.TestCase):
             self.assertEqual(self.submit(label, evidence)['state'], 'pr-ready')
             results[label] = evidence['result_sha']
         return results
+
+    def integration_fixture(self):
+        self.init(); self.claim('a')
+        e=self.evidence('a')
+        prior=e['result_sha']
+        self.write(self.a,'src/a/private.txt','unpublished work')
+        worker=self.commit(self.a,'retain private checkpoint')
+        self.call('block',story=e['story_id'],worker=e['worker'],reason='retained')
+        self.write(self.b,'AGENTS.md','new protected workflow')
+        main=self.main_merge(self.commit(self.b,'protected main move'))
+        self.git(self.c,'merge','--ff-only',prior)
+        self.git(self.c,'merge','--no-edit','--no-ff',main)
+        head=engine.sha(self.c,'HEAD')
+        old={k:e['publication'][k] for k in ('repository','pr_number','pr_url','head_branch','base_branch','head','observation_ref')}
+        merge=self.merge_evidence('a',head)
+        merge['quiescence']['writers'].append({'identity':self.plan['coordinator'],'state':'stopped','evidence_ref':'integration-stop'})
+        ui={'visible_ui':True,'actual_frontend':True,'verified_labels':['agent-fix']}
+        merge['publication'].update(ui,owner_preview_ok_for=head)
+        e.update(result_sha=head,checks=[self.check(head)],review=self.review(head,'high'),
+                 publication={**self.publication('a',head),**ui},quiescence=merge['quiescence'],
+                 integrator={'worktree':str(self.c),'branch':engine.branch(self.c),'main':main,
+                             'worker_head':worker,'prior_publication':old,'reconciled_tests':[]})
+        e['routes'].append({'phase':'integration','effort':'high','risk_domains':['ordinary','critical-conflict'],'reason':'combined review'})
+        return e,merge
+
+    def bind(self,e,**options):
+        return self.call('submit-integrated',story=e['story_id'],evidence=self.file('integrator',e),**options)
+
+    def test_integrator_separate_result_through_verified_merge(self):
+        e,merge=self.integration_fixture()
+        head=e['result_sha']
+        with self.assertRaises(engine.Refusal): self.bind(e,owner='worker-a')
+        with self.assertRaises(engine.Refusal): self.submit('a',e)
+        self.assertEqual(self.bind(e)['state'],'pr-ready')
+        with self.assertRaises(engine.Refusal): self.call('heartbeat',story=e['story_id'],worker=e['worker'])
+        bad=copy.deepcopy(merge); del bad['publication']['owner_preview_ok_for']
+        with self.assertRaisesRegex(engine.Refusal,'Preview OK'): self.prepare('a',head,bad)
+        self.prepare('a',head,merge)
+        merged=self.main_merge(head)
+        self.observe('a',self.observation('a',head,merged))
+        self.assertEqual(self.verify('a')['state'],'integrated')
+        self.assertEqual(engine.sha(self.a,'HEAD'),e['integrator']['worker_head'])
+        self.assertFalse((self.c/'src/a/private.txt').exists())
+
+    def test_integrator_excludes_delegated_writers_from_review_at_submit_and_merge(self):
+        evidence,merge=self.integration_fixture()
+        head=evidence['result_sha']
+        fixer={'identity':'conflict-fixer','state':'stopped','evidence_ref':'delegate-stop'}
+        evidence['quiescence']['writers'].append(fixer)
+        self_review=copy.deepcopy(evidence)
+        self_review['review']['reviewer']=' conflict-fixer '
+        with self.assertRaisesRegex(engine.Refusal,'independent of all writers'):
+            self.bind(self_review)
+        self.assertEqual(self.bind(evidence)['state'],'pr-ready')
+        refreshed=copy.deepcopy(merge)
+        refreshed['quiescence']['writers'].append({**fixer,'identity':evidence['review']['reviewer']})
+        with self.assertRaisesRegex(engine.Refusal,'independent of all writers'):
+            self.prepare('a',head,refreshed)
+        self.assertEqual(self.prepare('a',head,merge)['state'],'merge-prepared')
+
+    def test_integrator_rejects_stale_incomplete_or_unreviewed_results(self):
+        e,_=self.integration_fixture()
+        for key,value in [('generation',2),('routes',e['routes'][:1]),('checks',[]),('review',self.review(e['result_sha'])),
+                          ('changed_paths',[]),('quiescence',{'complete_writer_inventory':True,'writers':[]}),
+                          ('publication',{**e['publication'],'verified_labels':[]})]:
+            with self.subTest(key=key),self.assertRaises(engine.Refusal): self.bind({**e,key:value})
+        for key,value in [('main',self.base),('worker_head',self.base),('reconciled_tests',['src/a/result.txt'])]:
+            with self.subTest(key=key),self.assertRaises(engine.Refusal):
+                self.bind({**e,'integrator':{**e['integrator'],key:value}})
+        self.assertEqual(self.call('status')['claims'][0]['state'],'blocked')
+
+    def test_integrator_reconciles_only_overlapping_tests(self):
+        path='tests/shared.test.ts'
+        self.item('a')['write_paths'].append(path)
+        claim={'story':self.item('a')['id'],'base_sha':self.base}
+        for wt,side in [(self.a,'submitted'),(self.b,'main')]:
+            self.write(wt,path,side)
+            self.commit(wt,side)
+        self.write(self.a,'src/a/original.txt','intact')
+        prior=self.commit(self.a,'original')
+        main=engine.sha(self.b,'HEAD')
+        self.git(self.c,'merge','--ff-only',prior)
+        conflict=engine.git(self.c,'merge','--no-edit',main,check=False)
+        self.assertEqual(conflict.returncode,1)
+        self.assertEqual(self.git(self.c,'diff','--name-only','--diff-filter=U'),path)
+        self.write(self.c,path,'both assertions')
+        head=self.commit(self.c,'reviewed test')
+        def check(result,base=main,old=prior,paths=(path,)):
+            return engine.integrated_delta(self.repo,self.plan,claim,old,base,result,list(paths))
+        self.assertEqual(check(head),['src/a/original.txt',path])
+        # A later assignment may already include protected main's new commit.
+        claim['base_sha']=main
+        self.assertEqual(check(head),['src/a/original.txt',path])
+        claim['base_sha']=self.base
+        with self.assertRaises(engine.Refusal): check(head,paths=[])
+        with self.assertRaises(engine.Refusal): check(head,base=prior,old=main)
+        for file in ('src/a/original.txt','unrelated.txt','AGENTS.md'):
+            self.write(self.c,file,'unexpected')
+            self.git(self.c,'add','--all')
+            self.git(self.c,'commit','--amend','--no-edit')
+            with self.subTest(file=file),self.assertRaises(engine.Refusal):
+                check(engine.sha(self.c,'HEAD'))
+            self.git(self.c,'restore','--source='+head,'--staged','--worktree','--',file)
+
+    def test_integrator_refresh_before_intent_and_freeze_after(self):
+        e,merge=self.integration_fixture()
+        self.bind(e)
+        self.write(self.b,'other.txt','new main')
+        main=self.main_merge(self.commit(self.b,'advance'))
+        with self.assertRaises(engine.Refusal): self.prepare('a',e['result_sha'],merge)
+        self.git(self.c,'merge','--no-ff','--no-edit',main)
+        head=engine.sha(self.c,'HEAD')
+        b=e['integrator']
+        b['main']=main
+        b['prior_publication'].update(head=e['result_sha'],observation_ref=e['publication']['observation_ref'])
+        e.update(result_sha=head,checks=[self.check(head)],review=self.review(head,'high'))
+        e['publication'].update(head=head,observation_ref='new-publication')
+        self.bind(e)
+        updated=self.merge_evidence('a',head)
+        updated['quiescence']=merge['quiescence']
+        updated['publication'].update(e['publication'],owner_preview_ok_for=head)
+        self.prepare('a',head,updated)
+        with self.assertRaises(engine.Refusal): self.bind(e)
+        merged=self.main_merge(head)
+        self.write(self.a,'src/a/private.txt','changed')
+        self.commit(self.a,'worker moved')
+        with self.assertRaisesRegex(engine.Refusal,'checkpoint changed'):
+            self.observe('a',self.observation('a',head,merged))
+
+    def test_integrator_overlap_is_refused_in_both_directions(self):
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.row_factory=sqlite3.Row
+            db.execute('create table claims(worktree,branch,evidence,state)')
+            db.execute('create table runs(plan,state)')
+            binding={'worktree':str(self.c),'branch':'codex/result'}
+            one=(str(self.a),'codex/a',json.dumps({'integrator':binding}),'pr-ready')
+            for wt,ref in [(self.c,'codex/other'),(self.b,'codex/RESULT')]:
+                other=(str(wt),ref,None,'blocked')
+                for order in [(one,other),(other,one)]:
+                    db.execute('delete from claims')
+                    db.executemany('insert into claims values(?,?,?,?)',order)
+                    with self.assertRaisesRegex(engine.Refusal,'Integrator checkout or branch'):
+                        engine.integration_occupancy(db,self.controller)
+            db.execute('delete from claims')
+            db.execute('insert into claims values(?,?,?,?)',one)
+            engine.integration_occupancy(db,self.controller)
+            for key in ('integration_worktree','legacy_reservations'):
+                plan=dict(self.plan)
+                plan[key]=str(self.c) if key=='integration_worktree' else [{'worktree':str(self.c)}]
+                db.execute('delete from runs')
+                db.execute("insert into runs values(?,'active')",(json.dumps(plan),))
+                with self.assertRaises(engine.Refusal): engine.integration_occupancy(db,self.controller)
 
     def test_submitted_frontend_keeps_label_and_current_preview_ok_through_merge(self):
         self.init(); self.claim('a')
