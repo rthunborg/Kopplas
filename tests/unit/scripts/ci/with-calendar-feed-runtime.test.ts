@@ -16,6 +16,7 @@ import { CommandError } from "../../../../src/server/commands/command-errors";
 import { validateCalendarFeedIntent } from "../../../../src/features/calendar-feed/validation";
 
 const env = {
+  GITHUB_EVENT_NAME: "workflow_dispatch", STRICT_BROWSER_SCOPE: "dispatch",
   NODE_ENV: "test" as const,
   CI: "true", GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted", GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "1", GITHUB_JOB: "db",
   CALENDAR_FEED_CI_DISPOSABLE_STACK: "123:1:db",
@@ -1279,7 +1280,7 @@ test("browser mode runs only existing smoke and awaits its server group before k
   assert.ok(result.events.lastIndexOf("settled:0") < result.events.indexOf("delete"));
 });
 
-const releaseEnv = { ...env, GITHUB_EVENT_NAME: "workflow_dispatch", CALENDAR_FEED_CI_BROWSER_SUITE: "release" };
+const releaseEnv = { ...env, STRICT_BROWSER_SCOPE: "dispatch", GITHUB_EVENT_NAME: "workflow_dispatch", CALENDAR_FEED_CI_BROWSER_SUITE: "release" };
 
 test("release browser launches only fixed exhaustive argv with the same key endpoint and settled cleanup authority as smoke", async () => {
   assert.ok(Object.isFrozen(RELEASE_BROWSER_ARGS));

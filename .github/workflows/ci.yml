@@ -98,6 +98,10 @@ jobs:
             test "$GITHUB_REF_TYPE" = branch
           fi
   verify:
+    name: build-and-unit
+    outputs:
+      scope: ${{ steps.browser_scope.outputs.scope }}
+      dashboard: ${{ steps.browser_scope.outputs.dashboard }}
     needs: [checkpoint-admission]
     runs-on: ubuntu-latest
     # Bound the job so a hung step (networked install, or the `next build`
@@ -109,6 +113,14 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+          fetch-depth: 0
+
+      - name: Classify exact candidate for Strict browser coverage
+        id: browser_scope
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node scripts/ci/browser-scope.mjs
 
       # pnpm BEFORE setup-node: setup-node's `cache: pnpm` needs pnpm on PATH.
       # action-setup reads the version from package.json "packageManager"
@@ -337,6 +349,40 @@ jobs:
   # `SUPABASE_TEST_REQUIRED=1` makes a missing stack a HARD failure so this gate
   # can never silently false-green.
   # ──────────────────────────────────────────────────────────────────────────
+  browser-verdict:
+    name: verify
+    if: ${{ always() }}
+    needs: [verify, e2e, dashboard-e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require build and every selected browser result
+        env:
+          BUILD: ${{ needs.verify.result }}
+          SCOPE: ${{ needs.verify.outputs.scope }}
+          DASHBOARD: ${{ needs.verify.outputs.dashboard }}
+          GENERAL_RESULT: ${{ needs.e2e.result }}
+          DASHBOARD_RESULT: ${{ needs.dashboard-e2e.result }}
+          RELEASE: ${{ inputs.release_validation || false }}
+          CAUSE: ${{ inputs.calendar_feed_cause_proof || false }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$BUILD" = success
+          general=success
+          dashboard=skipped
+          case "$GITHUB_EVENT_NAME/$SCOPE/$DASHBOARD" in
+            workflow_dispatch/dispatch/false)
+              if [ "$CAUSE" = true ]; then general=skipped; fi
+              if [ "$RELEASE" = true ]; then dashboard=success; fi ;;
+            pull_request/fast/false|push/fast/false) general=skipped ;;
+            pull_request/strict/true|push/strict/true) dashboard=success ;;
+            pull_request/*/false|push/*/false)
+              case "$SCOPE" in auth|pricing|calculations|crm|jobs|calendar) ;; *) exit 1 ;; esac ;;
+            *) exit 1 ;;
+          esac
+          test "$GENERAL_RESULT" = "$general"
+          test "$DASHBOARD_RESULT" = "$dashboard"
   db:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -818,13 +864,14 @@ jobs:
           rm -rf recovery/source recovery/synthetic-storage
           rm -f ops/recovery/.env ops/recovery/.private.db-bootstrap.compose.yaml ops/recovery/.private.runtime.compose.yaml
   e2e:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.calendar_feed_cause_proof) }}
+    if: ${{ needs.verify.outputs.scope != 'fast' && !(github.event_name == 'workflow_dispatch' && inputs.calendar_feed_cause_proof) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # Same gate as `db`: only spin up the stack + browser after the fast `verify` job
     # is green. Runs in parallel with `db` (each boots its own local stack).
     needs: [verify]
     env:
+      STRICT_BROWSER_SCOPE: ${{ needs.verify.outputs.scope }}
       # Auth-mail E2E must fail loudly if its required local Auth/Mailpit stack is
       # unavailable; this matches the database integration gate.
       SUPABASE_TEST_REQUIRED: "1"
@@ -962,7 +1009,7 @@ jobs:
   # Broad UI diagnostics are deferred from ordinary progression by owner decision.
   # Explicit release validation retains the dedicated fixtures and real read proxy.
   dashboard-e2e:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_validation }}
+    if: ${{ needs.verify.outputs.dashboard == 'true' || (github.event_name == 'workflow_dispatch' && inputs.release_validation) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # Same gate as `db`: only spin up the stack + browser after the fast `verify` job

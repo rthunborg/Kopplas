@@ -10,6 +10,8 @@ For each production migration confirm the destination, exact pending version and
 
 For **Fast** work run build, lint, type checking and non-UI tests. Demonstrate one happy path for changed non-UI behavior. UI alone requires no automated UI check, screenshot, visual receipt or happy-path test. Keep functional Strict coverage even when exercised through a browser. Use one [Known issues list](../known-issues.md) for non-Strict defects. Keep Strict failures out of that deferral path.
 
+GitHub requires `verify`, `db` and `recovery-storage-loader`. The first includes the build and every selected Strict browser result. Fast-only changes recognized by the classifier skip browser jobs. Unknown or mixed effects take the broader functional route. Use the [exact-SHA checkpoint](../quality/ci.md) with `--release-validation true` for the full browser suite. No skipped check earns credit.
+
 ## Develop and integrate
 
 1. Rasmus selects the next new product slice. Keep approved scope, manifest activation and genuine technical dependencies. There is no fixed Epic 35 design sequence. Use the new design for new modules and restyle existing screens incidentally.

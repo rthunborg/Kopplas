@@ -10,8 +10,8 @@ The workflow lives at [`.github/workflows/ci.yml`](../../.github/workflows/ci.ym
 ## Scope And Principles
 
 - **Workflow is authoritative.** Active gates include static checks, unit/golden
-  tests, migration reset, integration/RLS, isolated recovery Storage and browser
-  auth smoke. Broad browser/dashboard diagnostics are opt-in release validation.
+  tests, migration reset, integration/RLS, isolated recovery Storage and selected
+  Strict browser checks. Exhaustive browser validation requires explicit dispatch.
   The historical activation map below records their origins; use
   the checked-in workflow for current commands, ordering and budgets.
 - **No hosted secrets or shared test services.** Jobs use isolated local test
@@ -50,14 +50,23 @@ The `db` job (separate, with the local Supabase stack):
 | 6 | Migration reset | `supabase db reset` | Empty DB → apply migrations → seed; fails on a bad migration (architecture §19 stage 6). |
 | 8 | Integration + RLS negatives + H4 inventory gate | `pnpm run test:int` | DB-backed integration + cross-tenant/anonymous RLS-negative suites (Vitest) against the LOCAL stack only, **including the H4 RLS table-inventory gate** that fails CI when a tenant-owned table is not enrolled in the parameterized suite (architecture §18). `SUPABASE_TEST_REQUIRED=1` makes a missing stack a hard failure. |
 
-### Development progression and release validation (owner decision 2026-10-19)
+### Development progression and release validation (15 December 2026)
 
-Ordinary PRs, main pushes and checkpoints require `checkpoint-admission`,
-`verify`, `db`, `recovery-storage-loader` and `e2e`. The `e2e` job runs the small
-`test:smoke` selection: production app login, tenant context, no-membership denial,
-logout, and real local Auth invitation/recovery mail callback completion. Native
-JSON remains available in `native-general-browser`; inspect the command and test
-names to distinguish smoke from exhaustive coverage.
+Ruleset 25967232 requires `verify`, `db` and `recovery-storage-loader`. The
+`verify` workflow job ID still builds and checks the candidate under the displayed
+name `build-and-unit`. The required check named `verify` now evaluates this result
+and the selected browser outcomes. A missing classification, failed build,
+cancelled check or skipped required suite fails verification.
+
+[Browser scope](../../scripts/ci/browser-scope.mjs) compares the checked-out
+PR head to its merge base or the main push to its prior SHA. Renames include
+both paths. Known guidance, documentation, styles and unit-test-only changes
+skip both browser jobs. A single recognized functional area selects its fixed
+specs. Shared, mixed or unrecognized changes require the functional baseline,
+additional permissions, data integrity and financial cases and the dashboard
+partition. Reviewers must check actual effects and require additional Strict
+coverage where needed. A path classification alone cannot establish equivalence.
+The browser reports give the actual executed and skipped counts.
 
 Security, RLS, authorization, money and transaction integrity are not deferred:
 unit/golden tests, the complete integration suite, H4 inventory and source/built
@@ -67,7 +76,7 @@ Relevant new consequential defects still require focused regression evidence.
 
 Use [MVP policy](../process/mvp.md). Retain Strict functional checks. UI-only verification is retired. A deliberate checkpoint dispatch with
 `release_validation=true` runs the full browser suite instead of smoke and adds
-`dashboard-e2e`. Its skipped state on ordinary runs is intentional. This option
+`dashboard-e2e`. A normal exact-SHA checkpoint runs smoke without the dashboard. This option
 validates only; it does not authorize preview deployment, merge, production
 activation, or the E15 privileged application diagnostic lane.
 
