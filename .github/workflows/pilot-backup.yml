@@ -62,8 +62,25 @@ jobs:
           # them and migration history explicitly so users, Storage metadata and
           # the ledger can be restored with the public schema and role profile.
           schema_args=(--schema public --schema auth --schema storage --schema supabase_migrations)
+          recovery_snapshot() {
+            docker run --rm -i --entrypoint psql supabase/postgres:17.6.1.136 -XqAt -v ON_ERROR_STOP=1 --dbname="$SUPABASE_BACKUP_DB_URL" -f - < ops/recovery/recovery-facts.sql > "$1" 2>/dev/null || {
+              echo 'Recovery snapshot failed.' >&2
+              exit 1
+            }
+          }
+          facts=backup-workspace/database/recovery-facts.json
+          recovery_snapshot "$facts"
+          scope=$(node scripts/ops/verify-recovery-facts.mjs scope "$facts")
+          case "$scope" in
+            baseline) ;;
+            private) schema_args+=(--schema admin_recovery_private) ;;
+            *) exit 1 ;;
+          esac
           supabase db dump --db-url "$SUPABASE_BACKUP_DB_URL" --file backup-workspace/database/schema.sql "${schema_args[@]}"
           supabase db dump --db-url "$SUPABASE_BACKUP_DB_URL" --file backup-workspace/database/data.sql --use-copy --data-only "${schema_args[@]}"
+          recovery_snapshot "$facts.after"
+          node scripts/ops/verify-recovery-facts.mjs compare "$facts" "$facts.after" backup-workspace/database/data.sql
+          rm -f "$facts.after"
           # The CLI deliberately excludes Auth and Storage migration ledgers from
           # data dumps. Use the exact pinned PostgreSQL 17 client rather than a
           # runner-provided client that may be older than the server.
