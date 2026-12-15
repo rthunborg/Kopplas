@@ -15,8 +15,10 @@ import { readEntityDocumentsLink } from "@/server/read-models/document-context";
  */
 import Link from "next/link";
 import { CustomerDetail } from "@/components/crm/CustomerDetail";
+import { CustomerList } from "@/components/crm/CustomerList";
 import { EntityFilePanel } from "@/components/files/EntityFilePanel";
-import { readCustomerDetail } from "@/features/crm/read";
+import { readCustomerDetail, readCustomerList } from "@/features/crm/read";
+import { readCustomerWorkspace } from "@/features/crm/workspace-read";
 import { readEntityFiles } from "@/features/files/read";
 import { BookingEntry } from "@/components/resources/BookingEntry";
 import { readBookingHost, readBookingEditorOptions } from "@/features/resources/bookings-read";
@@ -29,8 +31,10 @@ export default async function CustomerDetailPage({
   params: Promise<{ customerId: string }>;
 }) {
   const { customerId } = await params;
-  const { customer, facilities, contacts, error } =
-    await readCustomerDetail(customerId);
+  const { tenantId, directory } = await readCustomerWorkspace(readCustomerList);
+  const { customer, facilities, contacts, error } = tenantId
+    ? await readCustomerDetail(customerId, tenantId)
+    : { customer: null, facilities: [], contacts: [], error: directory.error };
   // Story 8.2 — the own-tenant linked files for the customer + each facility + each contact
   // (RLS-scoped; a cross-tenant id returns zero rows). Fetched in PARALLEL, only when we have
   // a customer to render the panels for.
@@ -140,7 +144,10 @@ export default async function CustomerDetailPage({
   }
 
   return (
+    <div className="grid min-w-0 gap-5">
+    <CustomerList key={customer.id} directory={directory} currentCustomerId={customer.id} />
     <CustomerDetail
+      key={customer.id + "-detail"}
       customer={customer}
       facilities={facilities}
       contacts={contacts}
@@ -161,5 +168,6 @@ export default async function CustomerDetailPage({
       facilityFilePanels={facilityFilePanels}
       contactFilePanels={contactFilePanels}
     />
+    </div>
   );
 }

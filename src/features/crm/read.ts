@@ -108,6 +108,7 @@ export interface CustomerDetailReadResult {
  */
 export async function readCustomerDetail(
   customerId: string,
+  tenantId: string,
 ): Promise<CustomerDetailReadResult> {
   try {
     const client = await createSupabaseServerClient();
@@ -115,6 +116,7 @@ export async function readCustomerDetail(
     const { data: customerRows, error: customerError } = await client
       .from("customers")
       .select(DETAIL_COLUMNS)
+      .eq("tenant_id", tenantId)
       .eq("id", customerId)
       .limit(1);
     if (customerError) {
@@ -130,26 +132,21 @@ export async function readCustomerDetail(
       client
         .from("facilities")
         .select("id, name, address_line1, address_line2, postal_code, city")
+        .eq("tenant_id", tenantId)
         .eq("customer_id", customerId)
         .is("archived_at", null)
         .order("name", { ascending: true }),
       client
         .from("contacts")
         .select("id, name, facility_id, email, phone, role_label, is_primary")
+        .eq("tenant_id", tenantId)
         .eq("customer_id", customerId)
         .is("archived_at", null)
         .order("name", { ascending: true }),
     ]);
 
     if (facilitiesRes.error || contactsRes.error) {
-      // The customer loaded but a child read failed — surface the customer with a
-      // soft error so the hub still renders identity; the sub-sections show empty.
-      return {
-        customer,
-        facilities: (facilitiesRes.data ?? []) as unknown as FacilityRow[],
-        contacts: (contactsRes.data ?? []) as unknown as ContactRow[],
-        error: null,
-      };
+      return { customer: null, facilities: [], contacts: [], error: GENERIC_READ_ERROR };
     }
 
     return {

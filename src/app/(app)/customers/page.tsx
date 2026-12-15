@@ -12,10 +12,11 @@
  */
 import { CustomerList } from "@/components/crm/CustomerList";
 import { readCustomerList } from "@/features/crm/read";
+import { readCustomerWorkspace } from "@/features/crm/workspace-read";
 
 export const dynamic = "force-dynamic";
 
 export default async function CustomersPage() {
-  const { rows, error } = await readCustomerList();
-  return <CustomerList rows={rows} loadError={error} />;
+  const { directory } = await readCustomerWorkspace(readCustomerList);
+  return <CustomerList directory={directory} />;
 }

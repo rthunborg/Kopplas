@@ -44,7 +44,6 @@ function currentNavigationEntryKey() {
 const NOT_YET_BUILT_AREAS: ReadonlyArray<{ label: string; note: string }> = [
   { label: "Kalkyler", note: "Byggs i Epic 5 (kalkyler)." },
   { label: "Offerter", note: "Byggs i Epic 6 (offerter)." },
-  { label: "Jobb/Order", note: "Byggs i Epic 7 (jobb/order)." },
   { label: "Händelsehistorik", note: "Byggs i en senare story." },
 ];
 
@@ -124,12 +123,18 @@ export function CustomerDetail({
   }));
 
   return (
-    <section className="mx-auto min-w-0 max-w-4xl space-y-8">
+    <section className="min-w-0 space-y-5">
+      <div className="rounded-card bg-card">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 sm:px-6">
+      <p className="text-micro uppercase tracking-wide text-text-tertiary">
+        Kundkort · {facilities.length} {facilities.length === 1 ? "anläggning" : "anläggningar"}
+      </p>
       <Link href="/customers" className="inline-flex min-h-control-lg items-center rounded-control text-label text-text-secondary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
         Tillbaka till kunder
       </Link>
+      </div>
       {/* Header: name + type badge + edit. */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+      <div className="flex flex-col gap-4 px-4 pb-4 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <h1 className="min-w-0 break-words text-title font-medium text-text-primary [overflow-wrap:anywhere]">
             {customer.display_name}
@@ -165,7 +170,7 @@ export function CustomerDetail({
       </div>
 
       {/* Summary card. */}
-      <dl aria-label="Kunduppgifter" className="grid grid-cols-1 gap-6 rounded-card border border-border-default bg-card p-4 sm:grid-cols-2 sm:p-6">
+      <dl aria-label="Kunduppgifter" className="grid grid-cols-1 gap-5 border-t border-border-subtle p-4 sm:grid-cols-2 sm:p-6 xl:grid-cols-3">
         {isPrivate ? (
           <Field label="Personnummer">
             <span className="flex flex-wrap items-center gap-2">
@@ -200,6 +205,7 @@ export function CustomerDetail({
           {[customer.postal_code, customer.city].filter(Boolean).join(" ") || "—"}
         </Field>
       </dl>
+      </div>
 
       {/* Facilities (Anläggningar). */}
       <FacilitiesSection

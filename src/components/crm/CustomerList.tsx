@@ -1,34 +1,12 @@
 "use client";
 
-/**
- * Customer list (Story 3.2, Task 1) — search + filter + ALL FIVE lifecycle states,
- * mounted by the server `/customers` page over the RLS-scoped list projection.
- *
- * The projection EXCLUDES personnummer entirely (it never reaches this client), so the
- * list can never render or search it (the private-data posture is structural, not a
- * comment). Search runs client-side over the already-fetched, RLS-scoped page (a
- * pragmatic choice for the pilot's small per-tenant data set — Task 1.3); the URL
- * search param keeps list state on a detail round-trip is handled by the server page.
- *
- * Lifecycle states (AC1) are DISTINCT, clearly-labelled, and never color-only:
- *   - failed   → the server read errored (passed in as `loadError`); retry affordance.
- *   - empty    → no customers exist yet; invite to create the first.
- *   - no-results → search/filter matched nothing (distinct from empty).
- *   - loading  → the client filter transition (a spinner-free skeleton is overkill for
- *     a client-side filter; the populated list updates synchronously).
- *   - duplicate-like warning → surfaced in the create dialog (non-blocking advisory).
- */
 import { useMemo, useState } from "react";
 import Link, { useLinkStatus } from "next/link";
 import { CustomerDialog } from "./CustomerDialog";
-import { CustomerTypeBadge } from "./CustomerTypeBadge";
-import {
-  CUSTOMER_TYPE_LABELS,
-  matchesQuery,
-  toCustomerListItem,
-  type CustomerListItem,
-  type CustomerListRow,
-} from "./customer-presentation";
+import { CUSTOMER_TYPE_LABELS } from "./customer-presentation";
+import { selectDirectory } from "./directory-selection";
+import type { CustomerDirectory } from "@/features/crm/workspace-read";
+import { JOB_STATUS_LABELS } from "@/features/jobs/types";
 import type { CustomerType } from "@/server/commands/crm/validation";
 
 const TYPE_FILTERS: ReadonlyArray<{ value: string; label: string }> = [
@@ -38,42 +16,36 @@ const TYPE_FILTERS: ReadonlyArray<{ value: string; label: string }> = [
   ).map(([value, label]) => ({ value, label })),
 ];
 
-export function CustomerList({
-  rows,
-  loadError,
-}: {
-  /** The RLS-scoped list projection rows (personnummer is NOT among them). */
-  readonly rows: readonly CustomerListRow[];
-  /** When the server read errored, the generic Swedish message (no leaked detail). */
-  readonly loadError: string | null;
+const field = "min-h-control-lg min-w-0 rounded-control border border-border-default bg-card px-3 text-table text-text-primary focus-visible:outline-2 focus-visible:outline-ink sm:min-h-9";
+const column = "flex min-h-0 min-w-0 flex-col";
+const heading = "flex items-center justify-between gap-2 border-y border-border-default bg-n-100 px-4 py-3 text-body font-medium text-text-primary";
+const scroll = "min-h-0 max-h-64 flex-auto overflow-y-auto overscroll-contain lg:max-h-none";
+const caption = "text-micro uppercase tracking-wide text-text-tertiary";
+const hint = "p-4 text-table text-text-secondary";
+const selected = "bg-n-200 font-medium shadow-[inset_3px_0_0_var(--color-signal)]";
+const focused = "underline decoration-2 underline-offset-4";
+
+export function CustomerList({ directory, currentCustomerId }: {
+  readonly directory: CustomerDirectory;
+  readonly currentCustomerId?: string;
 }) {
   const [query, setQuery] = useState("");
-  const [typeFilter, setTypeFilter] = useState<string>("all");
+  const [typeFilter, setTypeFilter] = useState("all");
   const [createOpen, setCreateOpen] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [checkedId, setCheckedId] = useState<string | null>(null);
+  const [facilityId, setFacilityId] = useState<string | null>(null);
   const [sort, setSort] = useState("name-asc");
-
-  const items = useMemo<CustomerListItem[]>(
-    () => rows.map(toCustomerListItem),
-    [rows],
-  );
-
-  const filtered = useMemo(() => {
-    return items.filter(
-      (it) =>
-        (typeFilter === "all" || it.type === typeFilter) &&
-        matchesQuery(it, query),
-    ).sort((a, b) => {
-      const direction = sort === "name-desc" ? -1 : 1;
-      return direction * a.displayName.localeCompare(b.displayName, "sv") || a.id.localeCompare(b.id);
-    });
-  }, [items, query, typeFilter, sort]);
+  const { items, filtered, current, facility, facilities, jobs, byCustomer, byFacility, facilityActive } =
+    useMemo(() => selectDirectory(directory, { query, typeFilter, sort, checkedId, currentCustomerId, facilityId }),
+      [directory, query, typeFilter, sort, checkedId, currentCustomerId, facilityId]);
+  const loadError = directory.error;
+  const jobsReady = directory.jobs.state === "ready";
 
   // ── FAILED state ──────────────────────────────────────────────────────────────
   if (loadError) {
     return (
-      <section className="mx-auto max-w-5xl">
-        <ListHeader onCreate={() => setCreateOpen(true)} />
+      <section className="min-w-0">
+        {!currentCustomerId && <h1 className="text-title font-medium">Kunder</h1>}
         <div
           role="alert"
           data-testid="customers-failed"
@@ -84,12 +56,13 @@ export function CustomerList({
             Kundlistan kunde inte läsas in.
           </p>
           <p className="mt-1 text-body text-risk-text">{loadError}</p>
-          <Link
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- retry a failed same-route read with a fresh document, independent of client navigation */}
+          <a
             href="/customers"
             className="mt-4 inline-flex min-h-control-lg items-center rounded-control border border-risk-text bg-card px-3 py-1.5 text-body font-medium text-risk-text hover:bg-risk-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
           >
             Försök igen
-          </Link>
+          </a>
         </div>
       </section>
     );
@@ -99,51 +72,46 @@ export function CustomerList({
   const isNoResults = !isEmpty && filtered.length === 0;
 
   return (
-    <section className="mx-auto max-w-5xl">
-      <ListHeader onCreate={() => setCreateOpen(true)} />
-
-      {!isEmpty && (
-        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <label htmlFor="customer-search" className="text-label font-medium text-text-secondary">
-              Sök kund
-            </label>
-            <input
-              id="customer-search"
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Namn, e-post, telefon, ort eller org.nr"
-              className="min-h-control-lg rounded-control border-0 bg-sunken px-3 py-2 text-body text-text-primary placeholder:text-text-tertiary focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink"
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="customer-type-filter" className="text-label font-medium text-text-secondary">
-              Filtrera typ
-            </label>
-            <select
-              id="customer-type-filter"
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-              className="min-h-control-lg rounded-control border-0 bg-sunken px-3 py-2 text-body text-text-primary focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink"
-            >
-              {TYPE_FILTERS.map((f) => (
-                <option key={f.value} value={f.value}>
-                  {f.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="customer-sort" className="text-label font-medium text-text-secondary">Sortera kunder</label>
-            <select id="customer-sort" value={sort} onChange={(e) => setSort(e.target.value)} className="min-h-control-lg rounded-control border-0 bg-sunken px-3 py-2 text-body text-text-primary focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink">
-              <option value="name-asc">Namn stigande A–Ö</option>
-              <option value="name-desc">Namn fallande Ö–A</option>
-            </select>
-          </div>
-          <button type="button" onClick={() => { setQuery(""); setTypeFilter("all"); }} className="min-h-control-lg rounded-control border border-border-strong bg-card px-3 text-label font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">Återställ filter</button>
-        </div>
-      )}
+    <section className="grid min-w-0 gap-5" aria-label="Kundregister">
+      {!currentCustomerId && <h1 className="text-title font-medium text-text-primary">Kunder</h1>}
+      <div className="flex flex-wrap items-center gap-3">
+        {!isEmpty && <>
+          <label className="relative min-w-0 flex-[1_1_220px] sm:max-w-[380px]">
+            <span className="sr-only">Sök kund</span>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-text-tertiary">
+              <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
+            </svg>
+            <input id="customer-search" type="search" value={query} onChange={event => {
+              setQuery(event.target.value);
+              setFacilityId(null);
+            }} placeholder="Sök kund, anläggning eller adress" className={`${field} w-full pl-9`} />
+          </label>
+          <span className="text-label tabular-nums text-text-secondary">
+            {filtered.length !== items.length && `${filtered.length} av `}{items.length} {items.length === 1 ? "kund" : "kunder"}
+          </span>
+          <select aria-label="Filtrera typ" id="customer-type-filter" value={typeFilter} onChange={event => {
+            setTypeFilter(event.target.value);
+            setFacilityId(null);
+          }} className={field}>
+            {TYPE_FILTERS.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
+          </select>
+          <select aria-label="Sortera kunder" id="customer-sort" value={sort} onChange={event => setSort(event.target.value)} className={field}>
+            <option value="name-asc">Namn stigande A–Ö</option>
+            <option value="name-desc">Namn fallande Ö–A</option>
+          </select>
+          {(query || typeFilter !== "all") && (
+            <button type="button" onClick={() => { setQuery(""); setTypeFilter("all"); setFacilityId(null); }}
+              className="min-h-control-lg text-label font-medium underline underline-offset-4">Återställ filter</button>
+          )}
+        </>}
+        <button type="button" onClick={() => setCreateOpen(true)} data-testid="new-customer-button"
+          className="ml-auto inline-flex min-h-control-lg items-center gap-2 rounded-control bg-ink px-4 text-table font-medium text-white hover:bg-n-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink sm:min-h-9">
+          <PlusIcon /> Ny kund
+        </button>
+      </div>
+      {!directory.facilities && <p role="alert" className="rounded-card bg-risk-surface p-3 text-risk-text">
+        Anläggningarna kunde inte läsas in. Sökningen omfattar bara kunder.
+      </p>}
 
       {/* ── EMPTY state ── */}
       {isEmpty && (
@@ -155,13 +123,7 @@ export function CustomerList({
           <p className="mx-auto mt-1 max-w-80 text-table text-text-secondary">
             Skapa din första kund för att komma igång.
           </p>
-          <button
-            type="button"
-            onClick={() => setCreateOpen(true)}
-            className="mt-4 inline-flex min-h-control-lg items-center rounded-control bg-ink px-4 py-2 text-body font-medium text-white hover:bg-n-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
-          >
-            Ny kund
-          </button>
+          <p className="mt-2 text-label text-text-secondary">Välj Ny kund ovan.</p>
         </div>
       )}
 
@@ -178,58 +140,104 @@ export function CustomerList({
         </div>
       )}
 
-      {/* ── POPULATED list ── */}
-      {!isEmpty && !isNoResults && (
-        <div role="region" aria-label="Kundlista, rulla i sidled för fler kolumner" tabIndex={0} className="mt-6 overflow-x-auto rounded-card border border-border-subtle bg-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
-          <table className="min-w-full divide-y divide-border-subtle text-table tabular-nums">
-            <caption className="sr-only">Kundlista</caption>
-            <thead className="bg-sunken text-left text-micro font-medium uppercase text-text-tertiary">
-              <tr>
-                <th scope="col" className="px-row-inline py-row-block">Välj</th>
-                <th scope="col" aria-sort={sort === "name-asc" ? "ascending" : "descending"} className="px-row-inline py-row-block">Kund</th>
-                <th scope="col" className="px-row-inline py-row-block">Typ</th>
-                <th scope="col" className="px-row-inline py-row-block">Org.nr</th>
-                <th scope="col" className="px-row-inline py-row-block">Ort</th>
-                <th scope="col" className="px-row-inline py-row-block">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border-subtle" data-testid="customers-table-body">
-              {filtered.map((it) => (
-                <tr key={it.id} data-selected={selectedId === it.id ? "true" : "false"} className={selectedId === it.id ? "bg-selected" : "hover:bg-hover"}>
-                  <td className="relative px-row-inline py-row-block">
-                    {selectedId === it.id && <span aria-hidden="true" className="absolute inset-y-0 left-0 w-ds-1 bg-ink" />}
-                    <input type="checkbox" aria-label={`Välj ${it.displayName}`} checked={selectedId === it.id} onChange={() => setSelectedId(selectedId === it.id ? null : it.id)} className="min-h-control-lg min-w-control-lg accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink" />
-                  </td>
-                  <td className="px-row-inline py-row-block">
-                    <Link
-                      href={`/customers/${it.id}`}
-                      className="inline-flex min-h-control-lg items-center font-medium text-text-primary underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-                    >
-                      <CustomerNavigationLabel name={it.displayName} />
-                    </Link>
-                  </td>
-                  <td className="px-row-inline py-row-block">
-                    <CustomerTypeBadge type={it.type} />
-                  </td>
-                  <td className="px-row-inline py-row-block text-text-secondary">{it.identifier ?? "—"}</td>
-                  <td className="px-row-inline py-row-block text-text-secondary">{it.city ?? "—"}</td>
-                  <td className="px-row-inline py-row-block">
-                    {it.isArchived ? (
-                      <span className="inline-flex items-center gap-ds-3 text-ds-14 text-text-primary">
-                        <span aria-hidden="true" className="size-ds-3 shrink-0 rounded-full bg-text-tertiary" /> Arkiverad
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-ds-3 text-ds-14 text-text-primary">
-                        <span aria-hidden="true" className="size-ds-3 shrink-0 rounded-full bg-signal" /> Aktiv
-                      </span>
-                    )}
-                  </td>
+      {filtered.length > 0 && (
+        <div className="grid min-w-0 divide-y divide-border-default overflow-hidden rounded-card bg-card lg:h-[min(460px,62vh)] lg:grid-cols-3 lg:divide-x lg:divide-y-0">
+          <div className="max-h-80 min-w-0 overflow-y-auto overscroll-contain lg:max-h-none">
+            <table className="w-full table-fixed text-left text-table">
+              <caption className="sr-only">Kundlista</caption>
+              <thead className="sticky top-0 z-10">
+                <tr>
+                  <th scope="col" aria-label="Kund" aria-sort={sort === "name-asc" ? "ascending" : "descending"}>
+                    <div className={heading}>
+                      <span className={facilityActive ? undefined : focused}>Kund</span>
+                      <Count value={filtered.length} />
+                    </div>
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody data-testid="customers-table-body">
+                {filtered.map(item => (
+                  <tr key={item.id} data-selected={checkedId === item.id}>
+                    <td className={`border-b border-border-subtle p-0 ${item.id === current?.id ? facilityActive ? "bg-n-100" : selected : "hover:bg-hover"}`}>
+                      <div className="flex min-w-0 items-center pr-4">
+                        <label className="grid size-11 shrink-0 cursor-pointer place-items-center">
+                          <input type="checkbox" aria-label={`Välj ${item.displayName}`} checked={checkedId === item.id}
+                            onChange={event => { setCheckedId(event.target.checked ? item.id : null); setFacilityId(null); }}
+                            className="size-4 accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink" />
+                        </label>
+                        <div className="relative grid min-w-0 flex-1 gap-1 py-3.5">
+                          <Link href={`/customers/${item.id}`} aria-current={currentCustomerId === item.id ? "page" : undefined}
+                            onNavigate={() => setFacilityId(null)}
+                            className="truncate text-text-primary after:absolute after:inset-0 focus-visible:outline-2 focus-visible:outline-ink">
+                            <CustomerNavigationLabel name={item.displayName} />
+                          </Link>
+                          <span className={`${caption} truncate`}>{[item.typeLabel, item.identifier || item.city].filter(Boolean).join(" · ")}</span>
+                        </div>
+                        {directory.facilities && <span className={`${caption} ml-2 shrink-0 tabular-nums`}>{byCustomer.get(item.id)?.length ?? 0} anl.</span>}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <section aria-label="Anläggning" className={column}>
+            <h2 className={heading}><span className={facilityActive ? focused : undefined}>Anläggning</span>
+              {current && directory.facilities && <Count value={facilities.length} />}</h2>
+            <div className={scroll}>
+              {!current ? <p className={hint}>Välj en kund i listan.</p>
+                : !directory.facilities ? <p className={hint}>Anläggningarna är inte tillgängliga.</p>
+                : facilities.length === 0 ? <p className={hint}>Inga anläggningar ännu.</p>
+                : facilities.map(f => (
+                  <button type="button" key={f.id} onClick={() => setFacilityId(f.id)}
+                    aria-pressed={facility?.id === f.id}
+                    className={`flex min-h-control-lg w-full items-center gap-3 border-b border-border-subtle px-4 py-3.5 text-left text-table focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink ${facility?.id === f.id ? facilityActive ? selected : "bg-n-100" : "hover:bg-hover"}`}>
+                    <span className="grid min-w-0 flex-1 gap-1">
+                      <span className="truncate">{f.name}</span>
+                      {f.address && <span className={`${caption} truncate`}>{f.address}</span>}
+                    </span>
+                    {jobsReady && <span className={`${caption} tabular-nums`}>{byFacility.get(f.id)?.length ?? 0} jobb</span>}
+                  </button>
+                ))}
+            </div>
+          </section>
+          <section aria-label="Jobb" className={column}>
+            <h2 className={heading}>Jobb {facility && jobsReady && <Count value={jobs.length} />}</h2>
+            <div className={scroll}>
+              {directory.jobs.state === "denied" ? <p className={hint}>Du har inte åtkomst till jobb.</p>
+                : directory.jobs.state === "failed" ? <p role="alert" className="p-4 text-table text-risk-text">Jobben kunde inte läsas in.</p>
+                : !facility ? <p className={hint}>Välj en anläggning för att se jobb.</p>
+                : jobs.length === 0 ? <p className={hint}>Inga jobb att visa för anläggningen.</p>
+                : jobs.map(job => (
+                  <Link key={job.id} href={`/jobs/${job.id}`} className="grid min-h-control-lg gap-1 border-b border-border-subtle px-4 py-3.5 text-table hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink">
+                    <span className="truncate">{job.title || "Jobb"}</span>
+                    <span className="flex items-center gap-2 text-label text-text-secondary">
+                      <span aria-hidden="true" className={`size-2 rounded-full ${job.status === "in_progress" ? "bg-signal" : "bg-text-secondary"}`} />
+                      {JOB_STATUS_LABELS[job.status]}
+                    </span>
+                  </Link>
+                ))}
+            </div>
+          </section>
         </div>
       )}
+      {facilityActive && facility ? (
+        <section className="min-w-0 rounded-card bg-card p-5 [overflow-wrap:anywhere]">
+          <h2 className={caption}>Anläggningsinformation</h2>
+          <p className="mt-1 text-heading font-medium">{facility.name}</p>
+          <p className="mt-2 text-table text-text-secondary">{facility.address || "Adress saknas"}</p>
+        </section>
+      ) : current && !currentCustomerId ? (
+        <section className="min-w-0 rounded-card bg-card [overflow-wrap:anywhere]">
+          <h2 className="border-b border-border-subtle px-5 py-4 text-heading font-medium">Kundkort</h2>
+          <dl className="grid gap-4 p-5 text-table sm:grid-cols-2 xl:grid-cols-4">
+            <div><dt className={caption}>Kundtyp</dt><dd>{current.typeLabel}</dd></div>
+            <div><dt className={caption}>E-post</dt><dd>{current.email || "—"}</dd></div>
+            <div><dt className={caption}>Telefon</dt><dd>{current.phone || "—"}</dd></div>
+            <div><dt className={caption}>Ort</dt><dd>{current.city || "—"}</dd></div>
+          </dl>
+        </section>
+      ) : null}
 
       <CustomerDialog
         open={createOpen}
@@ -241,20 +249,8 @@ export function CustomerList({
   );
 }
 
-function ListHeader({ onCreate }: { onCreate: () => void }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-title font-medium text-text-primary">Kunder</h1>
-      <button
-        type="button"
-        onClick={onCreate}
-        data-testid="new-customer-button"
-        className="inline-flex min-h-control-lg items-center gap-2 rounded-control bg-ink px-4 py-2 text-body font-medium text-white hover:bg-n-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
-      >
-        <PlusIcon /> Ny kund
-      </button>
-    </div>
-  );
+function Count({ value }: { value: number }) {
+  return <span className="text-label font-normal tabular-nums text-text-secondary">{value} st</span>;
 }
 
 function PlusIcon() {

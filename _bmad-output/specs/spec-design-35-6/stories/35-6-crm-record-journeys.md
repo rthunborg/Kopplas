@@ -22,6 +22,16 @@ followup_review_recommended: true
 deferred: []
 ---
 
+## Owner amendment — Kunder, 2026-12-15
+
+On `82336366`, use the **Kunder** state of `docs/design/claude-design/v1/handoff/Verksamhetssystem.dc.html` (2409–2510, 4772–4784, 4956–4964, 8708–8747). The initial state has empty search, customer level active and the first visible customer and facility in focus. The example is Skanska Sverige AB → Valhallaskolan. All names, counts and jobs must come from the current request. This amendment supersedes the earlier restriction on editing the list and its read composition. Preserve the historical record below.
+
+1. Replace the separate narrow table and detail presentation with a full-width workspace on `/customers` and valid `/customers/[customerId]`. Match the search, result count and Ny kund toolbar, then three equal scrollable columns (Kund, Anläggning, Jobb) with compact metadata, counts, active underline and selected-row stripe. Show the selected Kundkort or facility information below. Use the available width instead of the export’s 1240px cap. Stack on small screens with keyboard access and 44px touch targets at 360×640.
+2. Keep customer links, accessible table, independent checkbox, sort, type filter, reset and genuine failed-read retry. Search visible customer data and facility names/addresses. Show a list-safe summary on the index. Keep full detail, masked identity, editing, archive safeguards, contacts, files, Documents and Booking on the authorized detail route. Preserve the nine actions and the generic missing/denied response.
+3. Compose `src/features/crm/read.ts` with `workspace-read.ts` using request tenant, CRM admission, active records and RLS. Follow Jobs route admission, including assigned/current-lead access. Use all visible jobs only with `Jobs.ViewAll`, otherwise restrict to the authorized personal result. Match actual job, customer and facility IDs. Show only authorized job titles, statuses and existing links. Never assign unlinked work to a facility. Withhold denied data and counts, and distinguish failed reads from successful empties. Omit prototype amounts, reopen actions, Fortnox controls and sample data.
+4. Accept when switching customer or facility updates related rows without stale data, deep links retain the list and select the correct record, and the empty, no-match, denied and retry paths remain distinct. Preserve list exclusion of personnummer and all existing privacy, retry, persistence and audit assertions. Verify authorization and isolation under Strict and obtain owner Preview OK on the actual candidate under `docs/process/mvp.md`.
+5. Use a native same-origin `/customers` link for Försök igen after a failed list read so retry starts a fresh document request. Keep normal client navigation for customer selection. The earlier timeout remains unresolved until verified on the changed candidate.
+
 ## Operative normal Build plan — 2026-11-02
 
 Phase B / Legacy Parity, DT-2a: this is the existing approved single CRM journey. Coordinator relayed actual owner approval of exact D1–D5 and authorization to complete normal Build planning in this source-admission PR. Step 02 planning is complete; stop before Step 03. `spec_checkpoint:false` and `done_checkpoint:true` remain the approved terminal choice. No new business decision or implementation authorization is inferred from this planning status.
@@ -427,54 +437,56 @@ This final batch updates only this story, its assigned ATDD checklist and delive
 
 ## Suggested Review Order
 
-Author: fresh Sol High source-fix delegate `/root/crm_source_author`, under the named `source-35.6-20261108-153950` release. Refreshed against the uncommitted isolated working tree on `codex/35-6-fresh-source-20261108`, clean baseline `e266ed6ab87d3299c5ada5b9ec3c20e1818f1273` with ordered parents `54ec501da6ba7b756fe8013c0f71ac123f7a8a59` and `7e938e490cbb1c017d615475abe87caea18da127`. This continuation changes only General Playwright startup, the CRM test file, and this section; production CRM code and the frozen canonical suffix remain unchanged. Historical source reviews and failed prior-head runs below retain their original attribution and earn no current execution credit. The list-read retry test is implemented but unexecuted; no successor P6, runtime, visual, exact-head CI, development completion or release-ready result is claimed. Native identity, claims and story status remain unchanged.
+The 15 December Kunder amendment on local base `82336366` changes the workspace, its server reads and failed-list navigation. The frozen canonical source and previous findings remain historical.
 
-### Real dependency failure and fresh authorized retry
+### Customer selection and deep links
 
-General Playwright now starts the existing subject-scoped dashboard proxy before the unchanged production-mode app/preload, forwarding ordinary requests to the real local backend. The new `E35-6-T-error-retry` case faults only its isolated admin's customer reads, clicks the actual same-path retry link, requires a newly held backend read, and then checks the real authorized row identity, foreign-row exclusion and unchanged customer/audit snapshots (AC3/6/7). No reload, business-success mock, permission change or production endpoint was added.
+Start with the three-column directory. A detail URL owns the open record even when a filter hides its row.
 
-- `playwright.config.ts:63` — `webServer`: existing loopback proxy starts before the production app.
-- `playwright.config.ts:84` — `NEXT_PUBLIC_SUPABASE_URL`: app reads use the proxy; ordinary auth/RLS remains upstream.
-- `tests/e2e/crm/customers.e2e.spec.ts:172` — `E35-6-T-error-retry CustomerList`: real failure and distinct no-success states.
-- `tests/e2e/crm/customers.e2e.spec.ts:203` — `heldRevision = armReadPlan`: actual link must start a fresh read before recovery.
+- `src/app/(app)/customers/page.tsx:20` — `readCustomerWorkspace` supplies the list-safe projection.
+- `src/components/crm/CustomerList.tsx:147` — `Kundlista` preserves accessible sorting, checkboxes and customer links.
+- `src/components/crm/directory-selection.ts:15` — `selectDirectory` derives the visible customer, facilities and jobs.
+- `src/app/(app)/customers/[customerId]/page.tsx:148` — `currentCustomerId` binds selection to the open detail.
 
-The proxy changes the local General browser API origin for all cases; source inspection found the existing job-events handshake normalizes the server array and binds to the configured app origin, but auth/storage/origin compatibility is not runtime-verified. Existing proxy unit tests cover target rejection and bounded forwarding stubs, not end-to-end authentication, RLS or same-path Next Link freshness. A stale same-path retry remains an intended test failure requiring an observed defect and separately allocated production fix.
+### Company and Jobs authority
 
-### Record identity and responsive composition
+Follow the request-bound credentials through CRM admission and Jobs authorization. Incomplete results must withhold counts and distinguish uncertainty from an empty list.
 
-The current record remains the composition boundary. Shipped tokens, stacked phone actions and wrapping preserve visible identity while retaining each independently keyed file consumer; the relationship label has no invented destination.
+- `src/features/crm/workspace-read.ts:105` — `canAccessPhaseARoute` gates CRM reads.
+- `src/features/crm/workspace-read.ts:75` — `readMyJobs(countedClient)` restricts the personal result.
+- `src/features/crm/workspace-read.ts:85` — `owners.get` verifies the actual facility and customer pairing.
+- `tests/unit/features/crm/workspace.test.ts:126` — `a capped personal response` distinguishes incomplete and empty personal results.
 
-- `src/app/(app)/customers/[customerId]/page.tsx:26` — `CustomerDetailPage`: read-bound entry and generic error/not-found composition.
-- `src/components/crm/CustomerDetail.tsx:168` — `Kunduppgifter`: masked identity and readable summary (AC3/4/7).
-- `src/components/crm/CustomerDetail.tsx:270` — `FacilitiesSection`: responsive record actions and keyed child panels.
-- `src/components/crm/CustomerDetail.tsx:367` — `ContactsSection`: current relationships and independently keyed contact panels.
+### Record identity and mutation safeguards
 
-### Existing authority and archive outcomes
+Check the authorized detail and its child actions, including masking and stale-view protection (AC1–4, AC6–7).
 
-D1-D4 retain the existing customer-only safety contract. Archive styling changes no dispatch, view-liveness or matching-target decision, and page-owned Documents/Booking tuples remain exact (AC1/2/3/6/7).
+- `src/components/crm/CustomerDetail.tsx:173` — `Kunduppgifter` masks private identity by default.
+- `src/components/crm/CustomerDetail.tsx:276` — `FacilitiesSection` keeps facilities paired with their file panels.
+- `src/components/crm/CustomerDetail.tsx:373` — `ContactsSection` retains relationship and contact actions.
+- `src/components/crm/ArchiveButton.tsx:88` — `stillCurrent` guards the originating archive view.
 
-- `src/components/crm/ArchiveButton.tsx:88` — `stillCurrent`: preserved originating-view continuation boundary.
-- `src/components/crm/ArchiveButton.tsx:132` — `<form`: wrapped confirmation/error/actions without a reason or recovery path.
-- `src/app/(app)/customers/[customerId]/page.tsx:117` — `parentCustomerId`: exact facility parent and suffix authority.
-- `src/app/(app)/customers/[customerId]/page.tsx:147` — `bookingPanel`: unchanged customer Booking host and preconnection.
+### Relationships and existing integrations
 
-### Rejected contact selection and checked input
+Rejected contact input must retain the selected facility. Review the exact customer owner and Booking host before the integration assertions.
 
-The native768 case proved facility selection reset after name rejection. Keying the existing select from echoed facility value refreshes its uncontrolled default without changing optional relationship authority; primary false submission and shared sheet/focus remain intact (AC1/3/4/5).
+- `src/app/(app)/customers/[customerId]/page.tsx:121` — `parentCustomerId` binds facility files to the customer.
+- `src/app/(app)/customers/[customerId]/page.tsx:154` — `bookingPanel` retains the customer Booking host.
+- `tests/e2e/crm/customers.e2e.spec.ts:1427` — `toHaveValue(facilityId)` checks the rejected contact form.
+- `tests/e2e/crm/customers.e2e.spec.ts:1437` — `E35-6-T-AC2/AC6` covers Documents and Booking context.
 
-- `src/components/crm/FacilityDialog.tsx:51` — `variant="sheet"`: retained viewport-bounded child presentation.
-- `src/components/crm/ContactDialog.tsx:151` — `key=`: rejected facility input establishes the remounted default.
-- `src/components/crm/ContactDialog.tsx:165` — `name="is_primary"`: unchanged checked-first explicit-false fallback.
-- `tests/e2e/crm/customers.e2e.spec.ts:1342` — `short viewport`: selected facility after rejection remains load-bearing.
+### Fresh read and Strict evidence
 
-### Single capture-target repair and honest evidence limits
+The failed-list link requests a new document. The functional test holds the real server read, confirms completion after release and preserves privacy, customer and audit assertions even if confirmation times out.
 
-B01 now verifies the actual no-match message and support text after each resize, while preserving the original container/list/filter/reset behavior. Strict semantic target ratio1 stays in the existing helper; previous-head partial runtime/captures and P6 observations remain historical.
+- `src/components/crm/CustomerList.tsx:60` — `<a` starts the same-origin document retry.
+- `tests/e2e/crm/customers.e2e.spec.ts:96` — `E35-6-T-error-retry CustomerList` exercises the actual link.
+- `tests/e2e/crm/customers.e2e.spec.ts:223` — `retryCompletions.get(request)` checks the selected request’s terminal event.
+- `tests/e2e/crm/customers.e2e.spec.ts:260` — `AggregateError` retains both failed checks.
 
-- `tests/e2e/crm/customers.e2e.spec.ts:35` — `captureRecordState`: unchanged strict per-viewport semantic target validation.
-- `tests/e2e/crm/customers.e2e.spec.ts:562` — `customers-no-match`: exact message and support text replace padded wrapper.
-- `tests/e2e/crm/customers.e2e.spec.ts:433` — `malformed customer identity`: actual app error assertion, previous3eb proof only.
-- `tests/e2e/crm/customers.e2e.spec.ts:1384` — `E35-6-T-AC2/AC6`: retained context authority, previous3eb captures only.
+On the working tree above, the focused Node run of workspace, customer-presentation and job-events-fetch-fault unit suites passed 42 tests with zero failures or skips. The workspace tests use an in-memory client. These checks do not establish browser recovery, database isolation or owner Preview OK.
+
+**Historical evidence from the November source repair.** The previous proxy configuration and UI-only capture targets, including the no-match screenshot and viewport ratios, no longer describe the active verification route. The following original results and limitations apply only to that earlier revision.
 
 Evidence in this continuation is Coordinator-executed and reported to this author: `pnpm install --frozen-lockfile`, `pnpm run verify:lockfiles`, initial `pnpm run typecheck`, and `pnpm exec eslint playwright.config.ts tests/e2e/crm/customers.e2e.spec.ts` passed (exit0). `node --experimental-strip-types --import ./tests/support/register.mjs --test tests/unit/e2e/server-read-proxy.test.ts` passed12, failed0, skipped0. After the held-marker/noWaitAfter refinement, the one focused typecheck/lint rerun also passed (exit0), bound to final SHA-256 config `06e103f00f0eff8a8c8f61fcd19d890a83d1e4ed70fcf756a08d70f32d316759` and CRM test `34500be2921af2b4e1d1bd11931fabb00d6174b3910e0e2c96deeb365cc7ee4d`. Independent High `/root/crm_fix_review` found no code findings at those same hashes; final trail reconciliation and review-order validation remain pending at this source freeze. `pnpm exec playwright test tests/e2e/crm/customers.e2e.spec.ts --project=chromium --workers=1 --retries=0 --trace=off --reporter=list --list` failed (exit1): the preexisting module-scope fixture read cannot find `tests/e2e/.auth/fixture.json`;0 tests collected. No fixture was fabricated and no collection retry occurred.
 
