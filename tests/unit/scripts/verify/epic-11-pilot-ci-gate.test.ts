@@ -26,9 +26,15 @@ function checkoutRef(expression: string, context: Record<string, unknown>): unkn
 
 const checkoutExpressions = [...ci.matchAll(/uses: actions\/checkout@v4\n\s+with:\n\s+ref:\s+\$\{\{\s*([^}\n]+?)\s*\}\}/g)].map(match => match[1].trim());
 
-test("five required CI jobs plus the three optional diagnostics select the candidate or triggering push SHA", () => {
+test("all CI jobs that check out source select the candidate or triggering push SHA", () => {
   const checkoutSteps = [...ci.matchAll(/^\s+uses: actions\/checkout@[^\n]+/gm)];
-  assert.equal(checkoutSteps.length, 8);
+  const checkoutJobs = ci.split(/^  (?=[\w-]+:\s*$)/m)
+    .flatMap(job => [...job.matchAll(/uses: actions\/checkout@/g)].map(() => job.split(":")[0]));
+  assert.deepEqual(checkoutJobs.sort(), [
+    "dashboard-e2e", "db", "e2e", "fixed-chromium-paired-probe",
+    "native-stream-probe", "recovery-storage-loader", "verify",
+  ]);
+  assert.equal(checkoutSteps.length, checkoutJobs.length);
   assert.equal(checkoutExpressions.length, checkoutSteps.length);
   for (const expression of checkoutExpressions) {
     assert.equal(expression, "github.event.pull_request.head.sha || github.sha");
