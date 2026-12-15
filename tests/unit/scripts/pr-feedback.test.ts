@@ -183,6 +183,13 @@ test("optional dashboard skip passes only when every consequential development j
   const jobs = ["checkpoint-admission", "verify", "db", "recovery-storage-loader", "e2e"].map(name => ({name, status: "completed", conclusion: "success"}));
   const run = {id: 7, path: ".github/workflows/ci.yml", event: "pull_request", head_sha: headSha, status: "completed", conclusion: "success", jobs: [...jobs, {name: "dashboard-e2e", status: "completed", conclusion: "skipped"}]};
   assert.equal(classifyChecks({headSha, runs: [run]}).phase, "ci-passed");
+  const fast = [...run.jobs.map(job => job.name === "e2e" ? {...job, conclusion: "skipped"} : job),
+    {name: "build-and-unit", status: "completed", conclusion: "success"}];
+  assert.equal(classifyChecks({headSha, runs: [{...run, jobs: fast}]}).phase, "ci-passed");
+  for (const name of ["verify", "build-and-unit"]) {
+    const failed = fast.map(job => job.name === name ? {...job, conclusion: "failure"} : job);
+    assert.equal(classifyChecks({headSha, runs: [{...run, jobs: failed}]}).phase, "ci-failed");
+  }
   for (const required of jobs) {
     assert.equal(classifyChecks({headSha, runs: [{...run, jobs: run.jobs.filter(job => job.name !== required.name)}]}).phase, "ci-failed", required.name);
     assert.equal(classifyChecks({headSha, runs: [{...run, jobs: run.jobs.map(job => job.name === required.name ? {...job, conclusion: "skipped"} : job)}]}).phase, "ci-failed", required.name);

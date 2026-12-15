@@ -39,7 +39,7 @@ class RuntimeAdmission(fixture.StoriesPrFixture, unittest.TestCase):
         item['source'].update(story_id='35-6', story_key=adapter.STORY, done_checkpoint=True)
         item['source']['files'][1]['sha256'] = hashlib.sha256((self.repo / adapter.FOLDER / 'stories.yaml').read_bytes().replace(b'\r\n', b'\n')).hexdigest()
         self.plan.update(run_id=adapter.RUN, epic='spec-design-35-6', repository=adapter.REPOSITORY, stories=[item])
-        # The separately committed adapter is outside the unchanged workflow digest.
+        # The current controller and the admitted checkpoint have separate identities.
         self.write(self.repo, 'scripts/maintenance/admit_story35_6_runtime.py', SCRIPT.read_text(encoding='utf-8'))
         self.base = self.commit(self.repo, 'synthetic exact-story and separately reviewed tooling')
         self.plan['base_sha'] = self.base
@@ -72,7 +72,8 @@ class RuntimeAdmission(fixture.StoriesPrFixture, unittest.TestCase):
     def tooling_identity_patches(self, root):
         # Match production ROOT = Path(__file__).resolve().parents[2], including
         # Windows short-name/reparse aliases returned by the tempfile parent.
-        return [patch.object(adapter, 'ROOT', root.resolve()),
+        return [patch.object(adapter.engine, 'current_controller', return_value=root.resolve()),
+                patch.object(adapter, 'ROOT', root.resolve()),
                 patch.object(adapter, '__file__', str(root / 'scripts/maintenance/admit_story35_6_runtime.py'))]
 
     def save_state(self):
@@ -95,6 +96,7 @@ class RuntimeAdmission(fixture.StoriesPrFixture, unittest.TestCase):
     def inventory(self, reservations=None):
         with engine.database(self.repo) as db:
             snapshot = adapter.store_snapshot(db, self.repo)
+            self.assertTrue(all('controller_guard' not in row for row in snapshot['store']['runs']))
         return {'schema_version': 1, 'coordinator': 'coordinator-session', 'attested': True, 'complete': True,
                 'snapshot': snapshot, 'reservations': reservations or []}
 
@@ -115,7 +117,7 @@ class RuntimeAdmission(fixture.StoriesPrFixture, unittest.TestCase):
                 'owner': 'coordinator-session', 'worker': 'worker-a', 'expected_generation': 1,
                 'expected_plan_hash': engine.digest(self.plan), 'expected_integration_sha': engine.sha(self.repo, 'HEAD'),
                 'checkpoint_sha': self.checkpoint_sha, 'qualified_main_sha': engine.sha(self.repo, 'refs/remotes/origin/main'),
-                'workflow_version': self.plan['workflow_version'], 'add_write_paths': [adapter.RUNTIME],
+                'add_write_paths': [adapter.RUNTIME],
                 'add_conflict_domains': [adapter.DOMAIN], 'reason': 'required existing proxy CI proof',
                 'scope_approval_ref': 'synthetic-approved-exact-story-runtime', 'reviewed_tooling_sha': tooling_sha,
                 'tool_sha256': adapter.tool_hash(), 'tooling_author': 'independent-tooling-author',
@@ -435,7 +437,7 @@ class RuntimeAdmission(fixture.StoriesPrFixture, unittest.TestCase):
         self.assertIn(adapter.RUNTIME, entry['scope']['write_paths'])
         self.assertNotEqual(entry['anchors'][0]['branch'], entry['subject']['branch'])
         self.bind_closed([entry])
-        self.test_success_only_exact_additions_and_unchanged_helper_continuation()
+        self.test_success_only_exact_additions_and_current_helper_continuation()
         with engine.database(self.repo) as db:
             receipt = json.loads(db.execute('SELECT stopped_writers FROM claim_amendments').fetchone()[0])
         self.assertEqual(receipt['closed_classifications'][0]['scope'], entry['scope'])
@@ -832,10 +834,13 @@ class RuntimeAdmission(fixture.StoriesPrFixture, unittest.TestCase):
     def test_closed_finalized_cannot_override_reopened_epic_in_another_run(self):
         entry = self.finalized_fixture()
         plan = copy.deepcopy(self.v1_plan)
+        # A controller cannot double as another active integration checkout.
+        integration = self.root / 'reopened-integration'
+        self.git(self.repo, 'worktree', 'add', '-b', 'codex/reopened-e20', str(integration), self.base)
         plan.update(run_id='new-e20-task', epic='20', base_sha=self.base,
-                    integration_worktree=str(self.c.resolve()), integration_branch='codex/worker-c',
+                    integration_worktree=str(integration.resolve()), integration_branch='codex/reopened-e20',
                     stories=[self.story('a')], shared_paths=[])
-        plan['stories'][0].update(id='20.4', write_paths=['src/new-e20/'])
+        plan['stories'][0].update(id='20.4', write_paths=['src/new-e20/'], conflict_domains=['module:documents'])
         with engine.database(self.repo) as db:
             db.execute('INSERT INTO runs VALUES(?,?,?,?,?,?,?)', (plan['run_id'], '20', plan['coordinator'],
                        engine.canonical(plan), engine.digest(plan), 'active', None))
@@ -985,18 +990,27 @@ class RuntimeAdmission(fixture.StoriesPrFixture, unittest.TestCase):
             for identity_patch in reversed(patches):
                 identity_patch.stop()
 
+    def test_unqualified_controller_cannot_readmit_a_claim(self):
+        with patch.object(adapter.engine, 'current_controller', return_value=self.b.resolve()):
+            self.refused('current approved controller')
+        with patch.object(adapter.engine, 'current_controller', return_value=self.a.resolve()):
+            self.refused('Controller checkout already assigned')
+
     def test_tooling_lands_on_main_after_unchanged_blocked_checkpoints(self):
         heads = [engine.sha(path, 'HEAD') for path in [self.repo, self.a]]
         self.write(self.c, 'scripts/maintenance/admit_story35_6_runtime.py',
                    SCRIPT.read_text(encoding='utf-8') + '\n# Later independently reviewed synthetic tooling revision.\n')
+        self.write(self.c, '.codex/config.toml', 'model = "opaque-current"\n')
         tooling = self.commit(self.c, 'synthetic tooling lands after live checkpoints')
         self.git(self.repo, 'update-ref', 'refs/remotes/origin/main', tooling)
         self.request = self.make_request()
+        self.request['tooling_review']['model'] = 'unrelated-historical-metadata'
+        self.request['workflow_version'] = 'superseded'
         self.assertNotEqual(tooling, self.base)
         self.assertNotEqual(tooling, self.checkpoint_sha)
         self.assertTrue(engine.ancestor(self.repo, self.base, tooling))
         self.assertEqual([engine.sha(path, 'HEAD') for path in [self.repo, self.a]], heads)
-        self.test_success_only_exact_additions_and_unchanged_helper_continuation()
+        self.test_success_only_exact_additions_and_current_helper_continuation()
 
     def test_all_raw_audit_artifacts_reconstruct_exact_bytes_including_bom(self):
         # BOM own state starts with a comment, preserving existing load_state parsing.
@@ -1054,7 +1068,7 @@ class RuntimeAdmission(fixture.StoriesPrFixture, unittest.TestCase):
             adapter.admit(args)
         self.assertEqual(self.snapshot(), before)
 
-    def test_success_only_exact_additions_and_unchanged_helper_continuation(self):
+    def test_success_only_exact_additions_and_current_helper_continuation(self):
         original_plan = copy.deepcopy(self.plan)
         response = self.admit()
         self.assertEqual((response['generation'], response['schema_version'], response['base_sha']), (2, 2, self.checkpoint_sha))
@@ -1070,9 +1084,9 @@ class RuntimeAdmission(fixture.StoriesPrFixture, unittest.TestCase):
         result = self.commit(self.a, 'synthetic admitted runtime fix')
         evidence = {'schema_version': 2, 'run_id': adapter.RUN, 'story_id': adapter.STORY, 'worker': 'worker-a',
                     'generation': 2, 'base_sha': self.checkpoint_sha, 'result_sha': result,
-                    'workflow_version': self.plan['workflow_version'], 'spec_revision': self.item('a')['spec_revision'],
+                    'spec_revision': self.item('a')['spec_revision'],
                     'changed_paths': [adapter.RUNTIME], 'checks': [self.check(result)], 'review': self.review(result),
-                    'routes': [{'phase': 'build', 'model': 'gpt-6.1-sol', 'effort': 'low', 'risk_domains': ['ordinary'], 'reason': 'fixture'}],
+                    'routes': [{'phase': 'build', 'effort': 'low', 'risk_domains': ['ordinary'], 'reason': 'fixture'}],
                     'publication': {**self.publication('a', result), 'repository': adapter.REPOSITORY,
                                     'pr_number': 127, 'pr_url': 'https://github.com/rthunborg/Kopplas/pull/127'}}
         evidence['checks'][0]['skipped'] = 1
@@ -1101,6 +1115,13 @@ class RuntimeAdmission(fixture.StoriesPrFixture, unittest.TestCase):
         before = self.snapshot()
         replay = self.admit()
         self.assertEqual(replay, {**response, 'replayed': True})
+        with engine.database(self.repo) as db:
+            prior = dict(db.execute('SELECT * FROM claim_amendments').fetchone())
+        prior['response'] = json.dumps({**response, 'model_seed': 'opaque', 'workflow_version': 'old'})
+        self.assertEqual(adapter.replay_admission(prior), replay)
+        prior['after_plan_hash'] = 'bad'
+        with self.assertRaisesRegex(adapter.engine.Refusal, 'plan integrity'):
+            adapter.replay_admission(prior)
         self.assertEqual(self.snapshot(), before)
         self.request['reason'] = 'changed'
         self.refused()
@@ -1143,7 +1164,7 @@ class RuntimeAdmission(fixture.StoriesPrFixture, unittest.TestCase):
                              ('expected_plan_hash', '0' * 64), ('checkpoint_sha', self.base),
                              ('add_write_paths', ['playwright.config.ts', 'package.json']),
                              ('add_conflict_domains', ['broader-runtime']), ('tool_sha256', '0' * 64),
-                             ('reviewed_tooling_sha', self.checkpoint_sha), ('workflow_version', '0' * 64)]:
+                             ('reviewed_tooling_sha', self.checkpoint_sha)]:
             with self.subTest(field=field), patch.dict(self.request, {field: value}):
                 self.refused()
 
@@ -1167,8 +1188,7 @@ class RuntimeAdmission(fixture.StoriesPrFixture, unittest.TestCase):
         q.update(evidence_path=ref['path'], evidence_sha256=ref['sha256'])
         cases = [({'reviewer': identity}, 'Independent review|independent of claim writers')
                  for identity in ['independent-tooling-author', 'worker-a', 'coordinator-session', 'nested-stopped-fixer']]
-        cases += [({'model': 'different-model'}, 'Invalid review model'),
-                  ({'effort': 'low'}, 'Sensitive review requires high'),
+        cases += [({'effort': 'low'}, 'Sensitive review requires high'),
                   ({'commit': self.base}, 'Independent review is incomplete'),
                   ({'approved': False}, 'Independent review is incomplete'),
                   ({'unresolved': ['consequential finding']}, 'Independent review is incomplete')]
@@ -1563,7 +1583,7 @@ class RuntimeAdmission(fixture.StoriesPrFixture, unittest.TestCase):
         self.assertGreater(result['captured_artifacts'], 10)
         self.assertNotIn('generation', result)
         self.assertNotIn('assignment', result)
-        self.assertGreater(len(connections), 1)  # Includes real pinned schema2 nested recognizers.
+        self.assertGreater(len(connections), 1)  # Includes real schema2 nested recognizers.
         self.assertTrue(all(sql.lstrip().upper().startswith(('SELECT ', 'BEGIN', 'PRAGMA QUERY_ONLY=ON'))
                             for sql in statements), statements)
         self.assertEqual(self.readonly_state(), before)
@@ -1582,8 +1602,7 @@ class RuntimeAdmission(fixture.StoriesPrFixture, unittest.TestCase):
         plan = copy.deepcopy(self.v1_plan)
         plan.update(run_id='actual-other-schema1', base_sha=self.v1_plan['base_sha'])
         for value, message in [(plan, 'does not support nonfinalized schema-1 runs'),
-                               ({**plan, 'schema_version': '2'}, 'does not support nonfinalized schema-1 runs'),
-                               ([], 'Other plan integrity failure')]:
+                               ({**plan, 'schema_version': '2'}, 'does not support nonfinalized schema-1 runs')]:
             with engine.database(self.repo) as db:
                 db.execute('INSERT OR REPLACE INTO runs VALUES(?,?,?,?,?,?,?)',
                            (plan['run_id'], plan['epic'], plan['coordinator'], engine.canonical(value), engine.digest(value), 'active', None))
@@ -1597,6 +1616,15 @@ class RuntimeAdmission(fixture.StoriesPrFixture, unittest.TestCase):
         self.request = self.make_request()
         # The new RO-only capability restriction does not affect live admission.
         self.assertEqual(self.admit()['generation'], 2)
+
+    def test_invalid_foreign_plan_blocks_readers_and_writers(self):
+        # Seed corrupt input last. Even opening another writer must now refuse it.
+        with engine.database(self.repo) as db:
+            db.execute('INSERT INTO runs VALUES(?,?,?,?,?,?,?)',
+                       ('invalid-run', 'other-epic', 'other-owner', '[]', engine.digest([]), 'active', None))
+        self.readonly_refused('Other plan integrity failure')
+        with self.assertRaisesRegex(adapter.engine.Refusal, 'Invalid active run plan'):
+            self.admit()
 
     def test_validate_only_uri_connection_rejects_dml_and_ddl(self):
         before = self.readonly_state()
@@ -2077,154 +2105,8 @@ class NativeAllocationMetadata(unittest.TestCase):
 
 
 
-class ColdProtocolCommitBoundary(unittest.TestCase):
-    """Real rollback-journal lock/commit behavior, with bounded owned readers."""
-
-    def setUp(self):
-        import tempfile
-        spec = importlib.util.spec_from_file_location('cold_commit_boundary',
-            ROOT / 'scripts/maintenance/adopt_stopped_coordinator_context.py')
-        self.cold = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.cold)
-        self.temporary = tempfile.TemporaryDirectory(prefix='crm-commit-')
-        self.addCleanup(self.temporary.cleanup)
-        self.store = Path(self.temporary.name) / 'native.sqlite3'
-        with contextlib.closing(sqlite3.connect(self.store, isolation_level=None)) as db:
-            db.execute('CREATE TABLE native_owner(value INTEGER)')
-            db.execute('INSERT INTO native_owner VALUES(0)')
-            db.execute('CREATE TABLE audit(value INTEGER)')
-        self.clock = {'wall': 1000.0, 'mono': 50.0}
-
-    @contextlib.contextmanager
-    def budget(self, custody=900, critical=30):
-        ctx = {'protocol_eligibility': {'expires': self.clock['wall'] + custody}}
-        with patch.object(self.cold.time, 'time', side_effect=lambda: self.clock['wall']), \
-             patch.object(self.cold.time, 'monotonic', side_effect=lambda: self.clock['mono']), \
-             patch.object(self.cold, 'CRITICAL_SECONDS', critical), self.cold.protocol_budget(ctx):
-            yield ctx
-
-    @contextlib.contextmanager
-    def reader(self):
-        import threading
-        ready, release, errors = threading.Event(), threading.Event(), []
-        def hold():
-            try:
-                with self.cold.database(self.store) as db:
-                    db.execute('SELECT * FROM native_owner').fetchall()
-                    ready.set()
-                    if not release.wait(5):
-                        raise AssertionError('Owned reader release timed out')
-            except BaseException as error:
-                errors.append(error)
-                ready.set()
-        thread = threading.Thread(target=hold)
-        thread.start()
-        try:
-            self.assertTrue(ready.wait(5))
-            self.assertEqual(errors, [])
-            yield release, thread
-        finally:
-            release.set()
-            thread.join(5)
-            self.assertFalse(thread.is_alive(), 'Owned reader did not settle')
-            self.assertEqual(errors, [])
-
-    def write_pair(self, db):
-        db.execute('UPDATE native_owner SET value=1')
-        db.execute('INSERT INTO audit VALUES(1)')
-
-    def assert_pair(self, expected):
-        with contextlib.closing(sqlite3.connect(self.store, isolation_level=None)) as db:
-            self.assertEqual(db.execute('SELECT value FROM native_owner').fetchone()[0], expected)
-            self.assertEqual(db.execute('SELECT count(*) FROM audit').fetchone()[0], expected)
-        self.assertFalse(self.store.with_name(self.store.name + '-journal').exists())
-        self.assertIsNone(self.cold.CRITICAL_DEADLINE.get())
-        self.assertIsNone(self.cold.PROTOCOL_COMMIT_STATE.get())
-
-    def test_active_reader_keeps_begin_immediate_compatible_but_commit_refuses_without_wait(self):
-        for custody, critical in [(0.15, 30), (900, 0.15)]:
-            with self.subTest(custody=custody, critical=critical):
-                with self.reader(), self.assertRaisesRegex(sqlite3.OperationalError, 'locked'):
-                    with self.budget(custody, critical), self.cold.database(self.store, write=True) as db:
-                        self.assertEqual(db.execute('PRAGMA busy_timeout').fetchone()[0], 0)
-                        self.write_pair(db)
-                        # BEGIN IMMEDIATE still permits an independent reader during Git work.
-                        with contextlib.closing(sqlite3.connect(self.store, isolation_level=None, timeout=0)) as reader:
-                            self.assertEqual(reader.execute('SELECT value FROM native_owner').fetchone()[0], 0)
-                self.assert_pair(0)
-
-    def test_reader_released_before_commit_and_unlocked_within_budget_succeed(self):
-        with self.reader() as (release, thread):
-            with self.budget(custody=0.15), self.cold.database(self.store, write=True) as db:
-                self.write_pair(db)
-                release.set()
-                thread.join(5)
-                self.assertFalse(thread.is_alive())
-                self.clock.update(wall=1000.149, mono=50.149)
-        self.assert_pair(1)
-
-    def test_each_precommit_deadline_rolls_back_native_and_audit_together(self):
-        cases = [('custody-monotonic', 0.15, 30, 1000.2, 50.2, 'CRITICAL_SECTION_EXPIRED'),
-                 ('critical', 900, 30, 1030.0, 80.0, 'CRITICAL_SECTION_EXPIRED'),
-                 ('custody-wall-jump', 0.15, 30, 1000.15, 50.0, 'CUSTODY_EXPIRED')]
-        for name, custody, critical, wall, mono, reason in cases:
-            with self.subTest(case=name):
-                self.clock.update(wall=1000.0, mono=50.0)
-                with self.assertRaisesRegex(self.cold.Refusal, reason):
-                    with self.budget(custody, critical), self.cold.database(self.store, write=True) as db:
-                        self.write_pair(db)
-                        self.clock.update(wall=wall, mono=mono)
-                self.assert_pair(0)
-
-    def test_deadline_recheck_after_actual_begin_prevents_entering_mutation_body(self):
-        clock, connect = self.clock, sqlite3.connect
-        class ExpiredAfterBegin(sqlite3.Connection):
-            def execute(self, statement, *values):
-                result = super().execute(statement, *values)
-                if statement == 'BEGIN IMMEDIATE':
-                    clock['mono'] = 81.0
-                return result
-        with self.assertRaisesRegex(self.cold.Refusal, 'CRITICAL_SECTION_EXPIRED'):
-            with patch.object(self.cold.sqlite3, 'connect',
-                    side_effect=lambda *args, **kw: connect(*args, **kw, factory=ExpiredAfterBegin)), \
-                 self.budget(), self.cold.database(self.store, write=True):
-                self.fail('Expired BEGIN entered mutation body')
-        self.assert_pair(0)
-
-    def test_actual_commit_success_is_not_relabelled_refused_by_delayed_return(self):
-        clock, connect = self.clock, sqlite3.connect
-        class DelayedCommitReturn(sqlite3.Connection):
-            def execute(self, statement, *values):
-                result = super().execute(statement, *values)
-                if statement == 'COMMIT':
-                    clock.update(wall=1031.0, mono=81.0)
-                return result
-        with patch.object(self.cold.sqlite3, 'connect',
-                side_effect=lambda *args, **kw: connect(*args, **kw, factory=DelayedCommitReturn)), \
-             self.budget() as ctx, self.cold.database(self.store, write=True) as db:
-            self.write_pair(db)
-        self.assertEqual(ctx['_protocol_critical_ms'], 31000)
-        self.assert_pair(1)
-
-    def test_uncommitted_budget_overrun_still_refuses_and_resets_context(self):
-        with self.assertRaisesRegex(self.cold.Refusal, 'CRITICAL_SECTION_OVERRUN'):
-            with self.budget():
-                self.clock['mono'] = 81.0
-        self.assert_pair(0)
-
-    def test_stopped_mode_keeps_existing_timeout_and_atomic_commit(self):
-        with self.reader() as (release, thread):
-            with self.cold.database(self.store, write=True) as db:
-                self.assertEqual(db.execute('PRAGMA busy_timeout').fetchone()[0], 2000)
-                self.write_pair(db)
-                release.set()
-                thread.join(5)
-                self.assertFalse(thread.is_alive())
-        self.assert_pair(1)
-
-
 class ColdProtocolRuntimeConsumption(unittest.TestCase):
-    """Actual cold adapter -> immutable audit -> runtime validate/CAS, all synthetic."""
+    """A committed handoff is evidence only. Never invoke the original workflow."""
 
     def test_malformed_quiescence_keeps_structured_refusal(self):
         for malformed in [None, [], True, 'not-an-object']:
@@ -2232,68 +2114,66 @@ class ColdProtocolRuntimeConsumption(unittest.TestCase):
                 adapter.stopped_receipt({'quiescence': malformed}, None, None, adapter.Captures())
 
     def test_committed_fence_consumption_and_exact_generation_two(self):
-        import pathlib
-        import tempfile
-        import time
-        cold_relative = 'scripts/maintenance/adopt_stopped_coordinator_context.py'
-        cold_bytes = (ROOT / cold_relative).read_bytes().replace(b'\r\n', b'\n')
-        scratch = ROOT / 'tmp'
-        scratch.mkdir(exist_ok=True)
-        cold_source = tempfile.TemporaryDirectory(prefix='crm-cold-source-', dir=scratch)
-        self.addCleanup(cold_source.cleanup)
-        cold_path = Path(cold_source.name) / 'adopt_stopped_coordinator_context.py'
-        cold_path.write_bytes(cold_bytes)
-        self.assertEqual(cold_path.resolve().parents[2], ROOT.resolve())
-        cold_spec = importlib.util.spec_from_file_location('synthetic_cold_pipeline', cold_path)
-        cold = importlib.util.module_from_spec(cold_spec)
-        cold_spec.loader.exec_module(cold)
-        source = (ROOT / 'tests/unit/scripts/adopt-stopped-coordinator-context.test.ts').read_text()
-        setup = source.split('const setup = String.raw`', 1)[1].split('`;', 1)[0]
-        namespace = dict(m=cold, pathlib=pathlib, sys=sys, json=json, sqlite3=sqlite3,
-                         time=time, importlib=importlib)
-        output = io.StringIO()
-        with patch.object(sys, 'argv', ['synthetic', str(cold_path), str(ROOT), 'protocol-runtime']), contextlib.redirect_stdout(output):
-            exec(compile(setup, '<existing-synthetic-cold-fixture>', 'exec'), namespace)
-        cold_fixture = json.loads(output.getvalue())
-        cold_request = Path(cold_fixture['request'])
-        ctx = cold.validate(cold_request)
-        self.assertEqual(ctx['proposal']['tool_sha256'], hashlib.sha256(cold_bytes).hexdigest())
-        self.assertEqual(cold.blob(ctx['repository'], ctx['proposal']['tool_revision'], cold_relative), cold_bytes)
-        adopted = cold.recover(ctx, cold_request)
-        self.assertEqual(adopted['status'], 'locally-adopted-publication-pending')
-        with cold.database(ctx['store']) as db:
-            before_runtime = cold.snapshot(db)
-            succession = dict(db.execute('SELECT * FROM coordinator_successions').fetchone())
-        self.assertEqual(before_runtime['tables']['claims'][0]['generation'], 1)
-        self.assertEqual(before_runtime['tables']['claims'][0]['state'], 'blocked')
-
-        # The existing runtime fixture builder supplies its ordinary authorities.
-        # Point it at the genuinely cold-adopted disposable run and fixed identities.
         harness = RuntimeAdmission(methodName='runTest')
-        harness.repo = ctx['integration']
-        harness.a = ctx['worker']
-        harness.c = ctx['integration_staging']
-        harness.root = ctx['private_root'] / 'runtime-evidence'
-        harness.root.mkdir()
-        harness.plan = ctx['after_plan']
-        harness.base = ctx['proposal']['main']
-        identity = {'base_branch': 'main', 'base_revision': harness.base,
-                    'branch': engine.branch(harness.a), 'repository': adapter.REPOSITORY,
-                    'run_id': adapter.RUN, 'story_key': adapter.STORY, 'worktree': str(harness.a)}
-        operation = {'pr_url': 'https://github.com/rthunborg/Kopplas/pull/127', 'base': 'main',
-                     'head': harness.base, 'evidence': 'SYNTHETIC same-PR publication after cold adoption',
-                     'story_key': adapter.STORY, 'repository': adapter.REPOSITORY, 'run_id': adapter.RUN,
-                     'pr_number': 127, 'operation': 'push', 'status': 'confirmed', 'branch': identity['branch']}
-        harness.state = {'story_key': adapter.STORY, 'story_source': 'stories', 'story_id': '35-6',
-                         'spec_folder': str(harness.a / adapter.FOLDER), 'branch': identity['branch'],
-                         'status': 'in-progress', 'parallel_run_id': adapter.RUN, 'merge_state': 'not-requested',
-                         'pr_number': 127, 'pr_url': operation['pr_url'],
-                         'publication_identity_json': json.dumps(identity), 'publication_operation_json': json.dumps(operation)}
-        harness.save_state()
-        engine.git(harness.a, 'add', adapter.OWN_STATE)
-        engine.git(harness.a, 'commit', '-m', 'Synthetic same-PR cold publication record')
-        harness.checkpoint_sha = engine.sha(harness.a, 'HEAD')
-        with patch.object(adapter, 'ROOT', harness.c.resolve()), patch.object(adapter, '__file__', str(harness.c / 'scripts/maintenance/admit_story35_6_runtime.py')):
+        self.addCleanup(harness.doCleanups)
+        harness.setUp()
+        self.addCleanup(harness.tearDown)
+        cold = adapter.cold_proof
+        relative = 'scripts/maintenance/adopt_stopped_coordinator_context.py'
+        # The historical source is inert data. Loading it as code would fail.
+        inert = 'synthetic proof of the retired handoff, never executable\n'
+        (harness.c / relative).write_bytes(inert.encode())
+        old_revision = harness.commit(harness.c, 'record historical proof bytes')
+        source_hash = hashlib.sha256(inert.encode()).hexdigest()
+        (harness.c / relative).write_bytes((ROOT / relative).read_bytes().replace(b'\r\n', b'\n'))
+        tooling = harness.commit(harness.c, 'current proof validator')
+        harness.git(harness.repo, 'update-ref', 'refs/remotes/origin/main', tooling)
+        old_base = engine.sha(harness.repo, harness.base + '^')
+        plan = harness.plan
+        plan.update(coordinator=cold.NEW, workflow_version=cold.AFTER_PIN)
+        original = dict(plan, coordinator=cold.OLD, workflow_version=cold.BEFORE_PIN, base_sha=old_base)
+        with engine.database(harness.repo) as db:
+            db.execute('UPDATE runs SET owner=?, plan=?, plan_hash=? WHERE run=?',
+                       (cold.NEW, engine.canonical(plan), engine.digest(plan), adapter.RUN))
+            db.execute('UPDATE claims SET worker=? WHERE run=?', (cold.WORKER, adapter.RUN))
+            claim = dict(db.execute('SELECT * FROM claims WHERE run=?', (adapter.RUN,)).fetchone())
+            current = dict(db.execute('SELECT run, epic, owner, plan, plan_hash, state, final_sha FROM runs WHERE run=?', (adapter.RUN,)).fetchone())
+            before = dict(tables=dict(runs=[dict(current, owner=cold.OLD, plan=engine.canonical(original),
+                                                plan_hash=engine.digest(original))],
+                                      claims=[dict(claim, base_sha=old_base)], journal=[], verifications=[],
+                                      story_pr_publications=[]), unrelated_state_digest='conserved')
+            proposal = dict(tool_revision=old_revision, tool_sha256=source_hash, old_base=old_base, main=harness.base,
+                            expected_snapshot=engine.digest(before), after_plan_hash=engine.digest(plan),
+                            custody=dict(sha256='f' * 64))
+            request = dict(request_id='closed-handoff', proposal=proposal)
+            request_hash = engine.digest(request)
+            identity = dict(json.loads(harness.state['publication_identity_json']), base_revision=old_base)
+            state = ('publication_identity_json: ' + json.dumps(json.dumps(identity)) +
+                     '\npr_number: 127\npr_url: "https://github.com/rthunborg/Kopplas/pull/127"\n').encode()
+            def encoded(data):
+                return base64.b64encode(data).decode()
+            eligibility = dict(before_workflow=cold.BEFORE_PIN, after_workflow=cold.AFTER_PIN,
+                               scheduler_queue='UNKNOWN', custody_sha256=proposal['custody']['sha256'], expires=1)
+            context = dict(proposal=proposal, original_plan_raw=encoded(engine.canonical(original).encode()),
+                           old_state=encoded(state), new_state=encoded(cold.reassessed(state, old_base, harness.base)),
+                           after_plan=plan, after_claim=claim, protocol_eligibility=eligibility)
+            packet = engine.story_pr_assignment(plan, claim)
+            packet.update(effective_plan_hash=engine.digest(plan), succession_request=request['request_id'],
+                          model='ignored-metadata', workflow_version=cold.AFTER_PIN)
+            response = dict(status='locally-adopted-publication-pending', admitted=False, packet=packet,
+                            request_digest=request_hash, protocol_fence=dict(kind='committed-protocol-quarantine',
+                                run=adapter.RUN, story=adapter.STORY, old_owner=cold.OLD, coordinator=cold.NEW,
+                                worker=cold.WORKER, generation=1, state='blocked', request_digest=request_hash,
+                                **eligibility))
+            for sql in cold.DDL:
+                db.execute(sql)
+            db.execute('INSERT INTO coordinator_successions VALUES(?,?,?,?,?,?,?,?,?)',
+                       (request['request_id'], adapter.RUN, request_hash, engine.canonical(before),
+                        engine.canonical(cold.expected_after(before, context)), engine.canonical(request),
+                        engine.canonical(context), engine.canonical(response), 1))
+            succession = dict(db.execute('SELECT * FROM coordinator_successions').fetchone())
+        store = engine.common(harness.repo) / 'auto-bmad-parallel.sqlite3'
+        with patch.object(cold, '__file__', str(harness.c / relative)), patch.object(cold, 'SOURCE_SHA256', source_hash):
             harness.request = harness.make_request()
             r = harness.request
             r.update(owner=cold.NEW, worker=cold.WORKER)
@@ -2344,11 +2224,11 @@ class ColdProtocolRuntimeConsumption(unittest.TestCase):
                     with self.subTest(field=field), self.assertRaises(adapter.engine.Refusal):
                         adapter.committed_protocol_fence(ForgedView(), harness.repo, r, harness.plan, c, adapter.Captures())
             self.assertFalse(cold_cache.exists())
-            native_bytes = ctx['store'].read_bytes()
+            native_bytes = store.read_bytes()
             checked = adapter.validate_only(args)
             self.assertTrue(checked['validated'])
             self.assertFalse(checked['admitted'])
-            self.assertEqual(ctx['store'].read_bytes(), native_bytes)
+            self.assertEqual(store.read_bytes(), native_bytes)
             result = adapter.admit(args)
             self.assertEqual(result['generation'], 2)
             self.assertEqual(result['worker'], cold.WORKER)

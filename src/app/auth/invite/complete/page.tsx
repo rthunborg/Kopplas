@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { resolveAuthEmailCallbackDestination } from "@/features/admin-users/auth-email-callback";
+import { hasUnavailableRecoveryFragment, recoveryLinkUnavailableMessage } from "@/features/admin-users/auth-email-link-feedback";
 import { createSupabaseBrowserClient } from "@/server/db/supabase-browser-client";
 
 /**
@@ -32,7 +33,9 @@ export default function CompleteAuthEmailCallbackPage() {
       // the client, then let its public Auth API validate and persist the pair.
       window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
       if (!accessToken || !refreshToken) {
-        setMessage("Länken kunde inte bekräftas. Begär en ny länk och försök igen.");
+        setMessage(hasUnavailableRecoveryFragment(fragment, searchParams)
+          ? recoveryLinkUnavailableMessage
+          : "Länken kunde inte bekräftas. Begär en ny länk och försök igen.");
         return;
       }
       const auth = createSupabaseBrowserClient();

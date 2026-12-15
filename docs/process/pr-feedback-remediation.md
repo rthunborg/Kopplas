@@ -1,33 +1,6 @@
 # Cloud PR feedback remediation
 
-Historical implementation status (2026-10-13): local implementation; no hosted
-pilot had yet been performed at that date. See the dated
-[2026-10-26 hosted assessment](../quality/frontend-activation-2026-10-26.md)
-for current observed configuration and failed pilot history. This setup preserves
-the disabled workflow state. New readiness behavior is specified in the
-[frontend quality gate](../quality/frontend-quality-gate.md).
-Owner request: 2026-10-13. This is development automation, outside product AI
-features deferred to Phase C. It does not authorize merging or deploying.
-
-**Authorization clarification — 2026-10-26:** reuse the existing GitHub App,
-both environment credentials and four repository variables. Bounded paid
-dry/live eligible PR-branch remediation and deliberate workflow re-enablement
-after reviewed prerequisites are already authorized; do not ask for the same
-permission again or create replacement resources. This is not activation proof.
-The workflow remains disabled until the reviewed prerequisites for the bounded
-pilot pass: trusted runtime/bootstrap, main-protection disposition, actual
-credential/model readiness and safe pilot admission. The owner decided on
-2026-10-26 to retain installed App grants unchanged; reduction is not a prerequisite
-or minimum-permission compliance. Operational qualification still requires
-successful pilot evidence after deliberate re-enablement. See [reuse setup](pr-feedback-setup.md) and the [concrete runtime/configuration
-proposal](../quality/frontend-runtime-integration-2026-10-26.md). No merge,
-deployment, protection bypass or autonomous file-policy expansion follows.
-
-Frontend PRs also retain the [screenshot handoff](../quality/frontend-pr-screenshots.md):
-durable actual-application desktop/360px screenshots embedded in the PR, actual
-capture provenance, feedback replies and refreshed evidence after changes.
-Tooling-only work records its nonvisual reason; fabricated capture is not visual
-acceptance, and screenshots do not expand the fixer's eligibility or file policy.
+See [MVP policy](mvp.md). Use the trusted main workflow and verified agent-fix label for eligible human feedback. A new UI head needs a new Preview OK before merge. Monitor exact CI and notify reviewers. No screenshot package or formal visual controller is required. Earlier pilot instructions below document rollout history only.
 
 ## Decision and verified repository baseline
 
@@ -146,7 +119,7 @@ to recreate resources or reopen established authorization.
    bootstrap. Do not enable the new workflow from an untrusted feature branch.
 2. After trusted bootstrap, apply the owner's selected policy B: PR-only updates,
    zero native approving reviews, strict `checkpoint-admission`, `verify`, `db`,
-   `recovery-storage-loader`, `e2e` plus `Frontend visual acceptance`, resolved
+   `recovery-storage-loader`, `e2e` with the current required checks, resolved
    conversations and no App/admin bypass. This expressly supersedes the historical
    native human-approval requirement. Fresh-chat independent review, actual check
    producer/trusted-controller/candidate-head validation and owner merge approval
@@ -249,9 +222,9 @@ restoration. No value or workflow state has been changed in this preparation.
 
 To monitor the pilot's existing publication without another coding attempt, use
 the supported `monitor_only=true` input with `dry_run=false` and the same exact
-manual PR. It uses the existing full exact-head CI/visual/re-review path, current
+manual PR. It uses the existing full exact-head CI/Preview/re-review path, current
 switches/actor/opt-in/whole-PR checks and App-owned state; it creates no journal or
-model-admission output. It is not a shortcut around missing visual acceptance.
+model-admission output. It is not a shortcut around missing owner Preview OK.
 
 For an immediate comment request, an authorized human can start a top-level
 PR comment with `/agent-fix` and describe the finding. A command is optional:
@@ -266,10 +239,11 @@ polls. This deliberately trades throughput for simple state ownership.
 Hard defaults: two attempts per feedback fingerprint, six total attempts per
 PR (dry runs also consume the budget), 40 feedback items/32,000 feedback bytes,
 20 changed files/256 KiB total file contents/64 KiB per file. Jobs are bounded
-to 10 minutes for collection/publication and 15 for coding/validation. Model
-is `gpt-6.1-sol`, effort Low, pinned Codex CLI 0.162.1. Sensitive work is
-blocked for human handling; security implementation and independent review
-for this setup were routed to Sol High according to the repository policy.
+to 10 minutes for collection/publication and 15 for coding/validation. Use the
+generated exact project model from the trusted main job at Low effort. Block
+sensitive work for human handling. Setup implementation and independent review
+require High for sensitive scope. Verify access on the actual hosted account.
+The CLI/proxy 0.177.3 proposal still needs hosted qualification.
 
 ### Owner decision — 2026-10-27: one PR112 recovery slot
 
@@ -296,7 +270,7 @@ attempt mixing, automatic events, changed guards/heads and attempt four before
 reserving another model call. Historical count three remains readable after the
 head or guard changes; that accounting exception grants no new admission.
 
-Sol High implements this sensitive policy and independently reviews its actual
+Separate High delegates implement this sensitive policy and independently review its actual
 diff. The paired existing `policy.d.mts` and `runtime.d.mts` declarations are
 updated only to type the new exports and trusted repository context; the initial
 typecheck exposed this necessary dependency, making the candidate seven paths
@@ -314,7 +288,7 @@ current controls and evidence. Dry two must succeed and its actual patch and
 independent validation must be reviewed before the separate live-three dispatch;
 there is no automatic fallthrough. Any failure or unknown outcome stops. Live
 three is a fresh model attempt, not promotion of saved dry files. Its publication
-still requires fresh exact-head CI, applicable visual acceptance and independent
+still requires fresh exact-head CI, applicable owner Preview OK and independent
 review. No successful inference, pilot completion, merge or deployment is claimed
 by this amendment. PR100 remains historical and must not merge.
 
@@ -340,8 +314,7 @@ after publication. Readiness requires successful `verify`, `db`,
 associated with the new head; missing, skipped, neutral or cancelled jobs block
 readiness for those required jobs. `dashboard-e2e` is optional release validation
 under current CI, not an unconditional ordinary requirement. The five names match
-current `classifyChecks`; the proposed trusted visual check is separate and must
-also pass where required. Current CI explicitly checks out the PR head; historical
+current `classifyChecks`; verify actual branch protection separately. Current CI explicitly checks out the PR head; historical
 test-merge observations remain historical. The monitor binds the run to the new
 PR head rather than reusing a previous revision's green checks.
 
@@ -429,7 +402,6 @@ blocked outcomes. Reviewers retain authority to resolve their threads.
   action API proxy, Linux runtime, supported safety strategies and structured
   output configuration.
 - [OpenAI non-interactive Codex](https://developers.openai.com/codex/noninteractive).
-- [OpenAI GPT-6.1 Sol API model](https://developers.openai.com/api/docs/models/gpt-6.1-sol).
 - [Native Codex GitHub integration](https://developers.openai.com/codex/cloud/code-review).
 - [Official action source and security guide](https://github.com/openai/codex-action).
   The `v1` annotated tag was dereferenced via GitHub's API to commit
@@ -447,13 +419,13 @@ blocked outcomes. Reviewers retain authority to resolve their threads.
 
 ## Verification record
 
-CLI `0.162.1` opens and locks `$CODEX_HOME/installation_id` read/write during
+Historically, CLI `0.162.1` opened and locked `$CODEX_HOME/installation_id` read/write during
 [app-server initialization](https://github.com/openai/codex/blob/092d3acd6bec3e3a14bdc7e7a2810ab628ab759d/codex-rs/core/src/installation_id.rs).
 The coding job precreates only this non-secret runtime file as `prfix-codex`
 with mode `644`. Its home, `.codex` parent, configuration and result schema remain
 owned by root or runner; the coding user cannot replace those files.
 `pr-feedback-runtime-preflight.yml` tests the original refusal and corrected
-initialization on Linux using the exact pinned CLI, an empty child environment,
+initialization on Linux. Qualify each proposed CLI with an empty child environment
 and `initialize`/`initialized` followed by EOF shutdown. It sends no model turn,
 uses no App or OpenAI credentials, and does not create attempt journals.
 Its hosted result proves startup only; it does not replace the paid pilot.
@@ -478,7 +450,7 @@ ShellCheck is not installed locally, so actionlint's ShellCheck integration
 was disabled. Database/browser suites were not run locally for this automation
 change; none of these results substitute for the approved hosted pilot.
 
-The independent Sol High reviewer completed an initial security pass and one
+The independent High reviewer completed an initial security pass and one
 targeted follow-up on the atomic publisher. No unresolved concrete findings
 remain in that reviewed implementation. The focused publisher fixtures also
 exercise revoked current permission, disabled switches, a concurrent push

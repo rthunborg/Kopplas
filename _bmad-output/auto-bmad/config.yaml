@@ -24,10 +24,11 @@ git:
 code_review:
   followup: recommended     # Phase 7 follow-up review pass at the followup_review profile
   security_layer: true      # write auto-bmad's security review layer into the project's managed review layers
-  cross_model_layer: codex  # independent Sol 6.1/Low reviewer (High for sensitive changes) via the external Codex CLI
+  cross_model_layer: codex  # independent Low-effort reviewer (High for sensitive changes) via the external Codex CLI
 
 # --- profiles + phase_profiles: project policy matches {skill-root}/assets/profiles.yaml ---
-# To retune delegate model/effort: edit the blocks below and run `/auto-bmad reprovision`
+# Codex model fields are generated from .codex/config.toml by scripts/maintenance/sync_codex_model.py.
+# To retune other settings: edit the blocks below and run `/auto-bmad reprovision`
 # to re-sync the managed review layers. To discard edits and re-seed the shipped
 # defaults: `/auto-bmad reset-defaults`.
 profiles:
@@ -36,7 +37,7 @@ profiles:
       model: sonnet
       effort: medium
     codex:
-      model: gpt-6.1-sol
+      model: gpt-6.3-astra
       reasoning_effort: low
     opencode:
       model: ""
@@ -46,7 +47,7 @@ profiles:
       model: sonnet
       effort: xhigh         # CLI route / cross-model layer only (in-tool Claude Code effort inherits the session)
     codex:
-      model: gpt-6.1-sol
+      model: gpt-6.3-astra
       reasoning_effort: low
     opencode:
       model: ""            # provider/model; BLANK => inherit (CLI route / cross-model layer only)
@@ -56,7 +57,7 @@ profiles:
       model: opus
       effort: high
     codex:
-      model: gpt-6.1-sol
+      model: gpt-6.3-astra
       reasoning_effort: low
     opencode:
       model: ""
@@ -66,7 +67,7 @@ profiles:
       model: fable
       effort: high
     codex:
-      model: gpt-6.1-sol
+      model: gpt-6.3-astra
       reasoning_effort: high
     opencode:
       model: ""
@@ -76,7 +77,7 @@ profiles:
       model: sonnet
       effort: xhigh
     codex:
-      model: gpt-6.1-sol
+      model: gpt-6.3-astra
       reasoning_effort: low
     opencode:
       model: ""
@@ -86,7 +87,7 @@ phase_profiles:
   build: standard                   # Phase 3 plan run + Phase 5 build run of bmad-build-auto (the coding step)
   followup_review: standard         # Phase 7 primary/follow-up review + review-fix uses Low unless sensitive
   final_convergence: standard       # final settling; High for sensitive scope or critical conflict
-  security_layer: critical          # high-stakes security lens: Sol 6.1/High on Codex; baked into auto-bmad-security (gated by code_review.security_layer)
+  security_layer: critical          # high-stakes security lens: High on Codex; baked into auto-bmad-security (gated by code_review.security_layer)
   cross_model_layer: diverse_review # independent read-only reviewer: Low unless sensitive on Codex; external CLI tool is code_review.cross_model_layer
   tea_triage: light                 # Phase 0 story-risk classification (cheap)
   tea_per_story: standard           # Phase 4 ATDD, Phase 6 automate, Phase 7 tail trace advisory

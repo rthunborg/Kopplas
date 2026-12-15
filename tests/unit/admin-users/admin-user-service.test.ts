@@ -195,3 +195,44 @@ test("[P0] keeps a reset operation reconcilable when the success finalizer respo
   assert.equal(deliveries, 1);
   assert.deepEqual(finalized, [{ operationId: "reset-finalizer-loss", outcome: "succeeded" }]);
 });
+
+
+test("seven-day invitation uses DB deadline landing only after template readiness", async () => {
+  const { createAdminUserService } = await import("@/server/auth/admin-user-service");
+  const prepared = { operationId: "operation", membershipId: "aa15496b-1ca0-4fda-a126-47527539325e", attemptToken: "A".repeat(43), delivery: "invite", invitationDeadline: "2099-12-11T12:34:56.123456+00:00" };
+  let sent = 0; let target = "";
+  const factory = (ready: boolean) => createAdminUserService({ prepareInvite: async () => prepared, sevenDayTemplatesReady: ready,
+    invitationRedirectBase: "https://app.example.test/auth/invite/confirm", inviteUserByEmail: async (_email, options) => { sent += 1; target = options.redirectTo; } });
+  assert.equal((await factory(false).invite({ email: "synthetic@example.test" })).outcome, "uncertain");
+  assert.equal(sent, 0);
+  assert.equal((await factory(true).invite({ email: "synthetic@example.test" })).outcome, "succeeded");
+  assert.equal(sent, 1);
+  assert.match(target, /^https:\/\/app\.example\.test\/invite\/accept\?purpose=membership-invitation-v1&deadline=2099-12-11T12:34:56\.123456Z&membershipId=/);
+  assert.equal(new URL(target).searchParams.get("attempt"), prepared.attemptToken);
+});
+
+test("present invalid invitation deadline refuses before provider or contradictory finalization", async () => {
+  const { createAdminUserService } = await import("@/server/auth/admin-user-service");
+  for (const invitationDeadline of [undefined, "", "not-a-date", "2000-01-01T00:00:00Z", "2099-02-30T00:00:00Z"]) {
+    let effects = 0;
+    const service = createAdminUserService({ sevenDayTemplatesReady: true, invitationRedirectBase: "https://app.example.test/auth/invite/confirm",
+      prepareInvite: async () => ({ operationId: "operation", membershipId: "aa15496b-1ca0-4fda-a126-47527539325e", attemptToken: "A".repeat(43), delivery: "invite", invitationDeadline }),
+      inviteUserByEmail: async () => { effects += 1; }, finalizeOperation: async () => { effects += 1; } });
+    assert.equal((await service.invite({ email: "synthetic@example.test" })).outcome, "uncertain");
+    assert.equal(effects, 0);
+  }
+});
+
+test("existing-account seven-day fallback retains the same landing and does not change reset", async () => {
+  const { createAdminUserService } = await import("@/server/auth/admin-user-service");
+  let target = ""; let reset = "";
+  const service = createAdminUserService({ sevenDayTemplatesReady: true, invitationRedirectBase: "https://app.example.test/auth/invite/confirm",
+    prepareInvite: async () => ({ operationId: "operation", membershipId: "aa15496b-1ca0-4fda-a126-47527539325e", attemptToken: "A".repeat(43), delivery: "invite", invitationDeadline: "2099-01-01T00:00:00.000Z" }),
+    inviteUserByEmail: async () => { throw new Error("User already registered"); },
+    signInWithOtp: async (input) => { assert.equal(input.options.shouldCreateUser, false); target = input.options.emailRedirectTo; },
+    resetPasswordForEmail: async (_email, options) => { reset = options.redirectTo; } });
+  assert.equal((await service.invite({ email: "synthetic@example.test" })).outcome, "succeeded");
+  assert.match(target, /membership-invitation-v1/);
+  await service.reset({ email: "synthetic@example.test", operationId: "reset" });
+  assert.equal(reset, "https://app.example.test/auth/invite/confirm");
+});

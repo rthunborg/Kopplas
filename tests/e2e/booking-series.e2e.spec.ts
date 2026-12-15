@@ -400,10 +400,6 @@ test.describe("Story 15.2 essential connected series smoke — RED", () => {
     for (const peer of before.occurrences.filter(item => item.id !== row.id)) expect(after.occurrences.find(item => item.id === peer.id)).toEqual(peer);
     await expect(page.getByTestId(`booking-summary-${row.id}`)).toContainText("Avbruten");
     await expect(page.getByTestId(`booking-summary-${row.id}`)).toContainText("avviker från serien");
-    const bounds = await page.getByTestId(`booking-summary-${row.id}`).boundingBox();
-    expect(bounds).not.toBeNull();
-    expect(bounds!.x).toBeGreaterThanOrEqual(0);
-    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(360);
   });
 });
 

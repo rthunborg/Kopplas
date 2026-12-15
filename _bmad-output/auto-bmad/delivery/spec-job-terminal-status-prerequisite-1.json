@@ -1,0 +1,195 @@
+{
+  "policy_version": "2026-10-19",
+  "contract_reconciliation": "Story 17.1 terminal-job enforcement prerequisite under the preserved owner-approved contract 82731e4da16ea8adf74f87174c270a5754c37dab. The earlier blocked narrative remains historical. Current evidence binds the owner-authorized Windows split and final ordinary CI at exact 9b212db4. Preserve the 4b984d08 full wrapper and unit-only failures, the wrapper's unrun BMAD, Auto-BMAD, build and bundle, and the unknown originally discarded assertion identities. Preserve the first 9b212db4 build failure at static generation with cause unknown and the unrun bundle in that sequence. The exact two corrected cases, BMAD 2, Auto-BMAD 41/10/5, and separate build and bundle passed at 9b212db4. The full local wrapper failed at 4b984d08 and was unrun on 9b212db4. The retained local stack stopped at 115/125, SOURCE_ACL_NOT_COMPARABLE, leaving the candidate migration, seed and four local checkpoints unrun. Earlier hosted totals and targeted passes retain their original revisions. Exact run 47656965490 attempt 1 completed successfully with seven ordinary jobs passed and four specialist jobs skipped. Evidence for the final run is at job and step level. The frontend applicability controller exited 0 with a not-applicable result at 9b212db4 versus full recorded baseline 997dbcd0e3eb7c825682cbe48b329337c1e6333c. The documentary projection conserves all tested runtime and source bytes. Final independent evidence review, documentary allocation and Coordinator completion validation are pending. Integration, migration application, production, release and Material usage admission remain held.",
+  "evidence_revision": "9b212db4c8b4423c923055710ceca47f52719f72",
+  "development_checks": [
+    {
+      "name": "Windows selected calendar fixture tests (declarations 2099 and 2344)",
+      "status": "passed",
+      "evidence_revision": "9b212db4c8b4423c923055710ceca47f52719f72",
+      "evidence": "Pinned Node unit runner, 2 executed and passed, 0 failed/skipped. Native exit 0. root-calendar-test-two-focused-result-20261206.json SHA-256 8a8ea92177b6ee0c1078460b8dd332b5dda3c90497436d30fe66a245ff28a413"
+    },
+    {
+      "name": "Windows pnpm run test:bmad-focused",
+      "status": "passed",
+      "evidence_revision": "9b212db4c8b4423c923055710ceca47f52719f72",
+      "evidence": "2 passed, native exit 0. root-17-1-windows-remaining-stages-20261206.json SHA-256 9f9020ccedb739c371860659530dda05a852d9ef9cb23957f5bf228d59256616"
+    },
+    {
+      "name": "Windows pnpm run test:auto-bmad-focused",
+      "status": "passed",
+      "evidence_revision": "9b212db4c8b4423c923055710ceca47f52719f72",
+      "evidence": "Three suites of 41, 10 and 5 passed. Native exit 0. root-17-1-windows-remaining-stages-20261206.json SHA-256 9f9020ccedb739c371860659530dda05a852d9ef9cb23957f5bf228d59256616"
+    },
+    {
+      "name": "Windows production build (separate diagnostic attempt)",
+      "status": "passed",
+      "evidence_revision": "9b212db4c8b4423c923055710ceca47f52719f72",
+      "evidence": "Native build exit 0. First attempt remains failed in the evidence ledger. root-17-1-windows-focused-build-diagnosis-20261206.json SHA-256 4149d867f91faaf209fb764c5b4b70c87f18c056a00459efd5538731fcccb4be"
+    },
+    {
+      "name": "Windows bundle containment (separate diagnostic attempt)",
+      "status": "passed",
+      "evidence_revision": "9b212db4c8b4423c923055710ceca47f52719f72",
+      "evidence": "Native bundle exit 0. The earlier failed build did not reach this command. root-17-1-windows-focused-build-diagnosis-20261206.json SHA-256 4149d867f91faaf209fb764c5b4b70c87f18c056a00459efd5538731fcccb4be"
+    },
+    {
+      "name": "Historical hosted pnpm run verify:lockfiles",
+      "status": "passed",
+      "evidence_revision": "4b984d08d8a1776162a15acfbd2b702da8b0840b",
+      "evidence": "Hosted prior-head run 47545708410 attempt 1, verify job 145753773191. Terminal evidence SHA-256 860e2f5558b6f9eaf46cd8d074e27c7e13522aad5346006860376fb51060e95."
+    },
+    {
+      "name": "Historical hosted pnpm run verify:service-role-containment",
+      "status": "passed",
+      "evidence_revision": "4b984d08d8a1776162a15acfbd2b702da8b0840b",
+      "evidence": "Hosted prior-head run 47545708410 attempt 1, verify job 145753773191. Terminal evidence SHA-256 860e2f5558b6f9eaf46cd8d074e27c7e13522aad5346006860376fb51060e95."
+    },
+    {
+      "name": "Historical hosted pnpm typecheck",
+      "status": "passed",
+      "evidence_revision": "4b984d08d8a1776162a15acfbd2b702da8b0840b",
+      "evidence": "Hosted prior-head run 47545708410 attempt 1, verify job 145753773191. Terminal evidence SHA-256 860e2f5558b6f9eaf46cd8d074e27c7e13522aad5346006860376fb51060e95."
+    },
+    {
+      "name": "Historical hosted pnpm lint",
+      "status": "passed",
+      "evidence_revision": "4b984d08d8a1776162a15acfbd2b702da8b0840b",
+      "evidence": "Hosted prior-head run 47545708410 attempt 1, verify job 145753773191. Terminal evidence SHA-256 860e2f5558b6f9eaf46cd8d074e27c7e13522aad5346006860376fb51060e95."
+    },
+    {
+      "name": "Historical hosted pnpm run test:unit",
+      "status": "passed",
+      "evidence_revision": "4b984d08d8a1776162a15acfbd2b702da8b0840b",
+      "evidence": "Hosted prior-head run 47545708410 attempt 1, verify job 145753773191. Terminal evidence SHA-256 860e2f5558b6f9eaf46cd8d074e27c7e13522aad5346006860376fb51060e95."
+    },
+    {
+      "name": "Historical hosted pnpm run test:bmad-focused",
+      "status": "passed",
+      "evidence_revision": "4b984d08d8a1776162a15acfbd2b702da8b0840b",
+      "evidence": "Hosted prior-head run 47545708410 attempt 1, verify job 145753773191. Terminal evidence SHA-256 860e2f5558b6f9eaf46cd8d074e27c7e13522aad5346006860376fb51060e95."
+    },
+    {
+      "name": "Historical hosted pnpm run test:auto-bmad-focused",
+      "status": "passed",
+      "evidence_revision": "4b984d08d8a1776162a15acfbd2b702da8b0840b",
+      "evidence": "Hosted prior-head run 47545708410 attempt 1, verify job 145753773191. Terminal evidence SHA-256 860e2f5558b6f9eaf46cd8d074e27c7e13522aad5346006860376fb51060e95."
+    },
+    {
+      "name": "Historical hosted node scripts/ci/timed-build.mjs (production Next build)",
+      "status": "passed",
+      "evidence_revision": "4b984d08d8a1776162a15acfbd2b702da8b0840b",
+      "evidence": "Hosted prior-head run 47545708410 attempt 1, verify job 145753773191. Terminal evidence SHA-256 860e2f5558b6f9eaf46cd8d074e27c7e13522aad5346006860376fb51060e95."
+    },
+    {
+      "name": "Historical hosted pnpm run verify:bundle-containment",
+      "status": "passed",
+      "evidence_revision": "4b984d08d8a1776162a15acfbd2b702da8b0840b",
+      "evidence": "Hosted prior-head run 47545708410 attempt 1, verify job 145753773191. Terminal evidence SHA-256 860e2f5558b6f9eaf46cd8d074e27c7e13522aad5346006860376fb51060e95."
+    },
+    {
+      "name": "Historical hosted full required DB integration/RLS/performance",
+      "status": "passed",
+      "evidence_revision": "4b984d08d8a1776162a15acfbd2b702da8b0840b",
+      "evidence": "Run 47545708410 attempt 1 job 145755919943. Required-mode lane, 2,436 registered, 2,384 executed and passed, 0 failed, 52 skipped and unexecuted. closed-db-result-01.json SHA-256 127fe1fc0195cb16f1f805af7ca45689a96e217c9c16a779da7c492693aab5f9."
+    },
+    {
+      "name": "Historical hosted recovery-storage-loader",
+      "status": "passed",
+      "evidence_revision": "4b984d08d8a1776162a15acfbd2b702da8b0840b",
+      "evidence": "Run 47545708410 attempt 1 job 145755919948 passed. Job-level evidence only, exact terminal receipt SHA-256 860e2f5558b6f9eaf46cd8d074e27c7e13522aad5346006860376fb51060e95."
+    },
+    {
+      "name": "Historical hosted essential browser smoke and both AuditTrail viewports",
+      "status": "passed",
+      "evidence_revision": "4b984d08d8a1776162a15acfbd2b702da8b0840b",
+      "evidence": "Run 47545708410 attempt 1 job 145755919996. 206 expected passes and zero failures, skips, flaky cases or global errors. Both named cases passed first attempt. closed-e2e-result-01.json SHA-256 3e693a4193f1d644b8e2b3e6516fc6d11f877d95d11fd4253e122d06b09109c9."
+    },
+    {
+      "name": "Historical hosted Terminal-job DB matrix",
+      "status": "passed",
+      "evidence_revision": "616da25a7ba95a01847f19257a264e7380c7bc83",
+      "evidence": "Run 47535518847 attempt 1, job 145724367979. 54 executed and passed, zero failed/skipped/unrun in the scoped lane. root-exact-db-closed-result-01.json SHA-256 ab923c76d4b6d8bf00ba3ed3c6fa422f6c03768a6394b8e2cef0a753f2d5a8e3."
+    },
+    {
+      "name": "Historical hosted Effective catalogue and ACL",
+      "status": "passed",
+      "evidence_revision": "616da25a7ba95a01847f19257a264e7380c7bc83",
+      "evidence": "Run 47535518847 attempt 1, job 145724367979. 1 executed and passed, zero failed/skipped/unrun in the scoped lane. root-exact-db-closed-result-01.json SHA-256 ab923c76d4b6d8bf00ba3ed3c6fa422f6c03768a6394b8e2cef0a753f2d5a8e3."
+    },
+    {
+      "name": "Historical hosted Rollback and contention",
+      "status": "passed",
+      "evidence_revision": "616da25a7ba95a01847f19257a264e7380c7bc83",
+      "evidence": "Run 47535518847 attempt 1, job 145724367979. 13 executed and passed, zero failed/skipped/unrun in the scoped lane. root-exact-db-closed-result-01.json SHA-256 ab923c76d4b6d8bf00ba3ed3c6fa422f6c03768a6394b8e2cef0a753f2d5a8e3."
+    },
+    {
+      "name": "Historical hosted My Day E05",
+      "status": "passed",
+      "evidence_revision": "616da25a7ba95a01847f19257a264e7380c7bc83",
+      "evidence": "Run 47535518847 attempt 1, job 145724368032. 1 source-bound Chromium case executed and passed first attempt. Overall E2E and run failure retained separately. root-exact-e2e-closed-result-01.json SHA-256 9aaa5a7249ada59692672ea07e6310f5d9998fa788e4c1e29852474ff1ed6025."
+    },
+    {
+      "name": "Hosted exact-head checkpoint-admission",
+      "status": "passed",
+      "evidence_revision": "9b212db4c8b4423c923055710ceca47f52719f72",
+      "evidence": "Run 47656965490, attempt 1, job 146105528832, completed 2026-12-06T13:46:59Z. Immutable source revision binding passed. root-17-1-exact-9b-ordinary-terminal-20261206.json SHA-256 d264f26efea74285aeff09357732bdcd9727baea7319789465680bfc04373d3d. Job and step evidence."
+    },
+    {
+      "name": "Hosted exact-head feedback-scope",
+      "status": "passed",
+      "evidence_revision": "9b212db4c8b4423c923055710ceca47f52719f72",
+      "evidence": "Run 47656965490, attempt 1, job 146105560670, completed 2026-12-06T13:47:13Z. Classification and upload passed. root-17-1-exact-9b-ordinary-terminal-20261206.json SHA-256 d264f26efea74285aeff09357732bdcd9727baea7319789465680bfc04373d3d. Job and step evidence."
+    },
+    {
+      "name": "Hosted exact-head verify",
+      "status": "passed",
+      "evidence_revision": "9b212db4c8b4423c923055710ceca47f52719f72",
+      "evidence": "Run 47656965490, attempt 1, job 146105560671, completed 2026-12-06T13:53:08Z. Lockfile check, blocking dependency audit, service-role containment, TypeScript, lint, unit, BMAD, Auto-BMAD, build and bundle containment steps passed. root-17-1-exact-9b-ordinary-terminal-20261206.json SHA-256 d264f26efea74285aeff09357732bdcd9727baea7319789465680bfc04373d3d. Job and step evidence."
+    },
+    {
+      "name": "Hosted exact-head entry-ui-feedback",
+      "status": "passed",
+      "evidence_revision": "9b212db4c8b4423c923055710ceca47f52719f72",
+      "evidence": "Run 47656965490, attempt 1, job 146105630178, completed 2026-12-06T13:48:17Z. Production entry feedback, uploads and checked browser stop passed. root-17-1-exact-9b-ordinary-terminal-20261206.json SHA-256 d264f26efea74285aeff09357732bdcd9727baea7319789465680bfc04373d3d. Job and step evidence."
+    },
+    {
+      "name": "Hosted exact-head db",
+      "status": "passed",
+      "evidence_revision": "9b212db4c8b4423c923055710ceca47f52719f72",
+      "evidence": "Run 47656965490, attempt 1, job 146107409935, completed 2026-12-06T14:12:11Z. Migration reset, integration/RLS/performance, native-result upload and checked stack stop steps passed. root-17-1-exact-9b-ordinary-terminal-20261206.json SHA-256 d264f26efea74285aeff09357732bdcd9727baea7319789465680bfc04373d3d. Job and step evidence."
+    },
+    {
+      "name": "Hosted exact-head recovery-storage-loader",
+      "status": "passed",
+      "evidence_revision": "9b212db4c8b4423c923055710ceca47f52719f72",
+      "evidence": "Run 47656965490, attempt 1, job 146107409915, completed 2026-12-06T13:57:21Z. Isolated recovery and protected-row loader proof, result upload and cleanup passed. root-17-1-exact-9b-ordinary-terminal-20261206.json SHA-256 d264f26efea74285aeff09357732bdcd9727baea7319789465680bfc04373d3d. Job and step evidence."
+    },
+    {
+      "name": "Hosted exact-head e2e",
+      "status": "passed",
+      "evidence_revision": "9b212db4c8b4423c923055710ceca47f52719f72",
+      "evidence": "Run 47656965490, attempt 1, job 146107409960, completed 2026-12-06T14:05:08Z. Reset, essential production-app authentication smoke, uploads and checked browser and stack stops passed. root-17-1-exact-9b-ordinary-terminal-20261206.json SHA-256 d264f26efea74285aeff09357732bdcd9727baea7319789465680bfc04373d3d. Job and step evidence."
+    },
+    {
+      "name": "Local exact-head frontend applicability",
+      "status": "passed",
+      "evidence_revision": "9b212db4c8b4423c923055710ceca47f52719f72",
+      "evidence": "Controller native exit 0 with result not-applicable on 9b212db4 against 997dbcd0e3eb7c825682cbe48b329337c1e6333c. Complete baseline diff and untracked inventory covered. root-17-1-exact-9b-frontend-applicability-20261206.json SHA-256 10e051b4cb6f3f2a91b66bfb19464f7d16b40a69e04cd685a18d6183c34bc7eb."
+    }
+  ],
+  "independent_review": {
+    "status": "passed",
+    "evidence": "Distinct High final evidence/source-affinity/document review passed for source9b212db4 and exact terminal-bound author pin receipt0553c08724a7a99f9f0eaeb0ad9cc3ad0aba72874228f87679b4232fc92fb91e, receipt dot-17-1-ordinary-local-wrapper-20261205/independent-final-evidence-document-review-9b212db4-20261206-01.json, SHA-256 d2b24988fbc8f83872b4009dae07f9d3d493b9991fa5a26cb2f6bd76ed1946fc. That dated review supersedes only the pending-independent-review language in this preserved author snapshot. Historical failures/counts retain their original revisions. Documentary allocation and supported completion validation are separate; release_ready remains false."
+  },
+  "deferred_release_validation": [
+    {
+      "item": "Applicable Phase B exhaustive browser, visual/manual and release validation for this prerequisite's affected flows",
+      "owner": "Coordinator",
+      "status": "deferred",
+      "evidence": "Ordinary verification and intentionally skipped exhaustive/specialist modes confer no release credit.",
+      "next_action": "Reconcile applicability in the Phase B release-validation and stabilization checkpoint and record independent evidence plus separate approval."
+    }
+  ],
+  "release_ready": false
+}

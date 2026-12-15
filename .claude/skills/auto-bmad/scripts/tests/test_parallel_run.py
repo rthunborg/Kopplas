@@ -1,4 +1,5 @@
 """Behavioral synthetic Git pilot. No live repository, services or worker launch."""
+from contextlib import closing
 import copy
 import hashlib
 import importlib.util
@@ -47,7 +48,12 @@ class PathTokens(unittest.TestCase):
 class PilotFixture:
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory(prefix='parallel-bmad-')
-        self.root=Path(self.temp.name)
+        self.root=Path(self.temp.name).resolve()
+        self.controller=self.root/'controller'
+        # In-process contracts isolate the operation logic. Real subprocess
+        # qualification is exercised by both CLI schemas and finalization.
+        self.controller_patch=patch.object(engine,'current_controller',return_value=self.controller)
+        self.controller_patch.start()
         self.repo=self.root/'integration'; self.repo.mkdir()
         self.git(self.repo,'init','-b','codex/integration')
         self.git(self.repo,'config','user.name','Synthetic Pilot')
@@ -56,8 +62,13 @@ class PilotFixture:
         self.write(self.repo,'spec/a.md','Approved A\n')
         self.write(self.repo,'spec/b.md','Approved B\n')
         self.write(self.repo,'.agents/skills/auto-bmad/SKILL.md','Synthetic frozen workflow\n')
+        if getattr(self,'install_controller',False):
+            for name in ['parallel_run.py','story_plan.py','pr_strategy.py']:
+                self.write(self.repo,'.agents/skills/auto-bmad/scripts/'+name,SCRIPT.with_name(name).read_text(encoding='utf-8'))
         self.commit(self.repo,'approved fixture')
         self.base=engine.sha(self.repo,'HEAD')
+        if getattr(self,'install_controller',False):
+            self.git(self.repo,'worktree','add','--detach',str(self.controller),self.base)
         self.a=self.root/'a'; self.b=self.root/'b'; self.c=self.root/'c'
         for path,name in [(self.a,'a'),(self.b,'b'),(self.c,'c')]:
             self.git(self.repo,'worktree','add','-b','codex/worker-'+name,str(path),self.base)
@@ -66,6 +77,8 @@ class PilotFixture:
 
     def tearDown(self):
         # Only tempfile-owned synthetic repositories are removed by TemporaryDirectory.
+        if hasattr(self,'stale'): self.stale.close()
+        self.controller_patch.stop()
         self.temp.cleanup()
 
     def git(self,repo,*args):
@@ -81,7 +94,7 @@ class PilotFixture:
         return engine.sha(repo,'HEAD')
 
     def story(self,id):
-        return {'id':id,'approved':True,'spec_path':'spec/'+id+'.md','spec_revision':hashlib.sha256(('Approved '+id.upper()+'\n').encode()).hexdigest(),'prerequisites':[],'write_paths':['src/'+id+'/','spec/'+id+'.md'],'conflict_domains':[],'contracts':['contract-'+id],'requires_contracts':[],'risk_domains':['ordinary'],'required_checks':['unit']}
+        return {'id':id,'approved':True,'spec_path':'spec/'+id+'.md','spec_revision':hashlib.sha256(('Approved '+id.upper()+'\n').encode()).hexdigest(),'prerequisites':[],'write_paths':['src/'+id+'/','spec/'+id+'.md'],'conflict_domains':['module:fixture-'+id],'contracts':['contract-'+id],'requires_contracts':[],'risk_domains':['ordinary'],'required_checks':['unit']}
 
     def save_plan(self): self.planfile.write_text(json.dumps(self.plan),encoding='utf-8')
 
@@ -104,13 +117,13 @@ class PilotFixture:
         return {'name':name,'argv':['python','-m','unittest'],'result':'passed','executed':3,'skipped':0,'commit':commit}
 
     def review(self,commit,effort='low'):
-        return {'approved':True,'reviewer':'independent-reviewer','commit':commit,'model':'gpt-6.1-sol','effort':effort,'unresolved':[]}
+        return {'approved':True,'reviewer':'independent-reviewer','commit':commit,'effort':effort,'unresolved':[]}
 
     def evidence(self,id,extra=None):
         path=getattr(self,id); self.write(path,'src/'+id+'/result.txt',id+' complete\n')
         if extra: self.write(path,extra,'unauthorized\n')
         result=self.commit(path,'worker '+id)
-        return {'schema_version':1,'run_id':'pilot','story_id':id,'worker':'worker-'+id,'generation':1,'base_sha':self.base,'result_sha':result,'workflow_version':self.plan['workflow_version'],'spec_revision':self.story(id)['spec_revision'],'changed_paths':engine.changed(self.repo,self.base,result),'checks':[self.check(result)],'review':self.review(result),'routes':[{'phase':'build','model':'gpt-6.1-sol','effort':'low','risk_domains':['ordinary'],'reason':'Ordinary fixture change'}]}
+        return {'schema_version':1,'run_id':'pilot','story_id':id,'worker':'worker-'+id,'generation':1,'base_sha':self.base,'result_sha':result,'spec_revision':self.story(id)['spec_revision'],'changed_paths':engine.changed(self.repo,self.base,result),'checks':[self.check(result)],'review':self.review(result),'routes':[{'phase':'build','effort':'low','risk_domains':['ordinary'],'reason':'Ordinary fixture change'}]}
 
     def file(self,name,data):
         path=self.root/(name+'.json'); path.write_text(json.dumps(data),encoding='utf-8'); return path
@@ -126,7 +139,70 @@ class PilotFixture:
     def verify(self,id):
         head=engine.sha(self.repo,'HEAD'); return self.call('verify',story=id,evidence=self.file('combined-'+id,self.combined(head)))
 
+    def assert_worker_limit_plan_bounds(self):
+        for limit in (1, 20):
+            with self.subTest(limit=limit):
+                self.plan['max_workers'] = limit
+                self.assertEqual(engine.validate_plan(self.repo, self.plan)['max_workers'], limit)
+        for limit in (0, 21, True):
+            with self.subTest(limit=limit), self.assertRaisesRegex(engine.Refusal, 'max_workers'):
+                self.plan['max_workers'] = limit
+                engine.validate_plan(self.repo, self.plan)
+
+    def assert_repository_worker_boundary(self):
+        self.init()
+        # Seed prior claims only in this test's disposable store. The claims under
+        # test still pass through the normal dispatcher and admission transaction.
+        prior = copy.deepcopy(self.plan)
+        prior.update(schema_version=1, run_id='prior-pilot', epic='100', max_workers=1)
+        prior['stories'] = [self.story(f'prior-{number}') for number in range(20)]
+        for item in prior['stories']: item['conflict_domains']=[]
+        states = ('claimed', 'running', 'blocked', 'ready-for-integration', 'awaiting-verification')
+        rows = [
+            (prior['run_id'], item['id'], item['id'], 1, 'codex/' + item['id'],
+             str(self.root / item['id']), self.base, 0,
+             states[number % len(states)] if number < 19 else 'integrated')
+            for number, item in enumerate(prior['stories'])
+        ]
+        with engine.database(self.repo) as db:
+            db.execute('INSERT INTO runs VALUES(?,?,?,?,?,?,NULL)',
+                       (prior['run_id'], prior['epic'], prior['coordinator'],
+                        engine.canonical(prior), engine.digest(prior), 'active'))
+            db.executemany('INSERT INTO claims VALUES(?,?,?,?,?,?,?,?,?,NULL,NULL,NULL,NULL)', rows)
+        self.assertEqual(self.claim('a')['state'], 'claimed')
+        with self.assertRaisesRegex(engine.Refusal, 'capacity'):
+            self.claim('b')
+        with engine.database(self.repo) as db:
+            active = db.execute("SELECT COUNT(*) FROM claims WHERE state!='integrated'").fetchone()[0]
+            kept = [tuple(row) for row in db.execute(
+                'SELECT run,story,worker,generation,branch,worktree,base_sha,heartbeat,state '
+                'FROM claims WHERE run=? ORDER BY rowid', (prior['run_id'],))]
+        self.assertEqual(active, 20)
+        self.assertEqual(kept, rows)
+
+    def assert_blocked_claim_retains_plan_slot(self):
+        self.plan['max_workers'] = 1
+        self.init()
+        claimed = self.claim('a')
+        self.call('block', story=claimed['story']['id'], worker='worker-a',
+                  generation=1, reason='Stopped pending approved input')
+        with self.assertRaisesRegex(engine.Refusal, 'capacity'):
+            self.claim('b')
+        claims = self.call('status')['claims']
+        self.assertEqual([(claim['worker'], claim['state']) for claim in claims],
+                         [('worker-a', 'blocked')])
+
 class Pilot(PilotFixture,unittest.TestCase):
+
+    def test_worker_limit_plan_bounds(self):
+        self.assert_worker_limit_plan_bounds()
+
+    def test_repository_allows_twentieth_claim_and_refuses_twenty_first(self):
+        self.assert_repository_worker_boundary()
+
+    def test_blocked_claim_retains_smaller_plan_limit(self):
+        self.assert_blocked_claim_retains_plan_slot()
+
     def test_plan_read_only_ready_pair_and_version(self):
         before=self.git(self.repo,'status','--porcelain')
         result=self.call('plan')
@@ -153,8 +229,12 @@ class Pilot(PilotFixture,unittest.TestCase):
     def test_real_concurrent_claims_one_winner_shared_worktrees(self):
         self.init()
         # Distinct processes contend on the actual common-dir SQLite store.
+        self.git(self.repo,'worktree','add','--detach',str(self.controller),self.base)
+        relative='.agents/skills/auto-bmad/scripts/parallel_run.py'
+        self.write(self.controller,relative,SCRIPT.read_text(encoding='utf-8'))
+        self.git(self.repo,'update-ref','refs/remotes/origin/main',self.commit(self.controller,'approved controller'))
         commands=[self.args('claim',story='a',worker='one',branch='codex/worker-a',worktree=self.a),self.args('claim',story='a',worker='two',branch='codex/worker-c',worktree=self.c)]
-        processes=[subprocess.Popen([sys.executable,str(SCRIPT),*cmd],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) for cmd in commands]
+        processes=[subprocess.Popen([sys.executable,'-I','-B',str(self.controller/relative),*cmd],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) for cmd in commands]
         outputs=[p.communicate(timeout=60) for p in processes]
         self.assertEqual(sorted(p.returncode for p in processes),[0,1],outputs)
         self.assertEqual(len(self.call('status')['claims']),1)
@@ -197,20 +277,160 @@ class Pilot(PilotFixture,unittest.TestCase):
         self.save_plan(); self.assertNotIn('a',self.call('plan')['ready'])
         self.assertEqual(self.call('plan')['ready'],['b'])
 
-    def test_path_and_semantic_conflicts_not_independent(self):
-        for field,value in [('write_paths',['src/a/']),('conflict_domains',['schema:booking'])]:
-            with self.subTest(field=field):
-                p=copy.deepcopy(self.plan)
-                p['stories'][1][field]=value
-                if field=='conflict_domains': p['stories'][0][field]=value
-                self.assertFalse(engine.report(self.repo,engine.validate_plan(self.repo,p))['ready_pairs'])
-        self.plan['stories'][0]['conflict_domains']=['rpc:shared']; self.plan['stories'][1]['conflict_domains']=['rpc:shared']
+    def test_shared_source_can_be_edited_in_separate_checkouts(self):
+        path='src/shared/registry.ts'
+        self.plan['shared_paths']=['src/shared/']
+        for item in self.plan['stories']:
+            item['write_paths'].append(path)
+            item['conflict_domains']+=['registry:scope-manifest','tests:shared-file-fixtures']
+        self.assertEqual(engine.report(self.repo,engine.validate_plan(self.repo,self.plan))['ready_pairs'],[['a','b']])
         self.init(); self.claim('a')
-        with self.assertRaisesRegex(engine.Refusal,'semantic conflict'): self.claim('b')
+        with self.assertRaisesRegex(engine.Refusal,'checkout already in use'): self.claim('b',path=self.a)
+        self.claim('b')
+        for label in ('a','b'):
+            self.write(getattr(self,label),path,label+' candidate\n')
+            self.submit(label,self.evidence(label))
+        self.merge('a'); self.verify('a')
+        with self.assertRaisesRegex(engine.Refusal,'Integration merge failed'): self.merge('b')
+        self.assertTrue(self.git(self.repo,'ls-files','--unmerged','--',path))
+        self.assertEqual((self.a/path).read_text(),'a candidate\n')
+        self.assertEqual((self.b/path).read_text(),'b candidate\n')
+
+    def test_redundant_change_refused_before_journal_and_no_automatic_credit(self):
+        path='src/shared.ts'
+        for item in self.plan['stories']: item['write_paths'].append(path)
+        self.init(); self.claim('a'); self.claim('b')
+        for label in ('a','b'):
+            self.write(getattr(self,label),path,'same content\n')
+            with patch.object(self,'write'):
+                evidence=self.evidence(label)
+            self.submit(label,evidence)
+        self.merge('a'); self.verify('a')
+        with self.assertRaisesRegex(engine.Refusal,'already represented'): self.merge('b')
+        with engine.database(self.repo) as db:
+            self.assertFalse(db.execute("SELECT 1 FROM journal WHERE story='b'").fetchone())
+            self.assertEqual(engine.rows(db,'pilot')['b']['state'],'ready-for-integration')
+
+    def test_actual_resource_and_numbering_collisions_are_exclusive(self):
+        for first,second in [('resource:db','RESOURCE:DB'),('schema:migrations','migrations'),
+                             ('shared fixtures','tests:shared-fixtures-resources')]:
+            with self.subTest(first=first):
+                self.assertTrue(engine.resource_conflict({'conflict_domains':[first]},{'conflict_domains':[second]}))
+        for item in self.plan['stories']: item['conflict_domains'].append('runtime:shared-db')
+        self.init(); self.claim('a')
+        with self.assertRaisesRegex(engine.Refusal,'Shared resource'): self.claim('b')
+
+    def test_retained_general_browser_aliases_are_exclusive_but_isolated_ci_is_separate(self):
+        held={'conflict_domains':['test:general-browser-runtime']}
+        for token in ('test:general-browser-runtime','runtime:general-browser-runtime',
+                      'resource:general-browser-runtime','BROWSER:GENERAL','resource:general-browser'):
+            with self.subTest(token=token):
+                self.assertTrue(engine.resource_conflict(held,{'conflict_domains':[token]}))
+        self.assertFalse(engine.resource_conflict(held,{'conflict_domains':['resource:ci-run-123-browser']}))
+        self.plan['stories'][0]['conflict_domains']+=held['conflict_domains']
+        self.plan['stories'][1]['conflict_domains'].append('runtime:general-browser-runtime')
+        self.init(); self.claim('a')
+        with self.assertRaisesRegex(engine.Refusal,'Shared resource'): self.claim('b')
+
+    def test_new_team_requires_module_and_recognizes_legacy_crm(self):
+        self.plan['stories'][0]['conflict_domains']=[]
+        with self.assertRaisesRegex(engine.Refusal,'declare module'): self.init()
+        old=copy.deepcopy(self.plan); old['epic']='spec-design-35-6'
+        active=[{'run':'legacy','story':'a','plan':engine.canonical(old),'worktree':str(self.c)}]
+        with engine.database(self.repo) as db:
+            with self.assertRaisesRegex(engine.Refusal,'already has a team'):
+                engine.admit_team(db,self.plan,{'conflict_domains':['module:CRM']},active,self.a)
+
+    def test_six_teams_and_one_run_per_module_include_blocked_legacy_candidates(self):
+        self.init()
+        active=[]
+        for number in range(5):
+            old=copy.deepcopy(self.plan)
+            old['epic']=str(number)
+            old['stories'][0]['conflict_domains']=[]
+            active.append({'run':'old-'+str(number),'story':'a','plan':engine.canonical(old),
+                           'worktree':str(self.root/str(number)),'state':'blocked'})
+        item=self.plan['stories'][0]
+        with engine.database(self.repo) as db:
+            item['conflict_domains']=['module:2']
+            with self.assertRaisesRegex(engine.Refusal,'already has a team'):
+                engine.admit_team(db,self.plan,item,active,self.a)
+            item['conflict_domains']=['module:panels']
+            engine.admit_team(db,self.plan,item,active,self.a)
+            active.append({'run':'pilot','story':'a','plan':engine.canonical(self.plan),'worktree':str(self.a)})
+            engine.admit_team(db,self.plan,{'conflict_domains':['MODULE:PANELS']},active,self.b)
+            with self.assertRaisesRegex(engine.Refusal,'team capacity'):
+                engine.admit_team(db,self.plan,{'conflict_domains':['module:rentals']},active,self.b)
+
+    def test_old_store_retains_plan_and_journal_and_refuses_already_connected_writer(self):
+        path=engine.common(self.repo)/'auto-bmad-parallel.sqlite3'
+        # Start with work facts only. Keep an unqualified connection open and
+        # prepare its statement before a current operation installs the fence.
+        stale=sqlite3.connect(path,isolation_level=None)
+        self.stale=stale
+        stale.executescript(engine.SCHEMA.split('CREATE TABLE IF NOT EXISTS verifications')[0])
+        stale.execute('INSERT INTO runs VALUES(?,?,?,?,?,?,NULL)',
+                      ('pilot','99',self.plan['coordinator'],engine.canonical(self.plan),engine.digest(self.plan),'active'))
+        stale.execute('INSERT INTO claims VALUES(?,?,?,?,?,?,?,?,?,NULL,NULL,NULL,?)',
+                      ('pilot','a','worker-a',3,'codex/worker-a',str(self.a),self.base,0,'blocked','preserve checkpoint'))
+        stale.execute('INSERT INTO journal VALUES(?,?,?,?,?,?)',('other','other',self.base,self.base,None,'prepared'))
+        update="UPDATE claims SET heartbeat=? WHERE run='pilot' AND story='a'"
+        stale.execute(update,(1,))
+        before=stale.execute('SELECT * FROM runs').fetchone()
+        journal=stale.execute('SELECT * FROM journal').fetchall()
+        packet=self.call('status')['claims'][0]
+        self.assertEqual((packet['state'],packet['generation'],packet['block_reason']),('blocked',3,'preserve checkpoint'))
+        self.assertEqual(before,stale.execute('SELECT run,epic,owner,plan,plan_hash,state,final_sha FROM runs').fetchone())
+        # Older binaries run their CREATE IF NOT EXISTS script again and take
+        # BEGIN IMMEDIATE. Neither action lets them mutate the store or recover
+        # an already prepared Git integration.
+        stale.executescript(engine.SCHEMA)
+        stale.execute('BEGIN IMMEDIATE')
+        for sql,params in [(update,(2,)),('SELECT * FROM runs WHERE run=?',('pilot',)),
+                           ('DELETE FROM runs',()),('DELETE FROM verifications',()),
+                           ('DELETE FROM claim_amendments',()),('DELETE FROM finalization_adoptions',()),
+                           ('DELETE FROM story_pr_publications',())]:
+            with self.subTest(sql=sql),self.assertRaisesRegex(sqlite3.OperationalError,'current_parallel_controller'):
+                stale.execute(sql,params)
+        stale.rollback()
+        self.assertEqual(stale.execute('SELECT heartbeat FROM claims').fetchone()[0],1)
+        self.assertEqual(self.call('heartbeat',story='a',worker='worker-a',generation=3)['state'],'blocked')
+        with engine.database(self.repo) as db:
+            self.assertEqual([tuple(row) for row in db.execute('SELECT * FROM journal')],journal)
+            db.execute("UPDATE runs SET plan_hash='corrupt'")
+        with self.assertRaisesRegex(engine.Refusal,'plan integrity'):
+            self.call('status')
+
+    def test_committed_workflow_on_integration_must_come_from_qualified_main(self):
+        self.plan['workflow_version']='unrelated historical metadata'
+        self.init()
+        self.write(self.repo,'.codex/config.toml','model = "local"\n')
+        updated=self.commit(self.repo,'unapproved local change')
+        self.git(self.repo,'update-ref','refs/remotes/origin/main',self.base)
+        self.git(self.a,'merge','--ff-only',updated)
+        with self.assertRaisesRegex(engine.Refusal,'outside qualified main'):
+            self.claim('a')
+        self.git(self.repo,'update-ref','refs/remotes/origin/main',updated)
+        self.assertEqual(self.claim('a')['base_sha'],updated)
+
+    def test_assignment_keeps_work_without_launch_settings(self):
+        self.init()
+        fresh = self.claim('a')
+        heartbeat = self.call('heartbeat',story='a',worker='worker-a',generation=1)
+        e=self.evidence('a')
+        e['review']['model']='arbitrary-old-id'
+        e['routes'][0]['model']={'unrelated':'metadata'}
+        submitted = self.submit('a',e)
+        with engine.database(self.repo) as db:
+            self.assertNotIn('"model"',db.execute('SELECT evidence FROM claims').fetchone()[0])
+            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='claim_models'").fetchone())
+        for packet in (fresh, heartbeat, submitted, self.call('status')['claims'][0]):
+            self.assertEqual('low',packet['required_effort'])
+            self.assertTrue({'model','model_seed','workflow_version'}.isdisjoint(packet))
 
     def test_invalid_evidence_cannot_land(self):
         self.init(); self.claim('a'); e=self.evidence('a')
-        mutations=[('generation',2),('changed_paths',[]),('result_sha',self.base),('workflow_version','stale'),('spec_revision','0'*64)]
+        mutations=[('generation',2),('changed_paths',[]),('result_sha',self.base),('spec_revision','0'*64)]
         for field,value in mutations:
             bad=copy.deepcopy(e); bad[field]=value
             with self.subTest(field=field),self.assertRaises(engine.Refusal): self.submit('a',bad)
@@ -221,7 +441,7 @@ class Pilot(PilotFixture,unittest.TestCase):
         with self.assertRaises(engine.Refusal): self.submit('a',bad)
         self.assertEqual(self.call('status')['claims'][0]['state'],'claimed')
 
-    def test_sensitive_model_effort_policy(self):
+    def test_sensitive_effort_policy(self):
         self.plan['stories'][0]['risk_domains']=['rls']; self.init(); self.assertEqual(self.claim('a')['required_effort'],'high')
         e=self.evidence('a')
         with self.assertRaisesRegex(engine.Refusal,'high effort'): self.submit('a',e)
@@ -357,9 +577,12 @@ class Pilot(PilotFixture,unittest.TestCase):
         with self.assertRaisesRegex(engine.Refusal,'not ready'): self.claim('a')
         anchor=self.c/'_bmad-output/auto-bmad/state/epic/epic-99.yaml'; anchor.unlink()
         p=copy.deepcopy(self.plan); p['legacy_reservations']=[{'epic':'13','stories':[],'reason':'Maintenance current session','worktree':str(self.c),'write_paths':['src/a/'],'conflict_domains':[]}]
-        result=self.call('plan',plan=self.file('reserved',p)); self.assertEqual(result['ready'],['b'])
+        result=self.call('plan',plan=self.file('reserved',p)); self.assertEqual(result['ready'],['a','b'])
+        p['legacy_reservations'][0]['conflict_domains']=['resource:shared-db']
+        p['stories'][0]['conflict_domains']=['resource:shared-db']
+        result=self.call('plan',plan=self.file('resource',p)); self.assertEqual(result['ready'],['b'])
 
-    def test_workflow_upgrade_rejected(self):
+    def test_unauthorized_worker_workflow_edit_rejected(self):
         self.init(); self.claim('a')
         self.write(self.a,'.agents/skills/auto-bmad/SKILL.md','Changed workflow\n')
         with self.assertRaisesRegex(engine.Refusal,'workflow changed'): self.call('heartbeat',story='a',worker='worker-a')
@@ -419,8 +642,9 @@ class Amendments(PilotFixture,unittest.TestCase):
     def test_additive_amendment_preserves_pins_original_artifact_and_audit(self):
         r=self.prepare(submit_first=True); before=self.store(); artifact=self.planfile.read_bytes()
         aa=self.amend(r); after=self.store()
+        self.assertNotIn('model_seed',aa)
         self.assertEqual(aa['generation'],2); self.assertEqual(aa['state'],'claimed')
-        self.assertEqual(aa['workflow_version'],self.plan['workflow_version']); self.assertEqual(aa['base_sha'],self.checkpoint)
+        self.assertNotIn('workflow_version',aa); self.assertEqual(aa['base_sha'],self.checkpoint)
         self.assertEqual(aa['previous_base_sha'],self.base)
         expected=copy.deepcopy(self.plan)
         expected['stories'][0]['write_paths']+=r['add_write_paths']; expected['stories'][0]['conflict_domains']+=r['add_conflict_domains']
@@ -447,7 +671,8 @@ class Amendments(PilotFixture,unittest.TestCase):
 
     def test_exact_retry_is_idempotent_and_changed_payload_is_refused(self):
         r=self.prepare(); aa=self.amend(r); before=self.store()
-        retried=self.amend(r)
+        with patch.object(engine,'recovery_tool_sha256',return_value='new-reviewed-controller'):
+            retried=self.amend(r)
         self.assertTrue(retried['replayed']); self.assertEqual(retried['generation'],aa['generation']); self.assertEqual(self.store(),before)
         r['reason']='Changed logical request'
         with self.assertRaisesRegex(engine.Refusal,'different inputs'): self.amend(r)
@@ -509,16 +734,16 @@ class Amendments(PilotFixture,unittest.TestCase):
             with self.subTest(mutation=mutation),self.assertRaises(engine.Refusal): self.amend(bad_r)
             self.assertEqual(self.store(),before)
 
-    def test_repository_claim_path_and_semantic_conflicts_are_refused(self):
+    def test_amendment_permits_shared_source_but_not_resource_or_team_transfer(self):
+        self.plan['stories'][1]['conflict_domains']+=['resource:shared-db','test:general-browser-runtime']
         r=self.prepare(); self.claim('b'); before=self.store()
-        bad=copy.deepcopy(r); bad['add_write_paths']=['src/b/required.txt']
-        with self.assertRaisesRegex(engine.Refusal,'repository claim'): self.amend(bad)
-        self.assertEqual(self.store(),before)
-        with engine.database(self.repo) as db:
-            p=json.loads(db.execute('SELECT plan FROM runs').fetchone()[0]); p['stories'][1]['conflict_domains']=['contract:shared-required']
-            db.execute('UPDATE runs SET plan=?,plan_hash=?',(engine.canonical(p),engine.digest(p)))
-        r['expected_plan_hash']=engine.digest(p)
-        with self.assertRaisesRegex(engine.Refusal,'repository claim'): self.amend(r)
+        r['add_write_paths']=['src/b/required.txt']
+        for domain,reason in [('resource:shared-db','repository claim'),('module:other','single canonical module'),
+                              ('resource:general-browser-runtime','repository claim')]:
+            bad=copy.deepcopy(r); bad['add_conflict_domains']=[domain]
+            with self.assertRaisesRegex(engine.Refusal,reason): self.amend(bad)
+            self.assertEqual(self.store(),before)
+        self.assertEqual(self.amend(r)['generation'],2)
 
     def test_legacy_shared_and_migration_ownership_checks_remain_enforced(self):
         r=self.prepare()
@@ -531,7 +756,7 @@ class Amendments(PilotFixture,unittest.TestCase):
             p=json.loads(db.execute('SELECT plan FROM runs').fetchone()[0]); p['shared_paths']=['src/shared/']
             db.execute('UPDATE runs SET plan=?,plan_hash=?',(engine.canonical(p),engine.digest(p)))
         r['expected_plan_hash']=engine.digest(p)
-        with self.assertRaisesRegex(engine.Refusal,'aggregate/shared'): self.amend(r)
+        self.assertEqual(self.amend(r)['generation'],2)
 
     def test_any_target_journal_or_prepared_repository_operation_blocks_recovery(self):
         r=self.prepare(); before=self.store()
@@ -577,6 +802,7 @@ class StoriesPrFixture(PilotFixture):
             story_path = folder + '/stories/1-fixture.md'
             self.write(self.repo, story_path, story_text)
             item = self.story(label)
+            if folder.endswith('/spec-design-35-6'): item['conflict_domains']=[]
             item.update(id=key, spec_path=story_path,
                         independent_of_pending=True,
                         concurrency_approval_ref='synthetic-reviewed-independent-stories',
@@ -623,7 +849,7 @@ class StoriesPrFixture(PilotFixture):
                 'head': head, 'observation_ref': 'synthetic-provider-observation/' + head,
                 'qualified_main': True, 'exclusive_writer': True,
                 'scope_matches': True, 'actual_frontend': False,
-                'visible_ui': False, 'visual_na_reason': 'Synthetic backend-only text fixture'}
+                'visible_ui': False}
 
     def evidence(self, label, extra=None):
         path = getattr(self, label)
@@ -634,11 +860,11 @@ class StoriesPrFixture(PilotFixture):
         return {'schema_version': 2, 'run_id': 'pilot',
                 'story_id': self.item(label)['id'], 'worker': 'worker-' + label,
                 'generation': assignment['generation'], 'base_sha': assignment['base_sha'],
-                'result_sha': result, 'workflow_version': self.plan['workflow_version'],
+                'result_sha': result,
                 'spec_revision': self.item(label)['spec_revision'],
                 'changed_paths': engine.changed(self.repo, assignment['base_sha'], result),
                 'checks': [self.check(result)], 'review': self.review(result),
-                'routes': [{'phase': 'build', 'model': 'gpt-6.1-sol', 'effort': 'low',
+                'routes': [{'phase': 'build', 'effort': 'low',
                             'risk_domains': ['ordinary'], 'reason': 'Synthetic ordinary fixture'}],
                 'publication': self.publication(label, result)}
 
@@ -650,7 +876,7 @@ class StoriesPrFixture(PilotFixture):
     def merge_evidence(self, label, candidate, request_id=None):
         publication = self.publication(label, candidate)
         publication.update(merge_method='merge', retain_branch=True)
-        for gate in ['development', 'ci', 'coordinator_review', 'acceptance', 'merge_authorization']:
+        for gate in ['development', 'ci', 'coordinator_review', 'merge_authorization']:
             publication[gate] = {'revision': candidate, 'status': 'passed',
                                  'evidence': 'synthetic-independent-' + gate + '/' + candidate}
         return {'schema_version': 2, 'run_id': 'pilot', 'story_id': self.item(label)['id'],
@@ -706,6 +932,16 @@ class StoriesPrFixture(PilotFixture):
 
 
 class StoriesPrAdmission(StoriesPrFixture, unittest.TestCase):
+
+    def test_worker_limit_plan_bounds(self):
+        self.assert_worker_limit_plan_bounds()
+
+    def test_repository_allows_twentieth_claim_and_refuses_twenty_first(self):
+        self.assert_repository_worker_boundary()
+
+    def test_blocked_claim_retains_smaller_plan_limit(self):
+        self.assert_blocked_claim_retains_plan_slot()
+
     def test_two_folders_keep_full_namespace_original_id_and_key_read_only(self):
         before = self.git(self.repo, 'rev-parse', 'HEAD')
         report = self.call('plan')
@@ -804,7 +1040,7 @@ class StoriesPrAdmission(StoriesPrFixture, unittest.TestCase):
         self.assertEqual(self.claim('a')['base_sha'], self.base)
         self.assertEqual(engine.sha(self.a, 'HEAD'), self.base)
 
-    def test_blocked_v2_and_active_v1_share_the_same_repository_cap(self):
+    def test_new_v2_claim_keeps_blocked_v2_and_active_v1_reservations(self):
         self.init(); self.claim('a')
         self.call('block', story=self.item('a')['id'], worker='worker-a',
                   generation=1, reason='Stopped pending approved input')
@@ -812,16 +1048,19 @@ class StoriesPrAdmission(StoriesPrFixture, unittest.TestCase):
         legacy.update(run_id='legacy-pilot', epic='100', base_sha=self.base,
                       integration_branch='codex/worker-c', integration_worktree=str(self.c))
         legacy['stories'] = [self.story('b')]
+        legacy['stories'][0]['conflict_domains']=['module:legacy-b']
         legacy['stories'][0]['write_paths'] = ['src/legacy-b/', 'spec/b.md']
         self.call('init', plan=self.file('legacy-plan', legacy))
         worker = self.root / 'legacy-worker'
         self.git(self.repo, 'worktree', 'add', '-b', 'codex/legacy-worker', str(worker), self.base)
         self.call('claim', run='legacy-pilot', story='b', worker='legacy-worker',
                   branch='codex/legacy-worker', worktree=worker)
-        with self.assertRaisesRegex(engine.Refusal, 'capacity'): self.claim('b')
+        self.assertEqual(self.claim('b')['state'], 'claimed')
         with engine.database(self.repo) as db:
-            active = db.execute("SELECT COUNT(*) FROM claims WHERE state!='integrated'").fetchone()[0]
-        self.assertEqual(active, 2)
+            active = {row['worker']: row['state'] for row in db.execute(
+                "SELECT worker,state FROM claims WHERE state!='integrated'")}
+        self.assertEqual(active, {'worker-a': 'blocked', 'legacy-worker': 'claimed',
+                                 'worker-b': 'claimed'})
 
     def test_unregistered_legacy_spec_anchor_blocks_related_source(self):
         anchor = '_bmad-output/auto-bmad/state/epic/spec-alpha.yaml'
@@ -842,7 +1081,7 @@ class StoriesPrAdmission(StoriesPrFixture, unittest.TestCase):
         with engine.database(self.repo) as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM runs').fetchone()[0], 1)
 
-    def test_main_base_worker_cleanliness_and_workflow_pin_are_enforced(self):
+    def test_main_base_worker_cleanliness_and_protected_paths_are_enforced(self):
         self.init()
         with self.assertRaises(engine.Refusal): self.claim('a', expected_head='0' * 40)
         self.write(self.a, 'dirty.txt', 'Uncommitted fixture\n')
@@ -856,6 +1095,25 @@ class StoriesPrAdmission(StoriesPrFixture, unittest.TestCase):
         with self.assertRaises(engine.Refusal):
             self.call('heartbeat', story=self.item('a')['id'], worker='worker-a', generation=1)
 
+    def test_existing_pr_claim_ignores_surplus_metadata_without_losing_review_gates(self):
+        self.plan.pop('workflow_version')
+        self.init(); self.claim('a')
+        with engine.database(self.repo) as db:
+            db.execute('CREATE TABLE claim_models(run, story, model)')
+            db.execute('INSERT INTO claim_models VALUES(?,?,?)',('pilot',self.item('a')['id'],'arbitrary'))
+        e=self.evidence('a')
+        e['review']['model']='unrelated'
+        e['routes'][0]['model']=None
+        missing=copy.deepcopy(e); missing['checks']=[]
+        with self.assertRaisesRegex(engine.Refusal,'Missing or duplicate'):
+            self.submit('a',missing)
+        self.assertEqual(self.submit('a',e)['state'],'pr-ready')
+        with engine.database(self.repo) as db:
+            self.assertNotIn('"model"',db.execute('SELECT evidence FROM claims').fetchone()[0])
+            self.assertEqual(db.execute('SELECT model FROM claim_models').fetchone()[0],'arbitrary')
+        with self.assertRaisesRegex(engine.Refusal,'does not support'):
+            self.call('amend-blocked',story=self.item('a')['id'],worker='worker-a',generation=1,request='unused')
+
     def test_worker_owner_generation_and_blocked_custody_remain_bound(self):
         self.init(); self.claim('a')
         for options in [{'owner': 'impostor'}, {'worker': 'impostor'}, {'generation': 2}]:
@@ -866,23 +1124,25 @@ class StoriesPrAdmission(StoriesPrFixture, unittest.TestCase):
         blocked = self.call('block', story=self.item('a')['id'], worker='worker-a',
                             generation=1, reason='Waiting for approved continuation')
         self.assertEqual(blocked['state'], 'blocked')
+        for packet in (blocked, self.call('status')['claims'][0]):
+            self.assertEqual('low',packet['required_effort'])
+            self.assertTrue({'model','model_seed','workflow_version'}.isdisjoint(packet))
         with self.assertRaises(engine.Refusal): self.claim('a', path=self.c, worker='replacement')
         self.assertEqual(self.call('status')['claims'][0]['state'], 'blocked')
 
-    def test_path_and_semantic_independence_are_required(self):
-        for field, value in [('write_paths', ['src/a/']),
-                             ('conflict_domains', ['contract:shared'])]:
-            bad = copy.deepcopy(self.plan)
-            if field == 'write_paths': bad['stories'][1][field].append(value[0])
-            else:
-                bad['stories'][0][field] = value
-                bad['stories'][1][field] = value
-            with self.subTest(field=field):
-                self.assertEqual(engine.report(self.repo, engine.validate_plan(self.repo, bad))['ready_pairs'], [])
-        self.plan['stories'][0]['conflict_domains'] = ['contract:shared']
-        self.plan['stories'][1]['conflict_domains'] = ['contract:shared']
+    def test_shared_approved_paths_keep_distinct_source_identity(self):
+        for item in self.plan['stories']:
+            item['write_paths'].append('src/shared.ts')
+            item['conflict_domains'].append('registry:navigation')
+        self.assertEqual(len(engine.report(self.repo, engine.validate_plan(self.repo,self.plan))['ready_pairs']),1)
+        self.init(); self.claim('a'); self.claim('b')
+        self.assertEqual(len(self.call('status')['claims']),2)
+
+    def test_shared_runtime_still_requires_isolation(self):
+        for item in self.plan['stories']: item['conflict_domains'].append('resource:shared-db')
+        self.assertEqual(engine.report(self.repo,engine.validate_plan(self.repo,self.plan))['ready_pairs'],[])
         self.init(); self.claim('a')
-        with self.assertRaisesRegex(engine.Refusal, 'semantic conflict'): self.claim('b')
+        with self.assertRaisesRegex(engine.Refusal, 'Shared resource'): self.claim('b')
 
     def test_source_and_sibling_bookkeeping_never_become_worker_ownership(self):
         own = self.folders['a']
@@ -909,6 +1169,178 @@ class StoriesPrCustody(StoriesPrFixture, unittest.TestCase):
             self.assertEqual(self.submit(label, evidence)['state'], 'pr-ready')
             results[label] = evidence['result_sha']
         return results
+
+    def integration_fixture(self):
+        self.init(); self.claim('a')
+        e=self.evidence('a')
+        prior=e['result_sha']
+        self.write(self.a,'src/a/private.txt','unpublished work')
+        worker=self.commit(self.a,'retain private checkpoint')
+        self.call('block',story=e['story_id'],worker=e['worker'],reason='retained')
+        self.write(self.b,'AGENTS.md','new protected workflow')
+        main=self.main_merge(self.commit(self.b,'protected main move'))
+        self.git(self.c,'merge','--ff-only',prior)
+        self.git(self.c,'merge','--no-edit','--no-ff',main)
+        head=engine.sha(self.c,'HEAD')
+        old={k:e['publication'][k] for k in ('repository','pr_number','pr_url','head_branch','base_branch','head','observation_ref')}
+        merge=self.merge_evidence('a',head)
+        merge['quiescence']['writers'].append({'identity':self.plan['coordinator'],'state':'stopped','evidence_ref':'integration-stop'})
+        ui={'visible_ui':True,'actual_frontend':True,'verified_labels':['agent-fix']}
+        merge['publication'].update(ui,owner_preview_ok_for=head)
+        e.update(result_sha=head,checks=[self.check(head)],review=self.review(head,'high'),
+                 publication={**self.publication('a',head),**ui},quiescence=merge['quiescence'],
+                 integrator={'worktree':str(self.c),'branch':engine.branch(self.c),'main':main,
+                             'worker_head':worker,'prior_publication':old,'reconciled_tests':[]})
+        e['routes'].append({'phase':'integration','effort':'high','risk_domains':['ordinary','critical-conflict'],'reason':'combined review'})
+        return e,merge
+
+    def bind(self,e,**options):
+        return self.call('submit-integrated',story=e['story_id'],evidence=self.file('integrator',e),**options)
+
+    def test_integrator_separate_result_through_verified_merge(self):
+        e,merge=self.integration_fixture()
+        head=e['result_sha']
+        with self.assertRaises(engine.Refusal): self.bind(e,owner='worker-a')
+        with self.assertRaises(engine.Refusal): self.submit('a',e)
+        self.assertEqual(self.bind(e)['state'],'pr-ready')
+        with self.assertRaises(engine.Refusal): self.call('heartbeat',story=e['story_id'],worker=e['worker'])
+        bad=copy.deepcopy(merge); del bad['publication']['owner_preview_ok_for']
+        with self.assertRaisesRegex(engine.Refusal,'Preview OK'): self.prepare('a',head,bad)
+        self.prepare('a',head,merge)
+        merged=self.main_merge(head)
+        self.observe('a',self.observation('a',head,merged))
+        self.assertEqual(self.verify('a')['state'],'integrated')
+        self.assertEqual(engine.sha(self.a,'HEAD'),e['integrator']['worker_head'])
+        self.assertFalse((self.c/'src/a/private.txt').exists())
+
+    def test_integrator_excludes_delegated_writers_from_review_at_submit_and_merge(self):
+        evidence,merge=self.integration_fixture()
+        head=evidence['result_sha']
+        fixer={'identity':'conflict-fixer','state':'stopped','evidence_ref':'delegate-stop'}
+        evidence['quiescence']['writers'].append(fixer)
+        self_review=copy.deepcopy(evidence)
+        self_review['review']['reviewer']=' conflict-fixer '
+        with self.assertRaisesRegex(engine.Refusal,'independent of all writers'):
+            self.bind(self_review)
+        self.assertEqual(self.bind(evidence)['state'],'pr-ready')
+        refreshed=copy.deepcopy(merge)
+        refreshed['quiescence']['writers'].append({**fixer,'identity':evidence['review']['reviewer']})
+        with self.assertRaisesRegex(engine.Refusal,'independent of all writers'):
+            self.prepare('a',head,refreshed)
+        self.assertEqual(self.prepare('a',head,merge)['state'],'merge-prepared')
+
+    def test_integrator_rejects_stale_incomplete_or_unreviewed_results(self):
+        e,_=self.integration_fixture()
+        for key,value in [('generation',2),('routes',e['routes'][:1]),('checks',[]),('review',self.review(e['result_sha'])),
+                          ('changed_paths',[]),('quiescence',{'complete_writer_inventory':True,'writers':[]}),
+                          ('publication',{**e['publication'],'verified_labels':[]})]:
+            with self.subTest(key=key),self.assertRaises(engine.Refusal): self.bind({**e,key:value})
+        for key,value in [('main',self.base),('worker_head',self.base),('reconciled_tests',['src/a/result.txt'])]:
+            with self.subTest(key=key),self.assertRaises(engine.Refusal):
+                self.bind({**e,'integrator':{**e['integrator'],key:value}})
+        self.assertEqual(self.call('status')['claims'][0]['state'],'blocked')
+
+    def test_integrator_reconciles_only_overlapping_tests(self):
+        path='tests/shared.test.ts'
+        self.item('a')['write_paths'].append(path)
+        claim={'story':self.item('a')['id'],'base_sha':self.base}
+        for wt,side in [(self.a,'submitted'),(self.b,'main')]:
+            self.write(wt,path,side)
+            self.commit(wt,side)
+        self.write(self.a,'src/a/original.txt','intact')
+        prior=self.commit(self.a,'original')
+        main=engine.sha(self.b,'HEAD')
+        self.git(self.c,'merge','--ff-only',prior)
+        conflict=engine.git(self.c,'merge','--no-edit',main,check=False)
+        self.assertEqual(conflict.returncode,1)
+        self.assertEqual(self.git(self.c,'diff','--name-only','--diff-filter=U'),path)
+        self.write(self.c,path,'both assertions')
+        head=self.commit(self.c,'reviewed test')
+        def check(result,base=main,old=prior,paths=(path,)):
+            return engine.integrated_delta(self.repo,self.plan,claim,old,base,result,list(paths))
+        self.assertEqual(check(head),['src/a/original.txt',path])
+        # A later assignment may already include protected main's new commit.
+        claim['base_sha']=main
+        self.assertEqual(check(head),['src/a/original.txt',path])
+        claim['base_sha']=self.base
+        with self.assertRaises(engine.Refusal): check(head,paths=[])
+        with self.assertRaises(engine.Refusal): check(head,base=prior,old=main)
+        for file in ('src/a/original.txt','unrelated.txt','AGENTS.md'):
+            self.write(self.c,file,'unexpected')
+            self.git(self.c,'add','--all')
+            self.git(self.c,'commit','--amend','--no-edit')
+            with self.subTest(file=file),self.assertRaises(engine.Refusal):
+                check(engine.sha(self.c,'HEAD'))
+            self.git(self.c,'restore','--source='+head,'--staged','--worktree','--',file)
+
+    def test_integrator_refresh_before_intent_and_freeze_after(self):
+        e,merge=self.integration_fixture()
+        self.bind(e)
+        self.write(self.b,'other.txt','new main')
+        main=self.main_merge(self.commit(self.b,'advance'))
+        with self.assertRaises(engine.Refusal): self.prepare('a',e['result_sha'],merge)
+        self.git(self.c,'merge','--no-ff','--no-edit',main)
+        head=engine.sha(self.c,'HEAD')
+        b=e['integrator']
+        b['main']=main
+        b['prior_publication'].update(head=e['result_sha'],observation_ref=e['publication']['observation_ref'])
+        e.update(result_sha=head,checks=[self.check(head)],review=self.review(head,'high'))
+        e['publication'].update(head=head,observation_ref='new-publication')
+        self.bind(e)
+        updated=self.merge_evidence('a',head)
+        updated['quiescence']=merge['quiescence']
+        updated['publication'].update(e['publication'],owner_preview_ok_for=head)
+        self.prepare('a',head,updated)
+        with self.assertRaises(engine.Refusal): self.bind(e)
+        merged=self.main_merge(head)
+        self.write(self.a,'src/a/private.txt','changed')
+        self.commit(self.a,'worker moved')
+        with self.assertRaisesRegex(engine.Refusal,'checkpoint changed'):
+            self.observe('a',self.observation('a',head,merged))
+
+    def test_integrator_overlap_is_refused_in_both_directions(self):
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.row_factory=sqlite3.Row
+            db.execute('create table claims(worktree,branch,evidence,state)')
+            db.execute('create table runs(plan,state)')
+            binding={'worktree':str(self.c),'branch':'codex/result'}
+            one=(str(self.a),'codex/a',json.dumps({'integrator':binding}),'pr-ready')
+            for wt,ref in [(self.c,'codex/other'),(self.b,'codex/RESULT')]:
+                other=(str(wt),ref,None,'blocked')
+                for order in [(one,other),(other,one)]:
+                    db.execute('delete from claims')
+                    db.executemany('insert into claims values(?,?,?,?)',order)
+                    with self.assertRaisesRegex(engine.Refusal,'Integrator checkout or branch'):
+                        engine.integration_occupancy(db,self.controller)
+            db.execute('delete from claims')
+            db.execute('insert into claims values(?,?,?,?)',one)
+            engine.integration_occupancy(db,self.controller)
+            for key in ('integration_worktree','legacy_reservations'):
+                plan=dict(self.plan)
+                plan[key]=str(self.c) if key=='integration_worktree' else [{'worktree':str(self.c)}]
+                db.execute('delete from runs')
+                db.execute("insert into runs values(?,'active')",(json.dumps(plan),))
+                with self.assertRaises(engine.Refusal): engine.integration_occupancy(db,self.controller)
+
+    def test_submitted_frontend_keeps_label_and_current_preview_ok_through_merge(self):
+        self.init(); self.claim('a')
+        evidence=self.evidence('a')
+        candidate=evidence['result_sha']
+        ui={'visible_ui':True,'actual_frontend':True,'verified_labels':['agent-fix']}
+        evidence['publication'].update(ui)
+        self.submit('a',evidence)
+        downgraded=copy.deepcopy(evidence)
+        downgraded['publication'].update(visible_ui=False,actual_frontend=False)
+        with self.assertRaisesRegex(engine.Refusal,'submitted UI scope'): self.submit('a',downgraded)
+        with self.assertRaisesRegex(engine.Refusal,'submitted UI scope'): self.prepare('a',candidate)
+        merge=self.merge_evidence('a',candidate)
+        merge['publication'].update(ui,owner_preview_ok_for=candidate)
+        for field,value,reason in [('verified_labels',[],'agent-fix'),('visible_ui',False,'submitted UI scope'),
+                                   ('owner_preview_ok_for',self.base,'Preview OK')]:
+            bad=copy.deepcopy(merge); bad['publication'][field]=value
+            with self.subTest(field=field),self.assertRaisesRegex(engine.Refusal,reason):
+                self.prepare('a',candidate,bad)
+        self.assertEqual(self.prepare('a',candidate,merge)['state'],'merge-prepared')
 
     def test_pr_ready_keeps_custody_and_cannot_use_epic_integration(self):
         result = self.ready('a')['a']

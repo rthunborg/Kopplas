@@ -569,3 +569,24 @@ test("[P0] PR72 post-commit handoff failure preserves created tenant and reports
     if (oldSecret === undefined) delete process.env.TENANT_PROVISIONING_ATTESTATION_HMAC_SECRET; else process.env.TENANT_PROVISIONING_ATTESTATION_HMAC_SECRET = oldSecret;
   }
 });
+
+
+test("first-admin seven-day discriminator propagates authoritative expiry and refuses foreign policy before delivery", async () => {
+  const base = { tenantId: "e6d3acbb-b88f-40c3-8c8a-17ecb1dfed17", membershipId: "aa15496b-1ca0-4fda-a126-47527539325e", reservationId: "db608d76-8365-4b1f-b551-e2cc52fb1857", normalizedEmail: "synthetic@example.test" };
+  let created = 0; let received: Record<string, unknown> | undefined;
+  const factory = (deps: { prepareInvite: () => Promise<Record<string, unknown>> }) => {
+    created += 1;
+    return { invite: async () => { received = await deps.prepareInvite(); return { outcome: "succeeded" }; } };
+  };
+  const previous = process.env.NEXT_PUBLIC_APP_URL;
+  process.env.NEXT_PUBLIC_APP_URL = "https://app.example.test";
+  try {
+    const deliver = provisioningCommandTestHooks.deliverInvitation;
+    assert.equal(await deliver({ ...base, invitationPolicy: "seven_day_v1", expiresAt: "2099-01-01T00:00:00.123456Z" } as never, "A".repeat(43), factory as never), "requested");
+    assert.equal(received?.invitationDeadline, "2099-01-01T00:00:00.123456Z");
+    assert.equal(await deliver({ ...base } as never, "legacy", factory as never), "requested");
+    assert.equal(Object.prototype.hasOwnProperty.call(received, "invitationDeadline"), false);
+    for (const bad of [{ invitationPolicy: "foreign", expiresAt: "2099-01-01T00:00:00Z" }, { invitationPolicy: "seven_day_v1" }, { invitationPolicy: "seven_day_v1", expiresAt: "bad" }]) assert.equal(await deliver({ ...base, ...bad } as never, "A".repeat(43), factory as never), "unknown");
+    assert.equal(created, 2);
+  } finally { if (previous === undefined) delete process.env.NEXT_PUBLIC_APP_URL; else process.env.NEXT_PUBLIC_APP_URL = previous; }
+});

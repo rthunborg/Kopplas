@@ -4,7 +4,7 @@ This project extension overrides conflicting one-PR, stop-on-pending, early-done
 and branch-deletion instructions **only for fresh ordinary sequential epics**.
 Single-story invocations and explicit parallel runs retain their existing route.
 An existing anchor without `pr_strategy_json` retains the old epic route forever;
-never hot-upgrade 35.2, an adopted existing run, or another active loop.
+keep the publication strategy for 35.2, adopted runs and active loops. Apply current execution policy on each next operation after existing work finishes.
 
 ## E0 / E1: assess and pin before implementation
 
@@ -46,8 +46,7 @@ do not create a second tracking framework. A stopped create/push/PR request is
 reconciled by exact branch/worktree/head/PR identity before any retry. Reuse the
 existing artifacts and first incomplete phase; do not initialize twice.
 
-Acquire the existing shared-claim authority/exclusive writer coordination before
-each implementation or fixer handoff. YAML/heartbeat age is not ownership.
+Follow docs/process/mvp.md and isolate writable worktrees. YAML age is not ownership.
 Implementation, feedback fixer and coordinator never write the same branch
 concurrently. Reconcile uncertain ownership instead of taking over. Keep fixer
 eligibility, protected paths, human decisions, attempt caps and current-head
@@ -56,21 +55,18 @@ checks unchanged; a label is not permission to bypass any of them.
 Reuse Phases 3–7, their checkpoints and review routing in the story's worktree.
 Retain source `spec_checkpoint` / `done_checkpoint` semantics verbatim; source
 files (`stories.yaml` included) are not rewritten to reorder or relax them.
-Checkpoint publication can occur while human/visual/merge gates are pending:
+Checkpoint publication can occur while human/Preview/merge gates are pending:
 record `development_state: checkpoint_pending`, never claim development complete
-until existing completion/visual wrappers pass. Track separately on existing
+until existing completion/Preview wrappers pass. Track separately on existing
 story state: `development_state`, `publication_state`, `pr_url`, `candidate_revision`,
 `ci_revision`/`ci_status`, `review_revision`/`review_state`,
-`visual_revision`/`visual_state`, `merge_state`/`merge_revision` and blocker reason.
+`owner_preview_ok_for`, `merge_state`/`merge_revision` and blocker reason.
 Use `development_state: complete` only after that gate; published pending work
 is recognized separately during selection (see helper's pending rule).
 
 Publish one checkpoint PR per story via existing Git/PR procedure and run helper
 `publish` before reporting it published. All actual frontend PRs get verified
-`agent-fix`, durable immutable revision-bound screenshots labeled screen, state,
-viewport, revision and implemented/reference/synthetic kind. Publish evidence
-through existing frontend package/controller process; a local path is not durable
-PR evidence. Backend-only stories require justified visual N/A, no fake images.
+agent-fix and Preview links with short click steps. Record actual owner OK for the current UI head before merge.
 Publication may be draft pending acceptance; it is never acceptance or completion.
 Record checkpoint and phase outcomes atomically through existing state_update.
 After checkpoint publication, continue the next eligible independent story.
@@ -78,19 +74,16 @@ Return a truthful pending summary when none is eligible; don't end the epic.
 
 ## Resume, merge and epic closing
 
-Refresh each known PR's actual head, labels, CI, reviews, visual-controller result
-and merge result. Invalidate stale revision-specific evidence after any fix or
-head movement, refresh screenshots and route fresh exact-head coordinator review
-in a fresh chat. Never count old screenshots/green CI against a new head. Keep
+Refresh actual head, labels, CI, reviews, applicable Preview OK and merge state.
+Invalidate stale head-specific results after fixes and route fresh coordinator review. Keep
 pending states resumable; no anchor/story `status: done` or Phase 9 completion
 marker while required merges remain. `stories_landed` is legacy bookkeeping,
 not merge authority. Reconcile PR metadata writes lost to interruption.
 
 Before merge, run helper `merge`, then all existing operational validators and
 authorization gates: development delivery, exact-head CI, fresh coordinator
-review, applicable acceptance and separate merge authorization. Visual frontend
-acceptance must be operational/controller-verified or authenticated manual
-acceptance under current policy. An author's JSON cannot grant it. Check production
+review, applicable Preview OK and separate merge authorization. Verify the actual
+owner response before recording owner_preview_ok_for. Check production
 auto-deploy separately; this strategy grants no merge or deployment authorization.
 Use merge commits and retain branches. Record observed merge SHA only after
 GitHub confirms merge and Git proves reachability on qualified main.
@@ -101,9 +94,7 @@ artifacts require publication, with the same review/CI/merge gates). Existing
 done flips and delivery gate remain mandatory; don't use pre-retro batch flips
 to declare this route complete early. `complete` validates merge ancestry and
 trace/reconcile/retro/delivery obligations before E_final/anchor done; only then
-render epic completion. Keep development, CI, visual, merge and release claims
-separate. A release-evidence deferral never waives this route's operational visual
-acceptance or required merges.
+render epic completion. Keep development, CI, Preview, merge and release claims separate.
 
 All helper commands read a JSON snapshot and emit advisory results/patches;
 only existing `state_update.py` writes YAML. Verify observations independently,
@@ -149,7 +140,7 @@ mutation recheck the expected current head; mismatch invalidates evidence and
 requires reconciliation. This is an existing-state journal, not a second tracker.
 Keep PR-feedback eligibility/human/attempt/current-head policies unchanged.
 
-### Selection announcement, source adapters and manual visual requests
+### Selection announcement, source adapters and Preview review
 
 Briefly announce the automatically selected mode and its scope rationale before
 implementation: backend-only epic PR, or any-UI per-story PRs. No extra choice
@@ -161,16 +152,7 @@ extension introduces no dependency, status or skip fields into that source
 format. Dependency/independence/skip assessment stays in the existing anchor's
 capsule, referencing authoritative source permission rather than inventing it.
 
-Whenever requesting manual visual review/acceptance, end the final chat message
-with the relevant embedded Markdown images. Label screen, state, viewport and
-candidate revision; distinguish implemented captures, design references and
-controlled/synthetic states. Use absolute local image paths in Codex and durable
-revision-bound links in PR evidence. If embedding is unavailable, provide exact
-clickable image links in that same final message and explain the limitation.
-A folder or PR link alone is insufficient. For larger sets embed primary desktop
-and mobile images and link the remaining exact captures. Refresh evidence after
-fixes, disclose missing captures, and distinguish preliminary feedback from
-formal acceptance. Never ask the owner to locate the images.
+Follow docs/process/mvp.md. Request a simple owner OK for the current Preview.
 
 ## Narrow reuse by explicit schema-2 parallel plans
 
@@ -188,7 +170,7 @@ binding for ordinary sequential runs. Do not run sequential `select`/`next` to
 schedule a parallel run or silently change an existing anchor strategy.
 
 Reuse immutable publication identity, operation intent, publish/merge validators,
-exact-head CI/review/visual wrappers, frontend labels/screenshots and existing
+exact-head CI/review/Preview wrappers, frontend labels and Preview and existing
 Git/PR handling. Workers publish only their own main-target story PR and retain
 pending state. Only the coordinator prepares durable repository-wide serialized
 merge custody, uses the existing authorized merge route, observes the exact

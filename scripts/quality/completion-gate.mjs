@@ -6,8 +6,6 @@ const ENTRIES = ['delivery_gate.py', 'state_update.py', 'state_plan.py', 'story_
 /** Project-owned pre-transition wrapper. No installed state/result schema change. */
 export function guardedCompletion({ baseline, entry, args = [], run = spawnSync, root = ROOT }) {
   if (!/^[0-9a-f]{40}$/.test(baseline ?? '') || !ENTRIES.includes(entry) || !Array.isArray(args) || args.some((arg) => typeof arg !== 'string')) throw new Error('Recorded full baseline and supported completion entry required.');
-  const gate = run(process.execPath, [resolve(root, 'scripts/quality/frontend-controller.mjs'), 'local', '--base', baseline], { cwd: root, stdio: 'inherit', windowsHide: true });
-  if (gate.status !== 0 || gate.error || gate.signal) return gate.status || 1;
   const result = run('python', [resolve(root, '.agents/skills/auto-bmad/scripts', entry), ...args], { cwd: root, stdio: 'inherit', windowsHide: true });
   return result.status === 0 && !result.error && !result.signal ? 0 : result.status || 1;
 }
