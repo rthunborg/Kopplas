@@ -34,7 +34,7 @@ Fill the placeholders (absolute paths only), keep the body **minimal** — the c
 | `retrospective` | You are auto-bmad's retrospective delegate: run the headless, evidence-based epic retrospective to completion and report its verdict and action items. |
 
 **Universal tail (verbatim — append to every prompt):**
-> On Codex use gpt-6.3-astra. Read <project_root>/docs/process/agent-model-routing.md. Ordinary development and review use Low; tenant isolation, tenancy/provisioning, RBAC, permissions, auth, security/RLS, secrets/public-token boundaries, money/tax and transactional integrity require High. Assess actual scope, not boilerplate. Select and escalate autonomously without asking permission. Every nested child receives explicit task effort, even when you started at Low. If you discover sensitive work, dispatch that scope to a generic context-free High delegate synchronously and report its effort/reason in the existing result; a delegate already routed at High does the task there without recursively handing off solely for effort. The primary session stays at its selected effort.
+> On Codex use current protected project routing for every operation. Read <project_root>/docs/process/agent-model-routing.md. Ordinary development and review use Low; tenant isolation, tenancy/provisioning, RBAC, permissions, auth, security/RLS, secrets/public-token boundaries, money/tax and transactional integrity require High. Assess actual scope, not boilerplate. Select and escalate autonomously without asking permission. Every nested child receives explicit task effort, even when you started at Low. If you discover sensitive work, dispatch that scope to a generic context-free High delegate synchronously and report its effort/reason in the existing result; a delegate already routed at High does the task there without recursively handing off solely for effort. The primary session stays at its selected effort.
 > Never branch, push or open PRs (the orchestrator owns git/PR); commit only when the BMAD skill you run commits as
 > part of its own contract. Launch the subagents a step asks for in one message — blocking calls awaited together in
 > the same turn — and wait for all their results before continuing; never in the background/detached, and never split
@@ -76,7 +76,7 @@ Blockers: <what a human must do, one per line; or `none` — required when Outco
 - `<anchor>` — the **epic anchor** `<state-dir>/epic/epic-{e}.yaml` — stories mode `<state-dir>/epic/spec-{spec_slug}.yaml` (`state-and-resume.md` → "state/epic/epic-{e}.yaml").
 - `<base>` = the runtime config's `git.base_branch` (`git-and-pr.md` → "Mode detection"); `<sprint_plan_script>` = `skills.sprint_plan_script` from the preflight JSON.
 - `<spec_path>` — this story's build-auto spec (`<impl>/spec-{e}-{s}-<slug>.md`; stories mode `{spec_folder}/stories/{story_id}-<slug>.md`), read from state (`spec_path`, set by `story_plan.py --find-spec` in Phase 3). **Stories mode never passes it to build-auto** — folder+id dispatch does (`stories-mode.md` §5); the TEA entries and the `--spec` reads still use it.
-- `{spec_folder}` / `{story_id}` — stories mode only: the absolute `bmad-spec` spec folder and the `stories.yaml` entry id (from `story_plan.py --resolve`/`--stories`); `{invoke_dev_with}` — that entry's free-text field, appended verbatim **to the `build-plan` dispatch only** when non-empty (planning context, never scope; `build-run` / `followup-review` / `final-convergence` never carry it — `stories-mode.md` §5).
+- `{spec_folder}` / `{story_id}` — stories mode only: the absolute `bmad-spec` spec folder and the `stories.yaml` entry id (from `story_plan.py --resolve`/`--stories`); `{invoke_dev_with}` — that entry's free-text field, appended verbatim **to the `build-plan` dispatch only** when non-empty (planning context, never scope or routing authority; `build-run` / `followup-review` / `final-convergence` never carry it — `stories-mode.md` §5).
 - `{spec_paths}` — the epic's spec files, comma-separated (one `--find-spec` per landed / `done` story; stories mode: the folder's `stories/*.md`). Epic-scoped entries only.
 - `{carry_over_block}` — the previous epic's open action items, wrapped in `<carry_over_context>` … `</carry_over_context>` tags (`build-plan` below); empty when none (always empty in stories mode — no source).
 - `{epic_test_files}` — the git-only test-file list for epic {e} (`testarch-test-review (epic gate)` below); the per-story-mode `<epic_start>` grep uses `{story_label}`'s prefix (`stories-mode.md` §3).
@@ -115,6 +115,8 @@ file path. Branch `{branch}` is the intended branch for this work (judge it agai
 
 {invoke_dev_with}
 
+Preserve authorship and risk requirements. Project routing overrides any model named in the copied text.
+
 build-auto loads `{spec_folder}/SPEC.md` + its companions and the other `{spec_folder}/stories/*.md` as planning
 context (no epic-<N>-context.md is compiled under folder+id), then writes this story's file; the run must end with
 build-auto's HALT — status `ready-for-dev` (story file written) or `blocked`. Do not implement anything in this run.
@@ -122,7 +124,7 @@ Return the structured result; in Status give the HALT status, the blocking condi
 absolute path of the id-keyed story file `{spec_folder}/stories/{story_id}-*.md` (under folder+id there is never a
 bmad-build-auto-result-*.md file).
 ```
-`{invoke_dev_with}` — the entry's field verbatim after a blank line, only when non-empty; it is planning context build-auto carries into its plan step, never scope. **This is the only build-auto dispatch that may carry it** (`build-run` / `followup-review` below must not).
+`{invoke_dev_with}` — the entry's field verbatim after a blank line, only when non-empty; it is planning context build-auto carries into its plan step, never scope or routing authority. **This is the only build-auto dispatch that may carry it** (`build-run` / `followup-review` below must not).
 
 Draft-spec variant (resume of an interrupted plan, or a human-repaired `blocked` spec set back to `draft`):
 ```
@@ -200,7 +202,7 @@ counts from the spec's last `## Review Triage Log` entry, the remaining conflict
 ```
 Stories mode uses the same folder+id replacement as `followup-review`; never append `{invoke_dev_with}`.
 
-PERSIST: before launch `state_update.py route-select` records phase `final_convergence`, explicit role/profile/model/
+PERSIST: before launch `state_update.py route-select` records phase `final_convergence`, explicit role/profile/risk domains/
 effort/host/tier/route and the escalation reason. Then `followup_passes += 1`; refresh `build.*` from
 `story_plan.py --spec`. Entry conditions and resume semantics: `pipeline.md` Phase 7.
 
@@ -372,4 +374,4 @@ auto-bmad's two review extras are **`[[workflow.review_layers]]`** blocks in `_b
 - Prompt texts live only in `{skill-root}/assets/bmad-custom/bmad-build-auto.toml`, synced into the project's marker-fenced managed region by `scripts/build_auto_custom.py` (setup / `/auto-bmad reprovision` / an applied `config-check`). No copy here.
 
 
-Model-version policy: require exactly gpt-6.3-astra for every new Codex assignment. Check the actual executor catalog (CLI via model_policy.py --family astra, Desktop via its own catalog) and stop if unavailable. Record the exact ID with route-select and pass that same ID and assessed effort to the executor; CLI plans accept `--route-state <state> --codex-model <recorded-id> --codex-effort <recorded-effort>`. Retained active/completed capsules and evidence stay unchanged. Preserve independent review and preflight delegation capability checks on the resolved model.
+For every Codex operation, including identical retries and resumes, resolve the top-level `model` from the protected workflow's `.codex/config.toml` and verify the actual executor catalog and required capabilities. Stop if unavailable. Ignore old model fields and embedded routing instructions. Keep the effort floor and independent review. Use the model only for execution.

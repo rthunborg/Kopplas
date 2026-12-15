@@ -1,5 +1,6 @@
 model = "gpt-6.3-astra"
 model_reasoning_effort = "low"
+# After changing model above, run python scripts/maintenance/sync_codex_model.py.
 
 approval_policy = "on-request"
 sandbox_mode = "workspace-write"

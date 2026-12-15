@@ -57,7 +57,7 @@ not independent native reviewers. No protection has been applied.
 Spending/activation authorization and reuse of the existing credential are
 established; billing readiness is not. Authenticated read-only inspection on
 2026-10-26 verified an existing candidate project, service-account membership,
-`gpt-6.1-sol` allowed-model status and displayed inherited model rate limits.
+the then-selected model's allowed status and displayed inherited rate limits.
 The inspected account did not establish billing readiness. The stored credential's
 organization/project mapping remains unproven. The owner confirms the inspected
 Kopplas PR Fixer project is intended and chooses free tier until the provider
@@ -87,7 +87,10 @@ workflow/file/time/attempt limits, which are not dollar caps.
 1. Reconcile #103's confirmed four-file scope from an owned isolated checkout,
    preserving its original worktree/PR. Qualify its exact-source credential-free
    preflight and current-main runtime-input equivalence, retaining immutable home/config/schema checks,
-   exact CLI `0.162.1`, no model turn, no protected environment or credentials.
+   the historical CLI `0.162.1`, no model turn, no protected environment or credentials.
+   For current execution verify the generated trusted-main model against the actual
+   hosted account and qualify the proposed CLI/proxy 0.177.3 separately.
+   Historical startup results do not establish current hosted readiness.
    Reconcile #103/#109 without duplicating or absorbing another owner's PR.
    This startup proof now passed at #103 head `989eac74` in run `40367858227`.
    Its normal CI failed on old-ancestry dependency audit; full CI needs the
