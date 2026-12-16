@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { basename, resolve } from 'node:path';
@@ -160,9 +161,22 @@ export function backupAge({ createdTime, now = Date.now(), maxAgeMs = MAX_RECOVE
   return ageMs;
 }
 
-export async function downloadNewest({ token, folderId, outputPath, fetchImpl = fetch, maxAgeMs = undefined, now = undefined }) {
+export function archiveIdentity(id) {
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(id)) throw new Error('Invalid archive identifier');
+  return createHash('sha256').update(id).digest('hex');
+}
+
+export async function ciphertextDigest(path) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+export async function downloadNewest({ archiveIdHash = undefined, token, folderId, outputPath, fetchImpl = fetch, maxAgeMs = undefined, now = undefined }) {
   const backups = await listBackups({ token, folderId, fetchImpl });
-  const backup = newestEligibleBackup(backups, folderId);
+  const matches = archiveIdHash === undefined ? backups : backups.filter(file => archiveIdentity(file.id) === archiveIdHash);
+  if (archiveIdHash !== undefined && matches.length !== 1) throw new Error('Checkpoint archive unavailable');
+  const backup = newestEligibleBackup(matches, folderId);
   if (!backup) {
     throw new Error('No owned encrypted pilot backup is available in the approved Drive folder');
   }
@@ -215,7 +229,9 @@ async function main() {
   if (!fileStats.isFile() || fileStats.size === 0) throw new Error('Encrypted backup file is missing or empty');
   const folderId = validateFolderId(required('BACKUP_DRIVE_FOLDER_ID'));
   const token = await accessToken();
+  const sha = await ciphertextDigest(filePath);
   const { uploaded, lifecycle } = await runBackup({ token, folderId, filePath });
+  console.log(`Archive ID SHA-256 ${archiveIdentity(uploaded.id)}; ciphertext SHA-256 ${sha}`);
   console.log(`Uploaded encrypted backup ${uploaded.name} (${uploaded.size} bytes); retained ${lifecycle.retained}, deleted ${lifecycle.deleted}.`);
 }
 
