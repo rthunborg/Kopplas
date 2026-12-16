@@ -16,10 +16,12 @@ function normalizeTable(value) {
 export function copyCounts(sql) {
   const counts = new Map();
   let active;
-  for (const line of sql.split('\n')) {
+  for (const line of sql.split(/\r?\n/)) {
     const match = /^COPY\s+([^\s(]+)\s+\(/i.exec(line);
     if (match) {
-      active = normalizeTable(match[1]);
+      const table = normalizeTable(match[1]);
+      if (active || counts.has(table) || !/ FROM stdin;$/i.test(line)) throw new Error('Invalid COPY section');
+      active = table;
       counts.set(active, 0);
     } else if (line === '\\.') {
       active = undefined;
@@ -27,6 +29,7 @@ export function copyCounts(sql) {
       counts.set(active, (counts.get(active) ?? 0) + 1);
     }
   }
+  if (active) throw new Error('Incomplete COPY section');
   return counts;
 }
 
