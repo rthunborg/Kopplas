@@ -38,7 +38,8 @@ import {
   CALC_ACTION_INITIAL,
   isRetryableCalcError,
 } from "@/features/calculations/action-state";
-import { moveDown, moveUp, toOrderedIds } from "@/features/calculations/ordering";
+import { ReorderGrip } from "./ReorderGrip";
+import { toOrderedIds } from "@/features/calculations/ordering";
 import {
   computeCalcTotal,
   computeLineTotal,
@@ -324,10 +325,11 @@ export function CalculationEditor({
     },
   });
 
-  // Server-owned section ordering (R-503): move-up/down computes the new ordered-id array
+  // Server-owned section ordering (R-503): the grip computes the new ordered-id array
   // via the pure `ordering.ts` and hands it to the atomic `reorderSections` command — never
   // a client loop of single UPDATEs. Mirrors the row-move pattern in `SectionEditor`.
   const orderedSectionIds = toOrderedIds(sections);
+  const sectionRevision = JSON.stringify([headerFacts, sections.map(s => [s.id, s.sort_order])]);
   const sectionReorderError =
     sectionReorderState.status === "error"
       ? sectionReorderState.formError
@@ -344,7 +346,7 @@ export function CalculationEditor({
         if (destination.origin !== location.origin || (destination.pathname === location.pathname && destination.search === location.search)) return;
         if (!confirmDeparture()) { event.preventDefault(); event.stopPropagation(); }
       }}
-      className="flex min-w-0 flex-col gap-6 break-words [&_input]:min-w-0 [&_select]:min-w-0 [&_select]:max-w-full">
+      className="flex w-full min-w-0 flex-col gap-4 break-words [&_input]:min-w-0 [&_select]:min-w-0 [&_select]:max-w-full">
       {[titleOperation, sectionOperation, archiveOperation, reorderOperation].map((operation, index) => (
         <span key={index} hidden data-editor-dirty={operation.hasDraftChanges} data-editor-protected={operation.hasProtectedOperation} />
       ))}
@@ -358,11 +360,11 @@ export function CalculationEditor({
       {/* Record header (title + status) + customer context. */}
       <header
         data-testid="calculation-header"
-        className="grid min-w-0 items-center gap-x-6 gap-y-2 border-b border-border-subtle pb-5 xl:grid-cols-2"
+        className="grid min-w-0 items-center gap-x-6 gap-y-1 border-b border-border-subtle pb-3 lg:grid-cols-2"
       >
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
           <p className="w-full text-micro uppercase text-text-tertiary">Vald kalkyl</p>
-          {inJob ? <h2 className="min-w-0 break-words text-heading font-medium text-text-primary">{header.title}</h2>
+          {inJob ? <h2 className="min-w-0 break-words text-ds-17 font-medium tracking-tight text-text-primary">{header.title}</h2>
             : <h1 className="min-w-0 break-words text-ds-24 leading-tight font-medium tracking-tight text-text-primary">{header.title}</h1>}
           <span
             data-testid="calculation-status"
@@ -374,7 +376,7 @@ export function CalculationEditor({
 
         <dl
           data-testid="customer-context"
-          className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-label text-text-secondary xl:col-start-1 [&>div]:min-w-0"
+          className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-ds-13 text-text-secondary lg:col-start-1 [&>div]:min-w-0"
         >
           <div>
             <dt className="sr-only">Kund</dt>
@@ -397,7 +399,7 @@ export function CalculationEditor({
         </dl>
 
         {/* Rename the calc + change status. */}
-        <form {...titleOperation.formProps} action={titleAction} className="flex min-w-0 flex-col gap-3 xl:col-start-2 xl:row-span-2 xl:row-start-1" noValidate>{titleOperation.recovery}
+        <form {...titleOperation.formProps} action={titleAction} className="flex min-w-0 flex-col gap-2 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:[&_button]:min-h-control-md lg:[&_button]:text-ds-13 lg:[&_button]:py-1 lg:[&_input]:min-h-control-md lg:[&_input]:py-1 lg:[&_input]:text-ds-13" noValidate>{titleOperation.recovery}
           <input type="hidden" name="id" value={header.id} />
           <FormErrorSummary message={titleMine ? titleState.formError : null} fieldErrors={titleMine ? titleState.fieldErrors : undefined} />
           {titleMine && titleState.status === "success" && (
@@ -443,12 +445,13 @@ export function CalculationEditor({
       {/* Full-width workspace, without a side rail competing with editable columns. */}
       <div className="flex min-w-0 flex-col gap-6">
         <div className="flex min-w-0 flex-col gap-4">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border-subtle pb-2">
             <h2 className="text-section font-medium text-text-primary">Kalkylrader</h2>
             <span className="text-micro uppercase tabular-nums text-text-tertiary">
               {sections.length} {sections.length === 1 ? "sektion" : "sektioner"} · {activeRowCount} {activeRowCount === 1 ? "rad" : "rader"}
             </span>
           </div>
+          {reorderOperation.recovery}
           {sectionReorderError && (
             <p
               role="alert"
@@ -477,53 +480,14 @@ export function CalculationEditor({
             </p>
           ) : (
             sections.map((section, index) => (
-              <div key={section.id} className="flex flex-col gap-2">
+              <div key={section.id} data-order-section={section.id}
+                className="flex min-w-0 flex-col rounded-card data-[drop-target]:ring-2 data-[drop-target]:ring-signal-700">
                 <SectionEditor
                   reorderControls={
-                    <div className="flex min-w-0 flex-wrap items-center gap-2 [&>form]:min-w-0">
-                      <form {...reorderOperation.formProps} action={sectionReorderAction}>{reorderOperation.recovery}
-                        <input
-                          type="hidden"
-                          name="calculation_id"
-                          value={header.id}
-                        />
-                        <input
-                          type="hidden"
-                          name="ordered_section_ids"
-                          value={moveUp(orderedSectionIds, index).join(",")}
-                        />
-                        <button
-                          type="submit"
-                          aria-label="Flytta sektion upp"
-                          data-testid="section-move-up"
-                          disabled={index === 0}
-                          className="min-h-control-lg min-w-control-lg rounded-control border border-border-strong px-2 py-1 text-caption text-text-secondary hover:bg-sunken disabled:bg-inset disabled:text-text-disabled focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
-                        >
-                          ↑
-                        </button>
-                      </form>
-                      <form {...reorderOperation.formProps} action={sectionReorderAction}>{reorderOperation.recovery}
-                        <input
-                          type="hidden"
-                          name="calculation_id"
-                          value={header.id}
-                        />
-                        <input
-                          type="hidden"
-                          name="ordered_section_ids"
-                          value={moveDown(orderedSectionIds, index).join(",")}
-                        />
-                        <button
-                          type="submit"
-                          aria-label="Flytta sektion ned"
-                          data-testid="section-move-down"
-                          disabled={index === sections.length - 1}
-                          className="min-h-control-lg min-w-control-lg rounded-control border border-border-strong px-2 py-1 text-caption text-text-secondary hover:bg-sunken disabled:bg-inset disabled:text-text-disabled focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
-                        >
-                          ↓
-                        </button>
-                      </form>
-                    </div>
+                    <form {...reorderOperation.formProps} action={sectionReorderAction}>
+                      <input type="hidden" name="calculation_id" value={header.id} />
+                      <ReorderGrip kind="section" ids={orderedSectionIds} index={index} revision={sectionRevision} pending={reorderOperation.pending} />
+                    </form>
                   }
                   headerFacts={headerFacts}
                   section={section}

@@ -7,18 +7,26 @@ import {jobWorkspaceHref, selectJobWorkspaceTab, type JobWorkspaceTab, type JobW
 import {JOB_STATUS_LABELS, type JobStatus} from "@/features/jobs/types";
 import type {AssignmentLabel, JobWorkspaceHeader} from "@/server/read-models/job-workspace";
 const control = " min-h-control-lg items-center rounded-control px-3 py-2 text-label font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink";
-const stage = "inline-flex min-h-control-lg min-w-0 items-center justify-center px-3 text-label focus-visible:underline focus-visible:decoration-2 focus-visible:underline-offset-4";
+const stage = "inline-flex min-h-control-lg flex-auto items-center justify-center whitespace-nowrap px-[17px] text-ds-13 focus-visible:underline focus-visible:decoration-2 focus-visible:underline-offset-4 lg:min-h-control-md";
+const planned = [
+  {id: "design", label: "Projektering", full: true},
+  {id: "execution", label: "Genomförande", full: false},
+  {id: "documentation", label: "Dokumentering", full: false},
+  {id: "summary", label: "Summering", full: true},
+  {id: "order-lines", label: "Orderrader", full: true},
+];
 const first = "[clip-path:polygon(0_0,calc(100%_-_12px)_0,100%_50%,calc(100%_-_12px)_100%,0_100%)]";
 const middle = "-ml-2 [clip-path:polygon(0_0,calc(100%_-_12px)_0,100%_50%,calc(100%_-_12px)_100%,0_100%,12px_50%)]";
 const last = "-ml-2 [clip-path:polygon(0_0,100%_0,100%_100%,0_100%,12px_50%)]";
 const active = "bg-signal font-medium text-ink";
-const available = "bg-sunken text-text-secondary hover:bg-active";
+const available = "bg-page text-text-secondary hover:bg-active";
 function assignmentText(value: AssignmentLabel): string {
   return value.state === "named" ? value.label! : value.state === "unassigned" ? "Ingen tilldelad"
     : value.state === "unavailable" ? "Uppgiften kunde inte hämtas" : "Tilldelad – namn inte tillgängligt";
 }
 /** URL selection changes visibility only: authorized panel islands keep their unsent state. */
-export function JobWorkspaceShell({header, tabs, panels, actions, canBook, directory, calculation, quoteHref, sourceUnavailable}: {
+export function JobWorkspaceShell({header, tabs, panels, actions, canBook, directory, calculation, quoteHref, sourceUnavailable, fullWorkspace}: {
+  fullWorkspace: boolean;
   directory: ReactNode;
   calculation: ReactNode;
   quoteHref: string | null;
@@ -87,6 +95,8 @@ export function JobWorkspaceShell({header, tabs, panels, actions, canBook, direc
   const selected = selectJobWorkspaceTab({availableTabs: tabs.map(tab => tab.id), tab: search.get("tab"), workOrder: search.get("workOrder")});
   const showCalculation = Boolean(calculation) && search.get("tab") === "calculation";
   const [more, setMore] = useState(false);
+  const [feedback, setFeedback] = useState<{label: string; count: number} | null>(null);
+  const plannedStages = planned.filter(item => !item.full || fullWorkspace);
   const contentRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (contentRef.current) contentRef.current.scrollTop = 0;
@@ -113,6 +123,7 @@ export function JobWorkspaceShell({header, tabs, panels, actions, canBook, direc
     window.history.pushState(null, "", jobWorkspaceHref({jobId: header.id, tab: id, query: new URLSearchParams(window.location.search)}));
   }
   function chooseStage(id: "overview" | "calculation") {
+    setFeedback(null);
     if (id === "overview") choose("overview");
     else {
       const url = new URL(window.location.href);
@@ -133,54 +144,64 @@ export function JobWorkspaceShell({header, tabs, panels, actions, canBook, direc
     else tabRefs.current[target]?.focus();
   }
   const overflow = more;
-  return <div className="flex max-w-page-max min-w-0 flex-col gap-5">
+  return <div className="flex w-full min-w-0 flex-col gap-4">
     <div ref={directoryRef} className="flex min-w-0 flex-col gap-5">{directory}</div>
-    <section ref={workspaceRef} data-testid="job-workspace" className="flex h-[calc(100dvh_-_2rem)] min-h-[500px] min-w-0 flex-col gap-3 overflow-hidden lg:h-[calc(100dvh_-_3rem)]">
-    <header data-testid="job-workspace-header" className="group relative z-30 max-h-[40%] shrink-0 space-y-3 overflow-y-auto rounded-card border border-border-subtle bg-card py-4">
+    <section ref={workspaceRef} data-testid="job-workspace" className="flex h-[calc(100dvh_-_2rem)] min-h-[500px] min-w-0 flex-col gap-2 overflow-hidden lg:h-[calc(100dvh_-_3rem)]">
+    <header data-testid="job-workspace-header" className="group relative z-30 max-h-[40%] shrink-0 grid grid-cols-1 gap-y-2 overflow-y-auto border-y border-border-default bg-page py-2 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] lg:items-center">
       <div className="flex flex-wrap items-center gap-3 border-l-2 border-ink px-4">
         <div className="min-w-0 flex-1 space-y-1">
           <p className="text-micro uppercase text-text-tertiary">Valt jobb</p>
-          <h1 id="job-detail-heading" className="min-w-0 break-words text-heading font-medium text-text-primary sm:text-ds-24">{header.title ?? header.customer ?? "Jobb"}</h1>
+          <h1 id="job-detail-heading" className="min-w-0 break-words text-ds-17 font-medium tracking-tight text-text-primary sm:text-ds-20">{header.title ?? header.customer ?? "Jobb"}</h1>
           <p className="break-words text-label text-text-secondary group-has-[details[open]]:hidden">{[header.customer, header.site].filter(Boolean).join(" · ")}</p>
         </div>
         <span data-testid="job-workspace-type" className="text-caption uppercase tracking-wide text-text-tertiary">{header.type === "projekt" ? "Projekt" : "Order"}</span>
         <span data-testid="job-status" className="rounded-chip bg-active px-2 py-1 text-caption font-medium text-text-primary">{JOB_STATUS_LABELS[header.status as JobStatus] ?? "Okänd status"}</span>
       </div>
-      <dl className="grid min-w-0 grid-cols-2 gap-2 px-4 text-caption sm:text-label lg:grid-cols-3">
+      <dl className="grid min-w-0 grid-cols-2 gap-2 px-4 text-caption lg:grid-cols-3">
         <div className="min-w-0"><dt className="text-text-tertiary">Projektledare</dt><dd data-testid="job-responsible-pl" data-state={header.responsibleProjectManager.state} title={assignmentText(header.responsibleProjectManager)} className="truncate">{assignmentText(header.responsibleProjectManager)}</dd></div>
         <div className="min-w-0"><dt className="text-text-tertiary">Arbetsledare</dt><dd data-testid="job-lead" data-state={header.lead.state} title={assignmentText(header.lead)} className="truncate">{assignmentText(header.lead)}</dd></div>
         <div className="col-span-2 lg:col-span-1"><dt className="text-text-tertiary">Planerat</dt><dd data-testid="job-planned-dates">{header.plannedStartDate ?? "Okänd start"} – {header.plannedEndDate ?? "Okänt slut"}</dd></div>
       </dl>
-      <details ref={detailsRef} data-testid="job-workspace-details" className="px-4 text-label">
-        <summary className="min-h-11 cursor-pointer py-2 font-medium text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink">Kund, anläggning och kontakt</summary>
+      <details ref={detailsRef} data-testid="job-workspace-details" className="px-4 text-ds-13">
+        <summary className="min-h-11 cursor-pointer py-2 font-medium lg:min-h-control-sm lg:py-1 text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink">Kund, anläggning och kontakt</summary>
         <dl className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3">
           {([["Kund", "job-customer", header.customer], ["Anläggning", "job-site", header.site], ["Kontakt", "job-contact", header.contact]] as const).map(([label, id, value]) => <div key={id} className="min-w-0"><dt className="text-text-tertiary">{label}</dt><dd data-testid={id} className="break-words font-medium text-text-primary">{value ?? "Saknas"}</dd></div>)}
         </dl>
       </details>
-      {(canBook || actions) && <div className="flex flex-wrap gap-2 px-4">{canBook && <button type="button" className={`${control} border border-border-default text-text-secondary`} onClick={() => {
+      {(canBook || actions) && <div className="flex flex-wrap gap-2 px-4 lg:justify-end">{canBook && <button type="button" className={`${control} border border-border-default text-text-secondary`} onClick={() => {
         choose("schedule");
         requestAnimationFrame(() => { document.querySelector<HTMLButtonElement>('[data-testid="booking-entry-job"]')?.click(); });
       }}>Boka</button>}{actions}</div>}
     </header>
     <nav aria-label="Jobbets faser" className="max-h-[24%] shrink-0 space-y-1 overflow-y-auto">
-      <p className="text-micro uppercase text-text-tertiary">Fas</p>
-      <div className="grid grid-cols-3">
+      <div className="flex overflow-x-auto rounded-control border border-border-default bg-n-150">
         <button type="button" className={`${stage} ${first} ${showCalculation ? available : active}`}
           data-testid="job-stage-overview" aria-current={!showCalculation ? "step" : undefined}
           onClick={() => chooseStage("overview")}>Översikt</button>
-        <button type="button" className={`${stage} ${middle} ${showCalculation ? active : available} disabled:cursor-not-allowed disabled:bg-inset disabled:text-text-disabled`}
+        {(fullWorkspace || calculation) && <button type="button" className={`${stage} ${middle} ${showCalculation ? active : available} disabled:cursor-not-allowed disabled:bg-inset disabled:text-text-disabled`}
           data-testid="job-stage-calculation" aria-current={showCalculation ? "step" : undefined}
           aria-controls={calculation ? "job-calculation-panel" : undefined}
-          disabled={!calculation} onClick={() => chooseStage("calculation")}>Kalkyl</button>
+          disabled={!calculation} onClick={() => chooseStage("calculation")}>Kalkyl</button>}
         {quoteHref ? (
-          <Link href={quoteHref} data-testid="job-stage-quote" className={`${stage} ${last} ${available}`}>Offert</Link>
-        ) : (
-          <span data-testid="job-stage-quote" aria-disabled="true" className={`${stage} ${last} bg-inset text-text-disabled`}>Offert</span>
+          <Link href={quoteHref} data-testid="job-stage-quote" className={`${stage} ${middle} ${available}`}>Offert</Link>
+        ) : fullWorkspace && (
+          <span data-testid="job-stage-quote" aria-disabled="true" className={`${stage} ${middle} bg-inset text-text-disabled`}>Offert</span>
         )}
+        {plannedStages.map((item, index) => (
+          <button key={item.id} type="button" data-testid={`job-stage-${item.id}`}
+            title="Planerad funktion" aria-description="Planerad funktion, inte tillgänglig ännu"
+            className={`${stage} ${index === plannedStages.length - 1 ? last : middle} ${available}`}
+            onClick={() => setFeedback(previous => ({label: item.label, count: (previous?.count ?? 0) + 1}))}>
+            {item.label}
+          </button>
+        ))}
+      </div>
+      <div role="status" aria-atomic="true" data-testid="job-stage-feedback" className="text-ds-13 text-text-secondary">
+        {feedback && <span key={feedback.count}>{feedback.label}. Den här funktionen är inte tillgänglig ännu.</span>}
       </div>
       {sourceUnavailable ? <p role="alert" className="text-caption text-risk-text">
         Alla kopplingar kunde inte läsas. <JobWorkspaceRetry>Försök igen</JobWorkspaceRetry>
-      </p> : (!calculation || !quoteHref) && <p className="text-caption text-text-tertiary">
+      </p> : fullWorkspace && (!calculation || !quoteHref) && <p className="text-caption text-text-tertiary">
         {!calculation && !quoteHref ? "Kalkyl och offert är inte tillgängliga för det här jobbet."
           : !calculation ? "Kalkyl är inte tillgänglig för det här jobbet." : "Offert är inte tillgänglig för det här jobbet."}
       </p>}

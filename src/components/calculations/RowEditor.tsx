@@ -121,7 +121,7 @@ function FlagField({
   readonly onChange?: (checked: boolean) => void;
 }) {
   return (
-    <label className="flex min-h-control-lg items-center gap-2 text-label text-text-primary">
+    <label className="flex min-h-control-lg items-center gap-2 text-label text-text-primary lg:min-h-control-md">
       {/* Companion submits `false` when the checkbox is unchecked — so a flag can be
           turned OFF on update (the parser reads the LAST value; a checked box wins). */}
       <input type="hidden" name={name} value="false" />
@@ -336,11 +336,11 @@ export function RowEditor({
       action={formAction}
       data-testid={isUpdate ? "row-edit-form" : "row-create-form"}
       className={[
-        "flex min-w-0 flex-col gap-3 text-table [&_label]:text-caption",
+        "flex min-w-0 flex-col gap-2 text-table [&_label]:text-caption xl:gap-1.5 xl:[&_label]:text-ds-12",
         "[&_input[type=text]]:border [&_input[type=text]]:border-border-default [&_input[type=text]]:bg-page",
         "[&_select]:border [&_select]:border-border-default [&_select]:bg-page",
-        "xl:[&_input[type=text]]:min-h-control-md xl:[&_input[type=text]]:px-2 xl:[&_input[type=text]]:py-1 xl:[&_input[type=text]]:text-table",
-        "xl:[&_select]:min-h-control-md xl:[&_select]:px-2 xl:[&_select]:py-1 xl:[&_select]:text-table",
+        "xl:[&_input[type=text]]:min-h-[30px] xl:[&_input[type=text]]:px-2 xl:[&_input[type=text]]:py-1 xl:[&_input[type=text]]:text-table",
+        "xl:[&_select]:min-h-[30px] xl:[&_select]:px-2 xl:[&_select]:py-1 xl:[&_select]:text-table",
       ].join(" ")}
       noValidate
     >{rowOperation.recovery}
@@ -400,13 +400,13 @@ export function RowEditor({
         <input type="hidden" name="source_clear" value="true" />
       )}
 
-      <div className="grid min-w-0 grid-cols-1 gap-2.5 tabular-nums sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[minmax(0,2fr)_minmax(0,1.3fr)_repeat(2,minmax(0,0.8fr))_repeat(4,minmax(0,1fr))_minmax(0,1.4fr)] [&>div]:min-w-0 [&_input:not([name=unit])]:text-right">
-        <div className="flex flex-col gap-1">
-          <span className="text-caption font-medium text-text-secondary">Beskrivning</span>
-          <span className="break-words text-label font-medium text-text-primary xl:py-1.5">
-            {row ? row.description || row.label || "—" : "Ny rad"}
-          </span>
-        </div>
+      <div className="grid min-w-0 grid-cols-1 gap-2 tabular-nums sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[minmax(0,2fr)_minmax(0,1.3fr)_repeat(2,minmax(0,0.8fr))_repeat(4,minmax(0,1fr))_minmax(0,1.4fr)] [&>div]:min-w-0 [&_input:not([name=unit]):not([name=description])]:text-right">
+        <TextField
+          name="description"
+          label="Beskrivning (visas i offert)"
+          defaultValue={v("description", row?.description ?? "")}
+          error={err("description")}
+        />
         <SelectField
           name="row_type"
           label="Radtyp"
@@ -478,7 +478,7 @@ export function RowEditor({
         )}
       </div>
 
-      <div className="grid min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3 [&>div]:min-w-0">
+      <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 [&>div]:min-w-0">
         <SelectField
           name="vat_type"
           label="Momstyp"
@@ -537,9 +537,28 @@ export function RowEditor({
             )}
           </div>
         )}
+        <TextField
+          name="label"
+          label="Etikett (visas i offert)"
+          defaultValue={v("label", row?.label ?? "")}
+          error={err("label")}
+        />
+        <TextField
+          name="internal_note"
+          label="Intern notering"
+          defaultValue={v("internal_note", row?.internal_note ?? "")}
+          error={err("internal_note")}
+        />
+        <TextField
+          name="quote_note"
+          label="Notering i offert"
+          defaultValue={v("quote_note", row?.quote_note ?? "")}
+          error={err("quote_note")}
+        />
       </div>
 
-      <fieldset className="flex min-w-0 flex-wrap gap-x-5 gap-y-1">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+      <fieldset className="flex min-w-0 flex-wrap gap-x-4 gap-y-1">
         <legend className="sr-only">Synlighet, fakturainkludering och tillval</legend>
         <FlagField name="is_hidden" label="Dold rad" defaultChecked={checked("is_hidden", row?.is_hidden ?? false)} />
         <FlagField
@@ -565,34 +584,7 @@ export function RowEditor({
         />
       </fieldset>
 
-      <div className="grid min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-4 [&>div]:min-w-0">
-        <TextField
-          name="label"
-          label="Etikett (visas i offert)"
-          defaultValue={v("label", row?.label ?? "")}
-          error={err("label")}
-        />
-        <TextField
-          name="description"
-          label="Beskrivning (visas i offert)"
-          defaultValue={v("description", row?.description ?? "")}
-          error={err("description")}
-        />
-        <TextField
-          name="internal_note"
-          label="Intern notering"
-          defaultValue={v("internal_note", row?.internal_note ?? "")}
-          error={err("internal_note")}
-        />
-        <TextField
-          name="quote_note"
-          label="Notering i offert"
-          defaultValue={v("quote_note", row?.quote_note ?? "")}
-          error={err("quote_note")}
-        />
-      </div>
-
-      <div className="flex flex-wrap items-center justify-end gap-2 xl:[&_button]:min-h-control-md xl:[&_button]:py-1 xl:[&_button]:text-label">
+      <div className="flex flex-wrap items-center justify-end gap-2 xl:[&_button]:min-h-control-md xl:[&_button]:py-1 xl:[&_button]:text-ds-13">
         <button
           type="submit"
           disabled={pending}
@@ -610,6 +602,7 @@ export function RowEditor({
             Ta bort rad
           </button>
         )}
+      </div>
       </div>
     </form>
   );

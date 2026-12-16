@@ -1,13 +1,13 @@
 "use client";
 
 /**
- * Section editor (Story 5.2, Task 4.2/4.3 / AC2) — one section: rename, reorder (move
- * up/down via the atomic reorder command), add rows, edit/delete rows, and the destructive
+ * Section editor (Story 5.2, Task 4.2/4.3 / AC2) — one section: rename, reorder via
+ * the atomic reorder command, add rows, edit/delete rows, and the destructive
  * archive-with-confirmation when the section still has rows.
  *
  * DESTRUCTIVE CONFIRM (AC2/Task 4.3): archiving a section that still has rows (rows would be
  * removed) requires an explicit confirmation step before the archive command fires; a single
- * row may be deleted directly. Ordering is SERVER-owned: move-up/down computes the new
+ * row may be deleted directly. Ordering is SERVER-owned: the grip computes the new
  * ordered-id array (pure `ordering.ts`) and sends it to `reorderRows` (R-503) — never a
  * client loop of single UPDATEs.
  */
@@ -26,7 +26,8 @@ import {
   CALC_ACTION_INITIAL,
   isRetryableCalcError,
 } from "@/features/calculations/action-state";
-import { moveDown, moveUp, toOrderedIds } from "@/features/calculations/ordering";
+import { ReorderGrip } from "./ReorderGrip";
+import { toOrderedIds } from "@/features/calculations/ordering";
 import { computeSectionTotal } from "@/features/calculations/totals";
 import { oreToKronorString } from "@/features/calculations/money-input";
 import type {
@@ -124,16 +125,17 @@ export function SectionEditor({
   );
 
   const orderedIds = toOrderedIds(section.rows as CalculationRowRow[]);
+  const orderRevision = JSON.stringify([headerFacts, section.rows.map(r => [r.id, r.sort_order])]);
 
   return (
     <section
       data-testid="section-editor"
       aria-label={section.title ?? "Namnlös sektion"}
-      className="flex min-w-0 flex-col gap-4 rounded-card border border-border-subtle bg-card p-4"
+      className="flex min-w-0 flex-col gap-3 rounded-card border border-border-default bg-card p-4 lg:gap-2"
     >
-      <header className="-mx-4 -mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border-default px-4 py-3">
+      <header className="-mx-4 -mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border-default px-4 py-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h2 data-testid="section-title" className="min-w-0 text-section font-medium text-text-primary">
+          <h2 data-testid="section-title" className="min-w-0 text-ds-15 font-medium text-text-primary">
             {section.title ?? "Namnlös sektion"}
           </h2>
           <span className="text-caption uppercase tracking-wide text-text-tertiary">
@@ -163,8 +165,8 @@ export function SectionEditor({
       )}
 
       {/* Rename / display-mode form. */}
-      {archiveOperation.recovery}{rowArchiveOperation.recovery}
-      <form {...renameOperation.formProps} action={renameAction} className="flex flex-col gap-3" noValidate>{renameOperation.recovery}
+      {archiveOperation.recovery}{rowArchiveOperation.recovery}{reorderOperation.recovery}
+      <form {...renameOperation.formProps} action={renameAction} className="flex flex-col gap-2 lg:[&_input]:min-h-control-md lg:[&_select]:min-h-control-md lg:[&_button]:min-h-control-md lg:[&_button]:py-1 lg:[&_button]:text-ds-13 lg:[&_input]:py-1 lg:[&_select]:py-1 lg:[&_input]:text-ds-13 lg:[&_select]:text-ds-13" noValidate>{renameOperation.recovery}
         <input type="hidden" name="id" value={section.id} />
         <input type="hidden" name="calculation_id" value={calculationId} />
         <FormErrorSummary message={renameMine ? renameState.formError : null} fieldErrors={renameMine ? renameState.fieldErrors : undefined} />
@@ -205,48 +207,14 @@ export function SectionEditor({
         ) : (
           <ul className="-mx-4 divide-y divide-border-default border-y border-border-default">
             {section.rows.map((row, index) => (
-              <li key={row.id} className="grid min-w-0 grid-cols-1 items-start gap-3 px-4 py-3 xl:grid-cols-[fit-content(28%)_minmax(0,1fr)]">
-                <div className="flex min-w-0 flex-wrap items-center gap-2 [&>form]:min-w-0 xl:grid xl:grid-cols-2 xl:gap-1 xl:[&_button[type=submit]]:min-h-control-md xl:[&_button[type=submit]]:min-w-control-md">
-                  <span className="mr-auto text-micro uppercase tabular-nums text-text-tertiary xl:col-span-2">
-                    Rad {index + 1}
-                  </span>
-                  <form {...reorderOperation.formProps} action={reorderAction}>{reorderOperation.recovery}
-                    <input type="hidden" name="section_id" value={section.id} />
-                    <input type="hidden" name="calculation_id" value={calculationId} />
-                    <input
-                      type="hidden"
-                      name="ordered_row_ids"
-                      value={moveUp(orderedIds, index).join(",")}
-                    />
-                    <button
-                      type="submit"
-                      aria-label="Flytta upp"
-                      data-testid="row-move-up"
-                      disabled={index === 0}
-                      className="min-h-control-lg min-w-control-lg rounded-control border border-border-strong px-2 py-1 text-caption text-text-secondary hover:bg-sunken disabled:bg-inset disabled:text-text-disabled focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
-                    >
-                      ↑
-                    </button>
-                  </form>
-                  <form {...reorderOperation.formProps} action={reorderAction}>{reorderOperation.recovery}
-                    <input type="hidden" name="section_id" value={section.id} />
-                    <input type="hidden" name="calculation_id" value={calculationId} />
-                    <input
-                      type="hidden"
-                      name="ordered_row_ids"
-                      value={moveDown(orderedIds, index).join(",")}
-                    />
-                    <button
-                      type="submit"
-                      aria-label="Flytta ned"
-                      data-testid="row-move-down"
-                      disabled={index === section.rows.length - 1}
-                      className="min-h-control-lg min-w-control-lg rounded-control border border-border-strong px-2 py-1 text-caption text-text-secondary hover:bg-sunken disabled:bg-inset disabled:text-text-disabled focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
-                    >
-                      ↓
-                    </button>
-                  </form>
-                </div>
+              <li key={row.id} data-order-row={row.id}
+                className="grid min-w-0 grid-cols-1 items-start gap-2 px-4 py-2 data-[drop-target]:bg-signal-050 data-[drop-target]:ring-2 data-[drop-target]:ring-inset data-[drop-target]:ring-signal-700 lg:grid-cols-[auto_minmax(0,1fr)]">
+                <form {...reorderOperation.formProps} action={reorderAction} className="flex items-center gap-1 lg:flex-col">
+                  <input type="hidden" name="section_id" value={section.id} />
+                  <input type="hidden" name="calculation_id" value={calculationId} />
+                  <span className="text-micro tabular-nums text-text-tertiary lg:sr-only">Rad {index + 1}</span>
+                  <ReorderGrip kind="row" ids={orderedIds} index={index} revision={orderRevision} pending={reorderOperation.pending} />
+                </form>
                 <RowEditor
                   headerFacts={headerFacts}
                   sectionFacts={projectEditorFacts(section, SECTION_FACTS)}

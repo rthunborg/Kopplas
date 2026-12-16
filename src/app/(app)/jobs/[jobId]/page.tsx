@@ -68,6 +68,7 @@ async function SelectedJob({workspace, mine}: {
     directory={<Suspense fallback={<ReadLoadingRegion label="Läser jobbtabell…" />}>
       <JobDirectory selectedJobId={jobId} mine={mine} />
     </Suspense>}
+    fullWorkspace={resolveCapability({roles, module: "jobs", capability: "Jobs.ViewAll"}).granted}
     quoteHref={sources.quoteHref}
     sourceUnavailable={sources.unavailable}
     calculation={sources.calculationId && sources.calculationHref ? (

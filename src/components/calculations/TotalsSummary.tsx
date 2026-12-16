@@ -33,21 +33,21 @@ export function TotalsSummary({
     >
       <h2 className="text-section font-medium text-text-primary">Summering</h2>
       <dl className="grid min-w-0 grid-cols-1 divide-y divide-border-subtle rounded-sheet border border-border-subtle bg-card tabular-nums sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-        <div className="min-w-0 p-4 lg:p-5">
+        <div className="min-w-0 px-4 py-3">
           <dt className="text-micro uppercase text-text-tertiary">Netto (exkl. moms)</dt>
-          <dd data-testid="summary-net" className="mt-1.5 text-ds-24 leading-tight font-semibold tracking-tight text-text-primary">
+          <dd data-testid="summary-net" className="mt-1 text-ds-20 leading-tight font-medium tracking-tight text-text-primary">
             {oreToKronorString(total.netOre)} kr
           </dd>
         </div>
-        <div className="min-w-0 p-4 lg:p-5">
+        <div className="min-w-0 px-4 py-3">
           <dt className="text-micro uppercase text-text-tertiary">Moms</dt>
-          <dd data-testid="summary-vat" className="mt-1.5 text-ds-24 leading-tight font-semibold tracking-tight text-text-primary">
+          <dd data-testid="summary-vat" className="mt-1 text-ds-20 leading-tight font-medium tracking-tight text-text-primary">
             {oreToKronorString(total.vatOre)} kr
           </dd>
         </div>
-        <div className="min-w-0 p-4 lg:p-5">
+        <div className="min-w-0 px-4 py-3">
           <dt className="text-micro uppercase text-text-tertiary">Totalt (inkl. moms)</dt>
-          <dd data-testid="summary-gross" className="mt-1.5 text-ds-24 leading-tight font-semibold tracking-tight text-text-primary">
+          <dd data-testid="summary-gross" className="mt-1 text-ds-20 leading-tight font-medium tracking-tight text-text-primary">
             {oreToKronorString(total.grossOre)} kr
           </dd>
         </div>

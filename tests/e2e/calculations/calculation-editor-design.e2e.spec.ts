@@ -284,7 +284,7 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 900 
       await expect(summary.getByTestId("summary-gross")).toContainText("2750,00");
       if (viewport.width === 360) {
         for (const control of [titleForm(page).getByRole("button", { name: "Spara titel", exact: true }),
-          page.getByTestId("section-move-up").first(), page.getByTestId("row-move-down").first(),
+          page.getByTestId("section-grip").first(), page.getByTestId("row-grip").first(),
           page.getByTestId("create-quote").filter({ visible: true })]) await phoneTarget(control);
       }
       await noHorizontalOverflow(page);
@@ -323,10 +323,14 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 900 
       expect(new Set(original).size).toBe(2);
       expect(original.every(id => /^[0-9a-f-]{36}$/i.test(id))).toBe(true);
       await first.getByLabel("Sektionstitel", { exact: true }).fill("Osparad centraländring");
-      const move = second.locator("xpath=..").getByTestId("section-move-up");
+      const move = second.getByTestId("section-grip");
       await expect(move.locator("xpath=ancestor::form[1]")).toHaveAttribute("data-editor-ready", "true");
       await move.focus();
       await move.press("Enter");
+      const dialog = second.getByRole("dialog", { name: "Flytta sektion 2", exact: true });
+      await dialog.getByTestId("section-position").press("Home");
+      await expect(dialog.getByTestId("section-position")).toHaveValue("1");
+      await dialog.getByTestId("section-move-confirm").press("Enter");
       await expect.poll(ids).toEqual([original[1], original[0]]);
       await expect(first.getByLabel("Sektionstitel", { exact: true })).toHaveValue("Osparad centraländring");
       await expect(page.getByTestId("section-reorder-error")).toHaveCount(0);

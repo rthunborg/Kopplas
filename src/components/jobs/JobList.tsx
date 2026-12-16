@@ -185,7 +185,7 @@ export function JobList({
           type="search"
           aria-label="Sök jobb, kund eller offertnummer"
           placeholder="Sök jobb, kund eller offertnummer"
-          className="min-h-control-lg min-w-0 flex-1 basis-56 rounded-control border border-border-default bg-page px-3 text-table text-text-primary focus-visible:outline-2 focus-visible:outline-ink sm:max-w-[380px]"
+          className="min-h-control-lg min-w-0 flex-1 basis-56 lg:min-h-control-md rounded-control border border-border-default bg-page px-3 text-table text-text-primary focus-visible:outline-2 focus-visible:outline-ink sm:max-w-[380px]"
           value={search}
           onChange={event => change({search: event.target.value})}
         />
@@ -291,7 +291,7 @@ export function JobList({
       </div>}
 
       {/* Filter / search controls (AC2). Status labels are TEXT (a11y). */}
-      <div className="grid min-w-0 grid-cols-2 gap-3 text-table lg:grid-cols-4 [&_label]:min-w-0 [&_select]:min-w-0 [&_input]:min-w-0 [&_input]:max-w-full">
+      <div className="grid min-w-0 grid-cols-2 gap-3 text-table lg:grid-cols-4 lg:[&_select]:min-h-control-md lg:[&_input]:min-h-control-md [&_label]:min-w-0 [&_select]:min-w-0 [&_input]:min-w-0 [&_input]:max-w-full">
         <label className="flex flex-col gap-1 text-caption text-text-secondary">
           <span className="text-zinc-600">Kund</span>
           <select
@@ -377,7 +377,7 @@ export function JobList({
             <tbody className="divide-y divide-border-subtle">
               {filtered.map(row => (
                 <tr key={row.id} data-testid="job-list-row"
-                  className={`relative hover:bg-hover [&_td]:px-4 [&_td]:py-3 ${row.id === selectedJobId ? "bg-selected" : ""}`}>
+                  className={`relative hover:bg-hover [&_td]:px-4 [&_td]:py-3 lg:[&_td]:py-2 ${row.id === selectedJobId ? "bg-selected" : ""}`}>
                   <td className="max-w-72 break-words text-text-primary">
                     <Link href={`/jobs/${row.id}${explicitMine ? "?view=mine" : ""}`} prefetch={false}
                       data-testid="job-row" aria-current={row.id === selectedJobId ? "page" : undefined}

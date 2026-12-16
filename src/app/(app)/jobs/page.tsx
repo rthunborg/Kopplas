@@ -9,7 +9,7 @@ export default async function JobsPage({ searchParams }: {
 }) {
   const query = await searchParams;
   return (
-    <div className="max-w-page-max">
+    <div className="w-full min-w-0">
       <Suspense fallback={<ReadLoadingRegion label="Läser jobb…" />}>
         <JobDirectory mine={query?.view === "mine"} create={query?.create === "1"} />
       </Suspense>
