@@ -1,0 +1,120 @@
+/* One column contract for both entry points. Measure the editor, not the
+   browser, so a narrow Jobs panel falls back to readable stacked controls. */
+.section {
+  container: calculation / inline-size;
+  /* 734px of tracks + nine 10px gaps + 72px for grip, gutter and padding. */
+  --line-columns: minmax(122px, 2fr) minmax(78px, 1.3fr) minmax(90px, 1.3fr)
+    minmax(52px, .8fr) minmax(50px, .8fr) minmax(82px, 1fr) minmax(66px, .9fr)
+    minmax(86px, 1.3fr) 36px 72px;
+}
+.headings { display: none; }
+.line {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  align-items: start;
+  font-variant-numeric: tabular-nums;
+}
+.line > *, .line > div > * { min-width: 0; }
+.line :is(input[type="text"], select), .details :is(input[type="text"], select) {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--color-border-default);
+  border-radius: 8px;
+  background: var(--color-page);
+  color: var(--color-text-primary);
+}
+.line :is(input[type="text"], select):hover { border-color: var(--color-border-strong); }
+.line :is(input, select)[aria-invalid="true"], .details :is(input, select)[aria-invalid="true"] {
+  border-color: var(--color-risk-text);
+}
+.line input:is([name="quantity"], [name="unit_sell_kronor"], [name="markup_percent"]) {
+  text-align: right;
+}
+.amount { font-size: 14px; }
+.option { display: flex; align-items: center; }
+.actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.actions button, .saveSection {
+  display: inline-flex;
+  min-height: 44px;
+  min-width: 44px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  color: var(--color-text-secondary);
+}
+.actions button:hover, .saveSection:hover { background: var(--color-sunken); }
+.actions button[aria-expanded="true"], .actions button[data-dirty="true"], .saveSection[data-dirty="true"] {
+  background: var(--color-ink);
+  color: var(--color-white);
+}
+.heading input[name="title"] {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 8px;
+  font-size: 15px;
+  font-weight: 500;
+  padding: 5px 8px;
+}
+.heading input[name="title"]:is(:hover, :focus) { border-color: var(--color-border-default); }
+.heading select {
+  border-radius: 8px;
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-page);
+  padding: 4px 8px;
+  font-size: 13px;
+  min-width: 0;
+  min-height: 44px;
+}
+@container calculation (min-width: 510px) {
+  .line { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container calculation (min-width: 916px) {
+  .row { grid-template-columns: 28px minmax(0, 1fr); }
+  .row > form:first-child { align-items: center; justify-content: center; }
+  .row > form:first-child button { min-width: 28px; min-height: 30px; }
+  .headings, .line {
+    display: grid;
+    grid-template-columns: var(--line-columns);
+    gap: 10px;
+  }
+  .headings {
+    margin-left: 36px;
+    padding: 10px 18px;
+    color: var(--color-text-tertiary);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    border-bottom: 1px solid var(--color-border-subtle);
+  }
+  .rowNumber, .line:not(.creating) label[for], .line:not(.creating) .option label span, .amountLabel, .actions button span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    clip-path: inset(50%);
+  }
+  .line :is(input[type="text"], select), .details :is(input[type="text"], select) {
+    min-height: 30px;
+    height: 30px;
+    padding: 4px 8px;
+    font-size: 13px;
+    letter-spacing: normal;
+  }
+  .amount {
+    text-align: right;
+    line-height: 30px;
+    overflow-wrap: anywhere;
+  }
+  .line:not(.creating) .option { justify-content: center; }
+  .actions { flex-wrap: nowrap; }
+  .line:not(.creating) .option label { min-height: 30px; gap: 0; }
+  .option input[type="checkbox"] { width: 18px; height: 18px; }
+  .actions button, .saveSection { min-height: 30px; min-width: 34px; }
+  .heading select, .heading input[name="title"] { min-height: 30px; height: 30px; }
+  .creating { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

@@ -1072,6 +1072,7 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 900 
         await observer.goto(calculation.url);
         const row = observer.getByTestId("row-edit-form");
         await expect(row).toHaveAttribute("data-editor-ready", "true");
+        await row.getByTestId("row-details").click();
         await row.getByLabel("Etikett (visas i offert)", { exact: true }).fill("Ändrad av separat flik");
         await row.getByRole("button", { name: "Spara rad", exact: true }).click();
         await expect(row.getByTestId("row-saved")).toBeVisible();

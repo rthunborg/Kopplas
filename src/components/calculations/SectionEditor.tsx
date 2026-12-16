@@ -14,7 +14,8 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useEditorOperation } from "./CalculationList";
 import { projectEditorFacts, SECTION_FACTS, ROW_FACTS } from "@/features/calculations/editor-operation";
-import { FormErrorSummary, SelectField, TextField } from "@/components/crm/FormField";
+import { FormErrorSummary, TextField } from "@/components/crm/FormField";
+import styles from "./CalculationGrid.module.css";
 import { RowEditor } from "./RowEditor";
 import {
   archiveRowAction,
@@ -124,6 +125,22 @@ export function SectionEditor({
     policyEffectiveDate,
   );
 
+  // The switch controls line detail only. Summary and text-only are distinct
+  // persisted modes. Neither hides the section itself or changes pricing.
+  const modeId = useId();
+  const modeHelp = useId();
+  const modeError = rerr("display_mode");
+  const [mode, setMode] = useState<string>(section.display_mode);
+  const reducedMode = useRef("summary");
+  // A refresh can update this section in place. Keep only a protected draft
+  // on its original facts. A clean title-only save must use the current mode.
+  if (!renameOperation.hasDraftChanges && !renameOperation.hasProtectedOperation && mode !== section.display_mode) {
+    setMode(section.display_mode);
+  }
+  function chooseMode(next: string) {
+    if (mode === "summary" || mode === "text_only") reducedMode.current = mode;
+    setMode(next);
+  }
   const orderedIds = toOrderedIds(section.rows as CalculationRowRow[]);
   const orderRevision = JSON.stringify([headerFacts, section.rows.map(r => [r.id, r.sort_order])]);
 
@@ -131,28 +148,60 @@ export function SectionEditor({
     <section
       data-testid="section-editor"
       aria-label={section.title ?? "Namnlös sektion"}
-      className="flex min-w-0 flex-col gap-3 rounded-card border border-border-default bg-card p-4 lg:gap-2"
+      className={`${styles.section} min-w-0 rounded-card border border-border-subtle bg-card`}
     >
-      <header className="-mx-4 -mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border-default px-4 py-2">
-        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h2 data-testid="section-title" className="min-w-0 text-ds-15 font-medium text-text-primary">
-            {section.title ?? "Namnlös sektion"}
-          </h2>
-          <span className="text-caption uppercase tracking-wide text-text-tertiary">
-            {section.rows.length} {section.rows.length === 1 ? "rad" : "rader"}
-          </span>
-        </div>
-        {sectionTotal.ok && (
-          <p className="text-table tabular-nums text-text-secondary">
-            Sektionssumma:{" "}
-            <span data-testid="section-total" className="font-medium text-text-primary">
-              {oreToKronorString(sectionTotal.value.grossOre)} kr
-            </span>
-          </p>
-        )}
+      <header className="flex min-w-0 items-center gap-2 border-b border-border-default px-[18px] py-3.5">
         {reorderControls}
+        <h2 data-testid="section-title" className="sr-only">{section.title ?? "Namnlös sektion"}</h2>
+        <form {...renameOperation.formProps} action={renameAction} className={`${styles.heading} min-w-0 flex-1`} noValidate>
+          {renameOperation.recovery}
+          <input type="hidden" name="id" value={section.id} />
+          <input type="hidden" name="calculation_id" value={calculationId} />
+          <FormErrorSummary message={renameMine ? renameState.formError : null} fieldErrors={renameMine ? renameState.fieldErrors : undefined} />
+          {renameMine && renameState.status === "success" && (
+            <p role="status" className="text-label text-ok-text">Sektionen har sparats.</p>
+          )}
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+            <div className="flex min-w-0 flex-1 basis-52 items-center gap-2">
+              <div className="min-w-0 max-w-[280px] flex-1 [&_label]:sr-only">
+                <TextField name="title" label="Sektionstitel" defaultValue={rv("title", section.title ?? "")} error={rerr("title")} />
+              </div>
+              <span className="whitespace-nowrap text-caption uppercase tracking-wide text-text-tertiary">
+                {section.rows.length} {section.rows.length === 1 ? "rad" : "rader"}
+              </span>
+            </div>
+            {sectionTotal.ok && (
+              <p className="text-table tabular-nums text-text-secondary">
+                Pris inkl. moms{" "}
+                <span data-testid="section-total" className="font-medium text-text-primary">
+                  {oreToKronorString(sectionTotal.value.grossOre)} kr
+                </span>
+              </p>
+            )}
+            <label className="inline-flex min-h-control-lg cursor-pointer items-center gap-2 text-table lg:min-h-control-md">
+              <input type="checkbox" role="switch" checked={mode === "detailed"} aria-describedby={modeHelp}
+                onChange={event => chooseMode(event.target.checked ? "detailed" : reducedMode.current)}
+                className="peer sr-only" />
+              <span aria-hidden="true" className="flex h-5 w-9 items-center rounded-full bg-n-300 p-0.5 peer-checked:justify-end peer-checked:bg-ink peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ink">
+                <span className="size-4 rounded-full bg-white" />
+              </span>
+              <span>Visa på offert <span className="text-text-tertiary">· Raddetaljer</span></span>
+            </label>
+            <span id={modeHelp} className="sr-only">Styr radvisningen. Rubrik och totalsumma påverkas inte. Ändringen sparas med Spara sektion.</span>
+            <label htmlFor={modeId} className="sr-only">Visningsläge</label>
+            <select id={modeId} name="display_mode" value={mode} onChange={event => chooseMode(event.target.value)}
+              aria-invalid={Boolean(modeError)} aria-describedby={modeError ? `${modeId}-error` : modeHelp}
+              className="max-w-full focus-visible:outline-2 focus-visible:outline-ink">
+              {DISPLAY_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+            {modeError && <p id={`${modeId}-error`} className="text-label text-risk-text">{modeError}</p>}
+            <button type="submit" disabled={renamePending} className={`${styles.saveSection} px-2 text-ds-13 focus-visible:outline-2 focus-visible:outline-ink`}
+              data-dirty={renameOperation.hasDraftChanges}>Spara sektion</button>
+          </div>
+        </form>
       </header>
 
+      {archiveOperation.recovery}{rowArchiveOperation.recovery}{reorderOperation.recovery}
       {lifecycleError && (
         <p
           role="alert"
@@ -164,103 +213,80 @@ export function SectionEditor({
         </p>
       )}
 
-      {/* Rename / display-mode form. */}
-      {archiveOperation.recovery}{rowArchiveOperation.recovery}{reorderOperation.recovery}
-      <form {...renameOperation.formProps} action={renameAction} className="flex flex-col gap-2 lg:[&_input]:min-h-control-md lg:[&_select]:min-h-control-md lg:[&_button]:min-h-control-md lg:[&_button]:py-1 lg:[&_button]:text-ds-13 lg:[&_input]:py-1 lg:[&_select]:py-1 lg:[&_input]:text-ds-13 lg:[&_select]:text-ds-13" noValidate>{renameOperation.recovery}
-        <input type="hidden" name="id" value={section.id} />
-        <input type="hidden" name="calculation_id" value={calculationId} />
-        <FormErrorSummary message={renameMine ? renameState.formError : null} fieldErrors={renameMine ? renameState.fieldErrors : undefined} />
-        {renameMine && renameState.status === "success" && (
-          <p role="status" className="text-label text-ok-text">
-            Sektionen har sparats.
-          </p>
-        )}
-        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end [&>div]:min-w-0">
-          <TextField
-            name="title"
-            label="Sektionstitel"
-            defaultValue={rv("title", section.title ?? "")}
-            error={rerr("title")}
-          />
-          <SelectField
-            name="display_mode"
-            label="Visningsläge"
-            defaultValue={rv("display_mode", section.display_mode)}
-            error={rerr("display_mode")}
-            options={[...DISPLAY_MODE_OPTIONS]}
-          />
-          <button
-            type="submit"
-            disabled={renamePending}
-            className="min-h-control-lg min-w-control-lg rounded-control border border-border-strong px-3 py-2 text-body text-text-secondary hover:bg-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink disabled:bg-inset disabled:text-text-disabled"
-          >
-            Spara sektion
-          </button>
-        </div>
-      </form>
-
       {/* Rows. */}
-      <div className="flex flex-col gap-3">
+      <div className="min-w-0">
         <h3 className="sr-only">Rader</h3>
         {!hasRows ? (
-          <p className="text-label text-text-secondary">Inga rader ännu i den här sektionen.</p>
+          <p className="px-[18px] pt-3 text-label text-text-secondary">Inga rader ännu i den här sektionen.</p>
         ) : (
-          <ul className="-mx-4 divide-y divide-border-default border-y border-border-default">
-            {section.rows.map((row, index) => (
-              <li key={row.id} data-order-row={row.id}
-                className="grid min-w-0 grid-cols-1 items-start gap-2 px-4 py-2 data-[drop-target]:bg-signal-050 data-[drop-target]:ring-2 data-[drop-target]:ring-inset data-[drop-target]:ring-signal-700 lg:grid-cols-[auto_minmax(0,1fr)]">
-                <form {...reorderOperation.formProps} action={reorderAction} className="flex items-center gap-1 lg:flex-col">
-                  <input type="hidden" name="section_id" value={section.id} />
-                  <input type="hidden" name="calculation_id" value={calculationId} />
-                  <span className="text-micro tabular-nums text-text-tertiary lg:sr-only">Rad {index + 1}</span>
-                  <ReorderGrip kind="row" ids={orderedIds} index={index} revision={orderRevision} pending={reorderOperation.pending} />
-                </form>
-                <RowEditor
-                  headerFacts={headerFacts}
-                  sectionFacts={projectEditorFacts(section, SECTION_FACTS)}
-                  sectionId={section.id}
-                  calculationId={calculationId}
-                  row={row}
-                  sources={sources}
-                  posture={posture}
-                  policyEffectiveDate={policyEffectiveDate}
-                  onArchive={(r) => {
-                    const fd = new FormData();
-                    fd.set("id", r.id);
-                    fd.set("calculation_id", calculationId);
-                    rowArchiveAction(fd);
-                  }}
-                />
-              </li>
-            ))}
-          </ul>
+          <>
+            <div aria-hidden="true" className={styles.headings}>
+              <span>Beskrivning</span><span>Typ</span><span>Prislista</span>
+              <span className="text-right">Antal</span><span>Enhet</span>
+              <span className="text-right">À-pris</span><span className="text-right">Påslag %</span>
+              <span className="text-right">Summa <span className="block text-[10px] normal-case tracking-normal">{posture === "company_excl" ? "exkl. moms" : "inkl. moms"}</span></span>
+              <span className="text-center">Opt</span><span />
+            </div>
+            <ul className="divide-y divide-border-subtle border-b border-border-subtle">
+              {section.rows.map((row, index) => (
+                <li key={row.id} data-order-row={row.id}
+                  className={`${styles.row} grid min-w-0 items-start gap-2 px-[18px] py-2 data-[drop-target]:bg-signal-050 data-[drop-target]:ring-2 data-[drop-target]:ring-inset data-[drop-target]:ring-signal-700`}>
+                  <form {...reorderOperation.formProps} action={reorderAction} className="flex items-center gap-1 lg:flex-col">
+                    <input type="hidden" name="section_id" value={section.id} />
+                    <input type="hidden" name="calculation_id" value={calculationId} />
+                    <span className={`${styles.rowNumber} text-micro tabular-nums text-text-tertiary`}>Rad {index + 1}</span>
+                    <ReorderGrip kind="row" ids={orderedIds} index={index} revision={orderRevision} pending={reorderOperation.pending} />
+                  </form>
+                  <RowEditor
+                    headerFacts={headerFacts}
+                    sectionFacts={projectEditorFacts(section, SECTION_FACTS)}
+                    sectionId={section.id}
+                    calculationId={calculationId}
+                    row={row}
+                    sources={sources}
+                    posture={posture}
+                    policyEffectiveDate={policyEffectiveDate}
+                    onArchive={(r) => {
+                      const fd = new FormData();
+                      fd.set("id", r.id);
+                      fd.set("calculation_id", calculationId);
+                      rowArchiveAction(fd);
+                    }}
+                  />
+                </li>
+              ))}
+            </ul>
+          </>
         )}
 
-        {showAddRow && canAddRow ? (
-          <RowEditor
-                  headerFacts={headerFacts}
-                  sectionFacts={projectEditorFacts(section, SECTION_FACTS)}
-            sectionId={section.id}
-            calculationId={calculationId}
-            sources={sources}
-            posture={posture}
-            policyEffectiveDate={policyEffectiveDate}
-          />
-        ) : (
+        {showAddRow && canAddRow && (
+          <div className="px-[18px] py-3">
+            <RowEditor
+              headerFacts={headerFacts}
+              sectionFacts={projectEditorFacts(section, SECTION_FACTS)}
+              sectionId={section.id}
+              calculationId={calculationId}
+              sources={sources}
+              posture={posture}
+              policyEffectiveDate={policyEffectiveDate}
+            />
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 px-[18px] py-3">
+        {!(showAddRow && canAddRow) && (
           <button
             type="button"
             data-testid="add-row"
             disabled={!canAddRow}
             onClick={() => setShowAddRow(true)}
-            className="inline-flex min-h-control-lg min-w-control-lg items-center gap-2 self-start rounded-control px-3 py-2 text-label font-medium text-text-secondary hover:bg-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink disabled:cursor-not-allowed disabled:bg-inset disabled:text-text-disabled"
+            className="inline-flex min-h-control-lg min-w-control-lg items-center gap-2 rounded-control px-2 text-ds-13 text-text-secondary hover:bg-sunken focus-visible:outline-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:text-text-disabled lg:min-h-control-sm"
           >
-            <span aria-hidden="true">＋</span> Lägg till rad
+            <span aria-hidden="true" className="text-ds-17">+</span> Ny rad
           </button>
         )}
-      </div>
-
-      {/* Destructive archive — CONFIRMATION required when rows would be removed. */}
-      <div className="flex items-center justify-end gap-2 border-t border-border-default pt-3">
+        {/* Destructive archive requires confirmation when rows would be removed. */}
           <button
             ref={archiveTrigger}
             type="button"
@@ -275,7 +301,7 @@ export function SectionEditor({
                 archiveAction(fd);
               }
             }}
-            className="min-h-control-lg min-w-control-lg rounded-control border border-risk-text px-3 py-2 text-body text-risk-text hover:bg-risk-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+            className="ml-auto min-h-control-lg rounded-control px-2 text-ds-13 text-text-tertiary hover:bg-risk-surface hover:text-risk-text focus-visible:outline-2 focus-visible:outline-ink lg:min-h-control-sm"
           >
             Ta bort sektion
           </button>

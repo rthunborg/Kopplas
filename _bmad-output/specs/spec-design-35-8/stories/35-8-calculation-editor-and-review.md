@@ -29,6 +29,14 @@ followup_review_recommended: true
 
 # Story 35.8: Calculation Editor And Review
 
+## Owner correction · 16 December 2026, 15:54 · PR #168
+
+The preceding Preview was declined. Both **Jobb → PRJ-2026-0184, Byte av alla armaturer → Kalkyl** and **Kalkyler → existing calculation** use the populated, unselected editor in `docs/design/claude-design/v1/handoff/Verksamhetssystem.dc.html` at 784–989. The export only shows the embedded state. Use its metric strip, section header, aligned 30px desktop inputs, grip, option and quiet **+ Ny rad** affordance at 835–945 for both routes. Compare a selected row with the action strip at 853–865.
+
+1. Default to one compact line per existing row on desktop. Keep real description, type, pricing source, quantity, unit, price, markup, engine amount and option accessible. Expand row details for additional fields and actions, keeping all controls mounted and retaining explicit save, cancellation and pending or uncertain state. Provide labeled controls and reachable actions on phones.
+2. Keep the three real quote display modes. The **Visa på offert** switch controls row detail only. Detailed shows eligible lines. Switching off returns to summary or the prior text-only mode. The section title remains and totals are unchanged. Persist only with **Spara sektion**.
+3. Display the actual section total and the existing net, VAT and gross totals. There is no authoritative cost aggregate, margin projection or cross-section command for this control. Limit selection to supported row actions. Preserve drag and keyboard order, source permissions, loading, review and all tax and pricing behavior.
+
 ## Owner refinement · 16 December 2026 · PR #168
 
 DOT-KALKYL-DESIGN-REFINEMENT-20261216-01 targets **Jobb → PRJ-2026-0184, Byte av alla armaturer → Kalkyl**, populated, on the full-width selected job. Use `docs/design/claude-design/v1/handoff/Verksamhetssystem.dc.html` at 657–703, 784–989 and 8496–8513 with the sibling Table and Metric sources. The previous narrow card and three steps missed the reference.
@@ -133,7 +141,7 @@ For the owner refinement, compare the full strip with the assigned view. The unf
 
 - `src/components/jobs/JobWorkspaceShell.tsx:192` — `Planerad funktion` identifies planned steps before activation.
 - `src/components/calculations/CalculationEditor.tsx:489` — `kind="section"` supplies the calculation's section order and revision.
-- `src/components/calculations/SectionEditor.tsx:216` — `kind="row"` supplies only the rows of this section.
+- `src/components/calculations/SectionEditor.tsx:238` — `kind="row"` supplies only the rows of this section.
 - `src/components/calculations/ReorderGrip.tsx:53` — `function submit` refuses stale and invalid moves before handing the permutation to the editor operation.
 - `src/components/calculations/ReorderGrip.tsx:60` — `reorderTo` computes the same full permutation for keyboard and pointer input.
 - `tests/e2e/calculations/calculations.e2e.spec.ts:282` — `row grip and keyboard` checks persistence separately from another unsent price.
@@ -147,8 +155,11 @@ For the December amendment, compare the export’s selected calculation with the
 - `src/components/calculations/CalculationList.tsx:207` — `Inga träffar`: distinguishes filtered results and offers reset.
 - `src/components/calculations/CalculationEditor.tsx:437` — `hidden lg:block`: desktop metrics precede the full-width workspace.
 - `src/components/calculations/TotalsSummary.tsx:38` — `summary-net`: displays engine results in the responsive metric strip.
-- `src/components/calculations/SectionEditor.tsx:138` — `section-title`: keeps record identity separate from counts, sum and reorder controls.
-- `src/components/calculations/RowEditor.tsx:403` — `tabular-nums`: aligns pricing fields while retaining labeled inputs and associated errors.
+- `src/components/calculations/SectionEditor.tsx:155` — `section-title`: keeps record identity separate from counts, sum and reorder controls.
+- `src/components/calculations/SectionEditor.tsx:182` — `role="switch"` changes row detail using the three existing display modes. The named select still submits the precise mode.
+- `src/components/calculations/CalculationGrid.module.css:74` — `min-width: 916px` aligns the grip, columns and labels to each editor’s available width.
+- `src/components/calculations/RowEditor.tsx:187` — `const showDetails` opens invalid controls before focus. Closing the panel leaves draft inputs mounted.
+- `src/components/calculations/RowEditor.tsx:410` — `tabular-nums`: aligns pricing fields while retaining labeled inputs and associated errors.
 - `src/components/calculations/CalculationEditor.tsx:355` — `min-h-control-lg min-w-control-lg`: loaded return link retains a 44px target.
 - `src/components/calculations/CalculationWorkspace.tsx:67` — `min-h-control-lg min-w-control-lg`: failed-read return link retains a 44px target.
 - `src/components/calculations/CalculationWorkspace.tsx:90` — `min-h-control-lg min-w-control-lg`: not-found return link retains a 44px target.
@@ -157,15 +168,15 @@ For the December amendment, compare the export’s selected calculation with the
 
 Existing FormErrorSummary already supports field links, so callers supply their real errors rather than adding another summary primitive. Corrections #6/#7 target the genuine fixed-price checkbox by unique ID while preserving its same-name hidden companion and submitted semantics; associated errors enable the guarded focus path. Correction #9 enlarges the existing associated row label without changing selection. The native confirmation retains Cancel entry, Escape, trigger restoration and its unique consequence description (#10). Hosted evidence exposed endpoint wrapping failure; the corrective handler wraps only Tab from Confirm and Shift+Tab from Cancel, preserving native modal behavior and all original focus assertions (AC4/AC5). Its new-candidate behavior remains unverified.
 
-- `src/components/calculations/RowEditor.tsx:377` — `fieldErrors={mine ? state.fieldErrors : undefined}`: exposes actual correction links.
+- `src/components/calculations/RowEditor.tsx:384` — `fieldErrors={mine ? state.fieldErrors : undefined}`: exposes actual correction links.
 - `src/components/calculations/CalculationList.tsx:345` — `Validation focus`: High correction #5 limits focus to the still-current submitted draft and focus owner; presentation-only request capture and blur cleanup are below.
-- `src/components/calculations/SectionEditor.tsx:85` — `const dialog`: opens native confirmation and retains its invoking trigger.
-- `src/components/calculations/SectionEditor.tsx:286` — `onKeyDown`: wraps only the two local keyboard endpoints.
-- `src/components/calculations/SectionEditor.tsx:296` — `role="alertdialog"`: names the existing section-removal decision.
+- `src/components/calculations/SectionEditor.tsx:86` — `const dialog`: opens native confirmation and retains its invoking trigger.
+- `src/components/calculations/SectionEditor.tsx:312` — `onKeyDown`: wraps only the two local keyboard endpoints.
+- `src/components/calculations/SectionEditor.tsx:322` — `role="alertdialog"`: names the existing section-removal decision.
 - `src/components/calculations/TaxSettingsPanel.tsx:202` — `[genuineFixedPriceControlId]`: summary correction resolves the visible checkbox by ID.
 - `src/components/calculations/TaxSettingsPanel.tsx:404` — `aria-describedby`: links the invalid checkbox to its unique inline error.
 - `src/components/calculations/TaxSettingsPanel.tsx:465` — `min-h-control-lg`: associated row labels retain 44px targets.
-- `src/components/calculations/SectionEditor.tsx:299` — `aria-describedby={archiveConsequenceId}`: exposes the removal consequence as the dialog description.
+- `src/components/calculations/SectionEditor.tsx:325` — `aria-describedby={archiveConsequenceId}`: exposes the removal consequence as the dialog description.
 - `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:391` — `E35-8-T-focus-dialog`: retains wrap, description, Escape, restoration and persisted-row assertions.
 
 ### Protected departure — High fix author
@@ -202,22 +213,22 @@ The loading case installs its selected-detail hold before list mount, requires a
 The passive observer reuses the first held post-input non-prefetch Request selected by the existing case and compares terminal events by object identity. It records only this client's order, real post-input main-frame commits and bounded failure categories; no terminal event grants assertion credit. The pre-cleanup snapshot is copied before release/teardown, cleanup-only events stay separate, and own listeners remain until the existing client-settlement collection attempt ends. Main-frame observation covers commits only, not navigation starts or an inferred fallback cause. Offline extracted-source checks exercise observer boundaries; actual event delivery remains UNRUN.
 
 - `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:8` — `import { createRoleAwarePhaseAFixture`: binds four existing facade functions without a dynamic namespace.
-- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1406` — `E35-8-T-loading`: requires actual request correlation, retained identity and owned-route release.
-- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1115` — `E35-8-T-revoked`: guards local targets before lazy isolated provisioning and exact membership mutation.
-- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1250` — `const operationId`: correlates server rejection with the real rendered editor submission.
-- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1323` — `Restoration precedes cleanup`: restores business state before owned proof/entity/facade cleanup and absence verification.
-- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1252` — `expect(JSON.parse(fields("expected")))`: compares actual original payload against preserved baseline.
-- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1606` — `const rendered`: starts the unchanged detail and golden-total assertion sequence.
-- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1620` — `same response.finished terminal`: requires the same actual response to finish successfully.
-- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1624` — `matching detail render sequence at bounded terminal settlement`: copies observed render status when the bounded terminal assertion settles.
-- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1628` — `const branches`: collects both mandatory branch outcomes and fails either rejection.
-- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1641` — `remove exact owned handler`: unroutes before owned-page closure and retains cleanup errors.
-- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1456` — `request !== exactRequest`: excludes every other Request, including the same URL.
-- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1474` — `const committed`: filters pre-input and child-frame commits.
-- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1501` — `preCleanup = snapshot(false)`: copies evidence before cleanup begins.
-- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1656` — `passiveLoading.detach()`: removes own observers after client collection.
-- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1322` — `SERVER_OUTCOME_UNKNOWN`: prevents client termination from claiming authorization rejection.
-- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1377` — `actual known pool close`: attempts real closure and preserves pending versus settled truth.
+- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1407` — `E35-8-T-loading`: requires actual request correlation, retained identity and owned-route release.
+- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1116` — `E35-8-T-revoked`: guards local targets before lazy isolated provisioning and exact membership mutation.
+- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1251` — `const operationId`: correlates server rejection with the real rendered editor submission.
+- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1324` — `Restoration precedes cleanup`: restores business state before owned proof/entity/facade cleanup and absence verification.
+- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1253` — `expect(JSON.parse(fields("expected")))`: compares actual original payload against preserved baseline.
+- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1607` — `const rendered`: starts the unchanged detail and golden-total assertion sequence.
+- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1621` — `same response.finished terminal`: requires the same actual response to finish successfully.
+- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1625` — `matching detail render sequence at bounded terminal settlement`: copies observed render status when the bounded terminal assertion settles.
+- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1629` — `const branches`: collects both mandatory branch outcomes and fails either rejection.
+- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1642` — `remove exact owned handler`: unroutes before owned-page closure and retains cleanup errors.
+- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1457` — `request !== exactRequest`: excludes every other Request, including the same URL.
+- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1475` — `const committed`: filters pre-input and child-frame commits.
+- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1502` — `preCleanup = snapshot(false)`: copies evidence before cleanup begins.
+- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1657` — `passiveLoading.detach()`: removes own observers after client collection.
+- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1323` — `SERVER_OUTCOME_UNKNOWN`: prevents client termination from claiming authorization rejection.
+- `tests/e2e/calculations/calculation-editor-design.e2e.spec.ts:1378` — `actual known pool close`: attempts real closure and preserves pending versus settled truth.
 
 ### Distinct denial, quote readiness with warnings and real read failure — additive test author
 
