@@ -24,7 +24,16 @@ context:
   - ../RETROSPECTIVE.md
 ---
 
-## Owner follow-up · 16 December 2026 · Shared shell after #123
+## Owner correction · 16 December 2026, 15:54 · Shared shell
+
+The previous Preview was declined. This amendment supersedes the earlier top bar, fixed positions, grouping and automatic-only rail requirements. The dashboard content and page-owned actions stay unchanged.
+
+1. Follow the signed-in Översikt (`oversikt`, `/dashboard`) and Jobb (`projekt`, `/jobs`) states of Claude v1 `docs/design/claude-design/v1/handoff/Verksamhetssystem.dc.html` lines 21–27, 66–78, 192–214, 9560–9569 and 10124–10144, with `design-system-source/components/navigation/SidebarNav.jsx`. Remove the horizontal desktop header. Use the KOPPLAS mark, 248px sidebar, 64px rail, edge chevron, white active surface, yellow inset marker, 16px line icons and compact rows. Keep current-page semantics and accessible names in both states.
+2. Present only supplied destinations. Put overview and work first, customers and remaining live registers under Register, and administration, settings and sign-out under KOPPLAS. Keep authorized production-only links and functional names. The example chat, enquiries, invoices, identities and counts confer no access. Introduce no new inactive destinations.
+3. Use server-resolved tenant and user in the footer and retain reachable profile, sign-out and notifications on every viewport. Show yellow unread counts only for matching supplied routes in the existing personal bell window (latest 100), using the same read and acknowledgement state. These are not business totals. No second feed, new permission or invented badge.
+4. Support keyboard collapse and expansion, rail labels on focus and hover, and the existing compact phone controls and named drawer at 360×640 with focus containment, Escape and focus return. Preserve the skip link, page actions, account links, sign-out failure and retry, and permission checks. Check the real role-specific destinations and account controls. Rasmus reviews the resulting Preview on desktop and phone before acceptance.
+
+## Owner follow-up · 16 December 2026 · Shared shell after #123 (historical)
 
 Use Claude Design v1 in `docs/design/claude-design/v1/handoff/` for this presentation change. Keep the completed story and its evidence below as history.
 
@@ -528,25 +537,29 @@ Historical checkpoint: development completion was blocked pending corrected runt
 
 ## Suggested Review Order
 
-Author: `/root/build/author` (presentation and earlier trail), with sensitive-test and current owned-capture decisions/trail by `/root/build/sensitive_author`.
-Final provisional metadata refresh after actual P6/P8 and retrospective, retaining clean37b execution/custody/initial acceptance; original recorded baseline remains `084bda7cac4315e70a4346d2d0f5549cda6328d6`. Current AppShell SHA-256 remains `3ca754a3dffdad94f85028384ecbd24b21454fba407878fc691460a81bbea8df`; current test SHA-256 is `171ab9d9bb4fc76cae268f212abe532d1d26bd4692d5781e5dc8c0b7f243816e`. Historical failures remain intact. Latest native37b execution passed79/79 including all original15 and new12 retry0, with31 custody-eligible originals. The own-profile admission correctly exercises healthy-empty My Day without assertion relaxation. Initial complete-package owner acceptance binds clean37b/digest only; the final metadata head requires fresh proof.
+Current shell amendment by the 35.5 UI author. The evidence below for earlier snapshots remains historical. Current functional checks and the owner's Preview review are separate.
 
 ### Responsive presentation preserves supplied navigation
 
-Contiguous named sections group only received items, retaining order and ordinary destinations; visible micro-labels use paragraphs to avoid competing with domain headings. Existing tokens supply geometry, the header grows for failure alerts, and actual notification anchors gain the same 44px target floor as buttons.
+Check that the primary group precedes Register and KOPPLAS, that the role-specific link set stays intact and that the rail, drawer and sidebar expose the same destinations. Compare the company and account footer against the server-provided context.
 
-- `src/components/app-shell/AppShell.tsx:89` — `<p className=`: preserves visible grouping without a duplicate domain heading.
-- `src/components/app-shell/AppShell.tsx:274` — `gap-y-1`: conserves phone workspace height without changing domain chrome.
-- `src/components/app-shell/AppShell.tsx:309` — `[&_a]:min-h-11`: sizes notification anchors without changing their handlers.
-- `src/components/app-shell/AppShell.tsx:314` — `lg:right-0`: anchors profile to the responsive utility row.
+- `src/components/app-shell/AppShell.tsx:34` — `navigationSection` groups supplied links without creating any.
+- `src/components/app-shell/AppShell.tsx:169` — `toggleSidebar` changes the presentation preference only.
+- `src/components/app-shell/AppShell.tsx:294` — `<header` keeps one responsive landmark for the sidebar and phone controls.
+- `src/components/app-shell/SignOutButton.tsx:30` — `handleSignOut` still requires server-confirmed sign-out before navigation.
+- `src/components/notifications/NotificationBell.tsx:47` — `const markRead` reconciles failed acknowledgement for both bell and badges.
+- `src/components/notifications/notification-presentation.ts:31` — `unreadByNavigation` maps each unread item to one supplied path.
+- `tests/unit/components/notifications/notification-presentation.test.ts:83` — `35.5 sidebar counts` covers the personal window and most specific destination.
+- `tests/unit/components/notifications/notification-presentation.test.ts:98` — `35.5 sidebar omits` guards against unsupplied routes and false matches.
 
 ### Existing drawer and downstream decisions remain decisive
 
-Reuse the existing named modal lifecycle, focus trap, explicit restoration and resize scroll cleanup. The shell still supplies ordinary links to downstream capture-phase draft guards; source inspection establishes that reuse; required ordinary browser80passed at the qualified candidate-identical tree, without claiming unlisted exhaustive Jobs cases.
+Check keyboard return, wrapped Tab, resize scroll cleanup and the existing capture-phase protection on ordinary links.
 
-- `src/components/app-shell/AppShell.tsx:172` — `const closeDrawer`: restores the existing trigger.
-- `src/components/app-shell/AppShell.tsx:205` — `const onDrawerKeyDown`: retains Escape and wrapped Tab behavior.
-- `src/components/app-shell/AppShell.tsx:369` — `aria-modal="true"`: preserves named modal composition.
+- `src/components/app-shell/AppShell.tsx:205` — `const closeDrawer` restores the existing trigger.
+- `src/components/app-shell/AppShell.tsx:238` — `const onDrawerKeyDown` retains Escape and wrapped Tab behavior.
+- `src/components/app-shell/AppShell.tsx:343` — `aria-describedby` exposes the current tenant and user with the profile control.
+- `src/components/app-shell/AppShell.tsx:392` — `aria-modal="true"` preserves named modal composition.
 - `src/components/jobs/JobCardForm.tsx:103` — `document.addEventListener`: unchanged capture-phase protected-link guard.
 
 ### Owned originals require strict identity retirement

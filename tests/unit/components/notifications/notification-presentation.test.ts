@@ -6,6 +6,7 @@ import {
   formatNotificationScanStatus,
   formatUnreadNotificationCount,
   sortLatestNotificationItems,
+  unreadByNavigation,
   type NotificationPresentationItem,
 } from "@/components/notifications/notification-presentation";
 
@@ -77,4 +78,25 @@ test("[P1] 13.2-UNIT-002: scan-status copy is truthful for hidden, never, failed
   assert.equal(formatNotificationScanStatus({ kind: "failed" }), "Senaste skanning misslyckades. Försök igen senare.");
   assert.equal(formatNotificationScanStatus({ kind: "elapsed", elapsedMinutes: 0 }), "Senaste skanning: mindre än en timme sedan.");
   assert.equal(formatNotificationScanStatus({ kind: "elapsed", elapsedMinutes: 121 }), "Senaste skanning: Skannad för 2 tim sedan.");
+});
+
+test("[P0] 35.5 sidebar counts unread items only against the most specific supplied destination", () => {
+  const navigation = [{ href: "/quotes" }, { href: "/quotes/archive" }];
+  assert.deepEqual([...unreadByNavigation([], navigation)], []);
+  assert.deepEqual([...unreadByNavigation([item()], [])], []);
+  const rows = [
+    item({ route: "/quotes" }),
+    item({ route: "/quotes/quote-2?tab=events#latest" }),
+    item({ route: "/quotes/archive?view=mine" }),
+    item({ route: "/quotes/archive/older" }),
+    item({ route: "/quotes/archive-more" }),
+    item({ readAt: "2026-09-23T11:00:00.000Z" }),
+  ];
+  assert.deepEqual([...unreadByNavigation(rows, navigation)], [["/quotes", 3], ["/quotes/archive", 2]]);
+});
+
+test("[P0] 35.5 sidebar omits unsupplied, prefix-only and non-local notification destinations", () => {
+  const routes = ["/jobs/1", "/quotes-other", "/quotes/../jobs", "/quotes/%2e%2E/jobs",
+    "https://example.invalid/quotes", "//example.invalid/quotes", "/\\example.invalid/quotes"];
+  assert.deepEqual([...unreadByNavigation(routes.map(route => item({ route })), [{ href: "/quotes" }])], []);
 });
