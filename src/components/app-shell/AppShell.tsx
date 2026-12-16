@@ -51,6 +51,20 @@ function navigationSection(href: string): string {
   return "Dokument";
 }
 
+// Visible mark from the supplied Claude Design v1 shell, without export metadata.
+function ShellBrand({ rail = false }: { rail?: boolean }) {
+  return (
+    <span className="flex min-w-0 items-center gap-[9px] text-ink">
+      <svg aria-hidden="true" viewBox="0 0 542 542" className="size-[30px] shrink-0 fill-current">
+        <path d="M428.75,0H113.25C50.7,0,0,50.7,0,113.25v315.5c0,62.55,50.7,113.25,113.25,113.25h315.5c62.55,0,113.25-50.7,113.25-113.25V113.25c0-62.55-50.7-113.25-113.25-113.25ZM200.02,453.62c0,9.81-7.95,17.77-17.77,17.77h-51.02c-9.81,0-17.77-7.95-17.77-17.77v-151.36c0-9.81,7.95-17.77,17.77-17.77h51.02c9.81,0,17.77,7.95,17.77,17.77v151.36ZM200.02,235.32c0,9.81-7.95,17.77-17.77,17.77h-51.02c-9.81,0-17.77-7.95-17.77-17.77V85.11c0-9.81,7.95-17.77,17.77-17.77h51.02c9.81,0,17.77,7.95,17.77,17.77v150.21ZM253.56,224.7l97.44-146.16c3.3-4.95,8.85-7.92,14.8-7.91l62.84.06c14.37.01,22.78,16.19,14.53,27.96l-102.29,145.95c-3.32,4.73-8.73,7.55-14.5,7.57l-57.99.15c-14.21.04-22.71-15.8-14.83-27.62ZM428.94,465.78l-62.9.06c-5.91,0-11.44-2.93-14.75-7.83l-97.62-144.76c-7.88-11.68.32-27.44,14.41-27.7l58.37-1.06c5.91-.11,11.48,2.73,14.87,7.57l102.15,145.76c8.25,11.77-.16,27.95-14.53,27.96Z" />
+      </svg>
+      <span className={`truncate text-[26px] font-semibold uppercase leading-none tracking-[-0.022em] ${rail ? "max-lg:sr-only" : ""}`}>
+        Kopplas
+      </span>
+    </span>
+  );
+}
+
 function NavLinks({
   variant,
   pathname,
@@ -72,8 +86,8 @@ function NavLinks({
   return (
     <div className="space-y-4">
       {sections.map((section, index) => <section key={`${section.label}-${index}`} aria-label={section.label}>
-        <p className={`px-3 pb-2 text-micro font-medium uppercase text-text-tertiary ${variant === "sidebar" ? "hidden lg:block" : "block"}`}>{section.label}</p>
-        <ul className="flex flex-col gap-1">
+        <p className={`px-ds-5 pb-ds-3 text-micro font-medium uppercase text-text-tertiary ${variant === "sidebar" ? "hidden lg:block" : "block"}`}>{section.label}</p>
+        <ul className="flex flex-col gap-px">
       {section.items.map((item) => {
         const active = isActive(pathname, item.href);
         return (
@@ -86,15 +100,17 @@ function NavLinks({
               // accessible name there. The drawer always shows its text label.
               aria-label={variant === "sidebar" ? item.label : undefined}
               className={[
-                "group/navlink relative flex min-h-control-lg items-center gap-3 rounded-control py-2 pl-3 pr-3 text-label motion-safe:transition-colors motion-safe:duration-[var(--duration-feedback)] motion-reduce:transition-none",
-                "border-l-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
-                // Active state must NOT rely on color alone (UX-DR4/36): left border + bold weight.
+                "group/navlink relative flex min-h-control-lg items-center gap-ds-5 rounded-control py-ds-3 pr-ds-5 text-label motion-safe:transition-colors motion-safe:duration-[var(--duration-feedback)] motion-reduce:transition-none",
+                "focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
+                variant === "sidebar" ? "max-lg:justify-center max-lg:px-0 lg:pointer-fine:min-h-control-md" : "",
+                // Keep both a distinct marker shape and font weight alongside aria-current.
                 active
-                  ? "border-ink bg-selected font-semibold text-text-primary"
-                  : "border-transparent font-normal text-text-secondary hover:bg-hover",
+                  ? "bg-page pl-[18px] font-semibold text-text-primary"
+                  : "pl-ds-5 font-normal text-text-secondary hover:bg-hover",
               ].join(" ")}
             >
-              <NavIcon paths={item.iconPaths} className="size-6 shrink-0" />
+              {active && <span aria-hidden="true" className="absolute left-[7px] h-[18px] w-[3px] bg-signal forced-colors:border-l-[3px]" />}
+              <NavIcon paths={item.iconPaths} className="size-ds-6 shrink-0" />
               <span className={variant === "sidebar" ? "hidden lg:inline" : "inline"}>
                 {item.label}
               </span>
@@ -241,14 +257,9 @@ export function AppShell({
 
       <div className="flex min-h-screen w-full bg-page text-text-primary">
         {/* Persistent sidebar (lg) / icon rail (md). Hidden below md. */}
-        <aside className="hidden shrink-0 flex-col border-r border-border-subtle bg-sunken md:flex md:w-16 lg:w-sidebar">
-          <div className="flex h-topbar items-center border-b border-border-subtle px-3">
-            <span className="truncate font-semibold text-text-primary">
-              <span className="lg:hidden" aria-hidden="true">
-                K
-              </span>
-              <span className="hidden lg:inline">Kopplas</span>
-            </span>
+        <aside className="hidden shrink-0 flex-col border-r border-border-default bg-sunken md:flex md:w-16 lg:w-sidebar">
+          <div className="flex h-topbar shrink-0 items-center justify-center px-ds-6 lg:justify-start">
+            <ShellBrand rail />
           </div>
           {/* No `overflow-y-auto` below lg: the md icon-rail tooltip is positioned
               `left-full` (outside the 64px rail), and a scroll container would clip it
@@ -260,7 +271,7 @@ export function AppShell({
 
         {/* Content column: top bar + main. */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-subtle bg-page px-4 py-2 lg:flex-nowrap lg:gap-3 lg:px-6 lg:py-0">
+          <header className="flex min-h-topbar shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-default bg-page px-4 py-2 lg:flex-nowrap lg:gap-ds-6 lg:px-gutter lg:py-0">
             <button
               ref={hamburgerRef}
               type="button"
@@ -286,7 +297,7 @@ export function AppShell({
 
             {/* Page-title region (chrome context, not the page heading). */}
             <div className="min-w-0 flex-1">
-              <p className="break-words text-ds-15 font-medium text-text-primary">{pageTitle}</p>
+              <p className="break-words text-section font-medium text-text-primary">{pageTitle}</p>
             </div>
 
             {/* Tenant/user region (Story 2.1, Task 4 — resolves the deferred top-bar item).
@@ -358,10 +369,10 @@ export function AppShell({
             aria-modal="true"
             aria-label="Huvudmeny"
             onKeyDown={onDrawerKeyDown}
-            className="absolute inset-y-0 left-0 flex w-72 max-w-[calc(100%-2rem)] flex-col bg-page shadow-xl"
+            className="absolute inset-y-0 left-0 flex w-72 max-w-[calc(100%-2rem)] flex-col bg-sunken shadow-sheet"
           >
-            <div className="flex min-h-14 shrink-0 items-center justify-between border-b border-border-subtle px-4">
-              <span className="font-semibold text-text-primary">Kopplas</span>
+            <div className="flex min-h-topbar shrink-0 items-center justify-between gap-ds-4 px-ds-6">
+              <ShellBrand />
               <button
                 ref={closeButtonRef}
                 type="button"
