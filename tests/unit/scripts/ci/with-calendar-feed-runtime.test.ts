@@ -4136,6 +4136,78 @@ function reconcileAudit(report: ReturnType<typeof auditReport>) {
   return report;
 }
 
+// Archive 16972791030 counts the leading "." in depth 5. The other advisory is a
+// synthetic, distinct review for the same module, with a different path and ID.
+function mixedAuditActions() {
+  const report = auditReport();
+  const seed = report.advisories["1193683"];
+  const update = { id: 1253088, path: ".>eslint-config-next>eslint-import-resolver-typescript>is-bun-module>semver", dev: false, optional: false, bundled: false };
+  const review = { ...update, id: 1253089, path: ".>other>semver" };
+  report.advisories = {};
+  for (const { id, path } of [update, review]) {
+    report.advisories[id] = { ...seed, id, module_name: "semver", severity: "moderate", findings: [{ version: "7.8.5", paths: [path] }] };
+  }
+  reconcileAudit(report);
+  report.actions = [
+    { action: "update", module: "semver", resolves: [update], target: "7.8.6", depth: 5 },
+    { action: "review", module: "semver", resolves: [review] },
+  ];
+  return report;
+}
+
+test("pnpm update and review may share a module with distinct complete resolutions", () => {
+  const report = mixedAuditActions();
+  const result = runAuditPolicy(report, 1, auditExpiry + 1, {});
+  assert.equal(result.outcome, "ordinary-high-gate");
+  assert.equal(result.counts.moderate, 2);
+  report.actions.reverse();
+  assert.equal(runAuditPolicy(report).outcome, "ordinary-high-gate");
+  assert.throws(() => runAuditPolicy(report, 0), /exit-report-conflict/);
+});
+
+test("pnpm rejects malformed updates, duplicate actions and missing or overlapping resolutions", () => {
+  for (const patch of [
+    { action: "install" }, { extra: true }, { depth: 0 }, { depth: 4 }, { depth: 6 }, { depth: "5" }, { depth: 5.5 },
+    { target: "7.8" }, { target: "07.8.6" }, { target: "7.8.6-beta" }, { target: "7.8.6+build" },
+    { target: "^7.8.6" }, { target: "9007199254740992.0.0" }, { target: 7 }, { resolves: [] },
+  ]) {
+    const report = mixedAuditActions();
+    Object.assign(report.actions[0], patch);
+    assert.throws(() => runAuditPolicy(report), /schema-refused/);
+  }
+  for (const field of ["target", "depth"]) {
+    const report = mixedAuditActions();
+    delete report.actions[0][field];
+    assert.throws(() => runAuditPolicy(report), /schema-refused/);
+  }
+  const missing = mixedAuditActions();
+  missing.actions.shift();
+  assert.throws(() => runAuditPolicy(missing), /actions-incomplete/);
+  const overlap = mixedAuditActions();
+  overlap.actions[1].resolves.push(overlap.actions[0].resolves[0]);
+  assert.throws(() => runAuditPolicy(overlap), /schema-refused/);
+  const duplicate = mixedAuditActions();
+  Object.assign(duplicate.actions[1], { action: "update", depth: 3, target: "7.8.6" });
+  assert.throws(() => runAuditPolicy(duplicate), /schema-refused/);
+  const mismatch = mixedAuditActions();
+  mismatch.actions[0].module = mismatch.advisories[1253088].module_name = "other";
+  assert.throws(() => runAuditPolicy(mismatch), /schema-refused/);
+});
+
+test("update recommendations never waive High or Critical findings or extend the historical review exception", () => {
+  for (const severity of ["high", "critical"]) {
+    const report = mixedAuditActions();
+    report.advisories[1253088].severity = severity;
+    report.metadata.vulnerabilities.moderate--;
+    report.metadata.vulnerabilities[severity]++;
+    assert.throws(() => runAuditPolicy(report), /other-high-critical-refused/);
+  }
+  const report = auditReport();
+  Object.assign(report.actions[0], { action: "update", depth: 2, target: "1.2.3" });
+  assert.throws(() => runAuditPolicy(report, 1, auditExpiry - 1), /exception-actions-refused/);
+  assert.throws(() => runAuditPolicy(auditReport(), 1, auditExpiry), /expired-or-clock/);
+});
+
 test("temporary audit actual classifier accepts only the approved unexpired copies and preserves raw native failure meaning", () => {
   const result = runAuditPolicy();
   assert.equal(result.outcome, "qualified-under-exception"); assert.equal(result.nativeExitCode, 1);
