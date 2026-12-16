@@ -64,9 +64,11 @@ async function signIn(page: Page, credentials: { email: string; password: string
   await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
 }
 async function selectTab(page: Page, name: TabName) {
-  const tab = page.getByRole("tab", { name, exact: true });
-  // Replaceable mobile composition: overflow retains the same accessible tab names.
-  if (!await tab.isVisible()) await page.getByRole("button", { name: "Mer", exact: true }).click();
+  // Only a mounted workspace can distinguish mobile overflow from a pending stream.
+  const views = page.getByRole("tablist", { name: "Jobbets vyer", exact: true });
+  await ready(views);
+  const tab = views.getByRole("tab", { name, exact: true });
+  if (!await tab.isVisible()) await views.getByRole("button", { name: "Mer", exact: true }).click();
   await tab.click();
   await expect(tab).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("tabpanel", { name, exact: true })).toBeVisible();

@@ -74,21 +74,22 @@ async function signIn(page: Page, credentials: Credentials, expectedLanding: "/d
   await submit.click();
   await expect(page).toHaveURL(expectedLanding === "/my-day" ? /\/my-day$/ : /\/dashboard$/);
 }
-/** Pick by the observed exact tuple, not order/CSS; CRM contains three real anchors. */
+/** Wait for the exact source tuple, even when other links have streamed first. */
 async function entry(page: Page, source: Source): Promise<Locator> {
   await openSourcePanel(page, source);
-  for (const anchor of await page.getByRole("link", { name: LINK_NAME, exact: true }).all()) {
-    const value = await anchor.getAttribute("href");
-    if (value && tupleMatches(new URL(value, page.url()), source)) return anchor;
-  }
-  throw new Error("Expected real panel entry for " + source.ownerType + " source");
+  const anchor = page.getByRole("link", { name: LINK_NAME, exact: true })
+    .and(page.locator(`a[href="${href(source)}"]`));
+  await expect(anchor).toBeVisible();
+  return anchor;
 }
 /** Existing Jobs file panel is mounted in the real Filer tab, not Översikt. */
 async function openSourcePanel(page: Page, source: Source): Promise<void> {
   if (source.ownerType !== "job") return;
-  const files = page.getByRole("tab", { name: "Filer", exact: true });
+  const views = page.getByRole("tablist", { name: "Jobbets vyer", exact: true });
+  await hydrated(views);
+  const files = views.getByRole("tab", { name: "Filer", exact: true });
   if (!await files.isVisible()) {
-    const more = page.getByRole("button", { name: "Mer", exact: true });
+    const more = views.getByRole("button", { name: "Mer", exact: true });
     await hydrated(more); await more.click();
   }
   await hydrated(files);
@@ -460,6 +461,8 @@ test.describe("Story 20.3 context authority — context navigation", () => {
         await expect(page).toHaveURL(url => tupleMatches(url, ref));
         await expect(page.getByTestId("documents-context-root")).toHaveAttribute("href", "/files");
         await page.goto(ref.route);
+        // An empty Suspense fallback cannot establish absence after revocation.
+        if (owner === "calculation") await expect(page.getByTestId("calculation-not-found")).toBeVisible();
         const hrefs = await page.getByRole("link", { name: LINK_NAME, exact: true }).evaluateAll(elements => elements.map(element => element.getAttribute("href")));
         expect(hrefs.some(value => value !== null && tupleMatches(new URL(value, page.url()), ref))).toBe(false);
       });

@@ -28,18 +28,33 @@ export function JobWorkspaceShell({header, tabs, panels, actions, canBook, direc
 }) {
   const search = useSearchParams();
   const workspaceRef = useRef<HTMLElement>(null);
+  const directoryRef = useRef<HTMLDivElement>(null);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   useLayoutEffect(() => {
     const desktop = window.matchMedia("(min-width: 640px)");
+    const wide = window.matchMedia("(min-width: 1024px)");
     const disclose = () => {if (detailsRef.current) detailsRef.current.open = desktop.matches;};
+    let frame = 0;
     const resize = () => {
-      disclose();
-      // Reflowing the directory above a selected job must not strand the active panel below the viewport.
-      if (workspaceRef.current?.contains(document.activeElement)) workspaceRef.current.scrollIntoView({block: "start"});
+      // Both breakpoints may change at once. Wait for the filters to reflow,
+      // without relying on a tab keeping focus after the booking dialog closes.
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (!directoryRef.current?.contains(document.activeElement)) {
+          workspaceRef.current?.scrollIntoView({block: "start", inline: "nearest"});
+        }
+      });
     };
     disclose();
+    desktop.addEventListener("change", disclose);
     desktop.addEventListener("change", resize);
-    return () => desktop.removeEventListener("change", resize);
+    wide.addEventListener("change", resize);
+    return () => {
+      cancelAnimationFrame(frame);
+      desktop.removeEventListener("change", disclose);
+      desktop.removeEventListener("change", resize);
+      wide.removeEventListener("change", resize);
+    };
   }, []);
   // Both the selected work order and the independent job-dependencies pane can
   // have drafts, even while hidden. Same-job changes keep their existing guard.
@@ -75,7 +90,23 @@ export function JobWorkspaceShell({header, tabs, panels, actions, canBook, direc
   const contentRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (contentRef.current) contentRef.current.scrollTop = 0;
-  }, [selected, showCalculation]);
+    const directory = directoryRef.current;
+    const align = () => workspaceRef.current?.scrollIntoView({block: "start", inline: "nearest"});
+    // Scroll both the main container and the document on direct entry or tab
+    // change. Leave ordinary outer scrolling and the directory controls alone.
+    const frame = requestAnimationFrame(align);
+    // The directory can stream in after the job. Observe only its initial
+    // placeholder, never filter changes or the workspace's own dimensions.
+    const pending = directory?.querySelector('[aria-busy="true"]');
+    if (!directory || !pending) return () => cancelAnimationFrame(frame);
+    const observer = new MutationObserver(() => {
+      if (directory.contains(pending)) return;
+      observer.disconnect();
+      if (!directory.contains(document.activeElement)) align();
+    });
+    observer.observe(directory, {childList: true, subtree: true});
+    return () => { cancelAnimationFrame(frame); observer.disconnect(); };
+  }, [header.id, selected, showCalculation]);
   const tabRefs = useRef<Partial<Record<JobWorkspaceTab, HTMLButtonElement | null>>>({});
   const priority = tabs.slice(0, 3).map(tab => tab.id);
   function choose(id: JobWorkspaceTab) {
@@ -103,7 +134,7 @@ export function JobWorkspaceShell({header, tabs, panels, actions, canBook, direc
   }
   const overflow = more;
   return <div className="flex max-w-page-max min-w-0 flex-col gap-5">
-    {directory}
+    <div ref={directoryRef} className="flex min-w-0 flex-col gap-5">{directory}</div>
     <section ref={workspaceRef} data-testid="job-workspace" className="flex h-[calc(100dvh_-_2rem)] min-h-[500px] min-w-0 flex-col gap-3 overflow-hidden lg:h-[calc(100dvh_-_3rem)]">
     <header data-testid="job-workspace-header" className="group relative z-30 max-h-[40%] shrink-0 space-y-3 overflow-y-auto rounded-card border border-border-subtle bg-card py-4">
       <div className="flex flex-wrap items-center gap-3 border-l-2 border-ink px-4">

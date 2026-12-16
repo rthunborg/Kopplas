@@ -111,9 +111,11 @@ Start with the selected job and the authorized accepted version. Compare the sam
 
 - `src/app/(app)/jobs/[jobId]/page.tsx:48` — `const sources =` uses the resolved job and its accepted source, with the calculations route gate retained.
 - `src/components/jobs/JobList.tsx:383` — `aria-current` identifies the selected record while preserving the personal view.
-- `src/components/jobs/JobWorkspaceShell.tsx:141` — `job-stage-calculation` selects the linked editor without displacing other authorized panels.
+- `src/components/jobs/JobWorkspaceShell.tsx:38` — `const resize` realigns the selected job once after breakpoint reflow unless the directory has focus. Check the header after moving from desktop to 360×640.
+- `src/components/jobs/JobWorkspaceShell.tsx:97` — `const frame` positions the selected workspace on direct entry and tab changes, including when the preceding directory finishes loading later. The table remains reachable through normal page scrolling.
+- `src/components/jobs/JobWorkspaceShell.tsx:172` — `job-stage-calculation` selects the linked editor without displacing other authorized panels.
 - `src/components/jobs/WorkOrderPane.tsx:89` — `const protectedDraft` includes local changes, pending operations and recovery for each pane.
-- `src/components/jobs/JobWorkspaceShell.tsx:47` — `const protectOrders` protects either work-order pane on departure.
+- `src/components/jobs/JobWorkspaceShell.tsx:62` — `const protectOrders` protects either work-order pane on departure.
 - `src/components/calculations/CalculationEditor.tsx:138` — `const leaveJob` extends the editor's draft protection to surrounding job links.
 
 ### Connected list and editor composition
