@@ -29,6 +29,15 @@ followup_review_recommended: true
 
 # Story 35.8: Calculation Editor And Review
 
+## Owner amendment · 16 December 2026 · PR #168
+
+The previous Preview lacks the **Jobb → PRJ-2026-0184, Byte av alla armaturer → Kalkyl** workspace and remains unaccepted. In `docs/design/claude-design/v1/handoff/Verksamhetssystem.dc.html`, use the populated jobs table, selected job and active Kalkyl phase (`isProjekt` at 657–703, `fas1` at 784–989, phase styles at 8496 and columns at 9598). Follow the sibling `design-system-source/components/data/Table.jsx` and `components/core/Metric.jsx`.
+
+1. At `/jobs`, select an authorized job and keep the searchable, filterable table above the selection at `/jobs/[jobId]`. Retain personal scope and the existing job controls and tabs. Use the actual status, source quote number and planned date available in the list. The list supplies no phase, offered amount or creation date.
+2. Show **Översikt → Kalkyl → Offert** with a yellow active stage. Only enable the actual authorized calculation and source quote from the selected job. Keep unavailable stages neutral, distinguish read failure, and omit unsupported progress, lock and advance operations. Never guess a relationship from the customer.
+3. Reuse the guarded editor once, including server reads, save/cancel, review, tax, files, dirty navigation and mutation reconciliation. Preserve standalone calculation and direct job URLs. Stage changes retain mounted drafts. Indicate actual reads in the affected region with accessible loading feedback and keep failure/retry distinct from an empty result.
+4. For the new Preview, open **Jobb**, select an eligible job, compare the persistent table and **Kalkyl** stage with the populated export, then check row editing, return to **Översikt** and open the linked **Offert**. Verify real eligibility, unavailable states and Strict effects before owner OK. The prior editor-only comparison is historical.
+
 ## Owner amendment · 15 December 2026 · PR #168
 
 The visual target is **Jobb → PRJ-2026-0184, Byte av alla armaturer → Kalkyl**, populated, no rows selected. See `docs/design/claude-design/v1/handoff/Verksamhetssystem.dc.html` (`fas1`, lines 784–989, populated sections at 4684, phase selector at 8539) and the sibling `design-system-source/components/core/Metric.jsx`. Compare that state with **Kalkyler → open a populated calculation** at `/calculations/[calculationId]` on the exact Preview. Production keeps its own authorized record and route.
@@ -96,19 +105,30 @@ The bounded public source-review receipt is in the allocated story test-artifact
 Authors: presentation implementation author (gpt-6.1-sol Low); scoped AC5 navigation implementation/fix author, earlier hosted corrective author, native Forward witness author and earlier loading/isolated-revocation test author (gpt-6.1-sol High); current accepted-event sequence/fixture-import fix and additive state-capture author (gpt-6.1-sol High). Earlier authored visual/composition, protected-departure, keyboard, Forward and appended-case rationale is retained; the current author owns the two narrow test corrections, this additive denial/readiness/read-error capture batch and their factual bookkeeping. Current real-request proof repair author (gpt-6.1-sol High) owns only the loading post-capture witnesses, revoked original-POST pre-upstream gate, bounded client cleanup and truthful outcome bookkeeping. The finite loading branch-order author (gpt-6.1-sol High) owns only concurrent mandatory render/terminal assertions and exact-handler-before-page-close cleanup; all revoked and product behavior remains unchanged. The passive exact-request observer author (gpt-6.1-sol High) owns only bounded public-event evidence, the pre-cleanup snapshot and own observer lifecycle on checkpoint 01904f81843f187f5a6e0ec460dd07201e1d9c0b; strict assertions and runtime status remain unchanged.
 Refreshed for the finite three-file loading correction on state-only route a446cbc23d9c0a38cef4998da12b5d4342bb9090, based on actual 199a567cba6d0066ed34cbd4e90529da7951518f; new runtime remains UNRUN. Refreshed against the three-file uncommitted real-request proof delta on state-only routec21ae55ffc1a171a9c41fe6bb36888ab630931be, based on actualb67d4e40. The earlier additive capture delta was authored on state-only route1380d1b1e10b4e393c389aaad5c8ee9b77e5b510, preserving independently reviewed correction checkpointa609dbb2. The earlier accepted-event/import author delta used state-only route8fa4f5e9fd0cd5393e74b85a386249c607f414bb, based on actual42076f41. Earlier loading/revocation authoring used route359757d900395fbaf75b5d8aba643d7e266d8f28 after independently reviewed Forward checkpoint0e97197b. The retained Forward witness started at384af25f8f5fa2a19578f1c9fed7c6b6205b571a, based on reviewed candidate509d6faf958e5a9811a153ba0fb21899233f6cfa. Earlier presentation authoring used489ad4ae781db884352e64f7d9bb2a4abfdc2dca. Source/static checks establish no new-candidate runtime or completion proof.
 
+### Selected job and linked calculation
+
+Start with the selected job and the authorized accepted version. Compare the same job in Översikt and Kalkyl. Switching stage keeps the existing editors mounted. A newly created quote opens by explicit link in the job workspace so other unsaved work gets its normal departure warning. The standalone calculation retains automatic navigation. Check the linked and unavailable cases separately before owner review.
+
+- `src/app/(app)/jobs/[jobId]/page.tsx:48` — `const sources =` uses the resolved job and its accepted source, with the calculations route gate retained.
+- `src/components/jobs/JobList.tsx:383` — `aria-current` identifies the selected record while preserving the personal view.
+- `src/components/jobs/JobWorkspaceShell.tsx:141` — `job-stage-calculation` selects the linked editor without displacing other authorized panels.
+- `src/components/jobs/WorkOrderPane.tsx:89` — `const protectedDraft` includes local changes, pending operations and recovery for each pane.
+- `src/components/jobs/JobWorkspaceShell.tsx:47` — `const protectOrders` protects either work-order pane on departure.
+- `src/components/calculations/CalculationEditor.tsx:138` — `const leaveJob` extends the editor's draft protection to surrounding job links.
+
 ### Connected list and editor composition
 
 For the December amendment, compare the export’s selected calculation with the metric strip and row grid. Controls stack on phones with 44px targets. Local search filters only the already-authorized rows, preserving their original destination and identity; failed reads do not become empty/no-match results (AC1/AC4/AC6).
 
 - `src/components/calculations/CalculationList.tsx:54` — `const visibleRows`: filters current authorized title/customer projections.
 - `src/components/calculations/CalculationList.tsx:207` — `Inga träffar`: distinguishes filtered results and offers reset.
-- `src/components/calculations/CalculationEditor.tsx:417` — `hidden lg:block`: desktop metrics precede the full-width workspace.
+- `src/components/calculations/CalculationEditor.tsx:435` — `hidden lg:block`: desktop metrics precede the full-width workspace.
 - `src/components/calculations/TotalsSummary.tsx:38` — `summary-net`: displays engine results in the responsive metric strip.
 - `src/components/calculations/SectionEditor.tsx:136` — `section-title`: keeps record identity separate from counts, sum and reorder controls.
 - `src/components/calculations/RowEditor.tsx:403` — `tabular-nums`: aligns pricing fields while retaining labeled inputs and associated errors.
-- `src/components/calculations/CalculationEditor.tsx:336` — `min-h-control-lg min-w-control-lg`: loaded return link retains a 44px target.
-- `src/app/(app)/calculations/[calculationId]/page.tsx:66` — `min-h-control-lg min-w-control-lg`: failed-read return link retains a 44px target.
-- `src/app/(app)/calculations/[calculationId]/page.tsx:89` — `min-h-control-lg min-w-control-lg`: not-found return link retains a 44px target.
+- `src/components/calculations/CalculationEditor.tsx:353` — `min-h-control-lg min-w-control-lg`: loaded return link retains a 44px target.
+- `src/components/calculations/CalculationWorkspace.tsx:67` — `min-h-control-lg min-w-control-lg`: failed-read return link retains a 44px target.
+- `src/components/calculations/CalculationWorkspace.tsx:90` — `min-h-control-lg min-w-control-lg`: not-found return link retains a 44px target.
 
 ### Correction and existing confirmation focus
 
@@ -135,8 +155,8 @@ Mounted roots aggregate conservative dirty and protected-operation markers for o
 - `src/components/calculations/CalculationList.tsx:133` — `showCreate && createOperation.hasDraftChanges`: correction #3 exposes ordinary create dirtiness only while controls remain mounted, keeping operation protection independent.
 - `src/components/calculations/CalculationList.tsx:285` — `function confirmMatchingDraft`: existing revision equality is unchanged; marker exposure at the return does not alter it.
 - `src/components/calculations/CalculationList.tsx:384` — `const hasProtectedOperation`: separates pending/recovery/retained-handle protection from conservative draft state without changing authority.
-- `src/components/calculations/CalculationEditor.tsx:117` — `const confirmDeparture`: aggregates all mounted editor drafts, with owned-link capture and the single preview callback below.
-- `src/components/calculations/CalculationEditor.tsx:583` — `One mounted quote owner`: one quote controller and readiness report serve both layouts.
+- `src/components/calculations/CalculationEditor.tsx:119` — `const confirmDeparture`: aggregates all mounted editor drafts, with owned-link capture and the single preview callback below.
+- `src/components/calculations/CalculationEditor.tsx:601` — `One mounted quote owner`: one quote controller and readiness report serve both layouts.
 - `src/components/calculations/PreQuotePreview.tsx:103` — `createState.status`: once-per-confirmed-result automatic departure uses the aggregate root decision; the checked destination stays accessible after cancel.
 - `src/components/calculations/PreQuotePreview.tsx:203` — `const closing`: protects preview-form unmount before changing reviewed proof or visibility.
 

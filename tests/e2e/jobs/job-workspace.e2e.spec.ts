@@ -191,6 +191,35 @@ function cardAction(request: Request, jobId: string, title: string): Record<stri
   } catch { return null; }
 }
 
+// The acceptedJob seed uses calc.id on this exact accepted version. No edit,
+// save or extra seed is needed to exercise the authorized deep link.
+test("[P0] 35.8 accepted job opens its source calculation across reload and links its exact quote version", async ({ resourcePage: page }) => {
+  const { adminA, acceptedJob, calc } = JSON.parse(await readFile(resolve("tests/e2e/.auth/fixture.json"), "utf8")) as {
+    adminA: { email: string; password: string };
+    acceptedJob: { jobId: string; quoteId: string; sentVersionId: string };
+    calc: { id: string };
+  };
+  const jobPath = `/jobs/${acceptedJob.jobId}`;
+  const quotePath = `/quotes/${acceptedJob.quoteId}/versions/${acceptedJob.sentVersionId}`;
+  await signIn(page, adminA);
+  await page.goto("/jobs");
+  await page.locator(`a[data-testid="job-row"][href="${jobPath}"]`).click();
+  await expect(page).toHaveURL(jobPath);
+  const stage = page.getByTestId("job-stage-calculation");
+  await ready(stage);
+  await stage.click();
+  const checkSelectedSource = async () => {
+    await expect(page).toHaveURL(`${jobPath}?tab=calculation`);
+    await expect(stage).toHaveAttribute("aria-current", "step");
+    const panel = page.locator('[data-testid="job-calculation-panel"]:not([hidden])');
+    await expect(panel.getByTestId("calculation-header").locator('input[name="id"]')).toHaveValue(calc.id);
+    await expect(page.getByTestId("job-stage-quote")).toHaveAttribute("href", quotePath);
+  };
+  await checkSelectedSource();
+  await page.reload();
+  await checkSelectedSource();
+});
+
 // playwright-utils deviation: resourcePage is the project's existing guard-owned browser attachment.
 test.describe("Story 16.5 essential job workspace", () => {
   test("[P0] 16.5-E01 manager desktop keeps real header/overview and all five consumers, shared job file and server-confirmed edit across reload", async ({ resourcePage: page }) => {

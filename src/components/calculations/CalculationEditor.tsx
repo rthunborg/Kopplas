@@ -82,7 +82,9 @@ export function CalculationEditor({
   previewQuoteCaptureDate,
   reviewedSnapshotDigest,
   filesPanel,
+  inJob = false,
 }: {
+  readonly inJob?: boolean;
   readonly detail: CalculationDetail;
   /** The ACTIVE pricing-source lists for the row-editor selection affordance (Story 5.3). */
   readonly sources: RowSourceLists;
@@ -128,13 +130,28 @@ export function CalculationEditor({
       const movement = event as Event & { navigationType: string; destination: { sameDocument: boolean; url: string } };
       if (event.defaultPrevented || !event.cancelable || movement.navigationType !== "traverse" || !movement.destination.sameDocument) return;
       const destination = new URL(movement.destination.url);
-      if (destination.origin === location.origin && destination.pathname === location.pathname && destination.search === location.search) return;
+      if (destination.origin === location.origin && destination.pathname === location.pathname && (inJob || destination.search === location.search)) return;
       if (!confirmDeparture()) event.preventDefault();
     };
+    // The persistent job table and stage links live outside this editor. Same-job
+    // tabs keep it mounted, including pending operations and retained drafts.
+    const leaveJob = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (!link || root.current?.contains(link) || link.hasAttribute("download") || (link.target && link.target !== "_self")) return;
+      const destination = new URL(link.href, location.href);
+      if (destination.origin !== location.origin || destination.pathname === location.pathname) return;
+      if (!confirmDeparture()) { event.preventDefault(); event.stopImmediatePropagation(); }
+    };
+    if (inJob) document.addEventListener("click", leaveJob, true);
     window.addEventListener("beforeunload", beforeUnload);
     navigation?.addEventListener("navigate", traverse);
-    return () => { window.removeEventListener("beforeunload", beforeUnload); navigation?.removeEventListener("navigate", traverse); };
-  }, [confirmDeparture]);
+    return () => {
+      if (inJob) document.removeEventListener("click", leaveJob, true);
+      window.removeEventListener("beforeunload", beforeUnload);
+      navigation?.removeEventListener("navigate", traverse);
+    };
+  }, [confirmDeparture, inJob]);
 
   const titleMine = titleState.form === "calculation";
   useEffect(() => {
@@ -331,12 +348,12 @@ export function CalculationEditor({
       {[titleOperation, sectionOperation, archiveOperation, reorderOperation].map((operation, index) => (
         <span key={index} hidden data-editor-dirty={operation.hasDraftChanges} data-editor-protected={operation.hasProtectedOperation} />
       ))}
-      <Link
+      {!inJob && <Link
         href="/calculations"
         className="inline-flex min-h-control-lg min-w-control-lg self-start items-center text-label text-text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
       >
         ← Kalkyler
-      </Link>
+      </Link>}
 
       {/* Record header (title + status) + customer context. */}
       <header
@@ -345,7 +362,8 @@ export function CalculationEditor({
       >
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
           <p className="w-full text-micro uppercase text-text-tertiary">Vald kalkyl</p>
-          <h1 className="min-w-0 break-words text-ds-24 leading-tight font-medium tracking-tight text-text-primary">{header.title}</h1>
+          {inJob ? <h2 className="min-w-0 break-words text-heading font-medium text-text-primary">{header.title}</h2>
+            : <h1 className="min-w-0 break-words text-ds-24 leading-tight font-medium tracking-tight text-text-primary">{header.title}</h1>}
           <span
             data-testid="calculation-status"
             className="rounded-chip bg-active px-2.5 py-1 text-micro uppercase text-text-secondary"
@@ -584,7 +602,9 @@ export function CalculationEditor({
         <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <ReadinessSummary report={readinessReport} />
           <PreQuotePreview
-            confirmDeparture={confirmDeparture}
+            // In Jobs, use the existing confirmed-version link. Automatic router.push
+            // would bypass departure checks on other mounted job drafts.
+            confirmDeparture={inJob ? () => false : confirmDeparture}
             detail={detail}
             report={readinessReport}
             total={calcTotal.ok ? calcTotal.value : null}

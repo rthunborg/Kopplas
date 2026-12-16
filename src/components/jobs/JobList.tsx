@@ -19,7 +19,7 @@
  * token/route list). Status is conveyed as TEXT (a11y — WCAG 1.4.1: never color alone). NO new nav
  * item — "Jobb/Order" already exists in the seven-item shell.
  */
-import { useActionState, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useActionState, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { JobCardForm, type JobCardOptions } from "./JobCardForm";
 import { useRouter } from "next/navigation";
@@ -47,7 +47,26 @@ export interface JobCustomerOption {
  * A UUID can never collide with it. */
 const NO_SOURCE_QUOTE = "__none__";
 
+const initialFilters = { search: "", customer: "", status: "", date: "", quote: "" };
+type Filters = typeof initialFilters;
+const JobFilters = createContext<{
+  filters: Filters;
+  change: (patch: Partial<Filters>) => void;
+} | null>(null);
+
+/** Keep the user's local search during job selection, without writing names to the URL. */
+export function JobFiltersProvider({ children }: { readonly children: ReactNode }) {
+  const [filters, setFilters] = useState(initialFilters);
+  const change = (patch: Partial<Filters>) => setFilters(current => ({ ...current, ...patch }));
+  return <JobFilters.Provider value={{ filters, change }}>{children}</JobFilters.Provider>;
+}
+
+const actionClass = "inline-flex min-h-control-lg items-center rounded-control bg-ink px-4 py-2 text-label font-medium text-white hover:bg-n-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink";
+
 export function JobList({
+  selectedJobId,
+  explicitMine,
+  initialCreate = false,
   rows,
   loadError,
   customerOptions,
@@ -57,6 +76,9 @@ export function JobList({
   canCreate = true,
   personal = false,
 }: {
+  readonly selectedJobId?: string;
+  readonly explicitMine: boolean;
+  readonly initialCreate?: boolean;
   readonly rows: readonly JobListRow[];
   readonly loadError: string | null;
   /** The tenant's ACTIVE customers — the create form's required customer picker options. */
@@ -71,11 +93,20 @@ export function JobList({
   readonly personal?: boolean;
 }) {
   const router = useRouter();
-  const [customerFilter, setCustomerFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
-  const [plannedDateFilter, setPlannedDateFilter] = useState("");
-  const [sourceQuoteFilter, setSourceQuoteFilter] = useState("");
-  const [showCreate, setShowCreate] = useState(false);
+  const selection = useContext(JobFilters);
+  if (!selection) throw new Error("Missing Jobs filter provider");
+  const { filters, change } = selection;
+  const { customer: customerFilter, status: statusFilter, date: plannedDateFilter, quote: sourceQuoteFilter, search } = filters;
+  const [showCreate, setShowCreate] = useState(initialCreate);
+  const tableRegion = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const table = tableRegion.current;
+    const current = table?.querySelector('[aria-current="page"]')?.closest("tr");
+    if (table && current) {
+      table.scrollTop = current.getBoundingClientRect().top - table.getBoundingClientRect().top
+        + table.scrollTop - (table.clientHeight - current.clientHeight) / 2;
+    }
+  }, [selectedJobId, rows]);
   const [createMode, setCreateMode] = useState<"card" | "simple">("simple");
   const [state, formAction, pending] = useActionState(
     createJobAction,
@@ -85,9 +116,9 @@ export function JobList({
   // On a successful create, navigate to the new job's detail.
   useEffect(() => {
     if (state.status === "success" && state.targetId) {
-      router.push(`/jobs/${state.targetId}`);
+      router.push(`/jobs/${state.targetId}${explicitMine ? "?view=mine" : ""}`);
     }
-  }, [state.status, state.targetId, router]);
+  }, [state.status, state.targetId, router, explicitMine]);
 
   const v = (field: string, fallback: string): string =>
     state.values[field] || fallback;
@@ -119,7 +150,11 @@ export function JobList({
   }, [rows]);
 
   const filtered = useMemo(() => {
+    const term = search.trim().toLocaleLowerCase("sv-SE");
     return rows.filter((r) => {
+      if (term && ![r.title, r.customerDisplayName, r.quoteNumber?.toString()].some(
+        value => value?.toLocaleLowerCase("sv-SE").includes(term),
+      )) return false;
       if (customerFilter && r.customerId !== customerFilter) return false;
       if (statusFilter && r.status !== statusFilter) return false;
       // The sentinel matches STANDALONE jobs (no source quote); a quote id matches its jobs.
@@ -134,27 +169,37 @@ export function JobList({
       }
       return true;
     });
-  }, [rows, customerFilter, statusFilter, sourceQuoteFilter, plannedDateFilter]);
+  }, [rows, customerFilter, statusFilter, sourceQuoteFilter, plannedDateFilter, search]);
 
   return (
     <section
       data-testid="job-list"
       aria-labelledby="jobs-heading"
-      className="flex min-w-0 flex-col gap-6 p-4 sm:p-6"
+      className="flex min-w-0 flex-col gap-3"
     >
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 id="jobs-heading" className="text-2xl font-semibold text-zinc-900">
+      <div className="flex min-w-0 flex-wrap items-center gap-3">
+        <h1 id="jobs-heading" className={selectedJobId ? "sr-only" : "text-ds-24 font-medium tracking-tight text-text-primary"}>
           {personal ? "Mina jobb" : "Jobb/Order"}
         </h1>
-        {canCreate && <button
-          type="button"
-          data-testid="new-job-button"
-          onClick={() => setShowCreate((s) => !s)}
-          aria-expanded={showCreate}
-          className="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-        >
-          Skapa nytt jobb
-        </button>}
+        <input
+          type="search"
+          aria-label="Sök jobb, kund eller offertnummer"
+          placeholder="Sök jobb, kund eller offertnummer"
+          className="min-h-control-lg min-w-0 flex-1 basis-56 rounded-control border border-border-default bg-page px-3 text-table text-text-primary focus-visible:outline-2 focus-visible:outline-ink sm:max-w-[380px]"
+          value={search}
+          onChange={event => change({search: event.target.value})}
+        />
+        {!loadError && <p className="text-label tabular-nums text-text-tertiary">{filtered.length} av {rows.length} jobb</p>}
+        {canCreate && (selectedJobId ? (
+          <Link className={`${actionClass} ml-auto`} href={explicitMine ? "/jobs?view=mine&create=1" : "/jobs?create=1"}>
+            Skapa nytt jobb
+          </Link>
+        ) : (
+          <button type="button" data-testid="new-job-button" onClick={() => setShowCreate(s => !s)}
+            aria-expanded={showCreate} className={`${actionClass} ml-auto`}>
+            Skapa nytt jobb
+          </button>
+        ))}
       </div>
 
       {bookingPanel}
@@ -165,7 +210,7 @@ export function JobList({
           data-testid="job-list-error"
           className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800"
         >
-          {loadError}
+          {loadError} <button type="button" className="min-h-control-lg px-2 underline" onClick={() => router.refresh()}>Försök läsa jobb igen</button>
         </p>
       )}
 
@@ -246,14 +291,14 @@ export function JobList({
       </div>}
 
       {/* Filter / search controls (AC2). Status labels are TEXT (a11y). */}
-      <div className="flex flex-wrap gap-4">
-        <label className="flex flex-col gap-1 text-sm">
+      <div className="grid min-w-0 grid-cols-2 gap-3 text-table lg:grid-cols-4 [&_label]:min-w-0 [&_select]:min-w-0 [&_input]:min-w-0 [&_input]:max-w-full">
+        <label className="flex flex-col gap-1 text-caption text-text-secondary">
           <span className="text-zinc-600">Kund</span>
           <select
             data-testid="job-filter-customer"
             value={customerFilter}
-            onChange={(e) => setCustomerFilter(e.target.value)}
-            className="rounded-md border border-zinc-300 px-2 py-1.5"
+            onChange={(e) => change({ customer: e.target.value })}
+            className="min-h-control-lg rounded-control border border-border-default bg-page px-2 py-1.5 text-table text-text-primary"
           >
             <option value="">Alla kunder</option>
             {filterCustomerOptions.map((c) => (
@@ -264,13 +309,13 @@ export function JobList({
           </select>
         </label>
 
-        <label className="flex flex-col gap-1 text-sm">
+        <label className="flex flex-col gap-1 text-caption text-text-secondary">
           <span className="text-zinc-600">Status</span>
           <select
             data-testid="job-filter-status"
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-md border border-zinc-300 px-2 py-1.5"
+            onChange={(e) => change({ status: e.target.value })}
+            className="min-h-control-lg rounded-control border border-border-default bg-page px-2 py-1.5 text-table text-text-primary"
           >
             <option value="">Alla statusar</option>
             {JOB_STATUSES.map((s) => (
@@ -281,24 +326,24 @@ export function JobList({
           </select>
         </label>
 
-        <label className="flex flex-col gap-1 text-sm">
+        <label className="flex flex-col gap-1 text-caption text-text-secondary">
           <span className="text-zinc-600">Planerat startdatum</span>
           <input
             type="date"
             data-testid="job-filter-planned-date"
             value={plannedDateFilter}
-            onChange={(e) => setPlannedDateFilter(e.target.value)}
-            className="rounded-md border border-zinc-300 px-2 py-1.5"
+            onChange={(e) => change({ date: e.target.value })}
+            className="min-h-control-lg rounded-control border border-border-default bg-page px-2 py-1.5 text-table text-text-primary"
           />
         </label>
 
-        <label className="flex flex-col gap-1 text-sm">
+        <label className="flex flex-col gap-1 text-caption text-text-secondary">
           <span className="text-zinc-600">Källoffert</span>
           <select
             data-testid="job-filter-source-quote"
             value={sourceQuoteFilter}
-            onChange={(e) => setSourceQuoteFilter(e.target.value)}
-            className="rounded-md border border-zinc-300 px-2 py-1.5"
+            onChange={(e) => change({ quote: e.target.value })}
+            className="min-h-control-lg rounded-control border border-border-default bg-page px-2 py-1.5 text-table text-text-primary"
           >
             <option value="">Alla offerter</option>
             {/* Standalone jobs (no source quote) are filterable too — never invisible. */}
@@ -312,40 +357,43 @@ export function JobList({
         </label>
       </div>
 
-      {filtered.length === 0 ? (
-        <p data-testid="job-list-empty" className="text-sm text-zinc-600">
-          {canCreate ? "Inga jobb matchar. Skapa ett jobb med “Skapa nytt jobb” — ett jobb skapas också när en offert accepteras." : "Inga jobb matchar ditt urval."}
-        </p>
-      ) : (
-        <ul className="flex flex-col gap-2">
-          {filtered.map((row) => (
-            <li key={row.id} data-testid="job-list-row">
-              <Link
-                href={`/jobs/${row.id}`}
-                data-testid="job-row"
-                className="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-md border border-zinc-200 px-4 py-3 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-              >
-                <div className="flex min-w-0 flex-col">
-                  <span className="break-words text-sm font-medium text-zinc-900">
-                    {row.title ?? row.customerDisplayName ?? "Jobb"}
-                  </span>
-                  <span className="text-xs text-zinc-600">
-                    {row.customerDisplayName ?? "—"} ·{" "}
-                    {row.quoteNumber
-                      ? `Offert #${row.quoteNumber}`
-                      : row.quoteVersionId !== null
-                        ? "Källoffert inte tillgänglig"
-                        : "Utan offertnummer"}{" "}
-                    · Planerat: {formatDate(row.plannedStartDate)}
-                  </span>
-                </div>
-                <span className="text-xs font-medium text-zinc-700">
-                  {JOB_STATUS_LABELS[row.status]}
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+      {!loadError && filtered.length === 0 ? (
+        <div className="rounded-card border border-dashed border-border-default p-5 text-label text-text-secondary">
+          <p data-testid="job-list-empty">
+            {canCreate ? "Inga jobb matchar. Skapa ett jobb med “Skapa nytt jobb” — ett jobb skapas också när en offert accepteras." : "Inga jobb matchar ditt urval."}
+          </p>
+          {rows.length > 0 && <button type="button" className="min-h-control-lg underline" onClick={() => change(initialFilters)}>Rensa sökningen och filtren</button>}
+        </div>
+      ) : !loadError && (
+        <div ref={tableRegion} role="region" aria-label="Jobbtabell" tabIndex={0}
+          className="max-h-[357px] min-w-0 overflow-auto rounded-card border border-border-subtle bg-card focus-visible:outline-2 focus-visible:outline-ink">
+          <table className="w-full min-w-[640px] border-collapse text-left text-table text-text-secondary">
+            <thead className="sticky top-0 z-10 bg-card text-micro uppercase text-text-tertiary">
+              <tr className="[&_th]:border-b [&_th]:border-border-default [&_th]:px-4 [&_th]:py-3 [&_th]:font-medium">
+                <th scope="col">Jobb</th><th scope="col">Kund</th><th scope="col">Status</th>
+                <th scope="col" className="text-right">Källoffert</th><th scope="col" className="text-right">Planerat</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border-subtle">
+              {filtered.map(row => (
+                <tr key={row.id} data-testid="job-list-row"
+                  className={`relative hover:bg-hover [&_td]:px-4 [&_td]:py-3 ${row.id === selectedJobId ? "bg-selected" : ""}`}>
+                  <td className="max-w-72 break-words text-text-primary">
+                    <Link href={`/jobs/${row.id}${explicitMine ? "?view=mine" : ""}`} prefetch={false}
+                      data-testid="job-row" aria-current={row.id === selectedJobId ? "page" : undefined}
+                      className="after:absolute after:inset-0 aria-[current=page]:font-medium aria-[current=page]:after:border-l-2 aria-[current=page]:after:border-ink focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ink">
+                      {row.title ?? row.customerDisplayName ?? "Jobb"}
+                    </Link>
+                  </td>
+                  <td className="max-w-60 break-words">{row.customerDisplayName ?? "—"}</td>
+                  <td>{JOB_STATUS_LABELS[row.status]}</td>
+                  <td className="text-right tabular-nums">{row.quoteNumber ? `Offert #${row.quoteNumber}` : row.quoteVersionId !== null ? "Källoffert inte tillgänglig" : "Utan offertnummer"}</td>
+                  <td className="whitespace-nowrap text-right tabular-nums">{formatDate(row.plannedStartDate)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </section>
   );

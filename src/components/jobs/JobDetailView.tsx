@@ -36,21 +36,19 @@ function formatDate(iso: string | null): string {
 
 export function JobDetailView({
   detail,
+  versionHref,
   cardOptions,
   members,
   membersError,
 }: {
   readonly detail: JobDetail;
+  readonly versionHref: string | null;
   readonly cardOptions?: JobCardOptions;
   readonly members?: JobMembersProjection;
   readonly membersError?: string;
 }) {
   const canEdit = detail.entitlement?.canEdit ?? true;
   const protectedMoney = detail.entitlement?.protectedMoney ?? true;
-  const versionHref =
-    detail.quoteId && detail.quoteVersionId
-      ? `/quotes/${detail.quoteId}/versions/${detail.quoteVersionId}`
-      : null;
   // STANDALONE job (owner decision 2026-07-14): both source refs NULL — no acceptance/commitment
   // exists, so the source-traceability block is replaced by a plain origin note (never a
   // fabricated 0 kr commitment).

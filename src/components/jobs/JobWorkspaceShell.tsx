@@ -1,17 +1,28 @@
 "use client";
 
+import Link from "next/link";
 import {useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode} from "react";
 import {useRouter, useSearchParams} from "next/navigation";
 import {jobWorkspaceHref, selectJobWorkspaceTab, type JobWorkspaceTab, type JobWorkspaceTabDescriptor} from "@/features/jobs/job-workspace-domain";
 import {JOB_STATUS_LABELS, type JobStatus} from "@/features/jobs/types";
 import type {AssignmentLabel, JobWorkspaceHeader} from "@/server/read-models/job-workspace";
-const control = "min-h-11 rounded-md px-3 py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600";
+const control = " min-h-control-lg items-center rounded-control px-3 py-2 text-label font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink";
+const stage = "inline-flex min-h-control-lg min-w-0 items-center justify-center px-3 text-label focus-visible:underline focus-visible:decoration-2 focus-visible:underline-offset-4";
+const first = "[clip-path:polygon(0_0,calc(100%_-_12px)_0,100%_50%,calc(100%_-_12px)_100%,0_100%)]";
+const middle = "-ml-2 [clip-path:polygon(0_0,calc(100%_-_12px)_0,100%_50%,calc(100%_-_12px)_100%,0_100%,12px_50%)]";
+const last = "-ml-2 [clip-path:polygon(0_0,100%_0,100%_100%,0_100%,12px_50%)]";
+const active = "bg-signal font-medium text-ink";
+const available = "bg-sunken text-text-secondary hover:bg-active";
 function assignmentText(value: AssignmentLabel): string {
   return value.state === "named" ? value.label! : value.state === "unassigned" ? "Ingen tilldelad"
     : value.state === "unavailable" ? "Uppgiften kunde inte hämtas" : "Tilldelad – namn inte tillgängligt";
 }
 /** URL selection changes visibility only: authorized panel islands keep their unsent state. */
-export function JobWorkspaceShell({header, tabs, panels, actions, canBook}: {
+export function JobWorkspaceShell({header, tabs, panels, actions, canBook, directory, calculation, quoteHref, sourceUnavailable}: {
+  directory: ReactNode;
+  calculation: ReactNode;
+  quoteHref: string | null;
+  sourceUnavailable: boolean;
   header: JobWorkspaceHeader; tabs: readonly JobWorkspaceTabDescriptor[];
   panels: Partial<Record<JobWorkspaceTab, ReactNode>>; actions?: ReactNode; canBook: boolean;
 }) {
@@ -19,30 +30,65 @@ export function JobWorkspaceShell({header, tabs, panels, actions, canBook}: {
   const workspaceRef = useRef<HTMLElement>(null);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   useLayoutEffect(() => {
-    const workspace = workspaceRef.current;
-    if (!workspace) return;
-    const main = workspace.closest("main");
-    function fit() {
-      const top = workspace!.getBoundingClientRect().top + window.scrollY;
-      const bottom = main ? parseFloat(getComputedStyle(main).paddingBottom) : 0;
-      workspace!.style.height = `${Math.max(1, window.innerHeight - top - bottom)}px`;
-    }
-    fit();
     const desktop = window.matchMedia("(min-width: 640px)");
     const disclose = () => {if (detailsRef.current) detailsRef.current.open = desktop.matches;};
+    const resize = () => {
+      disclose();
+      // Reflowing the directory above a selected job must not strand the active panel below the viewport.
+      if (workspaceRef.current?.contains(document.activeElement)) workspaceRef.current.scrollIntoView({block: "start"});
+    };
     disclose();
-    desktop.addEventListener("change", disclose);
-    const observer = new ResizeObserver(fit);
-    if (main?.parentElement) observer.observe(main.parentElement);
-    window.addEventListener("resize", fit);
-    return () => {desktop.removeEventListener("change", disclose); observer.disconnect(); window.removeEventListener("resize", fit);};
+    desktop.addEventListener("change", resize);
+    return () => desktop.removeEventListener("change", resize);
+  }, []);
+  // Both the selected work order and the independent job-dependencies pane can
+  // have drafts, even while hidden. Same-job changes keep their existing guard.
+  useLayoutEffect(() => {
+    const protectOrders = (url: string) => {
+      const destination = new URL(url, location.href);
+      return destination.origin === location.origin && destination.pathname !== location.pathname
+        && workspaceRef.current?.querySelector('[data-work-order-protected="true"]')
+        && !window.confirm("Det finns osparade eller pågående ändringar i arbetsorder eller beroenden. Vill du lämna utkastet?");
+    };
+    const leave = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (!link || link.hasAttribute("download") || (link.target && link.target !== "_self")) return;
+      if (protectOrders(link.href)) { event.preventDefault(); event.stopImmediatePropagation(); }
+    };
+    const navigation = (window as Window & {navigation?: EventTarget}).navigation;
+    const traverse = (event: Event) => {
+      const movement = event as Event & {navigationType?: string; destination?: {url: string; sameDocument: boolean}};
+      if (event.defaultPrevented || !event.cancelable || movement.navigationType !== "traverse" || !movement.destination?.sameDocument) return;
+      if (protectOrders(movement.destination.url)) event.preventDefault();
+    };
+    document.addEventListener("click", leave, true);
+    navigation?.addEventListener("navigate", traverse);
+    return () => {
+      document.removeEventListener("click", leave, true);
+      navigation?.removeEventListener("navigate", traverse);
+    };
   }, []);
   const selected = selectJobWorkspaceTab({availableTabs: tabs.map(tab => tab.id), tab: search.get("tab"), workOrder: search.get("workOrder")});
+  const showCalculation = Boolean(calculation) && search.get("tab") === "calculation";
   const [more, setMore] = useState(false);
+  const contentRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+  }, [selected, showCalculation]);
   const tabRefs = useRef<Partial<Record<JobWorkspaceTab, HTMLButtonElement | null>>>({});
   const priority = tabs.slice(0, 3).map(tab => tab.id);
   function choose(id: JobWorkspaceTab) {
     window.history.pushState(null, "", jobWorkspaceHref({jobId: header.id, tab: id, query: new URLSearchParams(window.location.search)}));
+  }
+  function chooseStage(id: "overview" | "calculation") {
+    if (id === "overview") choose("overview");
+    else {
+      const url = new URL(window.location.href);
+      url.searchParams.set("tab", "calculation");
+      window.history.pushState(null, "", url);
+    }
+    workspaceRef.current?.scrollIntoView({block: "start"});
   }
   function keyboard(event: KeyboardEvent<HTMLButtonElement>, id: JobWorkspaceTab) {
     const index = tabs.findIndex(tab => tab.id === id);
@@ -56,49 +102,80 @@ export function JobWorkspaceShell({header, tabs, panels, actions, canBook}: {
     else tabRefs.current[target]?.focus();
   }
   const overflow = more;
-  return <section ref={workspaceRef} data-testid="job-workspace" className="flex min-h-0 min-w-0 flex-col gap-2 overflow-hidden p-2 sm:gap-4 sm:p-4">
-    <header data-testid="job-workspace-header" className="relative z-30 max-h-[50%] shrink-0 space-y-2 overflow-y-auto rounded-lg border border-zinc-200 bg-white p-2 sm:space-y-3 sm:p-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 id="job-detail-heading" className="line-clamp-2 min-w-0 flex-1 break-words text-lg font-semibold text-zinc-900 sm:text-2xl">{header.title ?? header.customer ?? "Jobb"}</h1>
-        <span data-testid="job-workspace-type" className="rounded-md border border-zinc-300 px-2 py-1 text-sm">{header.type === "projekt" ? "Projekt" : "Order"}</span>
-        <span data-testid="job-status" className="rounded-md border border-zinc-300 bg-zinc-50 px-2 py-1 text-sm font-medium text-zinc-800">{JOB_STATUS_LABELS[header.status as JobStatus] ?? "Okänd status"}</span>
+  return <div className="flex max-w-page-max min-w-0 flex-col gap-5">
+    {directory}
+    <section ref={workspaceRef} data-testid="job-workspace" className="flex h-[calc(100dvh_-_2rem)] min-h-[500px] min-w-0 flex-col gap-3 overflow-hidden lg:h-[calc(100dvh_-_3rem)]">
+    <header data-testid="job-workspace-header" className="group relative z-30 max-h-[40%] shrink-0 space-y-3 overflow-y-auto rounded-card border border-border-subtle bg-card py-4">
+      <div className="flex flex-wrap items-center gap-3 border-l-2 border-ink px-4">
+        <div className="min-w-0 flex-1 space-y-1">
+          <p className="text-micro uppercase text-text-tertiary">Valt jobb</p>
+          <h1 id="job-detail-heading" className="min-w-0 break-words text-heading font-medium text-text-primary sm:text-ds-24">{header.title ?? header.customer ?? "Jobb"}</h1>
+          <p className="break-words text-label text-text-secondary group-has-[details[open]]:hidden">{[header.customer, header.site].filter(Boolean).join(" · ")}</p>
+        </div>
+        <span data-testid="job-workspace-type" className="text-caption uppercase tracking-wide text-text-tertiary">{header.type === "projekt" ? "Projekt" : "Order"}</span>
+        <span data-testid="job-status" className="rounded-chip bg-active px-2 py-1 text-caption font-medium text-text-primary">{JOB_STATUS_LABELS[header.status as JobStatus] ?? "Okänd status"}</span>
       </div>
-      <dl className="grid min-w-0 grid-cols-2 gap-2 text-xs sm:text-sm lg:grid-cols-3">
-        <div className="min-w-0"><dt className="text-zinc-600">Projektledare</dt><dd data-testid="job-responsible-pl" data-state={header.responsibleProjectManager.state} title={assignmentText(header.responsibleProjectManager)} className="truncate">{assignmentText(header.responsibleProjectManager)}</dd></div>
-        <div className="min-w-0"><dt className="text-zinc-600">Arbetsledare</dt><dd data-testid="job-lead" data-state={header.lead.state} title={assignmentText(header.lead)} className="truncate">{assignmentText(header.lead)}</dd></div>
-        <div className="col-span-2 lg:col-span-1"><dt className="text-zinc-600">Planerat</dt><dd data-testid="job-planned-dates">{header.plannedStartDate ?? "Okänd start"} – {header.plannedEndDate ?? "Okänt slut"}</dd></div>
+      <dl className="grid min-w-0 grid-cols-2 gap-2 px-4 text-caption sm:text-label lg:grid-cols-3">
+        <div className="min-w-0"><dt className="text-text-tertiary">Projektledare</dt><dd data-testid="job-responsible-pl" data-state={header.responsibleProjectManager.state} title={assignmentText(header.responsibleProjectManager)} className="truncate">{assignmentText(header.responsibleProjectManager)}</dd></div>
+        <div className="min-w-0"><dt className="text-text-tertiary">Arbetsledare</dt><dd data-testid="job-lead" data-state={header.lead.state} title={assignmentText(header.lead)} className="truncate">{assignmentText(header.lead)}</dd></div>
+        <div className="col-span-2 lg:col-span-1"><dt className="text-text-tertiary">Planerat</dt><dd data-testid="job-planned-dates">{header.plannedStartDate ?? "Okänd start"} – {header.plannedEndDate ?? "Okänt slut"}</dd></div>
       </dl>
-      <details ref={detailsRef} data-testid="job-workspace-details" className="text-sm">
-        <summary className="min-h-11 cursor-pointer py-2 font-medium text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600">Kund, anläggning och kontakt</summary>
+      <details ref={detailsRef} data-testid="job-workspace-details" className="px-4 text-label">
+        <summary className="min-h-11 cursor-pointer py-2 font-medium text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink">Kund, anläggning och kontakt</summary>
         <dl className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3">
-          {([["Kund", "job-customer", header.customer], ["Anläggning", "job-site", header.site], ["Kontakt", "job-contact", header.contact]] as const).map(([label, id, value]) => <div key={id} className="min-w-0"><dt className="text-zinc-600">{label}</dt><dd data-testid={id} className="break-words font-medium text-zinc-900">{value ?? "Saknas"}</dd></div>)}
+          {([["Kund", "job-customer", header.customer], ["Anläggning", "job-site", header.site], ["Kontakt", "job-contact", header.contact]] as const).map(([label, id, value]) => <div key={id} className="min-w-0"><dt className="text-text-tertiary">{label}</dt><dd data-testid={id} className="break-words font-medium text-text-primary">{value ?? "Saknas"}</dd></div>)}
         </dl>
       </details>
-      {(canBook || actions) && <div className="flex flex-wrap gap-2">{canBook && <button type="button" className={`${control} border border-blue-700 text-blue-700`} onClick={() => {
+      {(canBook || actions) && <div className="flex flex-wrap gap-2 px-4">{canBook && <button type="button" className={`${control} border border-border-default text-text-secondary`} onClick={() => {
         choose("schedule");
         requestAnimationFrame(() => { document.querySelector<HTMLButtonElement>('[data-testid="booking-entry-job"]')?.click(); });
       }}>Boka</button>}{actions}</div>}
     </header>
-    <nav aria-label="Jobbets vyer" className="relative z-20 order-3 shrink-0 rounded-lg border border-zinc-200 bg-white p-1 sm:order-none sm:p-2">
+    <nav aria-label="Jobbets faser" className="max-h-[24%] shrink-0 space-y-1 overflow-y-auto">
+      <p className="text-micro uppercase text-text-tertiary">Fas</p>
+      <div className="grid grid-cols-3">
+        <button type="button" className={`${stage} ${first} ${showCalculation ? available : active}`}
+          data-testid="job-stage-overview" aria-current={!showCalculation ? "step" : undefined}
+          onClick={() => chooseStage("overview")}>Översikt</button>
+        <button type="button" className={`${stage} ${middle} ${showCalculation ? active : available} disabled:cursor-not-allowed disabled:bg-inset disabled:text-text-disabled`}
+          data-testid="job-stage-calculation" aria-current={showCalculation ? "step" : undefined}
+          aria-controls={calculation ? "job-calculation-panel" : undefined}
+          disabled={!calculation} onClick={() => chooseStage("calculation")}>Kalkyl</button>
+        {quoteHref ? (
+          <Link href={quoteHref} data-testid="job-stage-quote" className={`${stage} ${last} ${available}`}>Offert</Link>
+        ) : (
+          <span data-testid="job-stage-quote" aria-disabled="true" className={`${stage} ${last} bg-inset text-text-disabled`}>Offert</span>
+        )}
+      </div>
+      {sourceUnavailable ? <p role="alert" className="text-caption text-risk-text">
+        Alla kopplingar kunde inte läsas. <JobWorkspaceRetry>Försök igen</JobWorkspaceRetry>
+      </p> : (!calculation || !quoteHref) && <p className="text-caption text-text-tertiary">
+        {!calculation && !quoteHref ? "Kalkyl och offert är inte tillgängliga för det här jobbet."
+          : !calculation ? "Kalkyl är inte tillgänglig för det här jobbet." : "Offert är inte tillgänglig för det här jobbet."}
+      </p>}
+    </nav>
+    <nav hidden={showCalculation} aria-label="Jobbets vyer" className="relative z-20 order-3 max-h-[20%] shrink-0 overflow-y-auto rounded-card border border-border-subtle bg-card p-1 sm:order-none">
       <div role="tablist" aria-label="Jobbets vyer" className="flex flex-wrap gap-1">
         {tabs.map(tab => <button key={tab.id} type="button" role="tab" id={`job-tab-${tab.id}`} aria-controls={`job-panel-${tab.id}`} aria-selected={selected === tab.id}
           tabIndex={selected === tab.id ? 0 : -1} ref={element => {tabRefs.current[tab.id] = element;}}
           onClick={() => choose(tab.id)} onKeyDown={event => keyboard(event, tab.id)}
-          className={`${control} ${selected === tab.id ? "bg-blue-700 text-white" : "text-zinc-800 hover:bg-zinc-100"} ${!priority.includes(tab.id) && !overflow && selected !== tab.id ? "hidden sm:inline-flex" : "inline-flex"}`}>
+          className={`${control} ${selected === tab.id ? "bg-ink text-white" : "text-text-secondary hover:bg-hover"} ${!priority.includes(tab.id) && !overflow && selected !== tab.id ? "hidden sm:inline-flex" : "inline-flex"}`}>
           {tab.label}
         </button>)}
-        {tabs.length > 3 && <button type="button" aria-expanded={overflow} aria-label="Mer" onClick={() => setMore(!overflow)} className={`${control} text-blue-700 sm:hidden`}>Mer</button>}
+        {tabs.length > 3 && <button type="button" aria-expanded={overflow} aria-label="Mer" onClick={() => setMore(!overflow)} className={`${control} text-text-secondary sm:hidden`}>Mer</button>}
       </div>
     </nav>
-    <div data-testid="job-workspace-content" className="order-2 min-h-0 flex-1 overflow-y-auto overscroll-contain sm:order-none">
+    <div ref={contentRef} data-testid="job-workspace-content" className="order-2 min-h-0 flex-1 overflow-y-auto sm:order-none">
+    {calculation && <div id="job-calculation-panel" data-testid="job-calculation-panel" hidden={!showCalculation}>{calculation}</div>}
     {tabs.map(tab => <div key={tab.id} id={`job-panel-${tab.id}`} role="tabpanel" aria-labelledby={`job-tab-${tab.id}`} tabIndex={0}
-      hidden={selected !== tab.id} className="min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600">{panels[tab.id]}</div>)}
+      hidden={showCalculation || selected !== tab.id} className="min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink">{panels[tab.id]}</div>)}
     </div>
-  </section>;
+    </section>
+  </div>;
 }
 
 /** Refresh the current URL without unloading another mounted panel's draft. */
 export function JobWorkspaceRetry({children}: {children: ReactNode}) {
   const router = useRouter();
-  return <button type="button" onClick={() => router.refresh()} className={`${control} text-blue-700 underline`}>{children}</button>;
+  return <button type="button" onClick={() => router.refresh()} className={`${control} text-text-secondary underline`}>{children}</button>;
 }
