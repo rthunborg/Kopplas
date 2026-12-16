@@ -20,4 +20,12 @@ GitHub requires `verify`, `db` and `recovery-storage-loader`. The first includes
 4. One integrator reconciles shared file edits, behavioral conflicts and migration numbering daily through the normal checks and merge controls. Recheck the combined candidate. Never overwrite another team's work just because a merge is textual. Keep ordinary changes in product PRs. This policy PR is the specific exception.
 5. For UI, verify the GitHub `agent-fix` label, give the owner the current Preview URL and short click steps, and obtain a simple OK for the current head before merge. The Coordinator records the actual reply, never invents it. A changed head needs a fresh OK. Feedback from eligible human comments goes through the trusted PR feedback workflow. Neither CI nor a comment grants merge or deployment permission.
 
-Use #127 and #168 as submitted. List non-Strict defects, preserve failed evidence, verify Strict effects and applicable Preview OK, and satisfy actual branch protection. Never treat a previous failure as a pass. Report weekly in one page with new user workflows, known issues and Preview links and steps. Keep pilot messages as drafts unless sending is expressly approved.
+## UI story references
+
+Use the [Claude Design export](../design/claude-design/v1/handoff/Verksamhetssystem.dc.html) and its [component source](../design/claude-design/v1/handoff/design-system-source/) as the visual target across the working app. Apply this to existing stories, including #127 and #168, and to new UI work.
+
+1. Before coding, name the exact export screen, route and state in the normal story spec. If the export lacks that screen, say so and identify the closest design-system example.
+2. Surface material deviations or scope conflicts before implementation. Preserve approved features, accessibility, live permissions, tenant boundaries, calculation rules and data safeguards. Never fill gaps with sample data or unsupported controls.
+3. Pair the Preview for the current commit with its export location and short steps to reach the matching state. Ask Rasmus for his OK. Technical checks cannot supply that decision.
+
+List non-Strict defects, preserve failed evidence, verify Strict effects and applicable Preview OK, and satisfy actual branch protection. Never treat a previous failure as a pass. Report weekly in one page with new user workflows, known issues and Preview links and steps. Keep pilot messages as drafts unless sending is expressly approved.
