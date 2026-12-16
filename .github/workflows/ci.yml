@@ -229,13 +229,27 @@ jobs:
               if (advisory.severity === "high" || advisory.severity === "critical") severe.push(advisory);
             }
             require(levels.every(level => counts[level] === observed[level]), "audit-count-refused");
-            const actualResolves = new Set(), modules = new Set();
+            const actualResolves = new Set(), actionKeys = new Set();
             for (const action of report.actions) {
-              require(keys(action, ["action", "module", "resolves"]) && action.action === "review" && typeof action.module === "string" && !modules.has(action.module));
-              modules.add(action.module); require(Array.isArray(action.resolves) && action.resolves.length > 0);
+              require(object(action) && typeof action.module === "string");
+              if (action.action === "update") {
+                require(keys(action, ["action", "module", "resolves", "target", "depth"]) && integer(action.depth) && action.depth > 0);
+                require(typeof action.target === "string" && /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(action.target)
+                  && action.target.split(".").every(part => integer(Number(part))));
+              } else {
+                require(action.action === "review" && keys(action, ["action", "module", "resolves"]));
+              }
+              const actionKey = JSON.stringify([action.module, action.action]);
+              require(!actionKeys.has(actionKey)); actionKeys.add(actionKey);
+              require(Array.isArray(action.resolves) && action.resolves.length > 0);
               for (const resolve of action.resolves) {
                 require(keys(resolve, ["id", "path", "dev", "optional", "bundled"]) && integer(resolve.id) && typeof resolve.path === "string"
                   && ["dev", "optional", "bundled"].every(key => typeof resolve[key] === "boolean"));
+                if (action.action === "update") {
+                  // pnpm counts the leading "." as the first depth segment.
+                  const segments = resolve.path.split(">");
+                  require(segments.at(-1) === action.module && segments.length === action.depth);
+                }
                 const identity = JSON.stringify([resolve.id, action.module, resolve.path]);
                 require(expectedResolves.has(identity) && !actualResolves.has(identity)); actualResolves.add(identity);
               }
@@ -249,6 +263,8 @@ jobs:
             }
             require(nativeExit === 1, "audit-exit-report-conflict");
             require(severe.length === 1 && counts.high === 2 && counts.critical === 0, "audit-other-high-critical-refused");
+            // The historical exception covered review-only reports.
+            require(report.actions.every(action => action.action === "review"), "audit-exception-actions-refused");
             const known = severe[0];
             require(known.id === 1247710 && known.github_advisory_id === "GHSA-fc5q-39xc-vjpf" && known.module_name === "picomatch" && known.severity === "high"
               && JSON.stringify(known.cves) === '["CVE-2026-112366"]' && known.url === "https://github.com/advisories/GHSA-fc5q-39xc-vjpf"
