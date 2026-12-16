@@ -99,12 +99,12 @@ function NavLinks({
                       className={[
                         "group/navlink relative flex min-h-11 items-center gap-ds-5 rounded-lg text-label motion-safe:transition-colors md:pointer-fine:min-h-[34px]",
                         "focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
-                        rail ? "justify-center" : "px-ds-5",
+                        rail ? "justify-center" : active ? "px-ds-5 md:pl-[18px]" : "px-ds-5",
                         active ? "bg-page font-medium text-text-primary" : "text-text-secondary hover:bg-hover",
                       ].join(" ")}
                     >
-                      {active && <span aria-hidden="true" className="absolute left-1 h-[18px] w-[3px] bg-signal forced-colors:border-l-[3px]" />}
-                      <NavIcon paths={shellIcons[item.href] ?? item.iconPaths} className="size-4 shrink-0" />
+                      {active && !rail && <span aria-hidden="true" className="absolute left-1 h-[18px] w-[3px] bg-signal md:left-[7px] forced-colors:border-l-[3px]" />}
+                      <NavIcon paths={shellIcons[item.href] ?? item.iconPaths} className={`size-4 shrink-0 ${active && rail ? "[stroke-width:2.25] forced-colors:outline" : ""}`} />
                       {rail ? (
                         <span aria-hidden="true" className="pointer-events-none fixed left-[68px] z-50 whitespace-nowrap rounded-control bg-ink px-3 py-1 text-caption text-white opacity-0 shadow-popover group-hover/navlink:opacity-100 group-focus/navlink:opacity-100">
                           {item.label}
@@ -301,9 +301,9 @@ export function AppShell({
               aria-label={toggleLabel}
               title={toggleLabel}
               onClick={toggleSidebar}
-              className="absolute -right-3.5 z-10 grid size-7 place-items-center rounded-full border border-border-default bg-page text-text-secondary shadow-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-ink"
+              className="absolute -right-3.5 z-10 grid size-7 place-items-center rounded-full border border-border-strong bg-page text-text-primary shadow-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-ink"
             >
-              <NavIcon paths={[rail ? "m9 18 6-6-6-6" : "m15 18-6-6 6-6"]} className="size-4" />
+              <NavIcon paths={[rail ? "m9 18 6-6-6-6" : "m15 18-6-6 6-6"]} className="size-[14px] [stroke-width:2.25]" />
             </button>
           </div>
           <nav id="shell-navigation" aria-label="Huvudnavigation" className="hidden min-h-0 flex-1 overflow-y-auto p-2 md:block">
