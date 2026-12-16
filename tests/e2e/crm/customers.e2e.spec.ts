@@ -13,7 +13,7 @@
  * Reuses the `signIn`/`waitForHydrated` helpers (client islands must be HYDRATED before
  * interaction — poll for `__react*` keys; clicking pre-hydration native-submits).
  */
-import { test as base, expect, type Page, type Locator, type Route, type Request as BrowserRequest } from "@playwright/test";
+import { test as base, expect, type Frame, type Page, type Locator, type Route, type Request as BrowserRequest } from "@playwright/test";
 // Optional local attachment to the resource-guard-owned browser; CI retains its normal fixture.
 const test = process.env.E2E_CDP_ENDPOINT ? base.extend({
   browser: [async ({ playwright }, use) => {
@@ -94,6 +94,7 @@ const DEFERRED_LABELS = [
 
 test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
   test("[P0] E35-6-T-error-retry CustomerList retries a failed read through the real Försök igen link", async ({ page }) => {
+    const started = performance.now();
     const control = path.resolve("test-results/private/crm-read-fetch-fault.json");
     const runId = process.env.E2E_JOB_EVENTS_FETCH_FAULT_RUN_ID;
     if (process.env.E2E_CRM_READ_FAULT_CONTROL !== control
@@ -105,16 +106,128 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
     let ownedControl: string | undefined;
     let hold: { held: string; release: string } | undefined;
     let released = false;
+    let releasePublished = false;
+    let releaseDeadline = 0;
     let retryFinished: Promise<boolean> | undefined;
     let retryObserved = false;
     let retryConfirmed = false;
     let confirmationFailure: { error: unknown } | undefined;
     let selectedRetry: BrowserRequest | undefined;
     const retryCompletions = new WeakMap<BrowserRequest, boolean>();
-    const recordRetryFinished = (request: BrowserRequest) => { retryCompletions.set(request, released); };
     const retryStage = { responseSeen: false, responseOk: false, finished: false };
     let testFailed = false;
     let customersUrl: ((url: URL) => boolean) | undefined;
+    let sequence = 0;
+    const stamp = () => ({ sequence: ++sequence, elapsed: Math.round(performance.now() - started) });
+    const ledger: Partial<Record<"click" | "request" | "commit" | "held" | "sample" | "release" | "fence" | "terminal", ReturnType<typeof stamp>>> = {};
+    let ambiguous = false;
+    let gap = false;
+    let earlyTable = false;
+    let requestFailed = false;
+    let clickStarted = false;
+    let observedRequest: BrowserRequest | undefined;
+    let binding: Awaited<ReturnType<Page["exposeBinding"]>> | undefined;
+    let init: Awaited<ReturnType<Page["addInitScript"]>> | undefined;
+    let publishBoundary!: (deliberate: boolean) => void;
+    const publication = new Promise<boolean>(resolve => { publishBoundary = resolve; });
+    type Signal = { serial: number; retired: boolean; present: boolean; seen: boolean; fence: boolean };
+    type ObserverWindow = typeof window & {
+      __crmReport: (signal: Signal) => Promise<number>;
+      __crmSample: () => Promise<number>;
+      __crmStop: () => void;
+    };
+    const epochs: { born: ReturnType<typeof stamp>; serial: number; retired: boolean; present: boolean;
+      end?: ReturnType<typeof stamp>; firstTable?: ReturnType<typeof stamp> }[] = [];
+    async function installObservation() {
+      binding = await page.exposeBinding("__crmReport", ({ frame }, signal: Signal) => {
+        if (frame !== page.mainFrame()) { gap = true; return 0; }
+        if (signal.serial === 1) {
+          if (epochs.length && (!epochs.at(-1)?.retired || !ledger.request || epochs.length !== 1)) gap = true;
+          epochs.push({ born: stamp(), serial: 0, retired: false, present: false });
+        }
+        const current = epochs.at(-1);
+        if (!current || current.retired || signal.serial !== current.serial + 1) { gap = true; return 0; }
+        current.serial = signal.serial;
+        current.retired = signal.retired;
+        current.present = signal.present;
+        if (signal.retired) current.end = stamp();
+        if (signal.seen) current.firstTable ??= stamp();
+        if (!ledger.fence && (signal.present || signal.seen)) earlyTable = true;
+        if (signal.fence && released && !signal.retired && !earlyTable && !gap) ledger.fence ??= stamp();
+        // The birth call subscribes without blocking document initialization.
+        // Only a live epoch can acknowledge after actual marker publication.
+        if (signal.serial === 1) return publication.then(deliberate => Number(deliberate));
+        return epochs.length;
+      });
+      init = await page.addInitScript(() => {
+        if (window !== window.top) return;
+        const host = window as ObserverWindow;
+        const selector = '[data-testid="customers-table-body"]';
+        let serial = 0, present = false, seen = false, retired = false;
+        const report = (fence = false) => host.__crmReport({ serial: ++serial, retired, present, seen, fence });
+        const contains = (node: Node) => node instanceof Element && (node.matches(selector) || !!node.querySelector(selector));
+        function inspect(records: MutationRecord[]) {
+          const previous = present, alreadySeen = seen;
+          present = !!document.querySelector(selector);
+          // A table inserted and removed (or renamed) in one task still counts.
+          seen ||= present || records.some(record => record.oldValue === "customers-table-body"
+            || Array.from(record.addedNodes).some(contains) || Array.from(record.removedNodes).some(contains));
+          if (previous !== present || alreadySeen !== seen) void report();
+        }
+        const observer = new MutationObserver(inspect);
+        observer.observe(document, { subtree: true, childList: true, attributeFilter: ["data-testid"], attributeOldValue: true });
+        present = seen = !!document.querySelector(selector);
+        void report().then(deliberate => {
+          if (!deliberate || retired) return;
+          inspect(observer.takeRecords());
+          void report(true);
+        });
+        host.__crmSample = () => { inspect(observer.takeRecords()); return report(); };
+        const retire = () => { inspect(observer.takeRecords()); retired = true; void report(); };
+        window.addEventListener("pagehide", retire, { once: true });
+        host.__crmStop = () => {
+          observer.disconnect();
+          window.removeEventListener("pagehide", retire);
+          Reflect.deleteProperty(host, "__crmSample");
+          Reflect.deleteProperty(host, "__crmStop");
+        };
+      });
+    }
+    // No element/document handle survives navigation. A missing epoch or a
+    // destroyed context cannot stand in for an observed empty document.
+    async function sampleDocument() {
+      const observed = await page.evaluate(() => (window as ObserverWindow).__crmSample());
+      if (!observed || observed !== epochs.length || epochs.at(-1)?.retired || gap) throw new Error("CRM document observation gap");
+      return observed;
+    }
+    function recordRequest(request: BrowserRequest) {
+      if (!clickStarted || isPrefetch(request)) return;
+      const url = new URL(request.url());
+      if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) {
+        if (request.method() === "GET" && customersUrl?.(url)) ambiguous = true;
+        return;
+      }
+      if (observedRequest || request.resourceType() !== "document" || request.method() !== "GET"
+        || !customersUrl?.(url) || url.search || url.hash || request.redirectedFrom()) { ambiguous = true; return; }
+      observedRequest = request;
+      ledger.request = stamp();
+    }
+    function recordCommit(frame: Frame) {
+      if (!clickStarted || frame !== page.mainFrame()) return;
+      if (!ledger.request || !customersUrl?.(new URL(frame.url()))) ambiguous = true;
+      ledger.commit ??= stamp();
+    }
+    function recordRetryFinished(request: BrowserRequest) {
+      if (request !== observedRequest) return;
+      if (ledger.terminal) ambiguous = true;
+      ledger.terminal = stamp();
+      retryCompletions.set(request, released);
+    }
+    function recordRetryFailed(request: BrowserRequest) {
+      if (request !== observedRequest) return;
+      requestFailed = true;
+      ledger.terminal = stamp();
+    }
     function isPrefetch(request: BrowserRequest) {
       const headers = request.headers();
       return Boolean(headers["next-router-prefetch"] || headers["next-router-segment-prefetch"]
@@ -167,10 +280,15 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
       const prefix = `${control}.${runId}.${attemptId}`;
       return { held: `${prefix}.held`, release: `${prefix}.release` };
     }
-    function releaseHold(attempt: NonNullable<typeof hold>) {
+    function releaseHold(attempt: NonNullable<typeof hold>, deliberate = false) {
       if (readControl(attempt.held) !== "held") throw new Error("CRM retry read was not held");
       publish(attempt.release, "release");
-      released = true;
+      releasePublished = true;
+      ledger.release = stamp();
+      // The preload starts its 15s clock after claiming the hold. Our stricter
+      // bound starts before arming. Cleanup never earns deliberate-release credit.
+      released = deliberate && performance.now() < releaseDeadline;
+      publishBoundary(released);
     }
     try {
       const marker = `35.6 list retry ${crypto.randomUUID()}`;
@@ -189,6 +307,7 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
       customersUrl = url => url.origin === appOrigin && url.pathname === "/customers";
       // Keep background prefetch from claiming the navigation's server-read hold.
       await page.route(customersUrl, blockPrefetch);
+      await installObservation();
       await page.goto("/customers");
       const failure = page.getByTestId("customers-failed");
       await expect(failure).toContainText("Kundlistan kunde inte läsas in.");
@@ -202,12 +321,15 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
       await expect(retry).toHaveAttribute("href", "/customers");
       await waitForHydrated(retry);
 
-      // Locator assertions wait for pending navigation, which itself needs our release.
-      const failedDocument = await retry.evaluateHandle(link => link.ownerDocument);
+      expect(await sampleDocument()).toBe(1);
+      expect(earlyTable).toBe(false);
+      releaseDeadline = performance.now() + 15_000;
       const attempt = arm("hold");
       hold = attempt;
-      let clickStarted = false;
+      page.on("request", recordRequest);
+      page.on("framenavigated", recordCommit);
       page.on("requestfinished", recordRetryFinished);
+      page.on("requestfailed", recordRetryFailed);
       retryFinished = page.waitForRequest(request => clickStarted && request.isNavigationRequest()
         && request.frame() === page.mainFrame() && request.method() === "GET"
         && customersUrl?.(new URL(request.url())) === true && !isPrefetch(request), { timeout: 15_000 })
@@ -224,22 +346,54 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
           return retryStage.finished;
         }).catch(() => false);
       expect(existsSync(attempt.held)).toBe(false);
+      expect(existsSync(attempt.release)).toBe(false);
+      ledger.click = stamp();
       clickStarted = true;
       await retry.click({ noWaitAfter: true });
-      await expect.poll(() => retryObserved).toBe(true);
-      await expect.poll(() => readControl(attempt.held) === "held").toBe(true);
-      expect(await failedDocument.evaluate(doc => doc.querySelectorAll('[data-testid="customers-table-body"]').length)).toBe(0);
-      releaseHold(attempt);
-      await failedDocument.dispose();
-      await expect(page).toHaveURL(/\/customers$/);
-      await expect(page.getByTestId("customers-failed")).toHaveCount(0);
-      await expect(page.getByTestId("customers-empty")).toHaveCount(0);
-      await expect(page.getByTestId("customers-no-results")).toHaveCount(0);
-      const customerLink = page.getByTestId("customers-table-body").getByRole("link", { name: marker, exact: true });
-      await expect(customerLink).toHaveAttribute("href", `/customers/${customerId}`);
-      await expect(customerLink).toBeVisible();
+      const failures: Error[] = [];
+      // Share one deadline across waits. Once a boundary fails, later reads
+      // are diagnostic only. Reserve time for snapshots and owned teardown.
+      let checkBy = started + test.info().timeout - 10_000;
+      const remaining = (deadline = checkBy) => ({
+        timeout: Math.max(1, Math.min(15_000, Math.floor(Math.min(checkBy, deadline) - performance.now()))),
+      });
+      function fail(boundary: string) {
+        failures.push(new Error(boundary));
+        checkBy = Math.min(checkBy, performance.now() + 4_000);
+      }
+      async function verify(boundary: string, check: () => Promise<void>) {
+        try { await check(); }
+        catch { fail(boundary); }
+      }
+      await verify("held observation", async () => {
+        await expect.poll(() => retryObserved, remaining(releaseDeadline)).toBe(true);
+        await expect.poll(() => readControl(attempt.held) === "held", remaining(releaseDeadline)).toBe(true);
+        ledger.held = stamp();
+        expect(selectedRetry).toBe(observedRequest);
+        expect(ambiguous || !!ledger.terminal).toBe(false);
+        await sampleDocument();
+        ledger.sample = stamp();
+        expect(earlyTable || !!ledger.terminal).toBe(false);
+        releaseHold(attempt, true);
+        expect(released).toBe(true);
+        // The live observer drains on the binding reply. If it retired, its
+        // successor must acknowledge instead. No cross-navigation evaluation.
+        await expect.poll(() => !!ledger.fence || gap || earlyTable || requestFailed, remaining()).toBe(true);
+        expect(!!ledger.fence && !earlyTable && !gap).toBe(true);
+      });
+      if (!releasePublished && readControl(attempt.held) === "held") releaseHold(attempt);
+      await verify("rendered retry", async () => {
+        await expect(page).toHaveURL(/\/customers$/, remaining());
+        await expect(page.getByTestId("customers-failed")).toHaveCount(0, remaining());
+        await expect(page.getByTestId("customers-empty")).toHaveCount(0, remaining());
+        await expect(page.getByTestId("customers-no-results")).toHaveCount(0, remaining());
+        const customerLink = page.getByTestId("customers-table-body").getByRole("link", { name: marker, exact: true });
+        await expect(customerLink).toHaveAttribute("href", `/customers/${customerId}`, remaining());
+        await expect(customerLink).toBeVisible(remaining());
+      });
       try {
-        await expect.poll(() => retryConfirmed, { message: "The actual retry navigation must finish successfully after release" }).toBe(true);
+        if (!released || requestFailed) throw new Error("CRM retry cannot qualify");
+        await expect.poll(() => retryConfirmed, { ...remaining(), message: "The actual retry navigation must finish successfully after release" }).toBe(true);
       } catch (error) {
         confirmationFailure = { error };
         const terminal = selectedRetry && retryCompletions.get(selectedRetry);
@@ -249,23 +403,31 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
             requestFinished: terminal === undefined ? "unobserved" : terminal ? "after-release" : "before-release" }),
         });
       }
-      // Check the rendered result even if the transport confirmation timed out.
-      try {
-        await expect(page.getByTestId("customers-table-body").getByRole("link")).toHaveCount(1);
-        expect(await page.content()).not.toContain(foreignMarker);
-        expect(await page.content()).not.toContain(fixture.crm.private.personnummer);
-        expect(await snapshot()).toEqual(before);
-        expect(await audits()).toEqual(beforeAudits);
-      } catch (error) {
-        if (confirmationFailure) throw new AggregateError([confirmationFailure.error, error], "CRM retry confirmation and invariant failed");
-        throw error;
-      }
-      if (confirmationFailure) throw confirmationFailure.error;
+      if (confirmationFailure) fail("terminal confirmation");
+      await verify("row count", async () => { await expect(page.getByTestId("customers-table-body").getByRole("link")).toHaveCount(1, remaining()); });
+      await verify("company boundary", async () => { expect(await page.content()).not.toContain(foreignMarker); });
+      await verify("private field", async () => { expect(await page.content()).not.toContain(fixture.crm.private.personnummer); });
+      await verify("durable rows", async () => { expect(await snapshot()).toEqual(before); });
+      await verify("audit events", async () => { expect(await audits()).toEqual(beforeAudits); });
+      await verify("document transition", async () => {
+        expect(await sampleDocument()).toBe(2);
+        expect(epochs[0]?.retired && epochs[1]?.present).toBe(true);
+        expect(!!ledger.commit && !!ledger.fence && !ambiguous && !gap && !earlyTable && !requestFailed).toBe(true);
+        expect(observedRequest).toBe(selectedRetry);
+      });
+      if (failures.length) throw new AggregateError(failures, failures.map(failure => failure.message).join(", "));
     } catch (error) {
       testFailed = true;
+      test.info().annotations.push({ type: "crm-retry-boundaries", description: JSON.stringify({
+        ledger, epochs, gap, earlyTable, ambiguous, requestFailed, released, ...retryStage,
+      }) });
       throw error;
     } finally {
+      publishBoundary(false);
+      page.off("request", recordRequest);
+      page.off("framenavigated", recordCommit);
       page.off("requestfinished", recordRetryFinished);
+      page.off("requestfailed", recordRetryFailed);
       const cleanupErrors: unknown[] = [];
       const failedSteps: string[] = [];
       async function cleanup(step: string, run: () => void | Promise<void>) {
@@ -273,14 +435,14 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
         catch (error) { cleanupErrors.push(error); failedSteps.push(step); }
       }
       await cleanup("release hold", () => {
-        if (hold && retryFinished && !released && readControl(hold.held) === "held") releaseHold(hold);
+        if (hold && retryFinished && !releasePublished && readControl(hold.held) === "held") releaseHold(hold);
       });
       let disarmed = false;
       await cleanup("disarm control", () => {
         if (ownedControl !== undefined) removeOwned(control, ownedControl);
         disarmed = true;
       });
-      const closePage = !disarmed || !retryConfirmed || confirmationFailure !== undefined;
+      const closePage = testFailed || !disarmed || !retryConfirmed || confirmationFailure !== undefined;
       const settlement = cleanup("settle retry", async () => {
         if (!closePage || page.isClosed()) return;
         // Cancel browser work promptly. The preload bounds any claimed server hold to 15 seconds.
@@ -297,7 +459,13 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
       const fixtureCleanup = cleanup("clean fixture", () => cleanupFixture(isolated));
       await settlement;
       await cleanup("remove held marker", () => { if (hold) removeOwned(hold.held, "held"); });
-      await cleanup("remove release marker", () => { if (hold && released) removeOwned(hold.release, "release"); });
+      await cleanup("remove release marker", () => { if (hold && releasePublished) removeOwned(hold.release, "release"); });
+      await cleanup("remove document observer", async () => {
+        if (page.isClosed()) return;
+        await page.evaluate(() => (window as ObserverWindow).__crmStop?.());
+        await init?.dispose();
+        await binding?.dispose();
+      });
       await cleanup("remove prefetch route", async () => {
         if (!closePage && customersUrl && !page.isClosed()) await page.unroute(customersUrl, blockPrefetch);
       });
