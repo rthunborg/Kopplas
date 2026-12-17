@@ -270,7 +270,15 @@ test.describe("15.6 Min dag essential production-server journeys", () => {
       await openDay(page);
       await expect(bookingCard(page, f.ownBooking)).toBeVisible();
       let fail = false, delayNext = false, readRequests = 0, queuedFailureHeld = false;
-      let oldRequest: Request | undefined;
+      const { read } = await e09BuildActionIds();
+      const dayUrl = page.url();
+      const isSelection = (request: Request, date: string) => request.frame() === page.mainFrame()
+        && request.url() === dayUrl && request.headers()["next-action"] === read
+        && isDeepStrictEqual(e09Parse(request.postData() ?? ""), [{ date, mode: "day", noticePage: 1 }]);
+      const browserReads: Request[] = [];
+      const observeRead = (request: Request) => { if (isDayRead(request)) browserReads.push(request); };
+      let oldFinished = false, queuedDateMatched = false;
+      const observeFinish = (request: Request) => { if (request === browserReads[0]) oldFinished = true; };
       const oldFetched = barrier<void>(), releaseOld = barrier<void>(), oldDelivered = barrier<void>();
       const releaseQueuedFailure = barrier<void>();
       // playwright-utils deviation: dependency absent; fault the actual read action,
@@ -280,8 +288,8 @@ test.describe("15.6 Min dag essential production-server journeys", () => {
         readRequests += 1;
         if (delayNext) {
           delayNext = false;
-          oldRequest = route.request();
           try {
+            expect(isSelection(route.request(), REPORT_DATE)).toBe(true);
             const response = await route.fetch();
             expect(response.ok()).toBe(true);
             oldFetched.resolve(undefined);
@@ -292,7 +300,11 @@ test.describe("15.6 Min dag essential production-server journeys", () => {
           return;
         }
         if (fail) {
-          if (!queuedFailureHeld) { queuedFailureHeld = true; await releaseQueuedFailure.promise; }
+          if (!queuedFailureHeld) {
+            queuedDateMatched = isSelection(route.request(), "2026-10-13");
+            queuedFailureHeld = true;
+            await releaseQueuedFailure.promise;
+          }
           await route.abort("failed"); return;
         }
         await route.fallback();
@@ -303,6 +315,9 @@ test.describe("15.6 Min dag essential production-server journeys", () => {
         // actual queued order: selection changes while the older real response
         // is held, then the queued selection fails after that response arrives.
         // E09 independently covers true NAVIGATE preemption and a late response.
+        // Bind completion to the browser's own request, never the Route wrapper.
+        page.on("request", observeRead);
+        page.on("requestfinished", observeFinish);
         delayNext = true;
         await keyboardActivate(page, page.getByRole("button", { name: "Uppdatera", exact: true }));
         await oldFetched.promise;
@@ -310,12 +325,19 @@ test.describe("15.6 Min dag essential production-server journeys", () => {
         await page.getByLabel("Datum", { exact: true }).fill("2026-10-13");
         await expect(page.getByLabel("Datum", { exact: true })).toHaveValue("2026-10-13");
         expect(readRequests).toBe(1);
-        const queuedSelection = page.waitForRequest(request => isDayRead(request));
-        const finishedOld = page.waitForEvent("requestfinished", request => request === oldRequest);
+        expect(browserReads.length).toBe(1);
+        const oldRequest = browserReads[0];
+        expect(isSelection(oldRequest, REPORT_DATE)).toBe(true);
+        expect(oldFinished || !!oldRequest.failure() || !!oldRequest.existingResponse()).toBe(false);
         releaseOld.resolve(undefined);
         await oldDelivered.promise;
-        await queuedSelection;
-        await finishedOld;
+        await expect.poll(() => oldFinished || !!oldRequest.failure()).toBe(true);
+        expect(oldFinished && !oldRequest.failure()).toBe(true);
+        const response = oldRequest.existingResponse();
+        if (!response || response.request() !== oldRequest || !response.ok() || await response.finished() !== null)
+          throw new Error("Older Min dag read did not complete successfully in the browser");
+        await expect.poll(() => queuedFailureHeld && browserReads.length >= 2).toBe(true);
+        expect(queuedDateMatched && browserReads[1] !== oldRequest && isSelection(browserReads[1], "2026-10-13")).toBe(true);
         // Keep the newer request pending while the older real Flight response
         // decodes and commits. A removed generation/selection guard must expose
         // its old cards here, rather than having the next failure hide the bug.
@@ -325,6 +347,10 @@ test.describe("15.6 Min dag essential production-server journeys", () => {
         await expect(agenda(page).getByRole("article")).toHaveCount(0);
         await expect(bookingCard(page, f.ownBooking)).toHaveCount(0);
         await expect(page.getByText("Anslutning krävs", { exact: true })).toHaveCount(0);
+        expect(readRequests).toBe(2);
+        expect(browserReads.length).toBe(2);
+        page.off("request", observeRead);
+        page.off("requestfinished", observeFinish);
         releaseQueuedFailure.resolve(undefined);
         await expect(page.getByText("Anslutning krävs", { exact: true })).toBeVisible();
         await expect(agenda(page).getByRole("article")).toHaveCount(0);
@@ -401,7 +427,12 @@ test.describe("15.6 Min dag essential production-server journeys", () => {
           await expect(bookingCard(page, f.missingBooking)).toContainText(changedDescription);
           expect(gestures).toHaveLength(2);
         } finally { page.off("request", observeGestureRead); }
-      } finally { releaseOld.resolve(undefined); releaseQueuedFailure.resolve(undefined); await page.unrouteAll({ behavior: "wait" }); }
+      } finally {
+        page.off("request", observeRead);
+        page.off("requestfinished", observeFinish);
+        releaseOld.resolve(undefined); releaseQueuedFailure.resolve(undefined);
+        await page.unrouteAll({ behavior: "wait" });
+      }
       } finally {
         try { await touch.send("Emulation.setTouchEmulationEnabled", { enabled: false }); }
         finally { await touch.detach(); }
