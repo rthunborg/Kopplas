@@ -1,0 +1,149 @@
+name: Isolated CRM and Kalkyl verification
+on:
+  push:
+    branches: [codex/verify-linux-20261217]
+permissions:
+  contents: read
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+  DO_NOT_TRACK: "1"
+jobs:
+  crm:
+    if: github.event.created && github.run_attempt == 1 && github.repository == 'rthunborg/Kopplas'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CANDIDATE: bc0994c483f1340a39000c57e5d13b84f82abc83
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: verification
+          path: packet
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+          path: candidate
+      - name: Verify repository and disposable host
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git -C packet rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE"
+          test -z "$(git -C candidate status --porcelain)"
+          echo "Verifying $CANDIDATE on $ImageOS"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.24.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: candidate/.nvmrc
+      - name: Install frozen dependencies and verify Playwright
+        working-directory: candidate
+        run: |
+          pnpm install --frozen-lockfile
+          node -e "if(require('@playwright/test/package.json').version !== '1.61.1') process.exit(1)"
+      - name: Run inert popup cases once
+        working-directory: candidate
+        run: |
+          pnpm exec playwright install --with-deps chromium --only-shell
+          cp ../packet/verification/crm.cjs .
+          node crm.cjs
+  kalkyl:
+    if: github.event.created && github.run_attempt == 1 && github.repository == 'rthunborg/Kopplas'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CANDIDATE: 17bb1239106c910cb09d235e6f29aebe2fb4f713
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: verification
+          path: packet
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+          path: candidate
+      - name: Verify repository and disposable host
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git -C packet rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE"
+          test -z "$(git -C candidate status --porcelain)"
+          echo "Verifying $CANDIDATE on $ImageOS"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.24.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: candidate/.nvmrc
+      - name: Install frozen dependencies and verify Playwright
+        working-directory: candidate
+        run: |
+          pnpm install --frozen-lockfile
+          node -e "if(require('@playwright/test/package.json').version !== '1.61.1') process.exit(1)"
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.115.0
+      - name: Start pinned loopback browser
+        id: browser
+        working-directory: candidate
+        timeout-minutes: 6
+        run: node scripts/ci/browser-runtime.mjs start
+      - name: Provision empty synthetic stack
+        working-directory: candidate
+        id: stack
+        timeout-minutes: 15
+        run: |
+          test ! -e supabase/.temp/project-ref
+          docker info >/dev/null
+          test -z "$(docker ps -aq --filter name=supabase_)"
+          test -z "$(docker volume ls -q --filter name=supabase_)"
+          network=$(docker network create --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 "kalkyl-$GITHUB_RUN_ID")
+          echo "network=$network" >> "$GITHUB_OUTPUT"
+          supabase start --network-id "$network" > "$RUNNER_TEMP/stack.log" 2>&1
+          docker network inspect "$network" | jq -e '.[0].Containers | length > 0' >/dev/null
+          echo "Checking Supabase published ports"
+          docker inspect $(docker ps -q --filter name=supabase_) | jq -e '
+            [.[].NetworkSettings.Ports[][]? | .HostIp] |
+            length > 0 and all(. == "127.0.0.1" or . == "::1")'
+          echo "Checking exact ledger and seed"
+          node scripts/verify/check-local-supabase-reset.mjs
+      - name: One linked job reorder and readback
+        timeout-minutes: 14
+        working-directory: candidate
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/candidate/test-results/linked.json
+          SUPABASE_TEST_REQUIRED: "1"
+          BOOKING_CONFLICT_ATTESTATION_KEY_ID: test_v1
+          BOOKING_CONFLICT_ATTESTATION_HMAC_SECRET: local-test-only-booking-conflict-attestation-secret-v1
+        run: |
+          cp ../packet/verification/kalkyl.e2e.spec.ts tests/e2e/
+          trap 'rm -f "$RUNNER_TEMP/kalkyl.log"' EXIT
+          rc=0
+          pnpm exec playwright test 'tests/e2e/kalkyl\.e2e\.spec\.ts$' --project chromium --workers 1 --retries 0 --reporter=list,json > "$RUNNER_TEMP/kalkyl.log" 2>&1 || rc=$?
+          node ../packet/verification/verdict.cjs
+          test "$rc" = 0
+      - name: Stop owned browser
+        if: always() && steps.browser.outcome != 'skipped'
+        timeout-minutes: 2
+        working-directory: candidate
+        run: node scripts/ci/browser-runtime.mjs stop
+      - name: Stop isolated stack and verify cleanup
+        if: always() && steps.stack.outputs.network != ''
+        timeout-minutes: 3
+        working-directory: candidate
+        env:
+          NET: ${{ steps.stack.outputs.network }}
+        run: |
+          rc=0
+          supabase stop --no-backup --network-id "$NET" > "$RUNNER_TEMP/stop.log" 2>&1 || rc=$?
+          rm -f "$RUNNER_TEMP/stack.log" "$RUNNER_TEMP/stop.log"
+          if docker network inspect "$NET" >/dev/null 2>&1; then docker network rm "$NET"; fi
+          test -z "$(docker ps -aq --filter name=supabase_)"
+          test -z "$(docker volume ls -q --filter name=supabase_)"
+          docker info >/dev/null
+          test ! -e tests/e2e/.auth/fixture.json
+          test "$rc" = 0
