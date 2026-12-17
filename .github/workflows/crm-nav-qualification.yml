@@ -1,0 +1,78 @@
+name: CRM navigation signal qualification
+on:
+  push:
+    branches: [codex/crm-nav-qualification-20261217]
+permissions:
+  contents: read
+jobs:
+  classify:
+    if: github.event.created && !github.event.deleted && !github.event.forced && github.run_attempt == 1 && github.repository == 'rthunborg/Kopplas'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CANDIDATE: 901ca6fbac6ed49a26f8a38f2f77d97590c5b18a
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: packet
+          sparse-checkout: verification
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+          path: candidate
+          sparse-checkout: patches
+      - name: Check reviewed packet and frozen dependency source
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git -C packet rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE"
+          status=$(git -C candidate status --porcelain)
+          test -z "$status"
+          test "$(git -C candidate hash-object pnpm-lock.yaml)" = 13b27b5836287115fd70914df16fa4e43fa84f9b
+          test "$(git -C candidate hash-object package.json)" = fee98728ccfec33198b2901b2dbda86600cf5795
+          echo 'cdcc80643ad98e0d8c93c2dbd27350055e6a6ba52c0b23c30a62b2e52155f249  packet/verification/navigation.cjs' | sha256sum -c -
+          echo '29c384f7ed945d1c31999e2a41f76312f4b946788d4685c22a4f56a9df9dee2b  packet/verification/collector.cjs' | sha256sum -c -
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.24.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: candidate/.nvmrc
+      - name: Install frozen dependencies without project scripts and pin headless Chromium
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          test "$(node -p 'process.versions.node.split(".")[0]')" = 22
+          test "$(pnpm --version)" = 10.24.0
+          pnpm install --frozen-lockfile --ignore-scripts --reporter=silent
+          node <<'NODE'
+          const {createRequire} = require('node:module');
+          const test = createRequire(require.resolve('@playwright/test/package.json'));
+          const pw = createRequire(test.resolve('playwright/package.json'));
+          const core = createRequire(pw.resolve('playwright-core/package.json'));
+          const builds = core('./browsers.json').browsers;
+          for (const [req, name] of [[require, '@playwright/test'], [test, 'playwright'], [pw, 'playwright-core']]) {
+            if (req(name + '/package.json').version !== '1.61.1') process.exit(1);
+          }
+          if (builds.find(b => b.name === 'chromium-headless-shell')?.revision !== '1228') process.exit(1);
+          NODE
+          pnpm exec playwright install --with-deps chromium --only-shell
+          test -z "${PLAYWRIGHT_BROWSERS_PATH:-}"
+      - name: Run five inert document journeys once
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 node packet/verification/collector.cjs
+      - name: Verify no residual headless browser
+        if: always()
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          processes=$(ps -eo comm=)
+          if grep -Eq '^(headless_shell|chrome-headless|chrome|chromium)' <<< "$processes"; then exit 1; fi
+          echo 'No remaining Chromium process'
+
