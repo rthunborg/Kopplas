@@ -119,7 +119,7 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
     let customersUrl: ((url: URL) => boolean) | undefined;
     let sequence = 0;
     const stamp = () => ({ sequence: ++sequence, elapsed: Math.round(performance.now() - started) });
-    const ledger: Partial<Record<"click" | "request" | "commit" | "held" | "sample" | "release" | "fence" | "terminal", ReturnType<typeof stamp>>> = {};
+    const ledger: Partial<Record<"click" | "request" | "commit" | "held" | "signal" | "sample" | "release" | "fence" | "terminal", ReturnType<typeof stamp>>> = {};
     let ambiguous = false;
     let gap = false;
     let earlyTable = false;
@@ -130,14 +130,25 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
     let init: Awaited<ReturnType<Page["addInitScript"]>> | undefined;
     let publishBoundary!: (deliberate: boolean) => void;
     const publication = new Promise<boolean>(resolve => { publishBoundary = resolve; });
-    type Signal = { serial: number; retired: boolean; present: boolean; seen: boolean; fence: boolean };
+    let signalHeld!: (epoch: number) => void;
+    const heldSignal = new Promise<number>(resolve => { signalHeld = resolve; });
+    let pendingEpoch = 0;
+    type Signal = { serial: number; retired: boolean; present: boolean; seen: boolean; fence: boolean;
+      held?: "subscribe" | number };
     type ObserverWindow = typeof window & {
       __crmReport: (signal: Signal) => Promise<number>;
       __crmSample: () => Promise<number>;
       __crmStop: () => void;
     };
     const epochs: { born: ReturnType<typeof stamp>; serial: number; retired: boolean; present: boolean;
-      end?: ReturnType<typeof stamp>; firstTable?: ReturnType<typeof stamp> }[] = [];
+      subscribed?: boolean; end?: ReturnType<typeof stamp>; firstTable?: ReturnType<typeof stamp> }[] = [];
+    function liveHeldEpoch(epoch: number) {
+      const current = epochs.at(-1);
+      return epoch > 0 && epoch === epochs.length && !!current?.subscribed && !current.retired
+        && !!ledger.commit === (epoch === 2) && !!ledger.request && !!ledger.held
+        && !!selectedRetry && selectedRetry === observedRequest && !ambiguous && !ledger.terminal
+        && !requestFailed && !earlyTable && !gap && !releasePublished && performance.now() < releaseDeadline;
+    }
     async function installObservation() {
       binding = await page.exposeBinding("__crmReport", ({ frame }, signal: Signal) => {
         if (frame !== page.mainFrame()) { gap = true; return 0; }
@@ -157,6 +168,19 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
         // The birth call subscribes without blocking document initialization.
         // Only a live epoch can acknowledge after actual marker publication.
         if (signal.serial === 1) return publication.then(deliberate => Number(deliberate));
+        if (signal.held === "subscribe") {
+          if (signal.serial !== 2 || signal.retired || current.subscribed) { gap = true; return 0; }
+          current.subscribed = true;
+          const subscriber = epochs.length;
+          return heldSignal.then(target => target === subscriber ? target : 0);
+        }
+        if (signal.held !== undefined) {
+          if (signal.held !== pendingEpoch || !liveHeldEpoch(signal.held) || ledger.sample) {
+            gap = true;
+            return 0;
+          }
+          ledger.sample = stamp();
+        }
         return epochs.length;
       });
       init = await page.addInitScript(() => {
@@ -164,7 +188,8 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
         const host = window as ObserverWindow;
         const selector = '[data-testid="customers-table-body"]';
         let serial = 0, present = false, seen = false, retired = false;
-        const report = (fence = false) => host.__crmReport({ serial: ++serial, retired, present, seen, fence });
+        const report = (fence = false, held?: Signal["held"]) =>
+          host.__crmReport({ serial: ++serial, retired, present, seen, fence, held });
         const contains = (node: Node) => node instanceof Element && (node.matches(selector) || !!node.querySelector(selector));
         function inspect(records: MutationRecord[]) {
           const previous = present, alreadySeen = seen;
@@ -181,6 +206,12 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
           if (!deliberate || retired) return;
           inspect(observer.takeRecords());
           void report(true);
+        });
+        // Subscribe at initialization. Delivery still requires a runnable document.
+        void report(false, "subscribe").then(epoch => {
+          if (!epoch || retired) return;
+          inspect(observer.takeRecords());
+          void report(false, epoch);
         });
         host.__crmSample = () => { inspect(observer.takeRecords()); return report(); };
         const retire = () => { inspect(observer.takeRecords()); retired = true; void report(); };
@@ -322,6 +353,7 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
       await waitForHydrated(retry);
 
       expect(await sampleDocument()).toBe(1);
+      expect(epochs[0]?.subscribed).toBe(true);
       expect(earlyTable).toBe(false);
       releaseDeadline = performance.now() + 15_000;
       const attempt = arm("hold");
@@ -371,10 +403,23 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
         ledger.held = stamp();
         expect(selectedRetry).toBe(observedRequest);
         expect(ambiguous || !!ledger.terminal).toBe(false);
-        await sampleDocument();
-        ledger.sample = stamp();
-        expect(earlyTable || !!ledger.terminal).toBe(false);
-        releaseHold(attempt, true);
+        // A commit can retire the initial observer before its successor subscribes.
+        // Wait inside the original bound, then challenge only that live epoch once.
+        await expect.poll(() => liveHeldEpoch(epochs.length) || gap || earlyTable || ambiguous || !!ledger.terminal,
+          remaining(releaseDeadline)).toBe(true);
+        expect(readControl(attempt.held)).toBe("held");
+        expect(liveHeldEpoch(epochs.length)).toBe(true);
+        pendingEpoch = epochs.length;
+        ledger.signal = stamp();
+        signalHeld(pendingEpoch);
+        try {
+          await expect.poll(() => !!ledger.sample || !liveHeldEpoch(pendingEpoch), remaining(releaseDeadline)).toBe(true);
+          expect(!!ledger.sample && liveHeldEpoch(pendingEpoch)).toBe(true);
+          expect(earlyTable || !!ledger.terminal).toBe(false);
+          releaseHold(attempt, true);
+        } finally {
+          pendingEpoch = 0;
+        }
         expect(released).toBe(true);
         // The live observer drains on the binding reply. If it retired, its
         // successor must acknowledge instead. No cross-navigation evaluation.
@@ -423,6 +468,8 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
       }) });
       throw error;
     } finally {
+      pendingEpoch = 0;
+      signalHeld(0);
       publishBoundary(false);
       page.off("request", recordRequest);
       page.off("framenavigated", recordCommit);
