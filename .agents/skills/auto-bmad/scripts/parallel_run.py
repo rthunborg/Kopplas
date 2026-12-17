@@ -25,7 +25,8 @@ PROTECTED = WORKFLOW_PATHS + ['.codex/agents/', '.agents/skills/bmad-build/', '.
                               'scripts/maintenance/adopt_stopped_coordinator_context.py',
                               'scripts/maintenance/admit_story35_6_runtime.py', 'scripts/maintenance/sync_codex_model.py',
                               'AGENTS.md']
-AGGREGATE = ['_bmad-output/auto-bmad/state/epic/', '_bmad-output/auto-bmad/reports/epic-', '_bmad-output/implementation-artifacts/sprint-status.yaml', '_bmad-output/implementation-artifacts/deferred-work.md', '_bmad-output/implementation-artifacts/deferred-work-resolved.md', '_bmad-output/auto-bmad/deferred/', '_bmad-output/deferred/', 'docs/deferred/'] + PROTECTED
+NUMBERING = '.codex/migration-assignments/'
+AGGREGATE = [NUMBERING,'_bmad-output/auto-bmad/state/epic/', '_bmad-output/auto-bmad/reports/epic-', '_bmad-output/implementation-artifacts/sprint-status.yaml', '_bmad-output/implementation-artifacts/deferred-work.md', '_bmad-output/implementation-artifacts/deferred-work-resolved.md', '_bmad-output/auto-bmad/deferred/', '_bmad-output/deferred/', 'docs/deferred/'] + PROTECTED
 
 def workflow_version(repo,ref=None):
     paths = git(repo,'ls-tree','-r','--name-only',ref,'--',*WORKFLOW_PATHS).splitlines() if ref else git(repo,'ls-files','--',*WORKFLOW_PATHS).splitlines()
@@ -319,7 +320,80 @@ def check_legacy_checkout(db,p,worktree):
         require(all(Path(r['worktree']).resolve()!=worktree for r in plan['legacy_reservations']),
                 'Legacy checkout already in use')
 
-def admit_team(db,p,s,active,worktree):
+def migration_dispositions(repo,p,worker=None,result=None,merged=False):
+    """Only protected main can bind historical numbering rows to a single plan."""
+    if 'migration_assignment' not in p: return set()
+    a=p['migration_assignment']
+    keys(a,['parent','path','worker','branch','worktree','fixture','dispositions'])
+    require(len(p['stories'])==1 and p['schema_version']==2,'Expected one migration story')
+    item=p['stories'][0]
+    path=a['path']
+    match=re.fullmatch(r'supabase/migrations/([0-9]{14})_[a-z0-9_]+[.]sql',path)
+    require(match and [x for x in item['write_paths'] if overlap(x,'supabase/migrations/')]==[path],
+            'Expected one exact numbered migration path')
+    version=match[1]
+    fixture=a['fixture']
+    require(re.fullmatch('resource:isolated-[a-z0-9_-]+',fixture) and fixture in item['conflict_domains']
+            and 'resource:shared-fixtures' not in exclusive_domains(item),'Expected isolated fixture domain')
+    require(isinstance(a['worker'],str) and isinstance(a['branch'],str) and a['worker'].strip() and a['worker']!=p['coordinator'] and a['branch'].startswith('codex/')
+            and Path(a['worktree']).is_absolute(),'Missing migration writer identity')
+    if worker:
+        require(all(a[k]==worker[k] for k in ('worker','branch')) and
+                Path(a['worktree']).resolve()==Path(worker['worktree']).resolve(),'Wrong migration writer')
+
+    # Bind the complete plan without hashing the approval commit into itself.
+    base=p['base_sha']
+    main=story_pr_main(repo)
+    approval=NUMBERING+version+'.sha256'
+    parent=a['parent']
+    require(sha(repo,base+'^1')==parent and changed(repo,parent,base)==[approval]
+            and not git(repo,'ls-tree',parent,'--',approval),'Expected fresh numbering approval on exact parent')
+    require(ancestor(repo,base,main) and git(repo,'ls-tree',main,'--',approval).startswith('100644 blob ')
+            and source_blob(repo,base,approval)==(digest(dict(p,base_sha=parent))+'\n').encode()
+            and not git(repo,'diff','--name-only',base,main,'--',approval),'Missing or stale protected migration assignment')
+    require(merged or main==base,'Migration assignment base changed')
+    require(not any(overlap(x,NUMBERING) for x in item['write_paths']),'Worker cannot edit migration approvals')
+    for name in git(repo,'ls-tree','-r','--name-only',base,'--','supabase/migrations').splitlines():
+        require(Path(name).name[:14]<version,'Duplicate or non-forward migration version')
+    if result:
+        require([x for x in changed(repo,base,result) if x.casefold().startswith('supabase/migrations/')]==[path]
+                and git(repo,'ls-tree',result,'--',path).startswith('100644 blob '),'Expected assigned migration only')
+        if merged:
+            require(not git(repo,'diff','--name-only',result,main,'--','supabase/migrations'),
+                    'Integrated migration set differs from approved result')
+
+    rows={digest(r):r for r in p['legacy_reservations'] if 'schema:migrations' in exclusive_domains(r)}
+    reviewed=set()
+    registered=worktrees(repo)
+    require(isinstance(a['dispositions'],list) and a['dispositions'],'Missing migration dispositions')
+    for entry in a['dispositions']:
+        keys(entry,['reservation','head','evidence'])
+        key=entry['reservation']
+        require(isinstance(key,str) and key in rows and key not in reviewed and isinstance(entry['evidence'],str)
+                and entry['evidence'].strip(),'Unknown, duplicate or unconfirmed migration disposition')
+        wt=Path(rows[key]['worktree']).resolve()
+        require(wt in registered and sha(wt,'HEAD')==entry['head']
+                and not git(wt,'--no-optional-locks','status','--porcelain','--untracked-files=all','--ignored','--','supabase/migrations')
+                and not git(wt,'diff','--name-only',git(wt,'merge-base',base,entry['head']),entry['head'],'--','supabase/migrations'),
+                'Legacy migration writer changed')
+        reviewed.add(key)
+    return reviewed
+
+def check_numbered_result(db,repo,p,c,result,merged=False):
+    if 'migration_assignment' in p:
+        reviewed=migration_dispositions(repo,p,c,result,merged)
+        check_retained(db,story(p,c['story']),reviewed)
+
+def retained_conflict(item,legacy,reviewed):
+    common_domains=exclusive_domains(item) & exclusive_domains(legacy)
+    return bool(common_domains) and not (common_domains=={'schema:migrations'} and digest(legacy) in reviewed)
+
+def check_retained(db,s,reviewed):
+    for row in db.execute("SELECT plan FROM runs WHERE state!='finalized'"):
+        for legacy in json.loads(row[0])['legacy_reservations']:
+            require(not retained_conflict(s,legacy,reviewed),'Shared resource or migration numbering in use')
+
+def admit_team(db,p,s,active,worktree,reviewed=()):
     # Both schemas call this under the same BEGIN IMMEDIATE as the insert.
     # Blocked and PR-ready candidates keep their identities. No row is retired.
     check_legacy_checkout(db,p,worktree)
@@ -332,9 +406,7 @@ def admit_team(db,p,s,active,worktree):
         teams.add((row['run'],key))
         require(Path(row['worktree']).resolve()!=worktree,'Worker checkout already in use')
     require(len(teams | {(p['run_id'],module)})<=REPOSITORY_TEAM_LIMIT,'Repository team capacity reached')
-    for row in db.execute("SELECT plan FROM runs WHERE state!='finalized'"):
-        for legacy in json.loads(row[0])['legacy_reservations']:
-            require(not resource_conflict(s,legacy),'Shared resource or migration numbering in use')
+    check_retained(db,s,reviewed)
 
 def report(repo,p,claims=None):
     if p.get('schema_version')==2: return stories_pr_report(repo,p,claims)
@@ -1088,7 +1160,7 @@ def source_pins(repo,p,include_specs=False,commit=None):
 
 def stories_pr_plan(repo,p):
     required=['schema_version','story_source','run_id','epic','coordinator','integration_branch','integration_worktree','base_sha','max_workers','stories','integrated_prerequisites','legacy_reservations','shared_paths','final_required_checks','publication_strategy','repository','base_branch']
-    keys(p,required,['workflow_version'])
+    keys(p,required,['workflow_version','migration_assignment'])
     require(type(p['schema_version']) is int and p['schema_version']==2 and p['story_source']=='stories' and p['publication_strategy']=='story-pr','Schema 2 requires stories / story-pr')
     require(p['base_branch']=='main' and isinstance(p['repository'],str) and re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',p['repository']),'Explicit repository and main target required')
     # Reuse the complete v1 ownership/contracts/base validator as an internal
@@ -1147,6 +1219,7 @@ def stories_pr_plan(repo,p):
     head=story_pr_main(repo)
     require(ancestor(repo,p['base_sha'],head),'Approved source base must already be on qualified main')
     source_pins(repo,p,True,head)
+    migration_dispositions(repo,p)
     return p
 
 def story_pr_registered_anchor(repo,p,wt,anchor):
@@ -1200,8 +1273,9 @@ def story_pr_legacy_conflicts(repo,p,s,collision=conflicts):
 def stories_pr_report(repo,p,claims=None):
     claims=claims or {}; head=story_pr_current_main(repo,p); ready=[]; blocked={}; collisions=[]
     external={e['id']:e for e in p['integrated_prerequisites']}
+    reviewed=migration_dispositions(repo,p) if not claims else set()
     for s in p['stories']:
-        reasons=[]; old=story_pr_legacy_conflicts(repo,p,s,resource_conflict); collisions.extend(old)
+        reasons=[]; old=story_pr_legacy_conflicts(repo,p,s,lambda item,r: retained_conflict(item,r,reviewed)); collisions.extend(old)
         if old: reasons.append('legacy ownership collision')
         if s['id'] in claims: reasons.append('already claimed: '+claims[s['id']]['state'])
         for dep in s['prerequisites']:
@@ -1381,7 +1455,8 @@ def execute_story_pr(a):
             require(a.story in admission['ready'],'Story not ready: '+canonical(admission['blocked'].get(a.story,[])))
             active=[dict(r) for r in db.execute("SELECT c.*,r.plan FROM claims c JOIN runs r ON c.run=r.run WHERE c.state!='integrated'")]
             require(sum(c['run']==a.run for c in active)<p['max_workers'] and len(active)<REPOSITORY_WORKER_LIMIT,'Worker capacity reached; pending and blocked claims retain ownership')
-            admit_team(db,p,s,active,Path(a.worktree).resolve())
+            reviewed=migration_dispositions(a.repo,p,vars(a))
+            admit_team(db,p,s,active,Path(a.worktree).resolve(),reviewed)
             for other in active:
                 op=json.loads(other['plan']); os=story(op,other['story'])
                 require(not resource_conflict(s,os),'Shared resource or migration numbering in use')
@@ -1394,6 +1469,7 @@ def execute_story_pr(a):
             require(not any(Path(json.loads(r[0])['integration_worktree']).resolve()==wt for r in db.execute("SELECT plan FROM runs WHERE state!='finalized'")),'Worker worktree owned by coordinator')
             require(a.branch.startswith('codex/') and a.branch!=p['integration_branch'] and branch(wt)==a.branch,'Worker branch identity mismatch')
             clean(wt); head=story_pr_current_main(a.repo,p)
+            require('migration_assignment' not in p or head==p['base_sha'],'Migration assignment base changed')
             require(a.expected_head==head and sha(wt,'HEAD')==head,'Worker must start at exact expected qualified main HEAD')
             require(ancestor(a.repo,p['base_sha'],head),'Approved source base no longer main ancestor')
             source_pins(wt,p); source_pins(wt,p,False,head)
@@ -1402,6 +1478,8 @@ def execute_story_pr(a):
             db.execute('INSERT INTO claims VALUES(?,?,?,?,?,?,?,?,?,NULL,NULL,NULL,NULL)',(a.run,a.story,a.worker,1,a.branch,str(wt),head,time.time(),'claimed'))
             claimed=get_claim(db,a)
             return story_pr_assignment(p,claimed)
+        if 'migration_assignment' in p:
+            require(a.command!='submit-integrated','Numbered assignment requires original worker submission')
         if a.command in {'heartbeat','block','submit','submit-integrated'}:
             if a.command=='submit-integrated':
                 c=get_claim(db,a)
@@ -1432,6 +1510,7 @@ def execute_story_pr(a):
                     db.execute("UPDATE claims SET state='blocked',block_reason=?,heartbeat=? WHERE run=? AND story=?",(a.reason,time.time(),a.run,a.story))
                 else:
                     clean(c['worktree']); e=read_json(a.evidence); result=story_pr_evidence(a.repo,p,c,e); obs=e['publication']
+                    check_numbered_result(db,a.repo,p,c,result)
             if a.command in {'submit','submit-integrated'}:
                 old=db.execute('SELECT * FROM story_pr_publications WHERE run=? AND story=?',(a.run,a.story)).fetchone()
                 if old:
@@ -1450,6 +1529,9 @@ def execute_story_pr(a):
             require(not db.execute("SELECT 1 FROM claims WHERE state='awaiting-verification'").fetchone(),'Verify previous integration before merging another result')
             clean(c['worktree']); head=frozen_head(a.repo,p,c); main=story_pr_current_main(a.repo,p)
             require(a.expected_head==head==c['result_sha']==pub['head_sha'] and a.expected_main==main,'Candidate or qualified main changed before merge')
+            if 'migration_assignment' in p:
+                require(main==p['base_sha'],'Migration assignment base changed')
+                check_numbered_result(db,a.repo,p,c,head)
             recorded=json.loads(c['evidence'])
             if 'integrator' in recorded:
                 history=recorded.pop('superseded',[])
@@ -1496,6 +1578,8 @@ def execute_story_pr(a):
             intent=json.loads(pub['intent_json'])
             require(git(a.repo,'rev-list','--parents','-n','1',pub['merge_sha']).split()[1:]==[intent['expected_main'],intent['expected_head']],'Stored merge parent identity changed')
             require(frozen_head(a.repo,p,c)==intent['expected_head'],'Frozen branch changed after provider merge')
+            check_numbered_result(db,a.repo,p,c,intent['expected_head'],merged=True)
+            require('migration_assignment' not in p or main==story_pr_main(a.repo),'Verification base changed')
             e=read_json(a.evidence); story_pr_combined(p,c,e,main)
             db.execute('INSERT OR REPLACE INTO verifications VALUES(?,?,?,?)',(a.run,a.story,main,evidence_json(e)))
             db.execute("UPDATE story_pr_publications SET state='verified',verification_json=? WHERE run=? AND story=?",(evidence_json(e),a.run,a.story))
