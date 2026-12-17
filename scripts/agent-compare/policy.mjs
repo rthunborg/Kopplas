@@ -12,7 +12,10 @@ export function policy({origin, path}) {
     confirmTenant() { return confirmed = authenticated && !invalid; },
     success: () => confirmed && visited && !invalid,
     async allow(method, href, send, navigation = false) {
-      const url = new URL(href);
+      if (invalid) return false;
+      let url;
+      try { url = new URL(href); } catch { return reject(); }
+      if (url.protocol !== 'https:' || url.username || url.password || url.hash) return reject();
       const auth = href === receiver;
       const post = auth && method === 'POST';
       if (post) {

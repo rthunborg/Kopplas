@@ -1,4 +1,5 @@
 import { getTarget } from './check.mjs';
+import { dispatchIdentity } from './identity.mjs';
 
 const targets = {crm: [127, 8643486219], kalkyl: [168, 8636181107]};
 export const backend = 'https://wmqmzznmwpheswjjozhq.supabase.co';
@@ -35,6 +36,7 @@ export async function attest(key) {
   const target = getTarget(key);
   const [pr, deployment] = targets[key];
   const env = process.env;
+  dispatchIdentity(env);
   if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_REF !== 'refs/heads/main' ||
       env.GITHUB_REPOSITORY !== target.repo || env.GITHUB_RUN_ATTEMPT !== '1' ||
       env.GITHUB_SHA !== env.REVIEWED_MAIN || !env.GH_TOKEN) throw Error('dispatch');

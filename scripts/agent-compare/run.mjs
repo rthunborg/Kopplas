@@ -1,5 +1,6 @@
 import {check, getTarget} from './check.mjs';
 import {attest} from './attest.mjs';
+import {acquireIdentity, forward} from './identity.mjs';
 
 import {policy} from './policy.mjs';
 const key = process.env.COMPARE_TARGET;
@@ -10,6 +11,8 @@ try {
   if (process.argv[2] === 'preflight') {
     console.log('Deployment and receiver verified');
   } else if (process.argv[2] === 'compare') {
+    failure = 'identity';
+    const identity = await acquireIdentity(key);
     failure = 'browser';
     const {chromium} = await import('playwright-core');
     browser = await chromium.launch({chromiumSandbox:true, env:{
@@ -24,10 +27,10 @@ try {
         await context.route('**/*', async route => {
           const req = route.request();
           try {
-            let response;
-            const allowed = await guard.allow(req.method(), req.url(), async () =>
-              response = await route.fetch({maxRedirects:0, timeout:15000}), req.isNavigationRequest() && req.frame() === req.frame().page().mainFrame());
-            if (!allowed) return await route.abort();
+            const response = await forward(guard, identity,
+              {method:req.method(),url:req.url(),headers:req.headers()}, options => route.fetch(options),
+              req.isNavigationRequest() && req.frame() === req.frame().page().mainFrame());
+            if (!response) return await route.abort();
             await route.fulfill({response});
           } catch { await route.abort().catch(()=>{}); }
         });
