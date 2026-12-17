@@ -1,0 +1,65 @@
+name: Agent Compare
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        description: Reviewed Preview
+        required: true
+        options: [crm, kalkyl]
+      reviewed_main:
+        type: string
+        description: Full reviewed main SHA
+        required: true
+
+permissions:
+  contents: read
+  deployments: read
+  statuses: read
+  pull-requests: read
+concurrency: agent-compare-preview
+jobs:
+  compare:
+    if: github.repository == 'rthunborg/Kopplas' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 && inputs.reviewed_main == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment:
+      name: agent-compare-preview
+      deployment: false
+    defaults:
+      run:
+        working-directory: scripts/agent-compare
+    env:
+      COMPARE_TARGET: ${{ inputs.target }}
+      REVIEWED_MAIN: ${{ inputs.reviewed_main }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/agent-compare/
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Require reviewed deployment and destination before private inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node run.mjs preflight
+      - name: Install only pinned browser tooling
+        run: |
+          set -eu
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/playwright-core/cli.js install chromium --only-shell
+      - name: Check one fresh tenant and route
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEMO_EMAIL: ${{ secrets.AGENT_COMPARE_DEMO_EMAIL }}
+          DEMO_PASSWORD: ${{ secrets.AGENT_COMPARE_DEMO_PASSWORD }}
+        run: node run.mjs compare
+      - name: Check browser shutdown
+        if: always()
+        run: |
+          set -eu
+          processes=$(ps -eo comm=)
+          if grep -Eq '^(headless_shell|chrome-headless|chrome|chromium)' <<< "$processes"; then exit 1; fi
