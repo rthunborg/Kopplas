@@ -24,6 +24,24 @@ context:
   - ../RETROSPECTIVE.md
 ---
 
+## Owner correction · 16 December 2026, 15:54 · Shared shell
+
+The previous Preview was declined. This amendment supersedes the earlier top bar, fixed positions, grouping and automatic-only rail requirements. The dashboard content and page-owned actions stay unchanged.
+
+1. Follow the signed-in Översikt (`oversikt`, `/dashboard`) and Jobb (`projekt`, `/jobs`) states of Claude v1 `docs/design/claude-design/v1/handoff/Verksamhetssystem.dc.html` lines 21–27, 66–78, 192–214, 9560–9569 and 10124–10144, with `design-system-source/components/navigation/SidebarNav.jsx`. Remove the horizontal desktop header. Use the KOPPLAS mark, 248px sidebar, 64px rail, edge chevron, white active surface, yellow inset marker, 16px line icons and compact rows. Keep current-page semantics and accessible names in both states.
+2. Present only supplied destinations. Put overview and work first, customers and remaining live registers under Register, and administration, settings and sign-out under KOPPLAS. Keep authorized production-only links and functional names. The example chat, enquiries, invoices, identities and counts confer no access. Introduce no new inactive destinations.
+3. Use server-resolved tenant and user in the footer and retain reachable profile, sign-out and notifications on every viewport. Show yellow unread counts only for matching supplied routes in the existing personal bell window (latest 100), using the same read and acknowledgement state. These are not business totals. No second feed, new permission or invented badge.
+4. Support keyboard collapse and expansion, rail labels on focus and hover, and the existing compact phone controls and named drawer at 360×640 with focus containment, Escape and focus return. Preserve the skip link, page actions, account links, sign-out failure and retry, and permission checks. Check the real role-specific destinations and account controls. Rasmus reviews the resulting Preview on desktop and phone before acceptance.
+
+## Owner follow-up · 16 December 2026 · Shared shell after #123 (historical)
+
+Use Claude Design v1 in `docs/design/claude-design/v1/handoff/` for this presentation change. Keep the completed story and its evidence below as history.
+
+1. **Grouped sidebar.** Match signed-in Översikt (`oversikt` → `/dashboard`) and Jobb (`projekt` → `/jobs`) in `Verksamhetssystem.dc.html` lines 192–214 and 657–660. Compare the full menu with the current row, then the 64px rail (lines 66–78, 9560–9567 and 10124–10144). Use the supplied mark from `uploads/Asset 1-26a9b475.svg` and the compact grouping in `design-system-source/components/navigation/SidebarNav.jsx`. The current export renders a white row with a 3×18px yellow inset marker (lines 21–27). For the shell this supersedes the older 2px ink marker in DESIGN.md §AppShell and the stale export comment. Keep a heavier label, a distinct marker shape and `aria-current`.
+2. **Top bar and drawer.** Neither view shows the live top bar or a phone drawer. Use `design-system-source/components/navigation/TopBar.jsx` for the white title and action bar and `components/navigation/SidebarNav.jsx` with `components/feedback/Modal.jsx` in the same kit for the closed and open 360×640 menu. Retain the shell hairlines, automatic rail, keyboard tooltips, 44px phone targets, focus trap and focus return.
+3. **Scope.** Keep real tenant and user identity, Bell, profile and sign-out in their existing positions. Group only the server-supplied links in order. The example footer, counts, manual collapse control and extra destinations have no approved equivalent here. Add no placeholders or new capabilities.
+4. **Preview.** On the current Preview, open Dashboard and then Jobb/Order with an eligible role. Compare the current link and header with the references above. At tablet width focus the rail. On a phone open the menu, close with Escape and reopen to follow an allowed link. Ask Rasmus for OK on that revision. Keep functional permission checks and existing failure evidence.
+
 ## Operative admission — 2026-11-01
 
 The owner individually approved Story 35.5 and its exact two-file allocation, as relayed in the root assignment. This operative adapter supersedes the copied historical preparation-only conditions for this assignment only. Preserve canonical AC1–AC7 and state/test identities; only the four classifications and their owned-positive obligations expressly superseded by the dated operative-v2 amendment below change for this assignment. Historical relative links resolve against the original canonical source directory.
@@ -519,44 +537,48 @@ Historical checkpoint: development completion was blocked pending corrected runt
 
 ## Suggested Review Order
 
-Author: `/root/build/author` (presentation and earlier trail), with sensitive-test and current owned-capture decisions/trail by `/root/build/sensitive_author`.
-Final provisional metadata refresh after actual P6/P8 and retrospective, retaining clean37b execution/custody/initial acceptance; original recorded baseline remains `084bda7cac4315e70a4346d2d0f5549cda6328d6`. Current AppShell SHA-256 remains `3ca754a3dffdad94f85028384ecbd24b21454fba407878fc691460a81bbea8df`; current test SHA-256 is `171ab9d9bb4fc76cae268f212abe532d1d26bd4692d5781e5dc8c0b7f243816e`. Historical failures remain intact. Latest native37b execution passed79/79 including all original15 and new12 retry0, with31 custody-eligible originals. The own-profile admission correctly exercises healthy-empty My Day without assertion relaxation. Initial complete-package owner acceptance binds clean37b/digest only; the final metadata head requires fresh proof.
+Current shell amendment by the 35.5 UI author. The evidence below for earlier snapshots remains historical. Current functional checks and the owner's Preview review are separate.
 
 ### Responsive presentation preserves supplied navigation
 
-Contiguous named sections group only received items, retaining order and ordinary destinations; visible micro-labels use paragraphs to avoid competing with domain headings. Existing tokens supply geometry, the header grows for failure alerts, and actual notification anchors gain the same 44px target floor as buttons.
+Check that the primary group precedes Register and KOPPLAS, that the role-specific link set stays intact and that the rail, drawer and sidebar expose the same destinations. Compare the company and account footer against the server-provided context.
 
-- `src/components/app-shell/AppShell.tsx:75` — `<p className=`: preserves visible grouping without a duplicate domain heading.
-- `src/components/app-shell/AppShell.tsx:263` — `gap-y-1`: conserves phone workspace height without changing domain chrome.
-- `src/components/app-shell/AppShell.tsx:298` — `[&_a]:min-h-11`: sizes notification anchors without changing their handlers.
-- `src/components/app-shell/AppShell.tsx:303` — `lg:right-0`: anchors profile to the responsive utility row.
+- `src/components/app-shell/AppShell.tsx:34` — `navigationSection` groups supplied links without creating any.
+- `src/components/app-shell/AppShell.tsx:169` — `toggleSidebar` changes the presentation preference only.
+- `src/components/app-shell/AppShell.tsx:294` — `<header` keeps one responsive landmark for the sidebar and phone controls.
+- `src/components/app-shell/SignOutButton.tsx:30` — `handleSignOut` still requires server-confirmed sign-out before navigation.
+- `src/components/notifications/NotificationBell.tsx:47` — `const markRead` reconciles failed acknowledgement for both bell and badges.
+- `src/components/notifications/notification-presentation.ts:31` — `unreadByNavigation` maps each unread item to one supplied path.
+- `tests/unit/components/notifications/notification-presentation.test.ts:83` — `35.5 sidebar counts` covers the personal window and most specific destination.
+- `tests/unit/components/notifications/notification-presentation.test.ts:98` — `35.5 sidebar omits` guards against unsupplied routes and false matches.
 
 ### Existing drawer and downstream decisions remain decisive
 
-Reuse the existing named modal lifecycle, focus trap, explicit restoration and resize scroll cleanup. The shell still supplies ordinary links to downstream capture-phase draft guards; source inspection establishes that reuse; required ordinary browser80passed at the qualified candidate-identical tree, without claiming unlisted exhaustive Jobs cases.
+Check keyboard return, wrapped Tab, resize scroll cleanup and the existing capture-phase protection on ordinary links.
 
-- `src/components/app-shell/AppShell.tsx:156` — `const closeDrawer`: restores the existing trigger.
-- `src/components/app-shell/AppShell.tsx:189` — `const onDrawerKeyDown`: retains Escape and wrapped Tab behavior.
-- `src/components/app-shell/AppShell.tsx:358` — `aria-modal="true"`: preserves named modal composition.
+- `src/components/app-shell/AppShell.tsx:205` — `const closeDrawer` restores the existing trigger.
+- `src/components/app-shell/AppShell.tsx:238` — `const onDrawerKeyDown` retains Escape and wrapped Tab behavior.
+- `src/components/app-shell/AppShell.tsx:343` — `aria-describedby` exposes the current tenant and user with the profile control.
+- `src/components/app-shell/AppShell.tsx:392` — `aria-modal="true"` preserves named modal composition.
 - `src/components/jobs/JobCardForm.tsx:103` — `document.addEventListener`: unchanged capture-phase protected-link guard.
 
 ### Owned originals require strict identity retirement
 
 The new twelve cases own their identities and contexts. Only the two connected cases admit one own admin profile; after context closure its registered tenant/profile pair must be removed before all ten strict Auth deletions and paired cleanup. Memory-only PNGs remain withheld on any failed gate. Closed structural diagnostics reveal route/step/class/count, never original causes or private values; retries remain disabled only for new cases.
 
-- `tests/e2e/auth/role-aware-phase-a-surface.atdd.e2e.spec.ts:658` — `ownedProfileId = id`: registers the own profile before insert dispatch.
-- `tests/e2e/auth/role-aware-phase-a-surface.atdd.e2e.spec.ts:692` — `delete from public.person_profiles`: removes only the registered own tenant/profile pair.
-- `tests/e2e/auth/role-aware-phase-a-surface.atdd.e2e.spec.ts:700` — `deleteAuthUser`: attempts every owned strict deletion even after profile-cleanup failure.
-- `tests/e2e/auth/role-aware-phase-a-surface.atdd.e2e.spec.ts:726` — `testInfo.attach`: releases originals only after successful custody gates.
+- `tests/e2e/auth/role-aware-phase-a-surface.atdd.e2e.spec.ts:459` — `ownedProfileId = id`: registers the own profile before insert dispatch.
+- `tests/e2e/auth/role-aware-phase-a-surface.atdd.e2e.spec.ts:484` — `delete from public.person_profiles`: removes only the registered own tenant/profile pair.
+- `tests/e2e/auth/role-aware-phase-a-surface.atdd.e2e.spec.ts:492` — `deleteAuthUser`: attempts every owned strict deletion even after profile-cleanup failure.
+- `tests/e2e/auth/role-aware-phase-a-surface.atdd.e2e.spec.ts:509` — `if (failed)`: fails closed on cleanup or run errors. Original image attachments belong to the historical run only.
 
 ### Assertions and evidence have explicit limits
 
 AC1/3/6/7 bind supplied order, identity and authority; AC2/4/5 bind geometry, target reachability and drawer focus. All original fifteen cases, including actual Auth rejection/server identity/real retry, and all twelve owned capture cases passed on37b. The My Day repair changes fixture admission, never healthy-empty/no-alert assertions.
 
-- `tests/e2e/auth/role-aware-phase-a-surface.atdd.e2e.spec.ts:131` — `assertNavOrder`: checks complete href order and a single current destination.
-- `tests/e2e/auth/role-aware-phase-a-surface.atdd.e2e.spec.ts:302` — `E35-5-T-focus-dialog`: binds focus, close, resize and reduced motion.
-- `tests/e2e/auth/role-aware-phase-a-surface.atdd.e2e.spec.ts:415` — `E35-5-T-revoked`: binds isolated current server authority.
-- `tests/e2e/auth/role-aware-phase-a-surface.atdd.e2e.spec.ts:469` — `E35-5-T-error-retry`: binds rejection, independent identity and real retry.
+- `tests/e2e/auth/role-aware-phase-a-surface.atdd.e2e.spec.ts:130` — `assertNavOrder`: checks complete href order and a single current destination.
+- `tests/e2e/auth/role-aware-phase-a-surface.atdd.e2e.spec.ts:538` — `toBeFocused`: checks drawer close-button focus and return to the trigger. The historical focus-dialog case is no longer present.
+- `tests/e2e/auth/role-aware-phase-a-surface.atdd.e2e.spec.ts:228` — `E35-5-T-revoked`: binds isolated current server authority.
+- `tests/e2e/auth/role-aware-phase-a-surface.atdd.e2e.spec.ts:282` — `E35-5-T-error-retry`: binds rejection, independent identity and real retry.
 
 Evidence: historical failed and missing-fixture receipts remain preserved. Current clean37b required native five-job gate passed; units3780, ordinary browser80, integration2163passed/52pending (not coverage), recovery1. Direct dashboard79passed/0failed/skipped/flaky includes all original15/new12retry0 and31 custody-gated originals; resource stops succeeded. Source query/prefix/static checks passed. Distinct sensitive/custody/package and actual-image reviews passed; authenticated comment6571422748/controller native0 accepts37b/digest only. The two inherited limitations and limited INITIAL comparison basis remain explicitly disclosed in Auto Run Result and delivery. This approved metadata batch applies provisional storydone without transferring acceptance. Fresh final-head proof, authenticated owner acceptance and the clean final controller remain mandatory before completion return; REL1–3 and release_ready=false persist.
 

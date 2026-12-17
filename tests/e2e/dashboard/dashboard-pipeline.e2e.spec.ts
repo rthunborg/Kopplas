@@ -207,7 +207,7 @@ test.describe("19.1 actual source consistency and money delivery", () => {
       await card(page).getByRole("link", { name: "Visa offerter", exact: true }).click();
       await expect(page).toHaveURL(/\/quotes$/);
       await page.getByRole("navigation", { name: "Huvudnavigation" }).first()
-        .getByRole("link", { name: "Dashboard", exact: true }).click();
+        .getByRole("link", { name: "Översikt", exact: true }).click();
       await expect(card(page).getByText("Dold", { exact: true })).toBeVisible();
       const delivered = await Promise.all(observed.bodies);
       expect(delivered.slice(initialNavigationResponses).some(body => body.type.includes("text/x-component"))).toBe(true);

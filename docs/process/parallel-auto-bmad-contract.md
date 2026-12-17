@@ -1233,6 +1233,43 @@ preserved: stop after the own PR, retain pending status until verified main merg
 Unfulfilled spec_checkpoint approval and multi-entry continuation fail closed;
 no new checkpoint scheduler or source flag rewrite is introduced.
 
+### Exact migration assignment for retained numbering records
+
+Use this optional route only for one schema-2 story when the integrator has
+confirmed that specific historical migration labels no longer represent an
+active numbering operation. A matching filename, an idle checkout or an old
+permission alone is insufficient. Leave the existing plans and claims intact.
+
+1. Reconcile the ordered migration queue, including approved files outside main.
+   Obtain the holders’ actual numbering dispositions, confirm no competing or
+   queued writer, and verify an independently provisioned synthetic fixture.
+   Keep the evidence private. The controller checks identities and Git state.
+   The integrator and independent reviewer verify the underlying evidence.
+2. Keep `schema:migrations` and exactly one new literal path under
+   `supabase/migrations/`. Declare the real isolated fixture domain in place
+   of the shared fixture only if the work actually uses that isolated resource.
+   Include every relevant reservation row unchanged. Retain the normal module,
+   capacity, concurrent independence and review requirements.
+3. Add a top-level `migration_assignment` to the private plan with the exact
+   `parent` commit on main, `path`, `worker`, `branch`, absolute `worktree`,
+   `fixture` (the declared `resource:isolated-…` identity) and `dispositions`.
+   Each disposition contains `reservation` (the controller’s canonical digest
+   of the complete row), `head` (its registered checkout commit) and
+   `evidence` (the verified receipt reference). Reconcile distinct rows across
+   nonfinalized runs. Only the exact reviewed numbering conflicts can clear.
+4. The integrator and reviewer independently compute the controller’s
+   `digest` of the complete plan with `base_sha` set to `parent`. Issue only
+   that lowercase digest and LF in `.codex/migration-assignments/<version>.sha256`
+   through a separately authorized protected-main change. The file must be
+   new and the only change against the first parent. Never publish the private
+   plan or treat a locally created file as approval.
+5. Set only `base_sha` to the resulting protected commit. Use ordinary plan,
+   init and claim with that exact current main. Preserve this base through
+   submission and merge preparation. Drift requires stopping for reconciliation.
+   Only the assigned worker can submit. The controller compares the submitted
+   migration tree to integrated main at verification. A failure grants no
+   integration credit, reassignment, recovery shortcut or production authority.
+
 ## Failure-only reporter integration on the f0 lineage (2026-11-05)
 
 Owner-approved process continuation selectively reuses the reviewed PR1388773
