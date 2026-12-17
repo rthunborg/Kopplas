@@ -458,7 +458,7 @@ test.describe("35.3 customer records acceptance (active RED, configured Chromium
     await created.getByRole("button",{name:"Spara",exact:true}).click(); await expect(created).toHaveCount(0);
     const id=(await customerSnapshot(marker))[0].id;
     // Build real same-document Dashboard -> list -> detail history using existing navigation.
-    await openPhoneNavigation(page); await page.getByRole("link",{name:"Dashboard",exact:true}).click();
+    await openPhoneNavigation(page); await page.getByRole("link",{name:"Översikt",exact:true}).click();
     await expect(page.getByRole("heading",{name:"Dashboard",exact:true})).toBeVisible();
     const dashboardKey=await page.evaluate(()=>(window as unknown as {navigation:{currentEntry:{key:string}}}).navigation.currentEntry.key);
     await openPhoneNavigation(page); await page.getByRole("link",{name:"Kunder",exact:true}).click();
