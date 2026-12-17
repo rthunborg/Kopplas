@@ -931,7 +931,7 @@ class StoriesPrFixture(PilotFixture):
         self.assertEqual(self.git(self.repo, 'status', '--porcelain'), '')
 
 
-class StoriesPrMigrationAssignment(StoriesPrFixture, unittest.TestCase):
+class NumberedFixture(StoriesPrFixture):
     """Only disposable worktrees, local Git refs and the fixture's protocol store."""
 
     version = '20261216123456'
@@ -941,6 +941,7 @@ class StoriesPrMigrationAssignment(StoriesPrFixture, unittest.TestCase):
 
     def setUp(self):
         super().setUp()
+        self.second = self.item('b')
         self.plan.update(max_workers=1, stories=[self.item('a')])
         item = self.item('a')
         item['write_paths'].append(self.path)
@@ -1003,6 +1004,7 @@ class StoriesPrMigrationAssignment(StoriesPrFixture, unittest.TestCase):
         self.assertEqual(observed['state'], 'awaiting-verification')
         return merged
 
+class StoriesPrMigrationAssignment(NumberedFixture, unittest.TestCase):
     def test_exact_approval_plans_claims_and_submits_with_legacy_rows_preserved(self):
         self.assign()
         self.approve()
@@ -1186,6 +1188,213 @@ class StoriesPrMigrationAssignment(StoriesPrFixture, unittest.TestCase):
             self.submit('a', evidence)
         with engine.database(self.repo) as db:
             self.assertFalse(db.execute('SELECT 1 FROM story_pr_publications').fetchone())
+
+
+class StoriesPrUnclaimed(NumberedFixture, unittest.TestCase):
+    """Controller admission on temporary local refs, checkouts and protocol stores."""
+    next_version = '20261217123456'
+    state = '_bmad-output/auto-bmad/state/epic/spec-alpha.yaml'
+    design = '_bmad-output/test-artifacts/test-design-spec-alpha.md'
+
+    def setUp(self):
+        super().setUp()
+        self.plan['epic'] = 'spec-alpha'
+        self.item('a').pop('independent_of_pending')
+        self.item('a').pop('concurrency_approval_ref')
+        self.assign()
+        self.store = engine.common(self.repo) / 'auto-bmad-parallel.sqlite3'
+
+    def initial_preview(self):
+        args = ['--repo', str(self.repo), 'preview-numbering', '--owner', self.plan['coordinator'],
+                '--plan', str(self.file('before-issuance', self.plan))]
+        return engine.execute(engine.parser().parse_args(args))
+
+    def initialize(self):
+        self.approve()
+        self.init()
+        self.original = copy.deepcopy(self.plan)
+        self.old_hash = engine.digest(self.original)
+        self.write(self.repo, self.state, 'story_key: spec-alpha\nstatus: in-progress\n'
+                   'parallel_run_id: pilot\nbranch: codex/integration\nactive_story: null\n'
+                   'completed_phases: [0, 1, 2]\nqualified_source_revision: '+self.base+'\n')
+        self.write(self.repo, self.design, '# Synthetic E2 design\n')
+        self.anchor = self.commit(self.repo, 'Coordinator anchor and design')
+
+    def propose(self):
+        self.plan = copy.deepcopy(self.original)
+        new_path = self.path.replace(self.version, self.next_version)
+        self.item('a')['write_paths'][-1] = new_path
+        ref = f'replace-unclaimed:{self.old_hash}:{self.anchor}:focused synthetic approval'
+        self.item('a').update(independent_of_pending=True, concurrency_approval_ref=ref)
+        self.plan['migration_assignment'].update(parent=self.base, path=new_path)
+
+    def issue(self, altered=False):
+        receipt = engine.NUMBERING+self.next_version+'.sha256'
+        self.write(self.a, receipt, engine.digest(self.plan)+'\n')
+        self.base = self.commit(self.a, 'Synthetic protected successor approval')
+        self.git(self.repo, 'update-ref', 'refs/remotes/origin/main', self.base)
+        self.plan['base_sha'] = self.base
+        self.git(self.repo, 'merge', '--no-ff', '--no-commit', self.base)
+        if altered:
+            self.write(self.repo, self.design, 'Changed design\n')
+        self.commit(self.repo, 'Bring protected decision into coordinator checkout')
+
+    def check(self, apply=False, **override):
+        options = dict(expected_plan_hash=self.old_hash, anchor=self.anchor,
+                       plan=self.file('replacement', self.plan))
+        options.update(override)
+        return self.call('replace-unclaimed' if apply else 'preview-unclaimed', **options)
+
+    def concurrent(self, independent):
+        other = self.root/'other-worker'
+        self.git(self.repo, 'worktree', 'add', '-b', 'codex/other-worker', str(other), self.base)
+        self.git(self.b, 'merge', '--ff-only', self.base)
+        item = copy.deepcopy(self.second)
+        item['independent_of_pending'] = independent
+        op = dict(self.plan, run_id='other', epic='spec-beta', base_sha=self.base,
+                  integration_branch='codex/worker-b', integration_worktree=str(self.b),
+                  stories=[item], legacy_reservations=[])
+        op.pop('migration_assignment')
+        self.call('init', plan=self.file('other-plan', op))
+        self.call('claim', run='other', story=item['id'], worker='worker-b',
+                  worktree=other, branch='codex/other-worker', expected_head=self.base)
+
+    def test_preview_before_initial_issuance_inspects_real_pending_claim(self):
+        self.concurrent(True)
+        with patch.object(engine, 'current_controller', return_value=self.b):
+            with self.assertRaisesRegex(engine.Refusal, 'Controller checkout already assigned'):
+                self.initial_preview()
+        with self.assertRaisesRegex(engine.Refusal, 'reviewed independence'):
+            self.initial_preview()
+        self.item('a').update(independent_of_pending=True, concurrency_approval_ref='reviewed')
+        before = self.store.read_bytes()
+        preview = self.initial_preview()
+        self.assertEqual(preview['assignment_digest'], engine.digest(self.plan))
+        self.assertFalse(preview['reserved'])
+        self.assertEqual(self.store.read_bytes(), before)
+
+    def test_replacement_is_atomic_and_ordinary_claim_recognizes_preserved_anchor(self):
+        self.initialize()
+        self.propose()
+        self.concurrent(True)
+        before = self.store.read_bytes()
+        result = self.check()
+        self.assertEqual(result['assignment_digest'], engine.digest(self.plan))
+        self.assertEqual(self.store.read_bytes(), before)
+        self.issue()
+        with patch.object(engine, 'replace_checkpoint', side_effect=RuntimeError('synthetic fault')):
+            with self.assertRaisesRegex(RuntimeError, 'synthetic fault'):
+                self.check(True)
+        with engine.database(self.repo) as db:
+            self.assertFalse(db.execute('SELECT 1 FROM unclaimed_replacements').fetchone())
+            self.assertEqual(db.execute("SELECT plan_hash FROM runs WHERE run='pilot'").fetchone()[0],
+                             self.old_hash)
+        applied = self.check(True)
+        self.assertEqual(applied['state'], 'replaced')
+        self.assertEqual(applied['assignment_digest'], result['assignment_digest'])
+        with engine.database(self.repo) as db:
+            row = db.execute('SELECT * FROM unclaimed_replacements').fetchone()
+            self.assertEqual(row['before_plan'], engine.canonical(self.original))
+            self.assertEqual(row['after_plan'], engine.canonical(self.plan))
+            self.assertFalse(engine.rows(db, 'pilot'))
+            for statement in ('DELETE FROM unclaimed_replacements',
+                              'UPDATE unclaimed_replacements SET anchor=NULL',
+                              'INSERT OR REPLACE INTO unclaimed_replacements SELECT * FROM unclaimed_replacements'):
+                with self.assertRaisesRegex(sqlite3.IntegrityError, 'append-only'):
+                    db.execute(statement)
+        with closing(sqlite3.connect(self.store)) as db:
+            with self.assertRaisesRegex(sqlite3.OperationalError, 'current_parallel_controller'):
+                db.execute('DELETE FROM unclaimed_replacements')
+        with self.assertRaisesRegex(engine.Refusal, 'Stale or inactive'):
+            self.check(True)
+        self.assertEqual(self.call('status')['admission']['ready'], [self.item('a')['id']])
+        self.assertEqual(self.claim('a')['generation'], 1)
+
+    def test_recheck_at_replace(self):
+        self.initialize()
+        self.propose()
+        self.check()
+        self.issue()
+        self.concurrent(False)
+        with self.assertRaisesRegex(engine.Refusal, 'reviewed independence'):
+            self.check(True)
+
+    def test_concurrent_change_after_replacement_blocks_claim(self):
+        self.initialize()
+        self.propose()
+        self.issue()
+        self.check(True)
+        self.concurrent(False)
+        with self.assertRaisesRegex(engine.Refusal, 'reviewed independence'):
+            self.claim('a')
+
+    def test_another_anchor_with_same_scalars_cannot_use_issued_digest(self):
+        self.initialize()
+        self.propose()
+        self.write(self.repo, self.design, 'Different design, identical epic state\n')
+        other = self.commit(self.repo, 'Unreviewed anchor')
+        self.issue()
+        with self.assertRaisesRegex(engine.Refusal, 'permission must bind'):
+            self.check(True, anchor=other)
+
+    def test_original_audited_head_required_for_first_claim(self):
+        self.initialize()
+        self.propose()
+        self.issue()
+        self.check(True)
+        self.write(self.repo, self.design, 'Unexpected post-replacement changes\n')
+        with self.assertRaisesRegex(engine.Refusal, 'completely clean'):
+            self.claim('a')
+        self.commit(self.repo, 'Unexpected change')
+        with self.assertRaisesRegex(engine.Refusal, 'checkpoint changed'):
+            self.claim('a')
+
+    def test_claim_after_preview_cannot_be_replaced(self):
+        self.initialize()
+        self.propose()
+        self.check()
+        self.claim('a')
+        with self.assertRaisesRegex(engine.Refusal, 'prior activity: claims'):
+            self.check(True)
+
+    def test_prior_publication_or_downstream_record_never_qualifies(self):
+        self.initialize()
+        self.propose()
+        for table in ('story_pr_publications','claim_amendments','finalization_adoptions',
+                      'journal','verifications','unclaimed_replacements'):
+            with self.subTest(table=table), engine.database(self.repo) as db:
+                names = [r[1] for r in db.execute('PRAGMA table_info('+table+')')]
+                values = ['pilot' if key=='run' else 'synthetic' for key in names]
+                db.execute('INSERT INTO '+table+' VALUES('+','.join('?'*len(names))+')', values)
+                with self.assertRaisesRegex(engine.Refusal, 'prior activity: '+table):
+                    engine.check_unused_numbering(db, 'pilot')
+                db.execute('ROLLBACK')
+                db.execute('BEGIN IMMEDIATE')
+
+    def test_wrong_owner_hash_base_anchor_or_scope_refused(self):
+        self.initialize()
+        self.propose()
+        for key,value in [('owner','wrong'),('expected_plan_hash','0'*64),('anchor',self.base)]:
+            with self.subTest(key=key), self.assertRaises(engine.Refusal):
+                self.check(**{key:value})
+        self.item('a')['required_checks'].append('other')
+        with self.assertRaisesRegex(engine.Refusal, 'frozen assignment scope'):
+            self.check()
+        self.propose()
+        self.item('a')['concurrency_approval_ref'] = ''
+        with self.assertRaisesRegex(engine.Refusal, 'reviewed permission'):
+            self.check()
+        self.propose()
+        self.git(self.repo, 'update-ref', 'refs/remotes/origin/main', self.anchor)
+        with self.assertRaisesRegex(engine.Refusal, 'current unissued numbering parent'):
+            self.check()
+
+    def test_edited_design_during_merge_refused(self):
+        self.initialize()
+        self.propose()
+        self.issue(altered=True)
+        with self.assertRaisesRegex(engine.Refusal, 'anchor-preserving'):
+            self.check(True)
 
 
 class StoriesPrAdmission(StoriesPrFixture, unittest.TestCase):
