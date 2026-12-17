@@ -121,6 +121,19 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
     const stamp = () => ({ sequence: ++sequence, elapsed: Math.round(performance.now() - started) });
     const ledger: Partial<Record<"click" | "request" | "commit" | "held" | "signal" | "sample" | "release" | "fence" | "terminal", ReturnType<typeof stamp>>> = {};
     let ambiguous = false;
+    const ambiguityBits = {
+      otherCustomersGet: 1, additionalNavigation: 2, invalidNavigation: 4, unrequestedCommit: 8,
+      repeatedCommit: 16, unfencedCommit: 32, unexpectedCommitLocation: 64, repeatedTerminal: 128,
+    } as const;
+    type Ambiguity = keyof typeof ambiguityBits;
+    let firstAmbiguity: { cause: Ambiguity; sequence: number } | undefined;
+    let ambiguityMask = 0;
+    function markAmbiguous(cause: Ambiguity) {
+      ambiguous = true;
+      // Preserve the existing ledger numbering. Never retain request or frame data.
+      firstAmbiguity ??= { cause, sequence };
+      ambiguityMask |= ambiguityBits[cause];
+    }
     let gap = false;
     let earlyTable = false;
     let requestFailed = false;
@@ -288,22 +301,28 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
       if (!clickStarted || isPrefetch(request)) return;
       const url = new URL(request.url());
       if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) {
-        if (request.method() === "GET" && customersUrl?.(url)) ambiguous = true;
+        if (request.method() === "GET" && customersUrl?.(url)) markAmbiguous("otherCustomersGet");
         return;
       }
       if (observedRequest || request.resourceType() !== "document" || request.method() !== "GET"
-        || !customersUrl?.(url) || url.search || url.hash || request.redirectedFrom()) { ambiguous = true; return; }
+        || !customersUrl?.(url) || url.search || url.hash || request.redirectedFrom()) {
+        markAmbiguous(observedRequest ? "additionalNavigation" : "invalidNavigation");
+        return;
+      }
       observedRequest = request;
       ledger.request = stamp();
     }
     function recordCommit(frame: Frame) {
       if (!clickStarted || frame !== page.mainFrame()) return;
-      if (!ledger.request || ledger.commit || !ledger.fence || !released || !customersUrl?.(new URL(frame.url()))) ambiguous = true;
+      if (!ledger.request || ledger.commit || !ledger.fence || !released || !customersUrl?.(new URL(frame.url()))) {
+        markAmbiguous(!ledger.request ? "unrequestedCommit" : ledger.commit ? "repeatedCommit"
+          : !ledger.fence || !released ? "unfencedCommit" : "unexpectedCommitLocation");
+      }
       ledger.commit ??= stamp();
     }
     function recordRetryFinished(request: BrowserRequest) {
       if (request !== observedRequest) return;
-      if (ledger.terminal) ambiguous = true;
+      if (ledger.terminal) markAmbiguous("repeatedTerminal");
       ledger.terminal = stamp();
       retryCompletions.set(request, released);
     }
@@ -517,7 +536,7 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
       testFailed = true;
       test.info().annotations.push({ type: "crm-retry-boundaries", description: JSON.stringify({
         ledger, epochs: epochs.map(({ id, ...epoch }) => ({ ...epoch, initial: id === epochs[0].id })),
-        popupSerial, gap, earlyTable, ambiguous, requestFailed, released, ...retryStage,
+        popupSerial, gap, earlyTable, ambiguous, firstAmbiguity, ambiguityMask, requestFailed, released, ...retryStage,
       }) });
       throw error;
     } finally {
