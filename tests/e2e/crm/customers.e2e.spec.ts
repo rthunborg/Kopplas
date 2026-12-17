@@ -13,7 +13,7 @@
  * Reuses the `signIn`/`waitForHydrated` helpers (client islands must be HYDRATED before
  * interaction — poll for `__react*` keys; clicking pre-hydration native-submits).
  */
-import { test as base, expect, type Frame, type Page, type Locator, type Route, type Request as BrowserRequest } from "@playwright/test";
+import { test as base, expect, type CDPSession, type Frame, type Page, type Locator, type Route, type Request as BrowserRequest } from "@playwright/test";
 // Optional local attachment to the resource-guard-owned browser; CI retains its normal fixture.
 const test = process.env.E2E_CDP_ENDPOINT ? base.extend({
   browser: [async ({ playwright }, use) => {
@@ -173,12 +173,76 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
         return value;
       } finally { timer.abort(); }
     }
+    // Playwright reports both new documents and same-document history changes
+    // through framenavigated. Observe both streams in delivery order, without
+    // adding stamps or retaining protocol payloads in the failure report.
+    const navigation = { documents: 0, within: 0, playwright: 0, invalid: false, loaderMatches: false };
+    let opening: Promise<CDPSession> | undefined;
+    let destination = "";
+    let rootId = "", initialLoader = "", successorLoader = "";
+    function invalidateNavigation() { navigation.invalid = true; }
+    async function readRoot(cdp: CDPSession) {
+      const { frameTree } = await cdp.send("Page.getFrameTree");
+      if (frameTree.childFrames?.length) invalidateNavigation();
+      return frameTree.frame;
+    }
+    type Root = Awaited<ReturnType<typeof readRoot>>;
+    function exactRoot(frame: Root) {
+      return !!rootId && frame.id === rootId && frame.parentId === undefined && !!frame.loaderId
+        && frame.url === destination && !frame.urlFragment && !frame.unreachableUrl
+        && frame.securityOrigin === new URL(destination).origin;
+    }
+    function betweenDocuments() {
+      return clickStarted && !!ledger.request && released && !!ledger.fence
+        && epochs.length === 1 && epochs[0].retired && !!epochs[0].end && !epochs[0].firstTable;
+    }
+    function afterTerminal() {
+      // The exact requestfinished event must already exist. Its matching
+      // successful response and finished() are checked again at finalization.
+      return !!ledger.terminal && sequence === 13 && !!selectedRetry && selectedRetry === observedRequest
+        && retryCompletions.get(selectedRetry) === true && !requestFailed && !!successorLoader
+        && !!ledger.commit && epochs.length === 2 && !!epochs[1].firstTable && !epochs[1].retired;
+    }
+    function recordDocument({ frame, type }: { frame: Root; type: string }) {
+      navigation.documents = Math.min(2, navigation.documents + 1);
+      if (navigation.documents !== 1 || !betweenDocuments() || type !== "Navigation"
+        || !exactRoot(frame) || frame.loaderId === initialLoader) return invalidateNavigation();
+      successorLoader = frame.loaderId;
+    }
+    function recordHistory(event: { frameId: string; url: string; navigationType: string }) {
+      navigation.within = Math.min(2, navigation.within + 1);
+      if (navigation.within !== 1 || !afterTerminal() || event.frameId !== rootId
+        || event.navigationType !== "historyApi" || event.url !== destination) invalidateNavigation();
+    }
+    async function observeNavigation(cdp: CDPSession) {
+      cdp.on("close", invalidateNavigation);
+      cdp.on("Page.frameAttached", invalidateNavigation);
+      cdp.on("Page.frameDetached", invalidateNavigation);
+      cdp.on("Page.documentOpened", invalidateNavigation);
+      cdp.on("Page.frameNavigated", recordDocument);
+      cdp.on("Page.navigatedWithinDocument", recordHistory);
+      await cdp.send("Page.enable");
+      const initial = await readRoot(cdp);
+      rootId = initial.id;
+      initialLoader = initial.loaderId;
+      if (!exactRoot(initial) || navigation.invalid) throw new Error("CRM initial frame unavailable");
+    }
+    async function stopNavigation(cdp: CDPSession) {
+      try {
+        cdp.off("close", invalidateNavigation);
+        cdp.off("Page.frameAttached", invalidateNavigation);
+        cdp.off("Page.frameDetached", invalidateNavigation);
+        cdp.off("Page.documentOpened", invalidateNavigation);
+        cdp.off("Page.frameNavigated", recordDocument);
+        cdp.off("Page.navigatedWithinDocument", recordHistory);
+      } finally { await cdp.detach(); }
+    }
     async function installObservation() {
       binding = await page.exposeBinding("__crmReport", ({ frame }, signal: Signal) => {
         if (frame !== mainFrame) { gap = true; return 0; }
         if (signal.serial === 1) {
           if (epochs.length && (epochs.length !== 1 || epochs[0].id === signal.id || !epochs[0].retired
-            || !ledger.request || !ledger.fence || !released)) gap = true;
+            || !ledger.request || !ledger.fence || !released || navigation.documents !== 1 || navigation.playwright !== 1)) gap = true;
           epochs.push({ id: signal.id, born: stamp(), serial: 0, retired: false, present: false });
         }
         const current = epochs.at(-1);
@@ -272,7 +336,7 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
     }
     function requireInitial(phase: Challenge["phase"]) {
       if (!popup || popup.isClosed() || mainFrame !== page.mainFrame() || epochs.length !== 1 || epochs[0].retired
-        || ledger.commit || ambiguous || gap || earlyTable || requestFailed || performance.now() >= releaseDeadline) {
+        || ledger.commit || navigation.invalid || ambiguous || gap || earlyTable || requestFailed || performance.now() >= releaseDeadline) {
         throw new Error("CRM initial observer lost");
       }
       if (phase === "overlap") return;
@@ -314,6 +378,11 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
     }
     function recordCommit(frame: Frame) {
       if (!clickStarted || frame !== page.mainFrame()) return;
+      navigation.playwright = Math.min(3, navigation.playwright + 1);
+      if (frame !== mainFrame || frame.url() !== destination
+        || !(navigation.playwright === 1 ? betweenDocuments() : navigation.playwright === 2 && afterTerminal())) {
+        invalidateNavigation();
+      }
       if (!ledger.request || ledger.commit || !ledger.fence || !released || !customersUrl?.(new URL(frame.url()))) {
         markAmbiguous(!ledger.request ? "unrequestedCommit" : ledger.commit ? "repeatedCommit"
           : !ledger.fence || !released ? "unfencedCommit" : "unexpectedCommitLocation");
@@ -406,6 +475,7 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
       arm("error");
       await signIn(page, isolated.adminA.email, isolated.adminA.password);
       const appOrigin = new URL(page.url()).origin;
+      destination = appOrigin + "/customers";
       customersUrl = url => url.origin === appOrigin && url.pathname === "/customers";
       // Keep background prefetch from claiming the navigation's server-read hold.
       await page.route(customersUrl, blockPrefetch);
@@ -430,6 +500,9 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
         page.evaluate(() => { window.open("about:blank", "_blank"); }),
       ]);
       releaseDeadline = performance.now() + 15_000;
+      opening = page.context().newCDPSession(page);
+      const cdp = await bounded(opening, releaseDeadline);
+      await bounded(observeNavigation(cdp), releaseDeadline);
       await bounded(installMirror(helper), releaseDeadline);
       await challenge(helper, "overlap", releaseDeadline);
       expect(await bounded(sampleDocument(), releaseDeadline)).toBe(1);
@@ -528,7 +601,18 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
         const mirror = await bounded(helper.evaluate(() => (window as PopupWindow).__crmMirror.final()), checkBy);
         expect(mirror).toEqual({ retired: true, changed: true, seen: false });
         expect(epochs[0]?.retired && epochs[1]?.present).toBe(true);
-        expect(!!ledger.commit && !!ledger.fence && !ambiguous && !gap && !earlyTable && !requestFailed).toBe(true);
+        // A within-document event carries no loader. Re-read the main frame
+        // independently and require the one initialized successor to remain live.
+        const final = await bounded(readRoot(cdp), checkBy);
+        navigation.loaderMatches = !!successorLoader && final.loaderId === successorLoader;
+        expect(exactRoot(final) && navigation.loaderMatches && page.mainFrame() === mainFrame
+          && !navigation.invalid && navigation.documents === 1 && epochs.length === 2
+          && !epochs[1].retired && epochs[1].present && retryConfirmed).toBe(true);
+        const unchangedHistory = navigation.within === 1 && navigation.playwright === 2
+          && ambiguityMask === ambiguityBits.repeatedCommit && firstAmbiguity?.cause === "repeatedCommit"
+          && firstAmbiguity.sequence === 13 && afterTerminal();
+        const ordinary = navigation.within === 0 && navigation.playwright === 1 && !ambiguous && ambiguityMask === 0;
+        expect(!!ledger.commit && !!ledger.fence && (ordinary || unchangedHistory) && !gap && !earlyTable && !requestFailed).toBe(true);
         expect(observedRequest).toBe(selectedRetry);
       });
       if (failures.length) throw new AggregateError(failures, failures.map(failure => failure.message).join(", "));
@@ -536,7 +620,7 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
       testFailed = true;
       test.info().annotations.push({ type: "crm-retry-boundaries", description: JSON.stringify({
         ledger, epochs: epochs.map(({ id, ...epoch }) => ({ ...epoch, initial: id === epochs[0].id })),
-        popupSerial, gap, earlyTable, ambiguous, firstAmbiguity, ambiguityMask, requestFailed, released, ...retryStage,
+        navigation, popupSerial, gap, earlyTable, ambiguous, firstAmbiguity, ambiguityMask, requestFailed, released, ...retryStage,
       }) });
       throw error;
     } finally {
@@ -558,6 +642,9 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
         if (ownedControl !== undefined) removeOwned(control, ownedControl);
         disarmed = true;
       });
+      const pendingSession = opening;
+      if (pendingSession) await cleanup("detach navigation observer", () =>
+        bounded(pendingSession.then(stopNavigation), performance.now() + 1_000));
       const closePage = testFailed || !disarmed || !retryConfirmed || confirmationFailure !== undefined;
       const settlement = cleanup("settle retry", async () => {
         if (!closePage || page.isClosed()) return;
