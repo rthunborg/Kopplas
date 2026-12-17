@@ -1257,7 +1257,14 @@ permission alone is insufficient. Leave the existing plans and claims intact.
    of the complete row), `head` (its registered checkout commit) and
    `evidence` (the verified receipt reference). Reconcile distinct rows across
    nonfinalized runs. Only the exact reviewed numbering conflicts can clear.
-4. The integrator and reviewer independently compute the controller’s
+4. Before initial issuance, use the existing protocol store and separate
+   qualified controller. Align the clean registered integration and worker
+   checkouts to the proposed parent. Set both plan base and parent to that
+   commit. Use a clean controller checkout outside all active assignments.
+   Run `preview-numbering --owner <coordinator> --plan <private-plan>`
+   with the normal controller and integration arguments. Resolve any refusal
+   before proposing a digest. A successful preview does not reserve capacity.
+   The integrator and reviewer independently compute the controller’s
    `digest` of the complete plan with `base_sha` set to `parent`. Issue only
    that lowercase digest and LF in `.codex/migration-assignments/<version>.sha256`
    through a separately authorized protected-main change. The file must be
@@ -1269,6 +1276,50 @@ permission alone is insufficient. Leave the existing plans and claims intact.
    Only the assigned worker can submit. The controller compares the submitted
    migration tree to integrated main at verification. A failure grants no
    integration credit, reassignment, recovery shortcut or production authority.
+
+### Recover a numbered run before its first claim
+
+Use this route only when a numbered schema-2 run was initialized but never
+claimed. The same coordinator retains the run, worker, story, fixture, checkout
+identities and approved scope. Keep the existing protected file and the original
+plan. A successful preview provides a proposed digest only.
+
+1. Fetch main. Verify the approved source and the actual queue, including pending
+   migrations outside main. Review independence against each pending assignment
+   and record the decision in `concurrency_approval_ref` before setting
+   `independent_of_pending` to true. A reference records permission. The
+   integrator and reviewer must verify the decision and its scope themselves.
+   Use `replace-unclaimed:<old-plan-hash>:<anchor-commit>:<review-reference>`
+   as the complete reference. The protected digest binds both full hashes and
+   the nonempty permission reference.
+2. Pin the stored plan hash and the clean integration commit containing the run
+   anchor and epic test design. Preserve that commit. Align the clean worker
+   checkout to qualified main. Prepare a private successor plan with a fresh
+   forward version, matching SQL path and both `base_sha` and
+   `migration_assignment.parent` equal to that main commit.
+3. From the separate qualified controller, run the preview below. Stop on any
+   refusal. Independently check the digest and obtain separate authorization for
+   the sole new protected file as in step 4 above. A preview reserves nothing.
+4. After protected integration, fetch and verify the exact first parent, sole
+   file and digest. Change only the successor plan’s `base_sha` to the new
+   protected commit. Fast-forward the clean worker to that commit. Merge that
+   commit locally into the coordinator branch with the old anchor commit as
+   first parent and the approved main commit as second parent. Preserve only
+   the unchanged epic anchor and test design as local differences.
+   Stop on conflict, unexpected changes or another main update.
+5. Run the replacement below with the same original hash and anchor. The
+   controller rechecks admission inside the write transaction. Prior use,
+   changed ownership, a concurrent claim or stale evidence must stop replacement.
+   Verify the audit receipt and status before a separate normal claim. Leave
+   the integration checkout clean at the recorded `integration_head` through
+   the first claim so the approved checkpoint stays in place. Keep
+   main stable through submission and merge preparation. Never reset a run or
+   edit the shared store by hand.
+
+```text
+python -I -B <controller>/parallel_run.py --repo <integration> preview-unclaimed --owner <coordinator> --run <run> --expected-plan-hash <old-hash> --anchor <old-commit> --plan <private-plan>
+python -I -B <controller>/parallel_run.py --repo <integration> replace-unclaimed --owner <coordinator> --run <run> --expected-plan-hash <old-hash> --anchor <old-commit> --plan <private-plan>
+```
 
 ## Failure-only reporter integration on the f0 lineage (2026-11-05)
 
