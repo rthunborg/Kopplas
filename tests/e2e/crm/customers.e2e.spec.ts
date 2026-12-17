@@ -128,59 +128,60 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
     let observedRequest: BrowserRequest | undefined;
     let binding: Awaited<ReturnType<Page["exposeBinding"]>> | undefined;
     let init: Awaited<ReturnType<Page["addInitScript"]>> | undefined;
-    let publishBoundary!: (deliberate: boolean) => void;
-    const publication = new Promise<boolean>(resolve => { publishBoundary = resolve; });
-    let signalHeld!: (epoch: number) => void;
-    const heldSignal = new Promise<number>(resolve => { signalHeld = resolve; });
-    let pendingEpoch = 0;
-    type Signal = { serial: number; retired: boolean; present: boolean; seen: boolean; fence: boolean;
-      held?: "subscribe" | number };
+    let popup: Page | undefined;
+    let popupSerial = 0;
+    const mainFrame = page.mainFrame();
+    type Signal = { id: string; serial: number; retired: boolean; present: boolean; seen: boolean };
+    type Challenge = { phase: "overlap" | "held" | "after"; nonce: string };
     type ObserverWindow = typeof window & {
+      __crmDocument: string;
       __crmReport: (signal: Signal) => Promise<number>;
       __crmSample: () => Promise<number>;
       __crmStop: () => void;
     };
-    const epochs: { born: ReturnType<typeof stamp>; serial: number; retired: boolean; present: boolean;
-      subscribed?: boolean; end?: ReturnType<typeof stamp>; firstTable?: ReturnType<typeof stamp> }[] = [];
-    function liveHeldEpoch(epoch: number) {
-      const current = epochs.at(-1);
-      return epoch > 0 && epoch === epochs.length && !!current?.subscribed && !current.retired
-        && !!ledger.commit === (epoch === 2) && !!ledger.request && !!ledger.held
-        && !!selectedRetry && selectedRetry === observedRequest && !ambiguous && !ledger.terminal
-        && !requestFailed && !earlyTable && !gap && !releasePublished && performance.now() < releaseDeadline;
+    type PopupWindow = typeof window & {
+      __crmMirror: {
+        drain: (challenge: Challenge) => Challenge & { id: string; serial: number; live: boolean; seen: boolean };
+        final: () => { retired: boolean; changed: boolean; seen: boolean };
+        stop: () => void;
+      };
+    };
+    const epochs: { id: string; born: ReturnType<typeof stamp>; serial: number; retired: boolean; present: boolean;
+      end?: ReturnType<typeof stamp>; firstTable?: ReturnType<typeof stamp> }[] = [];
+    async function bounded<T>(pending: Promise<T>, deadline: number): Promise<T> {
+      const timer = new AbortController();
+      try {
+        const value = await Promise.race([
+          pending,
+          sleep(Math.max(1, Math.ceil(deadline - performance.now())), undefined, { signal: timer.signal })
+            .then((): never => { throw new Error("CRM observation deadline"); }),
+        ]);
+        if (performance.now() >= deadline) throw new Error("CRM observation deadline");
+        return value;
+      } finally { timer.abort(); }
     }
     async function installObservation() {
       binding = await page.exposeBinding("__crmReport", ({ frame }, signal: Signal) => {
-        if (frame !== page.mainFrame()) { gap = true; return 0; }
+        if (frame !== mainFrame) { gap = true; return 0; }
         if (signal.serial === 1) {
-          if (epochs.length && (!epochs.at(-1)?.retired || !ledger.request || epochs.length !== 1)) gap = true;
-          epochs.push({ born: stamp(), serial: 0, retired: false, present: false });
+          if (epochs.length && (epochs.length !== 1 || epochs[0].id === signal.id || !epochs[0].retired
+            || !ledger.request || !ledger.fence || !released)) gap = true;
+          epochs.push({ id: signal.id, born: stamp(), serial: 0, retired: false, present: false });
         }
         const current = epochs.at(-1);
-        if (!current || current.retired || signal.serial !== current.serial + 1) { gap = true; return 0; }
+        if (!current || signal.id !== current.id || current.retired || signal.serial !== current.serial + 1) {
+          gap = true;
+          return 0;
+        }
         current.serial = signal.serial;
         current.retired = signal.retired;
         current.present = signal.present;
-        if (signal.retired) current.end = stamp();
+        if (signal.retired) {
+          current.end = stamp();
+          if (!ledger.fence || !released || epochs.length !== 1) gap = true;
+        }
         if (signal.seen) current.firstTable ??= stamp();
-        if (!ledger.fence && (signal.present || signal.seen)) earlyTable = true;
-        if (signal.fence && released && !signal.retired && !earlyTable && !gap) ledger.fence ??= stamp();
-        // The birth call subscribes without blocking document initialization.
-        // Only a live epoch can acknowledge after actual marker publication.
-        if (signal.serial === 1) return publication.then(deliberate => Number(deliberate));
-        if (signal.held === "subscribe") {
-          if (signal.serial !== 2 || signal.retired || current.subscribed) { gap = true; return 0; }
-          current.subscribed = true;
-          const subscriber = epochs.length;
-          return heldSignal.then(target => target === subscriber ? target : 0);
-        }
-        if (signal.held !== undefined) {
-          if (signal.held !== pendingEpoch || !liveHeldEpoch(signal.held) || ledger.sample) {
-            gap = true;
-            return 0;
-          }
-          ledger.sample = stamp();
-        }
+        if ((epochs.length === 1 || !ledger.fence) && (signal.present || signal.seen)) earlyTable = true;
         return epochs.length;
       });
       init = await page.addInitScript(() => {
@@ -188,8 +189,8 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
         const host = window as ObserverWindow;
         const selector = '[data-testid="customers-table-body"]';
         let serial = 0, present = false, seen = false, retired = false;
-        const report = (fence = false, held?: Signal["held"]) =>
-          host.__crmReport({ serial: ++serial, retired, present, seen, fence, held });
+        const id = host.__crmDocument = crypto.randomUUID();
+        const report = () => host.__crmReport({ id, serial: ++serial, retired, present, seen });
         const contains = (node: Node) => node instanceof Element && (node.matches(selector) || !!node.querySelector(selector));
         function inspect(records: MutationRecord[]) {
           const previous = present, alreadySeen = seen;
@@ -202,30 +203,82 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
         const observer = new MutationObserver(inspect);
         observer.observe(document, { subtree: true, childList: true, attributeFilter: ["data-testid"], attributeOldValue: true });
         present = seen = !!document.querySelector(selector);
-        void report().then(deliberate => {
-          if (!deliberate || retired) return;
-          inspect(observer.takeRecords());
-          void report(true);
-        });
-        // Subscribe at initialization. Delivery still requires a runnable document.
-        void report(false, "subscribe").then(epoch => {
-          if (!epoch || retired) return;
-          inspect(observer.takeRecords());
-          void report(false, epoch);
-        });
+        void report();
         host.__crmSample = () => { inspect(observer.takeRecords()); return report(); };
         const retire = () => { inspect(observer.takeRecords()); retired = true; void report(); };
         window.addEventListener("pagehide", retire, { once: true });
         host.__crmStop = () => {
           observer.disconnect();
           window.removeEventListener("pagehide", retire);
+          Reflect.deleteProperty(host, "__crmDocument");
           Reflect.deleteProperty(host, "__crmSample");
           Reflect.deleteProperty(host, "__crmStop");
         };
       });
     }
-    // No element/document handle survives navigation. A missing epoch or a
-    // destroyed context cannot stand in for an observed empty document.
+    // The popup owns its observer and both drains. Neither depends on a
+    // pending navigation scheduling another evaluation in the outgoing page.
+    async function installMirror(helper: Page) {
+      if (await helper.opener() !== page || helper.url() !== "about:blank") throw new Error("CRM observer opener");
+      await helper.evaluate(id => {
+        const target = window.opener as ObserverWindow | null;
+        if (!target || target.__crmDocument !== id) throw new Error("CRM initial document");
+        const doc = target.document;
+        const selector = '[data-testid="customers-table-body"]';
+        let serial = 0, seen = false, retired = false, stopped = false;
+        // The nodes live in the opener's realm, so instanceof Element is incorrect here.
+        const contains = (node: Node) => node.nodeType === 1 &&
+          ((node as Element).matches(selector) || !!(node as Element).querySelector(selector));
+        function inspect(records: MutationRecord[]) {
+          seen ||= !!doc.querySelector(selector) || records.some(record => record.oldValue === "customers-table-body"
+            || Array.from(record.addedNodes).some(contains) || Array.from(record.removedNodes).some(contains));
+        }
+        const observer = new MutationObserver(inspect);
+        observer.observe(doc, { subtree: true, childList: true, attributeFilter: ["data-testid"], attributeOldValue: true });
+        const retire = () => { retired = true; inspect(observer.takeRecords()); };
+        target.addEventListener("pagehide", retire, { once: true });
+        const live = () => !stopped && !retired && !target.closed && window.opener === target
+          && target.document === doc && doc.defaultView === target && target.__crmDocument === id;
+        (window as PopupWindow).__crmMirror = {
+          drain(challenge) {
+            const before = live();
+            inspect(observer.takeRecords());
+            return { ...challenge, id, serial: ++serial, live: before && live(), seen };
+          },
+          final() {
+            inspect(observer.takeRecords());
+            return { retired, changed: target.document !== doc, seen };
+          },
+          stop() {
+            stopped = true;
+            observer.disconnect();
+            if (!retired && !target.closed && target.document === doc) target.removeEventListener("pagehide", retire);
+          },
+        };
+      }, epochs[0].id);
+    }
+    function requireInitial(phase: Challenge["phase"]) {
+      if (!popup || popup.isClosed() || mainFrame !== page.mainFrame() || epochs.length !== 1 || epochs[0].retired
+        || ledger.commit || ambiguous || gap || earlyTable || requestFailed || performance.now() >= releaseDeadline) {
+        throw new Error("CRM initial observer lost");
+      }
+      if (phase === "overlap") return;
+      const after = phase === "after";
+      if (!hold || !ledger.request || !ledger.held || !selectedRetry || selectedRetry !== observedRequest
+        || readControl(control) !== ownedControl || readControl(hold.held) !== "held"
+        || readControl(hold.release) !== (after ? "release" : undefined) || releasePublished !== after
+        || released !== after || (!after && !!ledger.terminal)) throw new Error("CRM retry boundary changed");
+    }
+    async function challenge(helper: Page, phase: Challenge["phase"], deadline: number) {
+      requireInitial(phase);
+      const query: Challenge = { phase, nonce: crypto.randomUUID() };
+      const ack = await bounded(helper.evaluate(q => (window as PopupWindow).__crmMirror.drain(q), query), deadline);
+      earlyTable ||= ack.seen;
+      if (!ack.live || ack.id !== epochs[0].id || ack.serial !== popupSerial + 1
+        || ack.nonce !== query.nonce || ack.phase !== phase) gap = true;
+      requireInitial(phase);
+      popupSerial = ack.serial;
+    }
     async function sampleDocument() {
       const observed = await page.evaluate(() => (window as ObserverWindow).__crmSample());
       if (!observed || observed !== epochs.length || epochs.at(-1)?.retired || gap) throw new Error("CRM document observation gap");
@@ -245,7 +298,7 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
     }
     function recordCommit(frame: Frame) {
       if (!clickStarted || frame !== page.mainFrame()) return;
-      if (!ledger.request || !customersUrl?.(new URL(frame.url()))) ambiguous = true;
+      if (!ledger.request || ledger.commit || !ledger.fence || !released || !customersUrl?.(new URL(frame.url()))) ambiguous = true;
       ledger.commit ??= stamp();
     }
     function recordRetryFinished(request: BrowserRequest) {
@@ -319,7 +372,6 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
       // The preload starts its 15s clock after claiming the hold. Our stricter
       // bound starts before arming. Cleanup never earns deliberate-release credit.
       released = deliberate && performance.now() < releaseDeadline;
-      publishBoundary(released);
     }
     try {
       const marker = `35.6 list retry ${crypto.randomUUID()}`;
@@ -353,9 +405,16 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
       await waitForHydrated(retry);
 
       expect(await sampleDocument()).toBe(1);
-      expect(epochs[0]?.subscribed).toBe(true);
       expect(earlyTable).toBe(false);
+      const [helper] = await Promise.all([
+        page.waitForEvent("popup", { timeout: 4_000 }).then(opened => { popup = opened; return opened; }),
+        page.evaluate(() => { window.open("about:blank", "_blank"); }),
+      ]);
       releaseDeadline = performance.now() + 15_000;
+      await bounded(installMirror(helper), releaseDeadline);
+      await challenge(helper, "overlap", releaseDeadline);
+      expect(await bounded(sampleDocument(), releaseDeadline)).toBe(1);
+      requireInitial("overlap");
       const attempt = arm("hold");
       hold = attempt;
       page.on("request", recordRequest);
@@ -403,28 +462,18 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
         ledger.held = stamp();
         expect(selectedRetry).toBe(observedRequest);
         expect(ambiguous || !!ledger.terminal).toBe(false);
-        // A commit can retire the initial observer before its successor subscribes.
-        // Wait inside the original bound, then challenge only that live epoch once.
-        await expect.poll(() => liveHeldEpoch(epochs.length) || gap || earlyTable || ambiguous || !!ledger.terminal,
-          remaining(releaseDeadline)).toBe(true);
-        expect(readControl(attempt.held)).toBe("held");
-        expect(liveHeldEpoch(epochs.length)).toBe(true);
-        pendingEpoch = epochs.length;
+        const bound = Math.min(checkBy, releaseDeadline);
         ledger.signal = stamp();
-        signalHeld(pendingEpoch);
-        try {
-          await expect.poll(() => !!ledger.sample || !liveHeldEpoch(pendingEpoch), remaining(releaseDeadline)).toBe(true);
-          expect(!!ledger.sample && liveHeldEpoch(pendingEpoch)).toBe(true);
-          expect(earlyTable || !!ledger.terminal).toBe(false);
-          releaseHold(attempt, true);
-        } finally {
-          pendingEpoch = 0;
-        }
-        expect(released).toBe(true);
-        // The live observer drains on the binding reply. If it retired, its
-        // successor must acknowledge instead. No cross-navigation evaluation.
-        await expect.poll(() => !!ledger.fence || gap || earlyTable || requestFailed, remaining()).toBe(true);
-        expect(!!ledger.fence && !earlyTable && !gap).toBe(true);
+        await challenge(helper, "held", bound);
+        requireInitial("held");
+        ledger.sample = stamp();
+        releaseHold(attempt, true);
+        // Publish immediately. A fresh nonce must drain the same original
+        // document again before retirement and inside the original deadline.
+        await challenge(helper, "after", bound);
+        requireInitial("after");
+        ledger.fence = stamp();
+        expect(released && !earlyTable && !gap).toBe(true);
       });
       if (!releasePublished && readControl(attempt.held) === "held") releaseHold(attempt);
       await verify("rendered retry", async () => {
@@ -456,6 +505,9 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
       await verify("audit events", async () => { expect(await audits()).toEqual(beforeAudits); });
       await verify("document transition", async () => {
         expect(await sampleDocument()).toBe(2);
+        expect(popupSerial).toBe(3);
+        const mirror = await bounded(helper.evaluate(() => (window as PopupWindow).__crmMirror.final()), checkBy);
+        expect(mirror).toEqual({ retired: true, changed: true, seen: false });
         expect(epochs[0]?.retired && epochs[1]?.present).toBe(true);
         expect(!!ledger.commit && !!ledger.fence && !ambiguous && !gap && !earlyTable && !requestFailed).toBe(true);
         expect(observedRequest).toBe(selectedRetry);
@@ -464,13 +516,11 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
     } catch (error) {
       testFailed = true;
       test.info().annotations.push({ type: "crm-retry-boundaries", description: JSON.stringify({
-        ledger, epochs, gap, earlyTable, ambiguous, requestFailed, released, ...retryStage,
+        ledger, epochs: epochs.map(({ id, ...epoch }) => ({ ...epoch, initial: id === epochs[0].id })),
+        popupSerial, gap, earlyTable, ambiguous, requestFailed, released, ...retryStage,
       }) });
       throw error;
     } finally {
-      pendingEpoch = 0;
-      signalHeld(0);
-      publishBoundary(false);
       page.off("request", recordRequest);
       page.off("framenavigated", recordCommit);
       page.off("requestfinished", recordRetryFinished);
@@ -504,6 +554,12 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
       });
       // Start fixture cleanup even if page closure stalls or fails.
       const fixtureCleanup = cleanup("clean fixture", () => cleanupFixture(isolated));
+      const helper = popup;
+      if (helper && !helper.isClosed()) {
+        await cleanup("disconnect popup observer", () =>
+          bounded(helper.evaluate(() => (window as PopupWindow).__crmMirror?.stop()), performance.now() + 1_000));
+        await cleanup("close observer popup", () => bounded(helper.close(), performance.now() + 1_000));
+      }
       await settlement;
       await cleanup("remove held marker", () => { if (hold) removeOwned(hold.held, "held"); });
       await cleanup("remove release marker", () => { if (hold && releasePublished) removeOwned(hold.release, "release"); });
@@ -924,7 +980,7 @@ test.describe("35.3 customer records acceptance (active RED, configured Chromium
     await created.getByRole("button",{name:"Spara",exact:true}).click(); await expect(created).toHaveCount(0);
     const id=(await customerSnapshot(marker))[0].id;
     // Build real same-document Dashboard -> list -> detail history using existing navigation.
-    await openPhoneNavigation(page); await page.getByRole("link",{name:"Dashboard",exact:true}).click();
+    await openPhoneNavigation(page); await page.getByRole("link",{name:"Översikt",exact:true}).click();
     await expect(page.getByRole("heading",{name:"Dashboard",exact:true})).toBeVisible();
     const dashboardKey=await page.evaluate(()=>(window as unknown as {navigation:{currentEntry:{key:string}}}).navigation.currentEntry.key);
     await openPhoneNavigation(page); await page.getByRole("link",{name:"Kunder",exact:true}).click();
