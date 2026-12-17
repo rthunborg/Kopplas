@@ -49,6 +49,7 @@ function components(savedPreferences = new Map<string, string>(), summaryDraft:(
     runInNewContext(output,{module:compiledModule,exports:compiledModule.exports,require:(name:string)=>modules[name]??require(name),window,queueMicrotask,document:{activeElement:null}});
     return compiledModule.exports;
   };
+  modules["@/components/resources/booking-controls"]=load("resources/booking-controls.ts");
   modules["../resources/BookingConflictPanel"]=load("resources/BookingConflictPanel.tsx");
   modules["@/features/scheduling/conflict-resolver"]=resolver;
   modules["../resources/BookingConflictChip"]=load("resources/BookingConflictChip.tsx");
