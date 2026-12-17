@@ -931,6 +931,263 @@ class StoriesPrFixture(PilotFixture):
         self.assertEqual(self.git(self.repo, 'status', '--porcelain'), '')
 
 
+class StoriesPrMigrationAssignment(StoriesPrFixture, unittest.TestCase):
+    """Only disposable worktrees, local Git refs and the fixture's protocol store."""
+
+    version = '20261216123456'
+    path = 'supabase/migrations/' + version + '_fixture_jobs.sql'
+    sibling = 'supabase/migrations/' + version + '_other.sql'
+    fixture = 'resource:isolated-pilot'
+
+    def setUp(self):
+        super().setUp()
+        self.plan.update(max_workers=1, stories=[self.item('a')])
+        item = self.item('a')
+        item['write_paths'].append(self.path)
+        item.update(conflict_domains=['module:jobs', 'schema:migrations', self.fixture],
+                    risk_domains=['transactional-integrity'])
+        self.legacy = dict(epic='legacy', stories=['prior'], reason='Retained legacy scheduling',
+                           worktree=str(self.c), write_paths=['supabase/migrations/'],
+                           conflict_domains=['migrations', 'shared fixtures'])
+        self.plan['legacy_reservations'] = [self.legacy]
+
+    def assign(self):
+        self.plan['migration_assignment'] = dict(
+            parent=self.base, path=self.path, worker='worker-a', branch='codex/worker-a',
+            worktree=str(self.a), fixture=self.fixture, dispositions=[dict(
+                reservation=engine.digest(self.legacy), head=engine.sha(self.c, 'HEAD'),
+                evidence='synthetic-reviewed-legacy-disposition')])
+        return self.plan['migration_assignment']
+
+    def approve(self):
+        binding = self.plan['migration_assignment']
+        receipt = self.repo / '.codex' / 'migration-assignments' / (self.version + '.sha256')
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        sealed = engine.digest(dict(self.plan, base_sha=binding['parent']))
+        receipt.write_bytes((sealed + '\n').encode('ascii'))
+        self.base = self.commit(self.repo, 'Synthetic protected allocation only')
+        self.git(self.repo, 'update-ref', 'refs/remotes/origin/main', self.base)
+        self.git(self.a, 'merge', '--ff-only', self.base)
+        self.plan['base_sha'] = self.base
+        self.save_plan()
+
+    def result(self, with_migration=True):
+        if with_migration:
+            self.write(self.a, self.path, '-- Synthetic fixture only\n')
+        evidence = self.evidence('a')
+        evidence['review']['effort'] = 'high'
+        evidence['routes'][0].update(effort='high', risk_domains=['transactional-integrity'])
+        return evidence
+
+    def combined(self, head, final=False):
+        evidence = super().combined(head, final)
+        evidence['review']['effort'] = 'high'
+        return evidence
+
+    def observe_assigned_merge(self):
+        evidence = self.result()
+        candidate = evidence['result_sha']
+        self.assertEqual(self.submit('a', evidence)['state'], 'pr-ready')
+        intent = self.prepare('a', candidate)
+        self.assertEqual(intent['state'], 'merge-prepared')
+        self.assertEqual(intent['expected_main'], self.base)
+        # main_merge uses the local main branch of this disposable repository.
+        self.git(self.repo, 'update-ref', 'refs/heads/main', self.base,
+                 self.plan['migration_assignment']['parent'])
+        merged = self.main_merge(candidate)
+        receipt = '.codex/migration-assignments/' + self.version + '.sha256'
+        for original, path in [(candidate, self.path), (self.base, receipt)]:
+            self.assertEqual(self.git(self.repo, 'rev-parse', merged + ':' + path),
+                             self.git(self.repo, 'rev-parse', original + ':' + path))
+        observed = self.observe('a', self.observation('a', candidate, merged))
+        self.assertEqual(observed['state'], 'awaiting-verification')
+        return merged
+
+    def test_exact_approval_plans_claims_and_submits_with_legacy_rows_preserved(self):
+        self.assign()
+        self.approve()
+        report = self.call('plan')
+        self.assertEqual(report['ready'], [self.item('a')['id']])
+        self.assertEqual(report['legacy_conflicts'], [])
+        self.assertEqual(self.init()['state'], 'active')
+        assigned = self.claim('a')
+        self.assertEqual(assigned['base_sha'], self.base)
+        self.assertIn('schema:migrations', assigned['story']['conflict_domains'])
+        merged = self.observe_assigned_merge()
+        self.assertEqual(self.verify('a'), dict(state='integrated', merge_sha=merged, integration_sha=merged))
+        with engine.database(self.repo) as db:
+            stored = json.loads(db.execute("SELECT plan FROM runs WHERE run='pilot'").fetchone()[0])
+        self.assertEqual(stored['legacy_reservations'], [self.legacy])
+
+    def test_verify_refuses_changed_integrated_migration_bytes(self):
+        self.assign()
+        self.approve()
+        self.init()
+        self.claim('a')
+        merged = self.observe_assigned_merge()
+        main = self.root / 'qualified-main'
+        self.write(main, self.path, '-- Different integrated fixture bytes\n')
+        changed = self.commit(main, 'Changed migration after merge observation')
+        self.assertEqual(engine.changed(self.repo, merged, changed), [self.path])
+        self.git(self.repo, 'update-ref', 'refs/remotes/origin/main', changed, merged)
+        with self.assertRaisesRegex(engine.Refusal, 'Integrated migration set differs'):
+            self.verify('a')
+        with engine.database(self.repo) as db:
+            self.assertEqual(engine.rows(db, 'pilot')[self.item('a')['id']]['state'], 'awaiting-verification')
+            self.assertFalse(db.execute('SELECT 1 FROM verifications').fetchone())
+
+    def test_ordinary_plan_still_collides_and_unapproved_assignment_fails(self):
+        self.save_plan()
+        report = self.call('plan')
+        self.assertFalse(report['ready'])
+        self.assertEqual(len(report['legacy_conflicts']), 1)
+        self.assign()
+        with self.assertRaisesRegex(engine.Refusal, 'fresh numbering approval'):
+            self.init()
+
+    def test_grant_cannot_be_rebound_to_a_new_owner_or_base(self):
+        self.assign()
+        self.approve()
+        with self.assertRaisesRegex(engine.Refusal, 'stale protected migration assignment'):
+            self.call('plan', plan=self.file('altered', dict(self.plan, coordinator='other-owner')))
+        self.write(self.repo, 'later.txt', 'Later main work\n')
+        later = self.commit(self.repo, 'Main moved after allocation')
+        self.git(self.repo, 'update-ref', 'refs/remotes/origin/main', later)
+        with self.assertRaisesRegex(engine.Refusal, 'assignment base changed'):
+            self.call('plan')
+
+    def test_worker_binding_checked_at_claim(self):
+        self.assign()
+        self.approve()
+        self.init()
+        self.git(self.b, 'merge', '--ff-only', self.base)
+        with self.assertRaisesRegex(engine.Refusal, 'Wrong migration writer'):
+            self.claim('a', worker='other-worker')
+        with self.assertRaisesRegex(engine.Refusal, 'Wrong migration writer'):
+            self.claim('a', path=self.b)
+        self.assertEqual(self.claim('a')['worker'], 'worker-a')
+
+    def test_legacy_checkout_drift_between_init_and_claim(self):
+        self.assign()
+        self.approve()
+        self.init()
+        self.write(self.c, 'legacy.txt', 'Later legacy work\n')
+        self.commit(self.c, 'Changed legacy head')
+        with self.assertRaisesRegex(engine.Refusal, 'Legacy migration writer changed'):
+            self.claim('a')
+
+    def test_legacy_cannot_already_contain_assigned_path(self):
+        self.write(self.c, self.path, '-- Existing legacy entry\n')
+        self.commit(self.c, 'Earlier legacy file')
+        self.assign()
+        self.approve()
+        with self.assertRaisesRegex(engine.Refusal, 'Legacy migration writer changed'):
+            self.init()
+
+    def test_same_version_different_basename_on_parent_is_not_available(self):
+        self.write(self.repo, self.sibling, '-- Earlier entry\n')
+        self.base = self.commit(self.repo, 'Version already used')
+        self.assign()
+        self.approve()
+        with self.assertRaisesRegex(engine.Refusal, 'non-forward migration version'):
+            self.init()
+
+    def test_disposition_does_not_cover_another_legacy_row(self):
+        self.assign()
+        self.plan['legacy_reservations'].append(dict(self.legacy, worktree=str(self.b), epic='other'))
+        self.approve()
+        report = self.call('plan')
+        self.assertFalse(report['ready'])
+        self.assertEqual([x['path'] for x in report['legacy_conflicts']], [str(self.b)])
+
+    def test_claim_rechecks_legacy_row_only_in_another_nonfinalized_run(self):
+        extra = self.root / 'other-legacy'
+        self.git(self.repo, 'worktree', 'add', '-b', 'codex/other-legacy', str(extra), self.base)
+        unseen = dict(self.legacy, epic='prior-unseen', worktree=str(extra))
+        old = dict(self.v1_plan, run_id='other', epic='other', base_sha=self.base,
+                   integration_branch='codex/worker-b', integration_worktree=str(self.b),
+                   stories=[self.story('b')], legacy_reservations=[unseen])
+        self.call('init', plan=self.file('other-plan', old))
+        self.assign()
+        self.approve()
+        report = self.call('plan')
+        self.assertEqual(report['ready'], [self.item('a')['id']])
+        self.assertEqual(report['legacy_conflicts'], [])
+        self.init()
+        with self.assertRaisesRegex(engine.Refusal, 'Shared resource or migration numbering in use'):
+            self.claim('a')
+        with engine.database(self.repo) as db:
+            self.assertFalse(db.execute('SELECT 1 FROM claims').fetchone())
+            stored = json.loads(db.execute("SELECT plan FROM runs WHERE run='other'").fetchone()[0])
+        self.assertEqual(stored['legacy_reservations'], [unseen])
+
+    def test_same_version_different_suffix_cannot_replace_assigned_path(self):
+        self.assign()['path'] = self.sibling
+        self.approve()
+        with self.assertRaisesRegex(engine.Refusal, 'Expected one exact numbered migration path'):
+            self.call('plan')
+
+    def test_duplicate_disposition_for_one_legacy_row_is_refused(self):
+        entries = self.assign()['dispositions']
+        entries.append(dict(entries[0], evidence='synthetic-second-receipt'))
+        self.approve()
+        with self.assertRaisesRegex(engine.Refusal, 'duplicate or unconfirmed migration disposition'):
+            self.call('plan')
+
+    def test_legacy_runtime_collision_survives_numbering_disposition(self):
+        self.legacy['conflict_domains'].append('runtime:isolated-pilot')
+        self.assign()
+        self.approve()
+        report = self.call('plan')
+        self.assertFalse(report['ready'])
+        self.assertEqual(len(report['legacy_conflicts']), 1)
+
+    def test_active_worker_migration_exclusion_survives_legacy_disposition(self):
+        other = self.root / 'other-worker'
+        self.git(self.repo, 'worktree', 'add', '-b', 'codex/other-worker', str(other), self.base)
+        story = self.story('b')
+        story['conflict_domains'].append('schema:migrations')
+        story['write_paths'].append('supabase/migrations/20261216120000_other.sql')
+        old = dict(self.v1_plan, run_id='other', epic='other', base_sha=self.base,
+                   integration_branch='codex/worker-b', integration_worktree=str(self.b), stories=[story])
+        self.call('init', plan=self.file('active-plan', old))
+        self.call('claim', run='other', story='b', worker='other-worker',
+                  worktree=other, branch='codex/other-worker')
+        self.assign()
+        self.approve()
+        self.init()
+        with self.assertRaisesRegex(engine.Refusal, 'Shared resource'):
+            self.claim('a')
+
+    def test_assignment_cannot_acquire_a_shared_fixture(self):
+        self.item('a')['conflict_domains'].append('tests:shared-fixtures-resources')
+        self.assign()
+        self.approve()
+        with self.assertRaisesRegex(engine.Refusal, 'Expected isolated fixture domain'):
+            self.call('plan')
+
+    def test_submit_requires_the_assigned_migration(self):
+        self.assign()
+        self.approve()
+        self.init()
+        self.claim('a')
+        with self.assertRaisesRegex(engine.Refusal, 'Expected assigned migration only'):
+            self.submit('a', self.result(with_migration=False))
+
+    def test_submit_rechecks_legacy_head_before_publication(self):
+        self.assign()
+        self.approve()
+        self.init()
+        self.claim('a')
+        evidence = self.result()
+        self.write(self.c, self.sibling, '-- Later conflicting entry\n')
+        self.commit(self.c, 'Version appeared after claim')
+        with self.assertRaisesRegex(engine.Refusal, 'Legacy migration writer changed'):
+            self.submit('a', evidence)
+        with engine.database(self.repo) as db:
+            self.assertFalse(db.execute('SELECT 1 FROM story_pr_publications').fetchone())
+
+
 class StoriesPrAdmission(StoriesPrFixture, unittest.TestCase):
 
     def test_worker_limit_plan_bounds(self):
