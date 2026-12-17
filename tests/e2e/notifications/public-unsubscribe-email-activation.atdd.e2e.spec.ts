@@ -10,7 +10,7 @@ test.describe("Story 13.4 Public unsubscribe capability", () => {
   test("[P0] an anonymous recipient can unsubscribe through a valid scoped token without loading the authenticated shell", async ({ page }) => {
     await page.goto(`/unsubscribe/${fixture().emailActivation.unsubscribe.activeToken}`);
     await expect(page.getByRole("heading", { name: /e-postinställningar/i })).toBeVisible(); await expect(page.getByRole("button", { name: /avregistrera/i })).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Huvudnavigation" })).toHaveCount(0); await expect(page.getByRole("link", { name: /logga in|dashboard|notiser/i })).toHaveCount(0);
+    await expect(page.getByRole("navigation", { name: "Huvudnavigation" })).toHaveCount(0); await expect(page.getByRole("link", { name: /logga in|dashboard|översikt|notiser/i })).toHaveCount(0);
     const completed = page.waitForResponse((response) => response.url().includes("/unsubscribe/") && response.request().method() === "POST" && response.ok());
     await page.getByRole("button", { name: /avregistrera/i }).click(); await completed;
     await expect(page.getByRole("status")).toContainText(/avregistrerad/i); await expect(page.getByRole("button", { name: /återaktivera|prenumerera igen/i })).toHaveCount(0);

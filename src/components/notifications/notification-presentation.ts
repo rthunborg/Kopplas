@@ -27,6 +27,24 @@ export function formatUnreadNotificationCount(items: readonly NotificationPresen
   return unread > 9 ? "9+" : String(unread);
 }
 
+/** Counts only the bell's personal window, once per unread item on a supplied route. */
+export function unreadByNavigation(
+  items: readonly Pick<NotificationPresentationItem, "route" | "readAt">[],
+  navigation: readonly { readonly href: string }[],
+): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  const destinations = [...navigation].sort((a, b) => b.href.length - a.href.length);
+  for (const { route, readAt } of items) {
+    if (readAt !== null || !route.startsWith("/") || route.startsWith("//")) continue;
+    const [path] = route.split(/[?#]/, 1);
+    // Ignore non-canonical paths rather than associating an ambiguous URL with a module.
+    if (path.includes("\\") || path.split("/").some(part => /^(?:\.|%2e){1,2}$/i.test(part))) continue;
+    const match = destinations.find(({ href }) => path === href || path.startsWith(`${href}/`));
+    if (match) counts.set(match.href, (counts.get(match.href) ?? 0) + 1);
+  }
+  return counts;
+}
+
 export function sortLatestNotificationItems<T extends NotificationPresentationItem>(items: readonly T[]): T[] {
   return [...items].sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 }

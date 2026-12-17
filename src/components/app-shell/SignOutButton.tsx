@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Top-bar sign-out control (Story 2.1, Task 3.3).
+ * Account sign-out control (Story 2.1, Task 3.3).
  *
  * A minimal `"use client"` island: it calls `supabase.auth.signOut()` via the BROWSER
  * client (anon key only — never the service-role key; the containment guard enforces
@@ -22,7 +22,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { createSupabaseBrowserClient } from "@/server/db/supabase-browser-client";
 
-export function SignOutButton() {
+export function SignOutButton({ shell }: { shell?: "wide" | "rail" } = {}) {
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,17 +55,28 @@ export function SignOutButton() {
   }
 
   return (
-    <div className="flex flex-col items-end gap-1">
+    <div className={shell ? "relative flex flex-col gap-1" : "flex flex-col items-end gap-1"}>
       <button
         type="button"
         onClick={handleSignOut}
         disabled={signingOut}
-        className="rounded-md border border-zinc-300 px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60"
+        title={shell ? "Logga ut" : undefined}
+        className={shell
+          ? `group/signout relative flex min-h-11 items-center justify-center gap-ds-5 rounded-lg px-2 text-ds-13 text-text-secondary hover:bg-hover focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-60 md:pointer-fine:min-h-[34px] ${shell === "wide" ? "md:justify-start md:px-ds-5" : ""}`
+          : "rounded-md border border-zinc-300 px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60"}
       >
-        {signingOut ? "Loggar ut…" : "Logga ut"}
+        {shell && (
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" className="hidden size-4 md:block">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        )}
+        <span className={shell === "rail" ? "md:sr-only" : undefined}>{signingOut ? "Loggar ut…" : "Logga ut"}</span>
+        {shell === "rail" && !error && (
+          <span aria-hidden="true" className="pointer-events-none absolute left-full z-50 ml-3 hidden whitespace-nowrap rounded-control bg-ink px-3 py-1 text-caption text-white opacity-0 shadow-popover group-hover/signout:opacity-100 group-focus/signout:opacity-100 md:block">Logga ut</span>
+        )}
       </button>
       {error && (
-        <p role="alert" className="text-xs text-red-700">
+        <p role="alert" className={shell === "rail" ? "max-w-48 text-xs text-risk-text md:absolute md:left-full md:z-50 md:w-48 md:rounded-lg md:bg-page md:p-2 md:shadow-sheet" : "text-xs text-red-700"}>
           {error}
         </p>
       )}
