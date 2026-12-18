@@ -56,6 +56,8 @@ module.exports = async function captureDesign(browser) {
     require('./phase.cjs')('design-load');
     await page.goto(`${origin}/Verksamhetssystem.dc.html`, { waitUntil: 'networkidle', timeout: 60000 });
     require('./phase.cjs')('design-nav');
+    // The static export starts on its demo role picker, before navigation exists.
+    await page.getByRole('button', { name: 'Johan Ek · Ägare', exact: true }).click({ timeout: 15000 });
     await page.getByRole('button', { name: 'Kunder', exact: true }).click({ timeout: 45000 });
     require('./phase.cjs')('design-search');
     await page.getByPlaceholder('Sök kund, anläggning eller adress', { exact: true }).waitFor({ state: 'visible', timeout: 15000 });

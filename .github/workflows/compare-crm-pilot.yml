@@ -1,7 +1,7 @@
 name: One-shot synthetic CRM comparison
 on:
   push:
-    branches: [codex/compare-crm-diag-20261218]
+    branches: [codex/compare-crm-owner-20261218]
 permissions:
   contents: read
 env:

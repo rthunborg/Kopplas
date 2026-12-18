@@ -4,6 +4,7 @@
   "git": {
     "deploymentEnabled": {
       "codex/compare-crm-pilot-20261218": false,
+      "codex/compare-crm-owner-20261218": false,
       "codex/compare-crm-diag-20261218": false,
       "codex/story-11-3-invitation-identity-binding": false,
       "codex/story-11-3-invitation-lifecycle": false,
