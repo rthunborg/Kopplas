@@ -34,5 +34,9 @@ export function getSupabasePublicEnv(): SupabasePublicEnv {
     throw new Error("Missing required env var: NEXT_PUBLIC_SUPABASE_ANON_KEY");
   }
 
+  // This comparison-only tree must never return a different receiver.
+  if (url !== "https://wmqmzznmwpheswjjozhq.supabase.co") {
+    throw new Error("Comparison receiver refused");
+  }
   return { url, anonKey };
 }
