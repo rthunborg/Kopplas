@@ -4,7 +4,7 @@ import path from 'node:path';
 const mark = require('./phase.cjs');
 test.beforeAll(() => { mark('browser'); });
 
-test('Capture CRM and canonical Kunder with synthetic data', async ({ browser }) => {
+test('Capture linked Kalkyl and canonical Jobb Kalkyl with synthetic data', async ({ browser }) => {
   test.setTimeout(120000);
   mark('design-integrity');
   const design = await require('./design.cjs')(browser);

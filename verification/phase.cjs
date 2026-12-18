@@ -3,11 +3,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const phases = [
   'build', 'server-start', 'fixture-setup', 'browser', 'design-integrity',
-  'design-load', 'design-nav', 'design-search', 'design-selected', 'design-fonts',
-  'design-capture', 'fixture-read', 'login', 'login-submit', 'crm-navigation',
-  'crm-tenant', 'crm-select', 'crm-render', 'crm-capture', 'pre-encryption', 'sealed'
+  'design-load', 'design-nav', 'design-job', 'design-selected', 'design-fonts',
+  'design-capture', 'fixture-read', 'login', 'login-submit', 'kalkyl-navigation',
+  'kalkyl-tenant', 'kalkyl-select', 'kalkyl-render', 'kalkyl-capture', 'pre-encryption', 'sealed'
 ];
-const file = path.join(process.env.RUNNER_TEMP, 'crm-phase');
+const file = path.join(process.env.RUNNER_TEMP, 'kalkyl-phase');
 function mark(phase) {
   if (!phases.includes(phase)) throw Error('Invalid phase');
   fs.writeFileSync(file, phase, {mode: 0o600});

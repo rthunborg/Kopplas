@@ -9,7 +9,7 @@ const { execFileSync } = require('node:child_process');
 // from the pinned repository or integrity-checked local runtime dependencies.
 module.exports = async function captureDesign(browser) {
   const root = process.cwd();
-  const revision = 'a824f85933a967ec6e69b026264b43ac71c06078';
+  const revision = '91d979a8e843294287540fdd28759253b853151a';
   const prefix = 'docs/design/claude-design/v1/handoff/';
   const origin = 'http://canonical-design.invalid';
   const vendor = new Map([
@@ -58,11 +58,19 @@ module.exports = async function captureDesign(browser) {
     require('./phase.cjs')('design-nav');
     // The static export starts on its demo role picker, before navigation exists.
     await page.getByRole('button', { name: 'Johan Ek · Ägare', exact: true }).click({ timeout: 15000 });
-    await page.getByRole('button', { name: 'Kunder', exact: true }).click({ timeout: 45000 });
-    require('./phase.cjs')('design-search');
-    await page.getByPlaceholder('Sök kund, anläggning eller adress', { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+    await page.getByRole('button', { name: 'Jobb', exact: true }).click({ timeout: 45000 });
+    require('./phase.cjs')('design-job');
+    await page.getByPlaceholder('Sök jobb, kund eller anläggning', { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+    // The table shows title and customer. Only the selected record shows the project ID.
+    const jobRow = page.getByRole('row', { name: /Byte av alla armaturer Skanska Sverige AB/ });
+    await jobRow.click();
+    await page.getByText('PRJ-2026-0184', { exact: true }).waitFor({ state: 'visible' });
+    await page.getByRole('button', { name: 'Kalkyl', exact: true }).click();
     require('./phase.cjs')('design-selected');
-    await page.getByText('Skanska Sverige AB', { exact: true }).first().waitFor({ state: 'visible' });
+    await page.getByText('Steg 2 av 8 · Kalkyl', { exact: true }).waitFor({ state: 'visible' });
+    await page.getByText('Byte av alla armaturer', { exact: true }).last().waitFor({ state: 'visible' });
+    await page.getByText('Visa på offert', { exact: true }).first().waitFor({ state: 'visible' });
+    await page.getByRole('button', { name: 'Ny rad', exact: true }).first().waitFor({ state: 'visible' });
     require('./phase.cjs')('design-fonts');
     await page.evaluate(async () => { await document.fonts.ready; });
     if (!await page.evaluate(() => document.fonts.check('14px Inter'))) throw new Error('Canonical Inter font unavailable');

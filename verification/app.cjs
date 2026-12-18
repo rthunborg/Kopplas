@@ -5,7 +5,7 @@ const path = require("node:path");
 
 // Capture only the ordinary seeded administrator UI. The caller owns the
 // disposable app/database lifecycle; no database or auth shortcut exists here.
-module.exports = async function captureCrm(browser) {
+module.exports = async function captureKalkyl(browser) {
   const origin = "http://127.0.0.1:3000";
   const allowedOrigins = new Set([
     origin,
@@ -18,9 +18,10 @@ module.exports = async function captureCrm(browser) {
   try {
     const fixture = JSON.parse(readFileSync(path.join(process.cwd(),
       "tests/e2e/.auth/fixture.json"), "utf8"));
-    const { adminA, tenantA, crm } = fixture;
+    const { adminA, tenantA, acceptedJob, calc } = fixture;
     if (![adminA?.email, adminA?.password, tenantA?.name,
-      crm?.company?.id, crm?.company?.displayName, crm?.facilityId]
+      acceptedJob?.jobId, acceptedJob?.quoteId, acceptedJob?.sentVersionId,
+      calc?.id, calc?.sectionId, calc?.rowIds?.[0], calc?.rowIds?.[1]]
       .every(value => typeof value === "string" && value.length > 0)) {
       throw new Error("fixture shape");
     }
@@ -68,38 +69,56 @@ module.exports = async function captureCrm(browser) {
     await submit.click();
     await page.waitForURL(url => url.origin === origin && url.pathname === "/dashboard");
 
-    require('./phase.cjs')('crm-navigation');
-    stage = "customers";
-    await page.goto(`${origin}/customers`, { waitUntil: "domcontentloaded" });
-    await page.getByRole("heading", { name: "Kunder", exact: true, level: 1 })
-      .waitFor({ state: "visible" });
-    require('./phase.cjs')('crm-tenant');
+    require('./phase.cjs')('kalkyl-navigation');
+    stage = "jobs";
+    const { expect } = require("@playwright/test");
+    await page.goto(`${origin}/jobs`, { waitUntil: "domcontentloaded" });
+    require('./phase.cjs')('kalkyl-tenant');
     await page.waitForFunction(expected => {
       const tenant = document.querySelector('[data-testid="tenant-context"]');
       return tenant?.textContent.trim() === expected;
     }, tenantA.name, { timeout: 20000 });
-    const selected = page.getByRole("checkbox", {
-      name: `Välj ${crm.company.displayName}`, exact: true,
-    });
-    require('./phase.cjs')('crm-select');
-    await selected.check();
-    require('./phase.cjs')('crm-render');
-    const facilities = page.getByRole("region", { name: "Anläggning", exact: true });
-    await facilities.getByRole("button").first().waitFor({ state: "visible" });
-    await page.getByRole("heading", { name: "Kundkort", exact: true })
-      .waitFor({ state: "visible" });
-    if (!await selected.isChecked() || page.url() !== `${origin}/customers` || blocked) {
-      throw new Error("capture prerequisites");
+    require('./phase.cjs')('kalkyl-select');
+    const job = `/jobs/${acceptedJob.jobId}`;
+    await page.locator(`a[data-testid="job-row"][href="${job}"]`).click();
+    await page.waitForURL(origin + job);
+    const tab = page.getByTestId("job-stage-calculation");
+    await expect.poll(() => tab.evaluate(el => Object.keys(el).some(key => key.startsWith("__react")))).toBe(true);
+    await tab.click();
+    require('./phase.cjs')('kalkyl-render');
+    const url = origin + job + "?tab=calculation";
+    await page.waitForURL(url);
+    await expect(tab).toHaveAttribute("aria-current", "step");
+    await expect(page.getByTestId("job-stage-quote")).toHaveAttribute("href",
+      `/quotes/${acceptedJob.quoteId}/versions/${acceptedJob.sentVersionId}`);
+    const panel = page.getByTestId("job-calculation-panel");
+    await expect(panel).toBeVisible();
+    await expect(panel.getByTestId("calculation-header").locator('input[name="id"]')).toHaveValue(calc.id);
+    const section = panel.getByTestId("section-editor");
+    await expect(section).toHaveCount(1);
+    const forms = section.getByTestId("row-edit-form");
+    await expect(forms).toHaveCount(2);
+    for (const [index, id] of calc.rowIds.entries()) {
+      const row = forms.nth(index);
+      await expect(row.locator('input[name="id"]')).toHaveValue(id);
+      await expect(row.locator('input[name="section_id"]')).toHaveValue(calc.sectionId);
+      await expect(row).toHaveAttribute("data-editor-ready", "true");
+      await expect(row).toHaveAttribute("data-editor-protected", "false");
     }
+    await expect(section.getByTestId("row-grip")).toHaveCount(2);
+    await expect(panel.getByTestId("totals-summary").filter({visible:true})
+      .getByTestId("summary-gross")).toHaveText("2750,00 kr");
+    await expect(section.getByTestId("row-grip").first()).toBeInViewport();
+    if (page.url() !== url || blocked) throw new Error("capture prerequisites");
     await page.evaluate(async () => { await document.fonts.ready; });
-    require('./phase.cjs')('crm-capture');
+    require('./phase.cjs')('kalkyl-capture');
     stage = "capture";
     const png = await page.screenshot({ type: "png", animations: "disabled", fullPage: false });
     if (blocked) throw new Error("unexpected network");
     return png;
   } catch {
     // Playwright errors can include input values. Never propagate raw errors.
-    throw new Error(`CRM comparison capture failed (${stage})`);
+    throw new Error(`Kalkyl comparison capture failed (${stage})`);
   } finally {
     if (context) await context.close();
   }
