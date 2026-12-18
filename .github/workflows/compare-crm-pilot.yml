@@ -1,7 +1,7 @@
 name: One-shot synthetic CRM comparison
 on:
   push:
-    branches: [codex/compare-crm-pilot-20261218]
+    branches: [codex/compare-crm-diag-20261218]
 permissions:
   contents: read
 env:
@@ -92,12 +92,13 @@ jobs:
           BOOKING_CONFLICT_ATTESTATION_KEY_ID: test_v1
           BOOKING_CONFLICT_ATTESTATION_HMAC_SECRET: local-test-only-booking-conflict-attestation-secret-v1
         run: |
-          cp ../packet/verification/{pair.e2e.spec.ts,app.cjs,design.cjs,seal.cjs} tests/e2e/
-          trap 'rm -f "$RUNNER_TEMP/pair.log"' EXIT
+          cp ../packet/pilot.config.ts .
+          cp ../packet/verification/{pair.e2e.spec.ts,app.cjs,design.cjs,seal.cjs,phase.cjs,before-fixture.cjs} tests/e2e/
+          trap 'rm -f "$RUNNER_TEMP/pair.log" "$RUNNER_TEMP/crm-phase"' EXIT
           rc=0
-          pnpm exec playwright test 'tests/e2e/pair\.e2e\.spec\.ts$' --project chromium --workers 1 --retries 0 --reporter=list --trace off > "$RUNNER_TEMP/pair.log" 2>&1 || rc=$?
-          if grep -Fq 'Canonical view captured' "$RUNNER_TEMP/pair.log"; then echo 'Design rendered'; fi
-          if grep -Fq 'CRM view captured' "$RUNNER_TEMP/pair.log"; then echo 'App rendered'; fi
+          pnpm exec playwright test --config pilot.config.ts 'tests/e2e/pair\.e2e\.spec\.ts$' --project chromium --workers 1 --retries 0 --reporter=list --trace off > "$RUNNER_TEMP/pair.log" 2>&1 || rc=$?
+          echo "Playwright exit: $rc"
+          node tests/e2e/phase.cjs report
           test "$rc" = 0
           test -s "$RUNNER_TEMP/pair.bin"
       - name: Stop owned browser

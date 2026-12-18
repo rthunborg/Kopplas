@@ -53,13 +53,19 @@ module.exports = async function captureDesign(browser) {
     });
     const page = await context.newPage();
     page.on('pageerror', () => errors.push('canonical-script-error'));
+    require('./phase.cjs')('design-load');
     await page.goto(`${origin}/Verksamhetssystem.dc.html`, { waitUntil: 'networkidle', timeout: 60000 });
+    require('./phase.cjs')('design-nav');
     await page.getByRole('button', { name: 'Kunder', exact: true }).click({ timeout: 45000 });
+    require('./phase.cjs')('design-search');
     await page.getByPlaceholder('Sök kund, anläggning eller adress', { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+    require('./phase.cjs')('design-selected');
     await page.getByText('Skanska Sverige AB', { exact: true }).first().waitFor({ state: 'visible' });
+    require('./phase.cjs')('design-fonts');
     await page.evaluate(async () => { await document.fonts.ready; });
     if (!await page.evaluate(() => document.fonts.check('14px Inter'))) throw new Error('Canonical Inter font unavailable');
     if (errors.length || refused.length) throw new Error(`Canonical render refused: ${errors.length} resource/script errors, ${refused.length} noncanonical requests`);
+    require('./phase.cjs')('design-capture');
     return await page.screenshot({ type: 'png', fullPage: false, animations: 'disabled' });
   } finally {
     await context.close();

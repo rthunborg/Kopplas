@@ -51,6 +51,7 @@ module.exports = async function captureCrm(browser) {
       socket.close();
     });
     const page = await context.newPage();
+    require('./phase.cjs')('login');
     stage = "login";
     await page.goto(`${origin}/login`, { waitUntil: "domcontentloaded" });
     const submit = page.getByRole("button", { name: "Logga in", exact: true });
@@ -63,13 +64,16 @@ module.exports = async function captureCrm(browser) {
     undefined, { timeout: 20000 });
     await page.getByLabel("E-post", { exact: true }).fill(adminA.email);
     await page.getByLabel("Lösenord", { exact: true }).fill(adminA.password);
+    require('./phase.cjs')('login-submit');
     await submit.click();
     await page.waitForURL(url => url.origin === origin && url.pathname === "/dashboard");
 
+    require('./phase.cjs')('crm-navigation');
     stage = "customers";
     await page.goto(`${origin}/customers`, { waitUntil: "domcontentloaded" });
     await page.getByRole("heading", { name: "Kunder", exact: true, level: 1 })
       .waitFor({ state: "visible" });
+    require('./phase.cjs')('crm-tenant');
     await page.waitForFunction(expected => {
       const tenant = document.querySelector('[data-testid="tenant-context"]');
       return tenant?.textContent.trim() === expected;
@@ -77,7 +81,9 @@ module.exports = async function captureCrm(browser) {
     const selected = page.getByRole("checkbox", {
       name: `Välj ${crm.company.displayName}`, exact: true,
     });
+    require('./phase.cjs')('crm-select');
     await selected.check();
+    require('./phase.cjs')('crm-render');
     const facilities = page.getByRole("region", { name: "Anläggning", exact: true });
     await facilities.getByRole("button").first().waitFor({ state: "visible" });
     await page.getByRole("heading", { name: "Kundkort", exact: true })
@@ -86,6 +92,7 @@ module.exports = async function captureCrm(browser) {
       throw new Error("capture prerequisites");
     }
     await page.evaluate(async () => { await document.fonts.ready; });
+    require('./phase.cjs')('crm-capture');
     stage = "capture";
     const png = await page.screenshot({ type: "png", animations: "disabled", fullPage: false });
     if (blocked) throw new Error("unexpected network");

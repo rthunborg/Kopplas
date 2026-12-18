@@ -1,11 +1,16 @@
 import { test } from '@playwright/test';
 import path from 'node:path';
 
+const mark = require('./phase.cjs');
+test.beforeAll(() => { mark('browser'); });
+
 test('Capture CRM and canonical Kunder with synthetic data', async ({ browser }) => {
   test.setTimeout(120000);
+  mark('design-integrity');
   const design = await require('./design.cjs')(browser);
-  console.log('Canonical view captured');
+  mark('fixture-read');
   const app = await require('./app.cjs')(browser);
-  console.log('CRM view captured');
+  mark('pre-encryption');
   require('./seal.cjs')(app, design, path.join(process.env.RUNNER_TEMP!, 'pair.bin'));
+  mark('sealed');
 });
