@@ -8,7 +8,7 @@
  * shape as the customer dialog: programmatic error association, input preserved on
  * failure, focus returned to the invoking control on close.
  */
-import { useActionState, useEffect } from "react";
+import { useActionState, useEffect, useLayoutEffect, useRef } from "react";
 import { Dialog } from "./Dialog";
 import { DialogActions } from "./CustomerDialog";
 import { FormErrorSummary, TextField } from "./FormField";
@@ -29,10 +29,7 @@ export interface FacilityEditDefaults {
 
 export function FacilityDialog({
   open,
-  onClose,
-  mode,
-  customerId,
-  defaults,
+  ...props
 }: {
   readonly open: boolean;
   readonly onClose: () => void;
@@ -40,24 +37,13 @@ export function FacilityDialog({
   readonly customerId: string;
   readonly defaults?: FacilityEditDefaults;
 }) {
-  // Keyed remount on open gives a clean action state each time (no stale prior-submit
-  // errors) without a reset-on-open effect.
-  const bodyKey = `${open ? "open" : "closed"}:${defaults?.id ?? "new"}`;
+  if (!open) return null;
+  // Keep the action and its busy state local to this open record.
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title={mode === "create" ? "Ny anläggning" : "Redigera anläggning"}
-      variant="sheet"
-    >
-      <FacilityDialogBody
-        key={bodyKey}
-        onClose={onClose}
-        mode={mode}
-        customerId={customerId}
-        defaults={defaults}
-      />
-    </Dialog>
+    <FacilityDialogBody
+      key={`${props.customerId}:${props.mode}:${props.defaults?.id ?? "new"}`}
+      {...props}
+    />
   );
 }
 
@@ -74,6 +60,11 @@ function FacilityDialogBody({
 }) {
   const action = mode === "create" ? createFacilityAction : updateFacilityAction;
   const [state, formAction, pending] = useActionState(action, CRM_ACTION_INITIAL);
+  // A second submit can arrive before React renders the disabled controls.
+  const inFlight = useRef(false);
+  useLayoutEffect(() => {
+    if (!pending && state.status === "error") inFlight.current = false;
+  }, [pending, state]);
 
   // Initial focus is owned by the shared `Dialog` (it focuses the first CONTENT field
   // on open); the body must NOT also focus, which would race the parent effect.
@@ -84,8 +75,17 @@ function FacilityDialogBody({
   const v = (field: string, fallback: string | null | undefined): string =>
     state.values[field] ?? fallback ?? "";
 
-  return (
-    <form action={formAction} className="flex min-w-0 flex-col gap-6" aria-busy={pending} noValidate>
+  const form = (
+    <form
+      action={formAction}
+      onSubmit={(event) => {
+        if (pending || inFlight.current) event.preventDefault();
+        else inFlight.current = true;
+      }}
+      className="flex min-w-0 flex-col gap-6"
+      aria-busy={pending}
+      noValidate
+    >
       <FormErrorSummary message={state.formError} fieldErrors={state.fieldErrors} />
       {/* customer_id is required by createFacility; on edit it is forwarded for
           revalidation targeting (the command keys off the facility id). */}
@@ -127,5 +127,17 @@ function FacilityDialogBody({
 
       <DialogActions onClose={onClose} pending={pending} />
     </form>
+  );
+
+  return (
+    <Dialog
+      open
+      busy={pending}
+      onClose={onClose}
+      title={mode === "create" ? "Ny anläggning" : "Redigera anläggning"}
+      variant="sheet"
+    >
+      {form}
+    </Dialog>
   );
 }

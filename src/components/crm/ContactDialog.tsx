@@ -10,7 +10,7 @@
  * shape: programmatic error association, input preserved on failure, focus returned to
  * the invoking control on close.
  */
-import { useActionState, useEffect } from "react";
+import { useActionState, useEffect, useLayoutEffect, useRef } from "react";
 import { Dialog } from "./Dialog";
 import { DialogActions } from "./CustomerDialog";
 import {
@@ -43,11 +43,7 @@ export interface FacilityOption {
 
 export function ContactDialog({
   open,
-  onClose,
-  mode,
-  customerId,
-  facilities,
-  defaults,
+  ...props
 }: {
   readonly open: boolean;
   readonly onClose: () => void;
@@ -56,23 +52,13 @@ export function ContactDialog({
   readonly facilities: readonly FacilityOption[];
   readonly defaults?: ContactEditDefaults;
 }) {
-  const bodyKey = `${open ? "open" : "closed"}:${defaults?.id ?? "new"}`;
+  if (!open) return null;
+  // Keep the action and its busy state local to this open record.
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title={mode === "create" ? "Ny kontakt" : "Redigera kontakt"}
-      variant="sheet"
-    >
-      <ContactDialogBody
-        key={bodyKey}
-        onClose={onClose}
-        mode={mode}
-        customerId={customerId}
-        facilities={facilities}
-        defaults={defaults}
-      />
-    </Dialog>
+    <ContactDialogBody
+      key={`${props.customerId}:${props.mode}:${props.defaults?.id ?? "new"}`}
+      {...props}
+    />
   );
 }
 
@@ -91,6 +77,11 @@ function ContactDialogBody({
 }) {
   const action = mode === "create" ? createContactAction : updateContactAction;
   const [state, formAction, pending] = useActionState(action, CRM_ACTION_INITIAL);
+  // A second submit can arrive before React renders the disabled controls.
+  const inFlight = useRef(false);
+  useLayoutEffect(() => {
+    if (!pending && state.status === "error") inFlight.current = false;
+  }, [pending, state]);
 
   // Initial focus is owned by the shared `Dialog` (it focuses the first CONTENT field
   // on open); the body must NOT also focus, which would race the parent effect.
@@ -106,8 +97,17 @@ function ContactDialogBody({
     ...facilities.map((f) => ({ value: f.id, label: f.name })),
   ];
 
-  return (
-    <form action={formAction} className="flex min-w-0 flex-col gap-6" aria-busy={pending} noValidate>
+  const form = (
+    <form
+      action={formAction}
+      onSubmit={(event) => {
+        if (pending || inFlight.current) event.preventDefault();
+        else inFlight.current = true;
+      }}
+      className="flex min-w-0 flex-col gap-6"
+      aria-busy={pending}
+      noValidate
+    >
       <FormErrorSummary message={state.formError} fieldErrors={state.fieldErrors} />
       <input type="hidden" name="customer_id" value={customerId} />
       {mode === "edit" && defaults && (
@@ -167,5 +167,17 @@ function ContactDialogBody({
 
       <DialogActions onClose={onClose} pending={pending} />
     </form>
+  );
+
+  return (
+    <Dialog
+      open
+      busy={pending}
+      onClose={onClose}
+      title={mode === "create" ? "Ny kontakt" : "Redigera kontakt"}
+      variant="sheet"
+    >
+      {form}
+    </Dialog>
   );
 }
