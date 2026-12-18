@@ -48,12 +48,14 @@ const NOT_YET_BUILT_AREAS: ReadonlyArray<{ label: string; note: string }> = [
 ];
 
 const groupHeading = "border-t border-border-strong bg-n-100 px-4 py-[11px] text-body font-medium text-text-primary sm:px-6";
-const groupFields = "grid gap-x-5 gap-y-4 px-4 pt-4 pb-5 sm:grid-cols-3 sm:px-6";
+// On the four-column card, let the address and email occupy the two middle tracks.
+const groupFields = "grid gap-x-5 gap-y-4 px-4 pt-4 pb-5 sm:grid-cols-3 sm:px-6 xl:grid-cols-4 xl:[&>div:nth-child(2)]:col-span-2";
 const createAction = "min-h-control-lg rounded-full border border-border-strong bg-card px-3.5 text-table font-medium text-text-primary hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink sm:pointer-fine:min-h-control-md";
-// Limit the CRM treatment to the Documents link and the panel's own upload form.
+// Limit the CRM treatment to the Documents link, panel surface and upload form.
 // The native filename, preview actions and validation states stay with Files.
 const files = [
   "min-w-0 space-y-3 [overflow-wrap:anywhere] [&>a]:text-text-primary [&>a]:underline-offset-4",
+  "[&>section]:border-transparent [&>section]:bg-n-025",
   "[&_input[type=file]::file-selector-button]:rounded-full [&_input[type=file]::file-selector-button]:bg-n-100 [&_input[type=file]::file-selector-button]:text-ink [&_input[type=file]:hover::file-selector-button]:bg-n-200",
   "[&>section>form>button[type=submit]]:rounded-full [&>section>form>button[type=submit]]:bg-ink [&>section>form>button[type=submit]:hover]:bg-n-800",
 ].join(" ");
