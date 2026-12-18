@@ -4,9 +4,9 @@ Use **Actions → Agent Compare → Run workflow** on protected `main` for optio
 
 ## Before first use
 
-1. Merge the reviewed workflow through normal controls. Check the Actions operator has permission to dispatch it and the reviewer can use the offline private key matching the RSA recipient in `seal.cjs`. If unavailable, stop and arrange a reviewed recipient rotation. Never put a private key in Actions, shell arguments, chat or the repository.
+1. Merge the reviewed workflow through normal controls. Check the Actions operator has permission to dispatch it and the authorized local operator has access to the offline private key matching the RSA recipient in `seal.cjs`. If unavailable, stop and arrange a reviewed recipient rotation. Never put a private key in Actions, shell arguments, chat or the repository.
 2. Review the exact same-repository PR code, dependencies, setup scripts and migration/seed effects before running. The candidate runs code on the disposable host. The candidate and capture code share a writable job. Encryption protects the images but cannot attest to the behavior of hostile code. Reject untrusted code, forks, external integrations, real data or credentials and any nonlocal runtime target.
-3. Confirm the head contains the supported UI state and pinned Claude Design v1 handoff tree `2b4f52d6917578682f625ee37ea733b2d5a78744`. For another design version or route, review a matching recipe first. Never substitute a similar page silently.
+3. Confirm the head contains the supported UI state and pinned Claude Design v1 handoff tree `2b4f52d6917578682f625ee37ea733b2d5a78744`. For another design version or route, review a matching recipe first. Report any unsupported route, role or state as **unverified**. A similar screen cannot substitute for it. In particular, use the inline CRM card only for styling observations. Exact full-record design parity remains unverified.
 
 ## Run one scenario
 
@@ -28,7 +28,8 @@ The runner checks the source, uses frozen dependencies and a local Supabase stac
 node scripts/agent-compare/open.cjs --file pair.bin --target crm --candidate HEAD_SHA --packet MAIN_SHA --run RUN_ID --out NEW_PRIVATE_DIR
 ```
 
-3. Have the reviewing agent open **both actual images** for each state. Compare role, selected record, scroll, controls, typography and spacing. Record visible differences, fixture limits and unverified states against the exact head. Never attach images, traces, keys or raw logs to public feedback. Keep decrypted files private and follow local retention policy.
+3. Within the one-day retention window, give the authorized reviewer the run link, target, both SHAs, verified digest and paths to the images in the restricted local directory. The operator runs the reader. The reviewer needs only read access to those images. Never forward a key, account session or login. If no approved local handoff is available, mark the comparison unverified. Keep pilot packets with their matching pilot readers.
+4. Have the reviewing agent open **both actual images** for each state. Compare role, selected record, scroll, controls, typography and spacing. Record visible differences, fixture limits and unverified states against the exact head. Never attach images, traces, keys or raw logs to public feedback. Keep decrypted files private and follow local retention policy.
 
 Neither successful capture nor matching pixels establishes financial correctness, authorization, mobile behavior or deployed runtime parity. Keep Strict verification, agent-fix routing and [protected human Preview approval](../../docs/process/mvp.md#ui-story-references) separate. No image receipt is required for merge.
 

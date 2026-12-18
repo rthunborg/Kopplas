@@ -77,6 +77,10 @@ Read [MVP policy](docs/process/mvp.md) at launch and resume. Include its path in
 
 For optional UI comparison, use [Execute Agent Compare](scripts/agent-compare/README.md)
 manually from protected `main` for the reviewed head SHA of a same-repository PR.
+Only the documented CRM and Kalkyl states have capture recipes. Report unsupported
+routes, roles and states as **unverified**. A related screen can inform styling
+but cannot verify a missing state. The authorized reviewer must open both actual
+renders privately before reporting visual findings.
 Keep comparison separate from the owner's OK on the protected Preview for that exact head.
 
 ## Local resource management
