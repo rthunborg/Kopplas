@@ -1,3 +1,4 @@
+import {comparisonPins} from './comparison-pins.mjs';
 import { getTarget } from './check.mjs';
 
 const audience = 'https://github.com/rthunborg';
@@ -37,7 +38,12 @@ function verifyClaims(token, env, now) {
 }
 
 export async function acquireIdentity(key, env = process.env, request = fetch, now = () => Math.floor(Date.now()/1000)) {
-  getTarget(key);
+  const target = getTarget(key);
+  const {token, expires} = await mint(env, request, now);
+  return ordinaryIdentity(target, token, expires, now);
+}
+
+async function mint(env, request, now) {
   dispatchIdentity(env);
   let endpoint;
   try { endpoint = new URL(env.ACTIONS_ID_TOKEN_REQUEST_URL); } catch { refuse(); }
@@ -51,7 +57,21 @@ export async function acquireIdentity(key, env = process.env, request = fetch, n
   if (!response.ok) refuse();
   const {value:token} = await response.json();
   const expires = verifyClaims(token, env, now());
-  const target = getTarget(key);
+  return {token, expires};
+}
+
+// Separate from browser forwarding. One immutable comparison destination,
+// no caller-supplied headers, and no retry on timeout or refusal.
+export async function proofHeaders(env, proof, request = fetch) {
+  const url = 'https://' + comparisonPins(env.COMPARE_TARGET)[6] + '/login';
+  if (!Object.isFrozen(proof) || proof.url !== url ||
+      !/^[0-9a-f]{64}$/.test(proof.challenge) || !(Date.now() < proof.deadline)) refuse();
+  const {token} = await mint(env, request, () => Math.floor(Date.now()/1000));
+  if (Date.now() >= proof.deadline) refuse();
+  return {[identityHeader]: token, 'x-kopplas-compare-challenge':proof.challenge};
+}
+
+function ordinaryIdentity(target, token, expires, now) {
   // The token never becomes a browser/context header, environment variable,
   // action output, artifact or page value. Only a policy-approved fetch uses it.
   return Object.freeze({

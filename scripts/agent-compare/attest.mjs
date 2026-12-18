@@ -1,3 +1,4 @@
+import {comparisonPins} from './comparison-pins.mjs';
 import {createHash, randomBytes} from 'node:crypto';
 import { getTarget } from './check.mjs';
 import { dispatchIdentity } from './identity.mjs';
@@ -37,6 +38,18 @@ function verifyPinned(target, head, number, deployment, sha, facts, receipt, now
     demoBackendVerified:true, serverBackendVerified:true, receiverVerified:true};
 }
 
+export function githubReader(env, request = fetch) {
+  if (!env.GH_TOKEN) throw Error('metadata');
+  return async path => {
+    const r = await request('https://api.github.com/repos/rthunborg/Kopplas/' + path, {
+      headers: {Authorization:'Bearer ' + env.GH_TOKEN, Accept:'application/vnd.github+json'},
+      redirect:'error', signal:AbortSignal.timeout(10000)
+    });
+    if (!r.ok) throw Error('metadata');
+    return r.json();
+  };
+}
+
 export async function attest(key) {
   const target = getTarget(key);
   const [pr, deployment] = targets[key];
@@ -45,14 +58,7 @@ export async function attest(key) {
   if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_REF !== 'refs/heads/main' ||
       env.GITHUB_REPOSITORY !== target.repo || env.GITHUB_RUN_ATTEMPT !== '1' ||
       env.GITHUB_SHA !== env.REVIEWED_MAIN || !env.GH_TOKEN) throw Error('dispatch');
-  const read = async path => {
-    const r = await fetch('https://api.github.com/repos/rthunborg/Kopplas/' + path, {
-      headers: {Authorization:'Bearer ' + env.GH_TOKEN, Accept:'application/vnd.github+json'},
-      redirect:'error', signal:AbortSignal.timeout(10000)
-    });
-    if (!r.ok) throw Error('metadata');
-    return r.json();
-  };
+  const read = githubReader(env);
   const [main, pull, deploy, statuses, checks] = await Promise.all([
     read('branches/main'), read('pulls/' + pr), read('deployments/' + deployment),
     read('deployments/' + deployment + '/statuses?per_page=1'),
@@ -63,22 +69,11 @@ export async function attest(key) {
 }
 
 // Comparison-only policy. No input from a PR or dispatch selects these pins.
-const comparisons = new Map([
-  ['crm', [8657016059, '3bd06472236c4132991d62ebea8575024c2b4644',
-    '577d3f0dc698ecc3f02b52274993b609f6b07f5d', '9e09f5ffaf69e974317483cf25f64a5d40111f7b',
-    '0a0cbdc08a86f5e848019bc87f8ecb098d2a4225', 'dpl_BrKKtovXSfvXoeGv3HfwrhzDckVb',
-    'kopplas-2wcx85sym-enhancior.vercel.app']],
-  ['kalkyl', [8657016243, '1b726fdfe2bc3ee837031737a689fa70cd168135',
-    '659dd16b58e683de67e71665f2c31d96f9ca76ad', '71a9cc5a49f027e3ea316f0b7ce9dc63da1ae06b',
-    'ba378fbbb76841306991712874c4e785448d5100', 'dpl_wRc65DKE3gMaiv4wQFyYtwSAmcjY',
-    'kopplas-lbe1cwr5k-enhancior.vercel.app']],
-]);
-
-// Only trusted metadata and reviewed receipts may enter here. The dispatch
-// path stays disabled. A matching unsigned marker never grants access.
+// Only trusted metadata and reviewed receipts may enter here. Browser
+// login stays disabled. A matching unsigned marker never grants access.
 export function beginComparison(key, sha, facts, receipt) {
   const parent = getTarget(key);
-  const [deployment, guard, guardTree, child, tree, id, host] = comparisons.get(key);
+  const [deployment, guard, guardTree, child, tree, id, host] = comparisonPins(key);
   const ref = 'codex/compare-' + key + '-20261219';
   const origin = 'https://' + host;
   const {guardCommit:c, commit:d, vercel:v} = facts;

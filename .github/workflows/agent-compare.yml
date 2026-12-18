@@ -48,25 +48,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
-      - name: Require reviewed deployment and destination before private inputs
+      - name: Verify the signed-out comparison deployment
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node run.mjs preflight
-      - name: Install only pinned browser tooling
-        run: |
-          set -eu
-          unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
-          npm ci --ignore-scripts --no-audit --no-fund
-          node node_modules/playwright-core/cli.js install chromium --only-shell
-      - name: Check one fresh tenant and route
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DEMO_EMAIL: ${{ secrets.AGENT_COMPARE_DEMO_EMAIL }}
-          DEMO_PASSWORD: ${{ secrets.AGENT_COMPARE_DEMO_PASSWORD }}
-        run: node run.mjs compare
-      - name: Check browser shutdown
-        if: always()
-        run: |
-          set -eu
-          processes=$(ps -eo comm=)
-          if grep -Eq '^(headless_shell|chrome-headless|chrome|chromium)' <<< "$processes"; then exit 1; fi
+          COMPARE_REVIEW: ${{ vars[inputs.target == 'crm' && 'AGENT_COMPARE_CRM_REVIEW' || 'AGENT_COMPARE_KALKYL_REVIEW'] }}
+        run: node proof.mjs
