@@ -1,0 +1,130 @@
+name: Observe one My Day E03 browser read
+on:
+  push:
+    branches: [codex/myday-e03-observe-20261218]
+permissions:
+  contents: read
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+  DO_NOT_TRACK: "1"
+jobs:
+  observe:
+    if: github.event.created && github.run_attempt == 1 && github.repository == 'rthunborg/Kopplas'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CANDIDATE: edd7bf48be1c7482ba02793051033fe53f8b4596
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+          path: candidate
+      - name: Verify the isolated test revision
+        working-directory: candidate
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD:tests/e2e/my-day.e2e.spec.ts)" = 2edd9f5f177bff8e775510e6988cd7233c95a3aa
+          test -z "$(git status --porcelain)"
+          test "$(git ls-files 'supabase/migrations/*.sql' | wc -l)" = 127
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.24.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: candidate/.nvmrc
+      - name: Install frozen dependencies and verify Playwright
+        timeout-minutes: 5
+        working-directory: candidate
+        run: |
+          pnpm install --frozen-lockfile
+          node -e "if(require('@playwright/test/package.json').version !== '1.61.1') process.exit(1)"
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.115.0
+      - name: Start pinned loopback browser
+        id: browser
+        working-directory: candidate
+        timeout-minutes: 6
+        run: node scripts/ci/browser-runtime.mjs start
+      - name: Provision empty synthetic stack
+        working-directory: candidate
+        id: stack
+        timeout-minutes: 13
+        run: |
+          test ! -e supabase/.temp/project-ref
+          docker info >/dev/null
+          test -z "$(docker ps -aq --filter name=supabase_)"
+          test -z "$(docker volume ls -q --filter name=supabase_)"
+          network=$(docker network create --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 "myday-e03-$GITHUB_RUN_ID")
+          echo "network=$network" >> "$GITHUB_OUTPUT"
+          supabase start --network-id "$network" > "$RUNNER_TEMP/stack.log" 2>&1
+          docker network inspect "$network" | jq -e '.[0].Containers | length > 0' >/dev/null
+          echo "Checking Supabase published ports"
+          docker inspect $(docker ps -q --filter name=supabase_) | jq -e '
+            [.[].NetworkSettings.Ports[][]? | .HostIp] |
+            length > 0 and all(. == "127.0.0.1" or . == "::1")'
+          echo "Checking exact ledger and seed"
+          node scripts/verify/check-local-supabase-reset.mjs
+      - name: Observe only E03 and emit fixed labels
+        timeout-minutes: 10
+        working-directory: candidate
+        env:
+          E2E_PORT: "3100"
+          SUPABASE_TEST_REQUIRED: "1"
+          BOOKING_CONFLICT_ATTESTATION_KEY_ID: test_v1
+          BOOKING_CONFLICT_ATTESTATION_HMAC_SECRET: local-test-only-booking-conflict-attestation-secret-v1
+        run: |
+          trap 'rm -f "$RUNNER_TEMP/e03.log" test-results/general-browser.json' EXIT
+          rc=0
+          pnpm exec playwright test 'tests/e2e/my-day\.e2e\.spec\.ts$' --grep '15[.]6-E03 ' --project=chromium --workers=1 --retries=0 > "$RUNNER_TEMP/e03.log" 2>&1 || rc=$?
+          echo "Native exit $rc"
+          node <<'NODE'
+          try {
+            const report = JSON.parse(require('node:fs').readFileSync('test-results/general-browser.json', 'utf8'));
+            const collect = suite => [...(suite.specs ?? []), ...(suite.suites ?? []).flatMap(collect)];
+            const specs = collect(report);
+            const spec = specs[0], test = spec.tests[0], result = test.results[0];
+            if (specs.length !== 1 || spec.title !== '[P0] 15.6-E03 keyboard refresh failure clears lists, retries current date and a real pull fetches changed server facts' ||
+                !['my-day.e2e.spec.ts', 'tests/e2e/my-day.e2e.spec.ts'].includes(spec.file) ||
+                spec.tests.length !== 1 || test.projectName !== 'chromium' || test.expectedStatus !== 'passed' ||
+                test.results.length !== 1 || result.retry !== 0 || !['passed','failed','timedOut'].includes(result.status)) throw Error();
+            const notes = result.annotations.filter(a => a.type === 'my-day-e03-first-read');
+            const allowed = ['fetch','fetched','release','fulfill','fulfilled','finished','failed','second-read','queued-held','terminal','clean'];
+            const observation = { status: result.status, evidence: 'unavailable' };
+            if (notes.length === 1) {
+              const { order, category } = JSON.parse(notes[0].description);
+              if (!Array.isArray(order) || order.some(event => !allowed.includes(event)) ||
+                  new Set(order).size !== order.length || !['none','failed','aborted','other'].includes(category)) throw Error();
+              observation.evidence = { order, category };
+            } else if (notes.length > 1) throw Error();
+            console.log(JSON.stringify(observation));
+            if (result.status !== 'passed' || test.status !== 'expected' || notes.length || report.errors.length) process.exitCode = 1;
+          } catch {
+            console.error('E03 evidence unavailable or mismatched');
+            process.exitCode = 1;
+          }
+          NODE
+          test "$rc" = 0
+      - name: Stop owned browser
+        if: always() && steps.browser.outcome != 'skipped'
+        timeout-minutes: 2
+        working-directory: candidate
+        run: node scripts/ci/browser-runtime.mjs stop
+      - name: Stop isolated stack and verify cleanup
+        if: always() && steps.stack.outputs.network != ''
+        timeout-minutes: 3
+        working-directory: candidate
+        env:
+          NET: ${{ steps.stack.outputs.network }}
+        run: |
+          rc=0
+          supabase stop --no-backup --network-id "$NET" > "$RUNNER_TEMP/stop.log" 2>&1 || rc=$?
+          rm -f "$RUNNER_TEMP/stack.log" "$RUNNER_TEMP/stop.log"
+          if docker network inspect "$NET" >/dev/null 2>&1; then docker network rm "$NET"; fi
+          test -z "$(docker ps -aq --filter name=supabase_)"
+          test -z "$(docker volume ls -q --filter name=supabase_)"
+          docker info >/dev/null
+          test ! -e tests/e2e/.auth/fixture.json
+          test "$rc" = 0
