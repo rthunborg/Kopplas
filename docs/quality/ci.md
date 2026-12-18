@@ -177,6 +177,17 @@ lighter checks than full product PRs. When a product gate is skipped, the PR
 "Tests / Checks Run" section of the PR description (architecture §19;
 [quality-gates.md Gate 2](quality-gates.md)). Silent skipping is not allowed.
 
+## Optional UI comparison
+
+Manually dispatch [Execute Agent Compare](../../scripts/agent-compare/README.md)
+from protected `main` for the exact reviewed head SHA of a same-repository PR.
+Use normal sign-in with synthetic accounts in the isolated job. Verify its
+cleanup and keep the encrypted renders private. The reviewing agent must open
+both the app and design images before reporting findings. Routine comparison
+requires no Vercel login or deployment. Keep required CI, Strict checks, provider
+verification and [owner Preview approval](../process/mvp.md#ui-story-references)
+separate.
+
 ## Reusable checkpoint CI (opt-in)
 
 The checked-in `scripts/ci/checkpoint-dispatch.mjs` helper dispatches the normal
