@@ -1190,7 +1190,7 @@ class StoriesPrMigrationAssignment(NumberedFixture, unittest.TestCase):
             self.assertFalse(db.execute('SELECT 1 FROM story_pr_publications').fetchone())
 
 
-class StoriesPrUnclaimed(NumberedFixture, unittest.TestCase):
+class UnclaimedFixture(NumberedFixture):
     """Controller admission on temporary local refs, checkouts and protocol stores."""
     next_version = '20261217123456'
     state = '_bmad-output/auto-bmad/state/epic/spec-alpha.yaml'
@@ -1239,11 +1239,15 @@ class StoriesPrUnclaimed(NumberedFixture, unittest.TestCase):
             self.write(self.repo, self.design, 'Changed design\n')
         self.commit(self.repo, 'Bring protected decision into coordinator checkout')
 
-    def check(self, apply=False, **override):
+    def unclaimed(self, apply=False, **override):
         options = dict(expected_plan_hash=self.old_hash, anchor=self.anchor,
                        plan=self.file('replacement', self.plan))
         options.update(override)
         return self.call('replace-unclaimed' if apply else 'preview-unclaimed', **options)
+
+
+class StoriesPrUnclaimed(UnclaimedFixture, unittest.TestCase):
+    check = UnclaimedFixture.unclaimed
 
     def concurrent(self, independent):
         other = self.root/'other-worker'
@@ -1395,6 +1399,209 @@ class StoriesPrUnclaimed(NumberedFixture, unittest.TestCase):
         self.issue(altered=True)
         with self.assertRaisesRegex(engine.Refusal, 'anchor-preserving'):
             self.check(True)
+
+
+class StoriesPrTeaCorrection(UnclaimedFixture, unittest.TestCase):
+    """A retained, once-replaced assignment and its original writer, all synthetic."""
+    install_controller = True
+    resolver = 'scripts/quality/story-tea-route.py'
+    flat = '_bmad-output/test-artifacts/atdd-checklist-1-fixture.md'
+    outputs = ['_bmad-output/test-artifacts/spec-alpha-1/' + name
+               for name in ('atdd-checklist.md', 'automation-summary.md')]
+    successor = '20261218123456'
+    reason = 'TEA avbruten på grund av fel sökväg'
+
+    def setUp(self):
+        super().setUp()
+        (self.repo/self.resolver).parent.mkdir(parents=True)
+        (self.repo/self.resolver).write_bytes((SCRIPT.parents[4]/self.resolver).read_bytes().replace(b'\r\n', b'\n'))
+        self.base = self.commit(self.repo, 'Include approved TEA resolver')
+        self.git(self.repo, 'update-ref', 'refs/remotes/origin/main', self.base)
+        self.git(self.a, 'merge', '--ff-only', self.base)
+        self.plan['base_sha'] = self.base
+        self.assign()
+        self.item('a')['write_paths'].insert(-1, self.flat)
+        self.story_id = self.item('a')['id']
+
+    def test_numbering_checks_selected_story_outputs_before_issuance(self):
+        with engine.database(self.repo):
+            pass
+        before = self.store.read_bytes()
+        paths = self.item('a')['write_paths']
+        pos = paths.index(self.flat)
+        for tokens in ([self.flat], ['_bmad-output/test-artifacts/spec-alpha-1/unknown.md'],
+                       [s.replace('alpha', 'beta') for s in self.outputs]):
+            paths[pos:-1] = tokens
+            with self.subTest(tokens=tokens), self.assertRaisesRegex(engine.Refusal, 'TEA'):
+                self.initial_preview()
+        for selected in (self.outputs[:1], self.outputs[1:], self.outputs):
+            paths[pos:-1] = selected
+            self.assertEqual(self.initial_preview()['assignment_digest'], engine.digest(self.plan))
+        sibling = '_bmad-output/test-artifacts/sibling/existing.md'
+        with (engine.common(self.a)/'info'/'exclude').open('a', encoding='utf-8') as exclude:
+            exclude.write('\n/'+sibling+'\n')
+        self.write(self.a, sibling, 'Ignored sibling evidence\n')
+        self.assertEqual(self.git(self.a, 'status', '--porcelain'), '')
+        with self.assertRaisesRegex(engine.Refusal, 'TEA evidence tree is dirty'):
+            self.initial_preview()
+        self.assertEqual(self.store.read_bytes(), before)
+
+    def prepare_correction(self, block=True):
+        # Only the historical controller allowed this flat token. Recreate
+        # its actual protected issuance, unclaimed replacement and first claim.
+        with patch.object(engine, 'check_numbered_tea'):
+            self.initialize()
+            self.propose()
+            self.issue()
+            self.unclaimed(True)
+            self.claim('a')
+        if block:
+            self.call('block', story=self.story_id, worker='worker-a', reason=self.reason)
+        self.prior = copy.deepcopy(self.plan)
+        self.prior_head = engine.sha(self.repo, 'HEAD')
+        self.git(self.b, 'merge', '--ff-only', self.base)
+        self.write(self.b, 'docs/change.md', 'Unrelated main advancement\n')
+        parent = self.commit(self.b, 'New qualified numbering parent')
+        self.git(self.repo, 'update-ref', 'refs/remotes/origin/main', parent, self.base)
+        paths = self.item('a')['write_paths']
+        pos = paths.index(self.flat)
+        paths[pos:pos+1] = self.outputs
+        self.path = self.path.replace(self.version, self.successor)
+        paths[-1] = self.path
+        self.plan.update(base_sha=parent)
+        self.plan['migration_assignment'].update(parent=parent, path=self.path)
+        receipt = self.file('stopped', dict(
+            schema_version=1, run_id='pilot', story_id=self.story_id, worker='worker-a',
+            generation=1, branch='codex/worker-a', worktree=str(self.a), checkpoint_sha=self.base,
+            writers=[dict(identity='worker-a', role='worker', state='stopped', evidence_ref='synthetic-stop')]))
+        self.request = dict(
+            schema_version=1, request_id='tea-one', run_id='pilot', story_id=self.story_id,
+            owner=self.plan['coordinator'], worker='worker-a', expected_generation=1,
+            expected_plan_hash=engine.digest(self.prior), expected_integration_sha=self.prior_head,
+            expected_block_reason_sha256=hashlib.sha256(self.reason.encode('utf-8')).hexdigest(),
+            checkpoint_sha=self.base, scope_approval_ref='synthetic-reviewed-TEA-only',
+            recovery_tool_sha256=engine.recovery_tool_sha256(), review=self.review(parent, 'high'),
+            assignment_digest=engine.digest(self.plan),
+            quiescence=dict(coordinator=self.plan['coordinator'], attested=True, complete_writer_inventory=True,
+                            evidence_path=str(receipt), evidence_sha256=hashlib.sha256(receipt.read_bytes()).hexdigest()))
+
+    def correction(self, apply=False, request=None, **options):
+        return self.call('correct-blocked-tea' if apply else 'preview-tea-correction',
+                         expected_plan_hash=engine.digest(self.prior), anchor=self.anchor,
+                         plan=self.file('proposal', self.plan),
+                         request=self.file('request', request or self.request), **options)
+
+    def issue_correction(self, preview):
+        self.write(self.b, preview['assignment_path'], preview['assignment_digest']+'\n')
+        self.base = self.commit(self.b, 'Protected correction digest only')
+        self.git(self.repo, 'update-ref', 'refs/remotes/origin/main', self.base)
+        self.git(self.repo, 'merge', '--no-ff', '--no-edit', self.base)
+        self.git(self.a, 'merge', '--ff-only', self.base)
+        self.plan['base_sha'] = self.base
+
+    def test_explicit_correction_rolls_back_then_resolves_both_phases_and_submits(self):
+        self.prepare_correction()
+        before = self.store.read_bytes()
+        preview = self.correction()
+        self.assertEqual((preview['state'], preview['reserved']), ('preview', False))
+        self.assertEqual(preview['assignment_digest'], engine.digest(self.plan))
+        self.assertEqual(preview['assignment_path'], engine.NUMBERING+self.successor+'.sha256')
+        self.assertEqual(self.store.read_bytes(), before)
+        with self.assertRaisesRegex(engine.Refusal, 'Plan base is not integration ancestor'):
+            self.correction(True)  # The preview parent is still ahead of the checkpoint.
+        with patch.dict(self.plan, base_sha=self.base), self.assertRaisesRegex(engine.Refusal, 'fresh numbering approval'):
+            self.correction(True)  # An earlier protected digest cannot authorize this correction.
+        self.issue_correction(preview)
+        with patch.object(engine, 'amendment_checkpoint', side_effect=RuntimeError('synthetic fault')):
+            with self.assertRaisesRegex(RuntimeError, 'synthetic fault'):
+                self.correction(True)
+        self.assertEqual(self.store.read_bytes(), before)
+        assignment = self.assignments['a'] = self.correction(True)
+        self.assertEqual((assignment['state'], assignment['generation'], assignment['base_sha']),
+                         ('claimed', 2, self.base))
+        self.assertEqual(assignment['story'], self.item('a'))
+        with engine.database(self.repo) as db:
+            prior = db.execute('SELECT * FROM unclaimed_replacements').fetchone()
+            self.assertEqual(prior['after_plan'], engine.canonical(self.prior))
+            audit = db.execute('SELECT * FROM claim_amendments').fetchone()
+            self.assertEqual(json.loads(audit['before_plan']), self.prior)
+            self.assertEqual(json.loads(audit['after_plan']), self.plan)
+            self.assertEqual(json.loads(audit['before_claim'])['state'], 'blocked')
+            self.assertEqual(json.loads(audit['after_claim']), engine.rows(db, 'pilot')[self.story_id])
+        for command, args in [('heartbeat', {}), ('block', {'reason':'stale'}),
+                              ('submit', {'evidence':self.file('obsolete', {})})]:
+            with self.subTest(command=command), self.assertRaisesRegex(engine.Refusal, 'Stale generation'):
+                self.call(command, story=self.story_id, worker='worker-a', generation=1, **args)
+        self.resolve_phases(assignment)
+        self.assertEqual(self.submit('a', self.result())['state'], 'pr-ready')
+
+    def resolve_phases(self, assignment):
+        # Resolve the returned generation through the real read-only TEA CLI.
+        receipt = self.file('assignment', dict(assignment, ok=True))
+        planner = '.agents/skills/auto-bmad/scripts/story_plan.py'
+        route = {key:assignment[key] for key in ('run_id','owner','worker','generation','branch')}
+        route.update(schema_version=1, route='schema-2', checkout=str(self.a), story_key=self.story_id,
+                     assignment_sha256=hashlib.sha256(receipt.read_bytes()).hexdigest(),
+                     planner_revision=self.base, planner_sha256=hashlib.sha256(
+                         engine.source_blob(self.a, self.base, planner).replace(b'\r\n', b'\n')).hexdigest(),
+                     phases=['atdd','automate'], phase_test_paths={'atdd':[], 'automate':[]})
+        path = self.file('route', route)
+        for phase, output in zip(route['phases'], self.outputs):
+            result = subprocess.run([sys.executable, '-B', str(self.a/self.resolver), 'resolve',
+                                     '--assignment', str(receipt), '--checkout', str(self.a),
+                                     '--route', str(path), '--route-sha256', hashlib.sha256(path.read_bytes()).hexdigest(),
+                                     '--phase', phase, '--revision', self.base],
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(json.loads(result.stdout)['output_path'], output)
+
+    def test_wrong_actor_checkpoint_authority_or_changed_scope_cannot_issue(self):
+        self.prepare_correction()
+        before = self.store.read_bytes()
+        with self.assertRaisesRegex(engine.Refusal, 'matching owner'):
+            self.correction(owner='foreign')
+        for field, value in [('worker','substitute'), ('expected_generation',2), ('checkpoint_sha',self.anchor),
+                             ('expected_integration_sha',self.anchor), ('assignment_digest','0'*64),
+                             ('scope_approval_ref',''), ('review',dict(self.request['review'],effort='low')),
+                             ('review',dict(self.request['review'],reviewer='worker-a')),
+                             ('quiescence',dict(self.request['quiescence'],complete_writer_inventory=False))]:
+            reason = {'review':'requires high effort|exclude all writers', 'quiescence':'complete writer inventory'}
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(
+                    engine.Refusal, reason.get(field, 'TEA correction authority')):
+                self.correction(request=dict(self.request, **{field:value}))
+        for field, value in [('write_paths',self.item('a')['write_paths']+['src/other/']),
+                             ('write_paths',self.item('a')['write_paths'][:-2]+[self.path]),
+                             ('write_paths',self.item('a')['write_paths'][:-3] +
+                              ['_bmad-output/test-artifacts/spec-alpha-1/',self.path]),
+                             ('concurrency_approval_ref','other approval'), ('required_checks',['changed'])]:
+            with self.subTest(field=field), patch.dict(self.item('a'), {field:value}), self.assertRaisesRegex(
+                    engine.Refusal, 'frozen assignment scope|stale flat TEA checklist'):
+                self.correction(request=dict(self.request, assignment_digest=engine.digest(self.plan)))
+        self.assertEqual(self.store.read_bytes(), before)
+        preview = self.correction()
+        self.call('block', story=self.story_id, worker='worker-a', reason='Different unresolved dependency')
+        self.issue_correction(preview)
+        before = self.store.read_bytes()
+        with self.assertRaisesRegex(engine.Refusal, 'TEA correction block reason changed'):
+            self.correction(True)
+        self.assertEqual(self.store.read_bytes(), before)
+
+    def test_unblocked_prior_result_or_verification_never_qualifies(self):
+        self.prepare_correction(block=False)
+        with self.assertRaisesRegex(engine.Refusal, 'blocked, unsubmitted generation 1'):
+            self.correction()
+        self.call('block', story=self.story_id, worker='worker-a', reason=self.reason)
+        with engine.database(self.repo) as db:
+            db.execute("UPDATE claims SET result_sha=? WHERE run='pilot'", (self.base,))
+        with self.assertRaisesRegex(engine.Refusal, 'blocked, unsubmitted generation 1'):
+            self.correction()
+        with engine.database(self.repo) as db:
+            db.execute("UPDATE claims SET result_sha=NULL WHERE run='pilot'")
+            db.execute("INSERT INTO verifications VALUES('pilot',?,?,?)", (self.story_id, self.base, '{}'))
+        before = self.store.read_bytes()
+        with self.assertRaisesRegex(engine.Refusal, 'downstream activity: verifications'):
+            self.correction()
+        self.assertEqual(self.store.read_bytes(), before)
 
 
 class StoriesPrAdmission(StoriesPrFixture, unittest.TestCase):
