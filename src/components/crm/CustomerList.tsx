@@ -16,11 +16,13 @@ const TYPE_FILTERS: ReadonlyArray<{ value: string; label: string }> = [
   ).map(([value, label]) => ({ value, label })),
 ];
 
-const field = "min-h-control-lg min-w-0 rounded-control border border-border-default bg-card px-3 text-table text-text-primary focus-visible:outline-2 focus-visible:outline-ink sm:min-h-9";
+const field = "min-h-control-lg min-w-0 rounded-full bg-sunken px-3 text-table text-text-primary placeholder:text-text-tertiary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink sm:pointer-fine:min-h-control-md";
 const column = "flex min-h-0 min-w-0 flex-col";
-const heading = "flex items-center justify-between gap-2 border-y border-border-default bg-n-100 px-4 py-3 text-body font-medium text-text-primary";
+const heading = "flex items-baseline justify-between gap-2 border-t border-t-border-strong border-b border-b-border-default bg-n-100 px-4 py-3 text-body font-medium text-text-primary";
 const scroll = "min-h-0 max-h-64 flex-auto overflow-y-auto overscroll-contain lg:max-h-none";
-const caption = "text-micro uppercase tracking-wide text-text-tertiary";
+const caption = "text-caption uppercase tracking-[0.09em] text-text-tertiary";
+const summaryLabel = "text-micro uppercase text-text-tertiary";
+const summaryValue = "mt-1.5 rounded-[17px] bg-card px-3.5 py-1.5 text-ds-14 leading-[22px]";
 const hint = "p-4 text-table text-text-secondary";
 const selected = "bg-n-200 font-medium shadow-[inset_3px_0_0_var(--color-signal)]";
 const focused = "underline decoration-2 underline-offset-4";
@@ -72,8 +74,8 @@ export function CustomerList({ directory, currentCustomerId }: {
   const isNoResults = !isEmpty && filtered.length === 0;
 
   return (
-    <section className="grid min-w-0 gap-5" aria-label="Kundregister">
-      {!currentCustomerId && <h1 className="text-title font-medium text-text-primary">Kunder</h1>}
+    <section className={`grid min-w-0 gap-5 ${currentCustomerId ? "" : "xl:px-10"}`} aria-label="Kundregister">
+      {!currentCustomerId && <h1 className="-mb-1 text-table font-medium leading-4 text-text-tertiary">Kunder</h1>}
       <div className="flex flex-wrap items-center gap-3">
         {!isEmpty && <>
           <label className="relative min-w-0 flex-[1_1_220px] sm:max-w-[380px]">
@@ -86,7 +88,7 @@ export function CustomerList({ directory, currentCustomerId }: {
               setFacilityId(null);
             }} placeholder="Sök kund, anläggning eller adress" className={`${field} w-full pl-9`} />
           </label>
-          <span className="text-label tabular-nums text-text-secondary">
+          <span className="text-table tabular-nums text-text-tertiary">
             {filtered.length !== items.length && `${filtered.length} av `}{items.length} {items.length === 1 ? "kund" : "kunder"}
           </span>
           <select aria-label="Filtrera typ" id="customer-type-filter" value={typeFilter} onChange={event => {
@@ -105,7 +107,7 @@ export function CustomerList({ directory, currentCustomerId }: {
           )}
         </>}
         <button type="button" onClick={() => setCreateOpen(true)} data-testid="new-customer-button"
-          className="ml-auto inline-flex min-h-control-lg items-center gap-2 rounded-control bg-ink px-4 text-table font-medium text-white hover:bg-n-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink sm:min-h-9">
+          className="ml-auto inline-flex min-h-control-lg items-center gap-2 rounded-full bg-ink px-4 text-table font-medium text-white hover:bg-n-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink sm:pointer-fine:min-h-control-md">
           <PlusIcon /> Ny kund
         </button>
       </div>
@@ -141,9 +143,9 @@ export function CustomerList({ directory, currentCustomerId }: {
       )}
 
       {filtered.length > 0 && (
-        <div className="grid min-w-0 divide-y divide-border-default overflow-hidden rounded-card bg-card lg:h-[min(460px,62vh)] lg:grid-cols-3 lg:divide-x lg:divide-y-0">
+        <div className="grid min-w-0 divide-y divide-border-subtle overflow-hidden rounded-card bg-sunken lg:h-[min(460px,62vh)] lg:grid-cols-3 lg:divide-x lg:divide-y-0">
           <div className="max-h-80 min-w-0 overflow-y-auto overscroll-contain lg:max-h-none">
-            <table className="w-full table-fixed text-left text-table">
+            <table className="w-full table-fixed text-left text-ds-14 leading-5">
               <caption className="sr-only">Kundlista</caption>
               <thead className="sticky top-0 z-10">
                 <tr>
@@ -158,14 +160,14 @@ export function CustomerList({ directory, currentCustomerId }: {
               <tbody data-testid="customers-table-body">
                 {filtered.map(item => (
                   <tr key={item.id} data-selected={checkedId === item.id}>
-                    <td className={`border-b border-border-subtle p-0 ${item.id === current?.id ? facilityActive ? "bg-n-100" : selected : "hover:bg-hover"}`}>
+                    <td className={`border-b border-border-subtle p-0 ${item.id === current?.id ? facilityActive ? "bg-n-100" : selected : "hover:bg-n-100"}`}>
                       <div className="flex min-w-0 items-center pr-4">
                         <label className="grid size-11 shrink-0 cursor-pointer place-items-center">
                           <input type="checkbox" aria-label={`Välj ${item.displayName}`} checked={checkedId === item.id}
                             onChange={event => { setCheckedId(event.target.checked ? item.id : null); setFacilityId(null); }}
                             className="size-4 accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink" />
                         </label>
-                        <div className="relative grid min-w-0 flex-1 gap-1 py-3.5">
+                        <div className="relative grid min-w-0 flex-1 gap-[3px] py-3.5">
                           <Link href={`/customers/${item.id}`} aria-current={currentCustomerId === item.id ? "page" : undefined}
                             onNavigate={() => setFacilityId(null)}
                             className="truncate text-text-primary after:absolute after:inset-0 focus-visible:outline-2 focus-visible:outline-ink">
@@ -191,8 +193,8 @@ export function CustomerList({ directory, currentCustomerId }: {
                 : facilities.map(f => (
                   <button type="button" key={f.id} onClick={() => setFacilityId(f.id)}
                     aria-pressed={facility?.id === f.id}
-                    className={`flex min-h-control-lg w-full items-center gap-3 border-b border-border-subtle px-4 py-3.5 text-left text-table focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink ${facility?.id === f.id ? facilityActive ? selected : "bg-n-100" : "hover:bg-hover"}`}>
-                    <span className="grid min-w-0 flex-1 gap-1">
+                    className={`flex min-h-[68px] w-full items-center gap-3 border-b border-border-subtle px-4 py-3.5 text-left text-ds-14 leading-5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink ${facility?.id === f.id ? facilityActive ? selected : "bg-n-100" : "hover:bg-n-100"}`}>
+                    <span className="grid min-w-0 flex-1 gap-[3px]">
                       <span className="truncate">{f.name}</span>
                       {f.address && <span className={`${caption} truncate`}>{f.address}</span>}
                     </span>
@@ -209,10 +211,10 @@ export function CustomerList({ directory, currentCustomerId }: {
                 : !facility ? <p className={hint}>Välj en anläggning för att se jobb.</p>
                 : jobs.length === 0 ? <p className={hint}>Inga jobb att visa för anläggningen.</p>
                 : jobs.map(job => (
-                  <Link key={job.id} href={`/jobs/${job.id}`} className="grid min-h-control-lg gap-1 border-b border-border-subtle px-4 py-3.5 text-table hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink">
-                    <span className="truncate">{job.title || "Jobb"}</span>
-                    <span className="flex items-center gap-2 text-label text-text-secondary">
-                      <span aria-hidden="true" className={`size-2 rounded-full ${job.status === "in_progress" ? "bg-signal" : "bg-text-secondary"}`} />
+                  <Link key={job.id} href={`/jobs/${job.id}`} className="grid min-h-control-lg gap-1.5 border-b border-border-subtle px-4 py-3.5 text-ds-14 leading-5 hover:bg-n-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink">
+                    <span className="[overflow-wrap:anywhere]">{job.title || "Jobb"}</span>
+                    <span className="flex items-center gap-1.5 font-medium text-text-primary">
+                      <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${job.status === "in_progress" ? "bg-signal" : "bg-text-secondary"}`} />
                       {JOB_STATUS_LABELS[job.status]}
                     </span>
                   </Link>
@@ -228,13 +230,19 @@ export function CustomerList({ directory, currentCustomerId }: {
           <p className="mt-2 text-table text-text-secondary">{facility.address || "Adress saknas"}</p>
         </section>
       ) : current && !currentCustomerId ? (
-        <section className="min-w-0 rounded-card bg-card [overflow-wrap:anywhere]">
-          <h2 className="border-b border-border-subtle px-5 py-4 text-heading font-medium">Kundkort</h2>
-          <dl className="grid gap-4 p-5 text-table sm:grid-cols-2 xl:grid-cols-4">
-            <div><dt className={caption}>Kundtyp</dt><dd>{current.typeLabel}</dd></div>
-            <div><dt className={caption}>E-post</dt><dd>{current.email || "—"}</dd></div>
-            <div><dt className={caption}>Telefon</dt><dd>{current.phone || "—"}</dd></div>
-            <div><dt className={caption}>Ort</dt><dd>{current.city || "—"}</dd></div>
+        <section aria-label="Kundkort" className="min-w-0 rounded-card bg-sunken [overflow-wrap:anywhere]">
+          <h2 className="grid gap-1 px-4 pt-5 pb-[18px] sm:px-6">
+            <span className={summaryLabel}>
+              Kundkort{directory.facilities && ` · ${facilities.length} ${facilities.length === 1 ? "anläggning" : "anläggningar"}`}
+            </span>
+            <span className="text-heading font-medium leading-7">{current.displayName}</span>
+          </h2>
+          <h3 className="border-t border-border-strong bg-n-100 px-4 py-[11px] text-body font-medium sm:px-6">Grunduppgifter</h3>
+          <dl className="grid gap-x-5 gap-y-4 px-4 pt-4 pb-5 sm:grid-cols-2 sm:px-6 xl:grid-cols-4">
+            <div><dt className={summaryLabel}>Kundtyp</dt><dd className={summaryValue}>{current.typeLabel}</dd></div>
+            <div><dt className={summaryLabel}>E-post</dt><dd className={summaryValue}>{current.email || "—"}</dd></div>
+            <div><dt className={summaryLabel}>Telefon</dt><dd className={summaryValue}>{current.phone || "—"}</dd></div>
+            <div><dt className={summaryLabel}>Ort</dt><dd className={summaryValue}>{current.city || "—"}</dd></div>
           </dl>
         </section>
       ) : null}

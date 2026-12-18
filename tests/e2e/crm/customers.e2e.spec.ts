@@ -705,14 +705,14 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
 
     await expect(page.getByRole("heading", { name: "Kunder", level: 1 })).toBeVisible();
     // Both seeded customers are present in the populated list.
-    await expect(page.getByText(fixture.crm.company.displayName)).toBeVisible();
-    await expect(page.getByText(fixture.crm.private.displayName)).toBeVisible();
+    await expect(page.getByTestId("customers-table-body").getByRole("link", { name: fixture.crm.company.displayName, exact: true })).toBeVisible();
+    await expect(page.getByTestId("customers-table-body").getByRole("link", { name: fixture.crm.private.displayName, exact: true })).toBeVisible();
 
     // Search narrows to the company by name.
     const search = page.getByLabel("Sök kund");
     await waitForHydrated(search);
     await search.fill(fixture.crm.company.displayName);
-    await expect(page.getByText(fixture.crm.company.displayName)).toBeVisible();
+    await expect(page.getByTestId("customers-table-body").getByRole("link", { name: fixture.crm.company.displayName, exact: true })).toBeVisible();
     await expect(page.getByText(fixture.crm.private.displayName)).toHaveCount(0);
 
     // A non-matching search reaches the DISTINCT no-results state.
@@ -726,7 +726,7 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
     const search = page.getByLabel("Sök kund");
     await waitForHydrated(search);
     await search.fill(fixture.crm.company.orgNr);
-    await expect(page.getByText(fixture.crm.company.displayName)).toBeVisible();
+    await expect(page.getByTestId("customers-table-body").getByRole("link", { name: fixture.crm.company.displayName, exact: true })).toBeVisible();
   });
 
   test("AC1 filter by type: filtering to Privatperson hides the company customer", async ({
@@ -737,14 +737,14 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
     const filter = page.getByLabel("Filtrera typ");
     await waitForHydrated(filter);
     await filter.selectOption("private");
-    await expect(page.getByText(fixture.crm.private.displayName)).toBeVisible();
+    await expect(page.getByTestId("customers-table-body").getByRole("link", { name: fixture.crm.private.displayName, exact: true })).toBeVisible();
     await expect(page.getByText(fixture.crm.company.displayName)).toHaveCount(0);
   });
 
   test("P0: the /customers LIST never contains a personnummer value", async ({ page }) => {
     await signIn(page, fixture.adminA.email, fixture.adminA.password);
     await page.goto("/customers");
-    await expect(page.getByText(fixture.crm.private.displayName)).toBeVisible();
+    await expect(page.getByTestId("customers-table-body").getByRole("link", { name: fixture.crm.private.displayName, exact: true })).toBeVisible();
     // The full DOM + the page source must NOT contain the seeded personnummer.
     const body = await page.locator("body").innerText();
     expect(body).not.toContain(fixture.crm.private.personnummer);
@@ -794,7 +794,7 @@ test.describe("CRM tenant-admin UX (Story 3.2 E2E)", () => {
 
     // The dialog closes and the new customer appears in the revalidated list.
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByText(newName)).toBeVisible();
+    await expect(page.getByTestId("customers-table-body").getByRole("link", { name: newName, exact: true })).toBeVisible();
   });
 
   test("AC3: a validation failure shows a field-associated error + summary and preserves input", async ({
@@ -989,6 +989,8 @@ test.describe("35.3 customer records acceptance (active RED, configured Chromium
     const descOrder=await renderedOrder();
     expect(descOrder).toContain(fixture.crm.private.displayName); expect(descOrder).toContain(fixture.crm.company.displayName);
     expect(descOrder.indexOf(fixture.crm.private.displayName)).toBeLessThan(descOrder.indexOf(fixture.crm.company.displayName));
+    const summary = page.getByRole("region", { name: "Kundkort", exact: true });
+    await expect(summary.getByRole("heading", { level: 2 }).getByText(fixture.crm.company.displayName, { exact: true })).toBeVisible();
     await sort.selectOption({label:"Namn stigande A–Ö"});
     const ascOrder=await renderedOrder();
     expect(ascOrder).toContain(fixture.crm.private.displayName); expect(ascOrder).toContain(fixture.crm.company.displayName);
