@@ -5,7 +5,8 @@ const phases = [
   'build', 'server-start', 'fixture-setup', 'browser', 'design-integrity',
   'design-load', 'design-nav', 'design-job', 'design-selected', 'design-fonts',
   'design-capture', 'fixture-read', 'login', 'login-submit', 'kalkyl-navigation',
-  'kalkyl-tenant', 'kalkyl-select', 'kalkyl-render', 'kalkyl-capture', 'pre-encryption', 'sealed'
+  'kalkyl-tenant', 'kalkyl-select', 'kalkyl-render', 'kalkyl-linkage', 'kalkyl-rows',
+  'kalkyl-section', 'kalkyl-totals', 'kalkyl-viewport', 'kalkyl-capture', 'pre-encryption', 'sealed'
 ];
 const file = path.join(process.env.RUNNER_TEMP, 'kalkyl-phase');
 function mark(phase) {

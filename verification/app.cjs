@@ -88,6 +88,7 @@ module.exports = async function captureKalkyl(browser) {
     require('./phase.cjs')('kalkyl-render');
     const url = origin + job + "?tab=calculation";
     await page.waitForURL(url);
+    require('./phase.cjs')('kalkyl-linkage');
     await expect(tab).toHaveAttribute("aria-current", "step");
     await expect(page.getByTestId("job-stage-quote")).toHaveAttribute("href",
       `/quotes/${acceptedJob.quoteId}/versions/${acceptedJob.sentVersionId}`);
@@ -96,19 +97,33 @@ module.exports = async function captureKalkyl(browser) {
     await expect(panel.getByTestId("calculation-header").locator('input[name="id"]')).toHaveValue(calc.id);
     const section = panel.getByTestId("section-editor");
     await expect(section).toHaveCount(1);
+    require('./phase.cjs')('kalkyl-rows');
     const forms = section.getByTestId("row-edit-form");
     await expect(forms).toHaveCount(2);
     for (const [index, id] of calc.rowIds.entries()) {
       const row = forms.nth(index);
       await expect(row.locator('input[name="id"]')).toHaveValue(id);
-      await expect(row.locator('input[name="section_id"]')).toHaveValue(calc.sectionId);
       await expect(row).toHaveAttribute("data-editor-ready", "true");
       await expect(row).toHaveAttribute("data-editor-protected", "false");
     }
-    await expect(section.getByTestId("row-grip")).toHaveCount(2);
+    require('./phase.cjs')('kalkyl-section');
+    // Each list item has sibling forms. Only the reorder form carries the section.
+    const grips = section.getByTestId("row-grip");
+    await expect(grips).toHaveCount(2);
+    for (const [index, id] of calc.rowIds.entries()) {
+      const grip = grips.nth(index);
+      const item = grip.locator("xpath=ancestor::li[1]");
+      await expect(item).toHaveAttribute("data-order-row", id);
+      await expect(item.getByTestId("row-edit-form").locator('input[name="id"]')).toHaveValue(id);
+      const reorder = grip.locator("xpath=ancestor::form[1]");
+      await expect(reorder.locator('input[name="section_id"]')).toHaveValue(calc.sectionId);
+      await expect(reorder.locator('input[name="calculation_id"]')).toHaveValue(calc.id);
+    }
+    require('./phase.cjs')('kalkyl-totals');
     await expect(panel.getByTestId("totals-summary").filter({visible:true})
       .getByTestId("summary-gross")).toHaveText("2750,00 kr");
-    await expect(section.getByTestId("row-grip").first()).toBeInViewport();
+    require('./phase.cjs')('kalkyl-viewport');
+    await expect(grips.first()).toBeInViewport();
     if (page.url() !== url || blocked) throw new Error("capture prerequisites");
     await page.evaluate(async () => { await document.fonts.ready; });
     require('./phase.cjs')('kalkyl-capture');

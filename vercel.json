@@ -3,6 +3,7 @@
   "crons": [{ "path": "/api/jobs/run", "schedule": "*/5 * * * *" }],
   "git": {
     "deploymentEnabled": {
+      "codex/compare-kalkyl-section-20261218": false,
       "codex/compare-kalkyl-20261218-pilot": false,
       "codex/compare-crm-pilot-20261218": false,
       "codex/compare-crm-owner-20261218": false,

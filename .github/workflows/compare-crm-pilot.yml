@@ -1,7 +1,7 @@
 name: One-shot synthetic Kalkyl comparison
 on:
   push:
-    branches: [codex/compare-kalkyl-20261218-pilot]
+    branches: [codex/compare-kalkyl-section-20261218]
 permissions:
   contents: read
 env:
