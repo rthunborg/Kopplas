@@ -43,6 +43,7 @@ async function replay(t, mutate = () => {}) {
     'issues/comments/42': structuredClone(comment),
     'collaborators/rthunborg/permission': { permission: 'admin', user },
     'pulls/203': pr,
+    'git/ref/heads/main': { ref: 'refs/heads/main', object: { type: 'commit', sha: env.GITHUB_SHA } },
   };
   const state = { env, event, pr, routes, patch: { path: FILE, before: BEFORE, after: AFTER } };
   mutate(state);
@@ -62,6 +63,7 @@ async function replay(t, mutate = () => {}) {
     assert.equal(options.method, 'POST');
     assert.equal(headers.get('authorization'), 'Bearer ' + env.PILOT_KEY);
     assert.equal(hash(options.body), '855ef8ef05280a9b83e61d812ce8418ff07b762c86db4f87c47fc342e00439e5');
+    if (state.mainMoved) routes['git/ref/heads/main'].object.sha = 'b'.repeat(40);
     if (state.stale) pr.head.sha = 'c'.repeat(40);
     if (state.quota) return new Response('do not log', { status: 429 });
     return Response.json({ status: 'completed', output: [{ type: 'message', role: 'assistant',
@@ -86,6 +88,14 @@ test('comment entry checks GitHub twice around one identical Responses request',
 
 for (const [reason, mutate] of Object.entries({
   disabled: s => delete s.env.PILOT_CONTROLLER_SHA,
+  wrongBaseRef: s => s.pr.base.ref = 'other',
+  wrongLiveRef: s => s.routes['git/ref/heads/main'].ref = 'refs/tags/main',
+  wrongLiveType: s => s.routes['git/ref/heads/main'].object.type = 'tag',
+  missingLive: s => delete s.routes['git/ref/heads/main'],
+  staleLiveWithKnownBase: s => {
+    s.pr.base.sha = '4ed0aefb06cf2e3075ac3d3aad1a8402529edb55';
+    s.routes['git/ref/heads/main'].object.sha = s.pr.base.sha;
+  },
   otherMain: s => s.pr.base.sha = 'b'.repeat(40),
   rerun: s => s.env.GITHUB_RUN_ATTEMPT = '2',
   otherRun: s => s.env.GITHUB_RUN_ID = '23456',
@@ -111,10 +121,19 @@ for (const [reason, mutate] of Object.entries({
     assert.ok(!calls.includes('post'));
   });
 }
-for (const mutate of [s => s.stale = true, s => s.quota = true, s => s.patch.after += '!']) {
+for (const mutate of [s => s.mainMoved = true, s => s.stale = true, s => s.quota = true, s => s.patch.after += '!']) {
   test('no retry after ' + mutate, async t => {
     const { code, calls } = await replay(t, mutate);
     assert.equal(code, 1);
     assert.equal(calls.filter(c => c === 'post').length, 1);
+  });
+}
+
+for (const snapshot of ['4ed0aefb06cf2e3075ac3d3aad1a8402529edb55', '6b70621d22875dccb2dc012c62f1bbc2487eedc2']) {
+  test('historical base requires live main before and after POST ' + snapshot, async t => {
+    const { code, calls } = await replay(t, s => { s.pr.base.sha = snapshot; });
+    assert.equal(code, 0);
+    assert.deepEqual(calls.filter(v => v === 'post' || v === 'git/ref/heads/main'),
+      ['git/ref/heads/main', 'post', 'git/ref/heads/main']);
   });
 }

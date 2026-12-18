@@ -54,8 +54,17 @@ export async function execute(event, env, transport) {
       const access = await get('/collaborators/rthunborg/permission');
       requirePilot(owner(access.user) && access.permission === 'admin');
       const pr = await get('/pulls/203');
+      // GitHub may retain a historical base on this unchanged draft. Only
+      // accept the observed base, the reviewed integration, or current main.
+      // None of these substitutes for checking the live ref on both reads.
       requirePilot(pr.base?.repo?.id === repoId && pr.head?.repo?.id === repoId &&
-        pr.base.sha === main && owner(pr.user));
+        pr.base.ref === 'main' && owner(pr.user) && [main,
+          '4ed0aefb06cf2e3075ac3d3aad1a8402529edb55',
+          '6b70621d22875dccb2dc012c62f1bbc2487eedc2',
+        ].includes(pr.base.sha));
+      const live = await get('/git/ref/heads/main');
+      requirePilot(live.ref === 'refs/heads/main' && live.object?.type === 'commit' &&
+        live.object.sha === main);
       return { pr, comment, permission: access.permission,
         files: [{ path: FILE, status: 'added', mode: '100644', contents: BEFORE }] };
     }
