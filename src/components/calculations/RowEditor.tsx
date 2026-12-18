@@ -423,8 +423,11 @@ export function RowEditor({
           options={[...ROW_TYPE_OPTIONS]}
           onChange={onRowTypeChange}
         />
-        <div>
-          {rowType === "labor" || rowType === "material" ? (
+        {rowType === "labor" || rowType === "material" ? (
+          <div
+            className={styles.sourceField}
+            title={sourceSelectOptions.find(option => option.value === sourceValue)?.label}
+          >
             <SelectField
               key={`source-${rowType}`}
               name="row_source_ref"
@@ -434,8 +437,8 @@ export function RowEditor({
               options={sourceSelectOptions}
               onChange={onSourceChange}
             />
-          ) : <span className="block py-1 text-center text-text-tertiary" aria-label="Ingen prislista">—</span>}
-        </div>
+          </div>
+        ) : <span className="block py-1 text-center text-text-tertiary" aria-label="Ingen prislista">—</span>}
         <TextField
           name="quantity"
           label="Antal"
