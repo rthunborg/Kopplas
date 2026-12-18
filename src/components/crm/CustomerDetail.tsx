@@ -47,6 +47,17 @@ const NOT_YET_BUILT_AREAS: ReadonlyArray<{ label: string; note: string }> = [
   { label: "Händelsehistorik", note: "Byggs i en senare story." },
 ];
 
+const groupHeading = "border-t border-border-strong bg-n-100 px-4 py-[11px] text-body font-medium text-text-primary sm:px-6";
+const groupFields = "grid gap-x-5 gap-y-4 px-4 pt-4 pb-5 sm:grid-cols-3 sm:px-6";
+const createAction = "min-h-control-lg rounded-full border border-border-strong bg-card px-3.5 text-table font-medium text-text-primary hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink sm:pointer-fine:min-h-control-md";
+// Limit the CRM treatment to the Documents link and the panel's own upload form.
+// The native filename, preview actions and validation states stay with Files.
+const files = [
+  "min-w-0 space-y-3 [overflow-wrap:anywhere] [&>a]:text-text-primary [&>a]:underline-offset-4",
+  "[&_input[type=file]::file-selector-button]:rounded-full [&_input[type=file]::file-selector-button]:bg-n-100 [&_input[type=file]::file-selector-button]:text-ink [&_input[type=file]:hover::file-selector-button]:bg-n-200",
+  "[&>section>form>button[type=submit]]:rounded-full [&>section>form>button[type=submit]]:bg-ink [&>section>form>button[type=submit]:hover]:bg-n-800",
+].join(" ");
+
 export function CustomerDetail({
   customer,
   facilities,
@@ -124,35 +135,36 @@ export function CustomerDetail({
 
   return (
     <section className="min-w-0 space-y-5">
-      <div className="rounded-card bg-card">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 sm:px-6">
-      <p className="text-micro uppercase tracking-wide text-text-tertiary">
-        Kundkort · {facilities.length} {facilities.length === 1 ? "anläggning" : "anläggningar"}
-      </p>
-      <Link href="/customers" className="inline-flex min-h-control-lg items-center rounded-control text-label text-text-secondary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
-        Tillbaka till kunder
-      </Link>
-      </div>
-      {/* Header: name + type badge + edit. */}
-      <div className="flex flex-col gap-4 px-4 pb-4 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <h1 className="min-w-0 break-words text-title font-medium text-text-primary [overflow-wrap:anywhere]">
-            {customer.display_name}
-          </h1>
-          <CustomerTypeBadge type={customer.customer_type} />
-          {customer.archived_at && (
-            <span className="rounded-chip bg-sunken px-2 py-0.5 text-caption text-text-tertiary">
-              Arkiverad
+      <div className="min-w-0 rounded-card bg-sunken [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap items-end justify-between gap-3 px-4 pt-5 pb-[18px] sm:px-6">
+        <div className="grid min-w-0 gap-1">
+          <p className="text-micro uppercase text-text-tertiary">
+            Kundkort · {facilities.length} {facilities.length === 1 ? "anläggning" : "anläggningar"}
+          </p>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <h1 className="min-w-0 text-heading font-medium leading-7 text-text-primary">
+              {customer.display_name}
+            </h1>
+            <span className="[&>span]:rounded-full [&>span]:bg-ink [&>span]:px-3 [&>span]:py-1 [&>span]:text-white">
+              <CustomerTypeBadge type={customer.customer_type} />
             </span>
-          )}
+            {customer.archived_at && (
+              <span className="rounded-chip bg-card px-2 py-0.5 text-caption text-text-tertiary">
+                Arkiverad
+              </span>
+            )}
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 [&>button]:rounded-full sm:pointer-fine:[&>button]:min-h-control-md sm:pointer-fine:[&>button]:py-1">
+          <Link href="/customers" className="inline-flex min-h-control-lg items-center rounded-control px-2 text-table text-text-secondary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink sm:pointer-fine:min-h-control-md">
+            Tillbaka till kunder
+          </Link>
           <button
             type="button"
             onClick={() => { if(!archivePending) setEditOpen(true); }}
             disabled={archivePending}
             data-testid="edit-customer-button"
-            className="min-h-control-lg rounded-control border border-border-strong px-3 py-1.5 text-body font-medium text-text-secondary hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+            className={createAction}
           >
             Redigera
           </button>
@@ -170,7 +182,8 @@ export function CustomerDetail({
       </div>
 
       {/* Summary card. */}
-      <dl aria-label="Kunduppgifter" className="grid grid-cols-1 gap-5 border-t border-border-subtle p-4 sm:grid-cols-2 sm:p-6 xl:grid-cols-3">
+      <h2 className={groupHeading}>Grunduppgifter</h2>
+      <dl aria-label="Kunduppgifter" className={groupFields}>
         {isPrivate ? (
           <Field label="Personnummer">
             <span className="flex flex-wrap items-center gap-2">
@@ -193,9 +206,6 @@ export function CustomerDetail({
         ) : (
           <Field label="Organisationsnummer">{customer.org_nr ?? "—"}</Field>
         )}
-        <Field label="Kontaktperson">{customer.contact_name ?? "—"}</Field>
-        <Field label="E-post">{customer.email ?? "—"}</Field>
-        <Field label="Telefon">{customer.phone ?? "—"}</Field>
         <Field label="Adress">
           {[customer.address_line1, customer.address_line2]
             .filter(Boolean)
@@ -204,6 +214,12 @@ export function CustomerDetail({
         <Field label="Ort">
           {[customer.postal_code, customer.city].filter(Boolean).join(" ") || "—"}
         </Field>
+      </dl>
+      <h2 className={groupHeading}>Kontakt</h2>
+      <dl className={groupFields}>
+        <Field label="Kontaktperson">{customer.contact_name ?? "—"}</Field>
+        <Field label="E-post">{customer.email ?? "—"}</Field>
+        <Field label="Telefon">{customer.phone ?? "—"}</Field>
       </dl>
       </div>
 
@@ -214,7 +230,11 @@ export function CustomerDetail({
         filePanels={facilityFilePanels}
       />
 
-      {bookingPanel ? <div className="min-w-0">{bookingPanel}</div> : null}
+      {bookingPanel ? (
+        <div className="min-w-0 [&>section>div:first-child>button]:rounded-full [&>section>div:first-child>button]:text-text-primary">
+          {bookingPanel}
+        </div>
+      ) : null}
 
       {/* Contacts (Kontakter). */}
       <ContactsSection
@@ -226,11 +246,11 @@ export function CustomerDetail({
       />
 
       {/* Files (Filer) — the Story 8.2 entity file panel (own-tenant upload + list). */}
-      {filesPanel ? <div className="min-w-0 space-y-3">{filesPanel}</div> : null}
+      {filesPanel ? <div className={files}>{filesPanel}</div> : null}
 
       {/* Honest "not yet built" related areas — never a deferred module. */}
       <section aria-labelledby="customer-related-heading">
-        <h2 id="customer-related-heading" className="border-t border-border-strong bg-active px-4 py-3 text-section font-medium text-text-primary">Relaterat</h2>
+        <h2 id="customer-related-heading" className={groupHeading}>Relaterat</h2>
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
           {NOT_YET_BUILT_AREAS.map((area) => (
             <div
@@ -265,10 +285,10 @@ function Field({
 }) {
   return (
     <div className="min-w-0">
-      <dt className="text-label font-medium text-text-tertiary">
+      <dt className="text-micro uppercase text-text-tertiary">
         {label}
       </dt>
-      <dd className="mt-1 break-words text-body text-text-primary [overflow-wrap:anywhere]">{children}</dd>
+      <dd className="mt-1.5 rounded-[17px] bg-card px-3.5 py-1.5 text-ds-14 leading-[22px] text-text-primary">{children}</dd>
     </div>
   );
 }
@@ -288,13 +308,13 @@ function FacilitiesSection({
 
   return (
     <section aria-labelledby="customer-facilities-heading" className="min-w-0">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-strong bg-active px-4 py-3">
-        <h2 id="customer-facilities-heading" className="text-section font-medium text-text-primary">Anläggningar</h2>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-strong bg-n-100 px-4 py-1.5 sm:px-6">
+        <h2 id="customer-facilities-heading" className="text-body font-medium text-text-primary">Anläggningar</h2>
         <button
           type="button"
           onClick={() => setCreateOpen(true)}
           data-testid="new-facility-button"
-          className="min-h-control-lg rounded-control border border-border-strong bg-card px-3 py-2 text-label font-medium text-text-primary hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+          className={createAction}
         >
           Ny anläggning
         </button>
@@ -347,7 +367,7 @@ function FacilitiesSection({
                   />
                 </div>
               </div>
-              {filePanels?.[f.id] ? <div className="min-w-0 space-y-3">{filePanels[f.id]}</div> : null}
+              {filePanels?.[f.id] ? <div className={files}>{filePanels[f.id]}</div> : null}
             </li>
           ))}
         </ul>
@@ -394,13 +414,13 @@ function ContactsSection({
 
   return (
     <section aria-labelledby="customer-contacts-heading" className="min-w-0">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-strong bg-active px-4 py-3">
-        <h2 id="customer-contacts-heading" className="text-section font-medium text-text-primary">Kontakter</h2>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-strong bg-n-100 px-4 py-1.5 sm:px-6">
+        <h2 id="customer-contacts-heading" className="text-body font-medium text-text-primary">Kontakter</h2>
         <button
           type="button"
           onClick={() => setCreateOpen(true)}
           data-testid="new-contact-button"
-          className="min-h-control-lg rounded-control border border-border-strong bg-card px-3 py-2 text-label font-medium text-text-primary hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+          className={createAction}
         >
           Ny kontakt
         </button>
@@ -465,7 +485,7 @@ function ContactsSection({
                   />
                 </div>
               </div>
-              {filePanels?.[c.id] ? <div className="min-w-0 space-y-3">{filePanels[c.id]}</div> : null}
+              {filePanels?.[c.id] ? <div className={files}>{filePanels[c.id]}</div> : null}
             </li>
           ))}
         </ul>

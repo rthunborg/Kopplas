@@ -144,7 +144,7 @@ export default async function CustomerDetailPage({
   }
 
   return (
-    <div className="grid min-w-0 gap-5">
+    <div className="grid min-w-0 gap-5 xl:px-10">
     <CustomerList key={customer.id} directory={directory} currentCustomerId={customer.id} />
     <CustomerDetail
       key={customer.id + "-detail"}
