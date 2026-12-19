@@ -148,9 +148,9 @@ export function SectionEditor({
     <section
       data-testid="section-editor"
       aria-label={section.title ?? "Namnlös sektion"}
-      className={`${styles.section} min-w-0 rounded-card border border-border-subtle bg-card`}
+      className={`${styles.section} min-w-0 rounded-card bg-card`}
     >
-      <header className="flex min-w-0 items-center gap-2 border-b border-border-default px-[18px] py-3.5">
+      <header className="flex min-w-0 items-center gap-2 px-[10px] py-2">
         {reorderControls}
         <h2 data-testid="section-title" className="sr-only">{section.title ?? "Namnlös sektion"}</h2>
         <form {...renameOperation.formProps} action={renameAction} className={`${styles.heading} min-w-0 flex-1`} noValidate>

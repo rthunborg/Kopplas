@@ -52,8 +52,8 @@
   width: 100%;
   min-width: 0;
   border: 1px solid transparent;
-  background: transparent;
-  border-radius: 8px;
+  background: var(--color-sunken);
+  border-radius: 999px;
   font-size: 15px;
   font-weight: 500;
   padding: 5px 8px;
@@ -129,7 +129,7 @@
   text-overflow: ellipsis;
 }
 .line select[name="row_source_ref"] { padding-inline-end: 16px; }
-.sourceField[title]:has(select:focus-visible)::after {
+.sourceField[title]:is(:hover, :has(select:focus-visible))::after {
   content: attr(title);
   display: block;
   margin-top: 4px;

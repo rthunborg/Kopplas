@@ -32,7 +32,7 @@ export function TotalsSummary({
       className="flex min-w-0 flex-col gap-3"
     >
       <h2 className="text-section font-medium text-text-primary">Summering</h2>
-      <dl className="grid min-w-0 grid-cols-1 divide-y divide-border-subtle rounded-sheet border border-border-subtle bg-card tabular-nums sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+      <dl className="grid min-w-0 grid-cols-1 rounded-sheet bg-card tabular-nums sm:grid-cols-3">
         <div className="min-w-0 px-[22px] py-5">
           <dt className="text-micro uppercase text-text-tertiary">Netto (exkl. moms)</dt>
           <dd data-testid="summary-net" className="mt-1.5 text-ds-24 leading-tight font-semibold tracking-[-0.025em] text-text-primary [overflow-wrap:anywhere]">
@@ -41,7 +41,7 @@ export function TotalsSummary({
         </div>
         <div className="min-w-0 px-[22px] py-5">
           <dt className="text-micro uppercase text-text-tertiary">Moms</dt>
-          <dd data-testid="summary-vat" className="mt-1.5 text-ds-24 leading-tight font-semibold tracking-[-0.025em] text-text-primary [overflow-wrap:anywhere]">
+          <dd data-testid="summary-vat" className="mt-1.5 text-ds-24 leading-tight font-medium tracking-[-0.025em] text-text-primary [overflow-wrap:anywhere]">
             {oreToKronorString(total.vatOre)} kr
           </dd>
         </div>
