@@ -20,7 +20,7 @@ module.exports = async function captureCrm(browser) {
       "tests/e2e/.auth/fixture.json"), "utf8"));
     const { adminA, tenantA, crm } = fixture;
     if (![adminA?.email, adminA?.password, tenantA?.name,
-      crm?.company?.id, crm?.company?.displayName, crm?.facilityId]
+      crm?.company?.id, crm?.company?.displayName, crm?.facilityId, crm?.fileId]
       .every(value => typeof value === "string" && value.length > 0)) {
       throw new Error("fixture shape");
     }
@@ -126,7 +126,8 @@ module.exports = async function captureCrm(browser) {
     if (blocked) { mark('crm-record-network'); throw new Error("record capture"); }
     if (page.url() !== origin + href) { mark('crm-record-route'); throw new Error("record capture"); }
     const files = page.getByTestId("entity-file-panel");
-    const owner = files.locator('input[name="owner_id"]');
+    const upload = files.locator('form:has([data-testid="file-input"])');
+    const owner = upload.locator('input[name="owner_id"]');
     mark('crm-files-owner');
     try {
       await expect(owner).toHaveValue(crm.company.id);
@@ -136,6 +137,13 @@ module.exports = async function captureCrm(browser) {
       else if (await owner.count() !== 1) mark('crm-files-owner-count');
       throw error;
     }
+    await expect(upload.locator('input[name="owner_type"]')).toHaveValue("customer");
+    mark('crm-files-archive');
+    // The seeded company has one document. Verify its separate form without submitting it.
+    const archive = files.locator('form:has([data-testid="archive-file"])');
+    await expect(archive.locator('input[name="file_id"]')).toHaveValue(crm.fileId);
+    await expect(archive.locator('input[name="owner_type"]')).toHaveValue("customer");
+    await expect(archive.locator('input[name="owner_id"]')).toHaveValue(crm.company.id);
     mark('crm-files-scroll');
     await files.evaluate(el => el.scrollIntoView({block:"center", behavior:"instant"}));
     mark('crm-files-viewport');

@@ -7,7 +7,7 @@ const phases = [
   'design-capture', 'design-inline-card', 'fixture-read', 'login', 'login-submit', 'crm-navigation',
   'crm-tenant', 'crm-select', 'crm-render', 'crm-capture', 'crm-link', 'crm-record', 'crm-record-capture',
   'crm-record-network', 'crm-record-route', 'crm-files-owner', 'crm-files-panel-count',
-  'crm-files-owner-count', 'crm-files-scroll', 'crm-files-viewport', 'crm-files-capture',
+  'crm-files-owner-count', 'crm-files-archive', 'crm-files-scroll', 'crm-files-viewport', 'crm-files-capture',
   'crm-files-network', 'crm-files-route', 'crm-record-complete', 'crm-context-close',
   'pre-encryption', 'sealed'
 ];
