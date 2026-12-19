@@ -1,7 +1,7 @@
 name: CRM summary and linked record comparison
 on:
   push:
-    branches: [codex/compare-crm-final-20261219]
+    branches: [codex/compare-crm-files-diag-20261219]
 permissions:
   contents: read
 env:

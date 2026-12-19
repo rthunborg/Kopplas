@@ -122,18 +122,37 @@ module.exports = async function captureCrm(browser) {
     }
     require('./phase.cjs')('crm-record-capture');
     const detail = await page.screenshot({ type: "png", animations: "disabled", fullPage: false });
-    if (blocked || page.url() !== origin + href) throw new Error("record capture");
+    const mark = require('./phase.cjs');
+    if (blocked) { mark('crm-record-network'); throw new Error("record capture"); }
+    if (page.url() !== origin + href) { mark('crm-record-route'); throw new Error("record capture"); }
     const files = page.getByTestId("entity-file-panel");
-    await expect(files.locator('input[name="owner_id"]')).toHaveValue(crm.company.id);
+    const owner = files.locator('input[name="owner_id"]');
+    mark('crm-files-owner');
+    try {
+      await expect(owner).toHaveValue(crm.company.id);
+    } catch (error) {
+      // Only after refusal. Distinguish missing/ambiguous targets without printing values.
+      if (await files.count() !== 1) mark('crm-files-panel-count');
+      else if (await owner.count() !== 1) mark('crm-files-owner-count');
+      throw error;
+    }
+    mark('crm-files-scroll');
     await files.evaluate(el => el.scrollIntoView({block:"center", behavior:"instant"}));
+    mark('crm-files-viewport');
     await expect(files.getByRole("heading",{name:"Filer",exact:true})).toBeInViewport();
+    mark('crm-files-capture');
     const appFiles = await page.screenshot({type:"png",animations:"disabled",fullPage:false});
-    if (blocked || page.url() !== origin + href) throw new Error("record changed");
+    if (blocked) { mark('crm-files-network'); throw new Error("record changed"); }
+    if (page.url() !== origin + href) { mark('crm-files-route'); throw new Error("record changed"); }
+    mark('crm-record-complete');
     return { summary: png, detail, appFiles };
   } catch {
     // Playwright errors can include input values. Never propagate raw errors.
     throw new Error(`CRM comparison capture failed (${stage})`);
   } finally {
-    if (context) await context.close();
+    if (context) {
+      try { await context.close(); }
+      catch { require('./phase.cjs')('crm-context-close'); throw new Error("CRM context cleanup failed"); }
+    }
   }
 };
