@@ -85,6 +85,8 @@ test.describe("Calculation row pricing-source selection (Story 5.3 E2E / AC6)", 
     await expect(price).toBeEditable();
 
     // A small provenance indicator shows the captured source name + rate + version.
+    await expect(firstRowForm).toHaveAttribute("data-editor-ready", "true");
+    await firstRowForm.getByTestId("row-details").click();
     const provenance = firstRowForm.getByTestId("row-source-provenance");
     await expect(provenance).toBeVisible();
     await expect(provenance).toContainText(roleName);

@@ -86,13 +86,14 @@ export function WorkOrderPane({jobId, workOrderId, projection, filesPanel, onRec
   }
   const row: WorkOrderRow | undefined = projection.rows.find((candidate) => candidate.id === workOrderId);
   const dirty = Object.values(fields).some((field) => !same(field.value, field.baseline));
-  useEffect(() => { onDirtyChange?.(dirty || lane.pending || Boolean(lane.recovery)); }, [dirty, lane.pending, lane.recovery, onDirtyChange]);
+  const protectedDraft = dirty || lane.pending || Boolean(lane.recovery);
+  useEffect(() => { onDirtyChange?.(protectedDraft); }, [protectedDraft, onDirtyChange]);
   useEffect(() => {
-    if (!dirty && !lane.recovery) return;
+    if (!protectedDraft) return;
     const protect = (event: BeforeUnloadEvent) => { event.preventDefault(); };
     window.addEventListener("beforeunload", protect);
     return () => window.removeEventListener("beforeunload", protect);
-  }, [dirty, lane.recovery]);
+  }, [protectedDraft]);
   const editable = jobDependenciesOnly ? projection.canEditJobDependencies : projection.canEditWorkOrders;
   const blocked = lane.pending || Boolean(lane.recovery);
   const creating = !workOrderId && !jobDependenciesOnly;
@@ -209,8 +210,8 @@ export function WorkOrderPane({jobId, workOrderId, projection, filesPanel, onRec
     </>}
     {warnings.filter((warning) => warning.state !== "clear").map((warning, index) => <p key={index} role="note" data-testid={`${prefix}-dependency-warning`} className="rounded-md border border-zinc-300 p-3 text-sm">{warning.state === "delay" ? "Risk för försening: en förutsättning slutar efter planerad start." : "Tidpunkten är okänd. Datum saknas eller kan inte bedömas."} {warning.label ?? ""}</p>)}
   </section>;
-  if (jobDependenciesOnly) return <div className="flex min-w-0 flex-col gap-3">{dependencies}{feedback}</div>;
-  return <section data-testid="work-order-pane" aria-label={creating ? "Ny arbetsorder" : "Arbetsorderdetalj"} aria-busy={lane.pending} className="flex min-w-0 flex-col gap-4 rounded-lg border border-zinc-200 bg-white p-4">
+  if (jobDependenciesOnly) return <div data-work-order-protected={protectedDraft} className="flex min-w-0 flex-col gap-3">{dependencies}{feedback}</div>;
+  return <section data-testid="work-order-pane" data-work-order-protected={protectedDraft} aria-label={creating ? "Ny arbetsorder" : "Arbetsorderdetalj"} aria-busy={lane.pending} className="flex min-w-0 flex-col gap-4 rounded-lg border border-zinc-200 bg-white p-4">
     <h3 className="break-words text-lg font-semibold text-zinc-900">{creating ? "Ny arbetsorder" : row?.title ?? "Arbetsorder"}</h3>
     <form onSubmit={(event) => { event.preventDefault(); submit(creating ? "create" : "update"); }} className="flex min-w-0 flex-col gap-3">
       <label className="flex min-w-0 flex-col gap-1 text-sm">Rubrik<input ref={titleInput} className={control} value={title} required maxLength={256} readOnly={!editable} onChange={(event) => edit("details", {...fields.details.value, title: event.target.value})} /></label>

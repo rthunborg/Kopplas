@@ -28,7 +28,8 @@
  * state), and are field-associated (aria-invalid/aria-describedby). Fields are keyboard-
  * editable and the form submits via its own action.
  */
-import { useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
+import styles from "./CalculationGrid.module.css";
 import { useEditorOperation } from "./CalculationList";
 import { projectEditorFacts, ROW_FACTS } from "@/features/calculations/editor-operation";
 import { FormErrorSummary, SelectField, TextField } from "@/components/crm/FormField";
@@ -121,7 +122,7 @@ function FlagField({
   readonly onChange?: (checked: boolean) => void;
 }) {
   return (
-    <label className="flex items-center gap-2 text-sm text-zinc-800">
+    <label className="flex min-h-control-lg items-center gap-2 text-label text-text-primary lg:min-h-control-md">
       {/* Companion submits `false` when the checkbox is unchecked — so a flag can be
           turned OFF on update (the parser reads the LAST value; a checked box wins). */}
       <input type="hidden" name={name} value="false" />
@@ -131,9 +132,9 @@ function FlagField({
         value="true"
         {...(checked === undefined ? { defaultChecked } : { checked })}
         onChange={(event) => onChange?.(event.target.checked)}
-        className="size-4 rounded border-zinc-300 text-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+        className="size-5 shrink-0 rounded-control border-border-strong accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
       />
-      {label}
+      <span>{label}</span>
     </label>
   );
 }
@@ -178,6 +179,18 @@ export function RowEditor({
   const err = (field: string): string | undefined =>
     mine ? state.fieldErrors[field] : undefined;
   const retryable = mine && isRetryableCalcError(state);
+  const detailsId = useId();
+  const detailsTrigger = useRef<HTMLButtonElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [dismissedError, setDismissedError] = useState<typeof state | null>(null);
+  // Reveal invalid controls in the same commit, before the editor focuses them.
+  const showDetails = !isUpdate || expanded ||
+    (mine && state.status === "error" && state !== dismissedError && Object.keys(state.fieldErrors).length > 0);
+  function closeDetails() {
+    setExpanded(false);
+    setDismissedError(state);
+    detailsTrigger.current?.focus();
+  }
 
   // Row type drives WHICH source list is offered (labor → work roles, material → articles).
   const [rowType, setRowType] = useState<string>(row?.row_type ?? "labor");
@@ -335,7 +348,7 @@ export function RowEditor({
     <form {...rowOperation.formProps}
       action={formAction}
       data-testid={isUpdate ? "row-edit-form" : "row-create-form"}
-      className="flex flex-col gap-3 rounded-md border border-zinc-200 p-3"
+      className="min-w-0 text-table [&_label]:text-caption"
       noValidate
     >{rowOperation.recovery}
       {/* Hidden routing fields so the action can target the section + revalidate the calc. */}
@@ -368,14 +381,14 @@ export function RowEditor({
         </>
       ) : null}
 
-      <FormErrorSummary message={mine ? state.formError : null} />
+      <FormErrorSummary message={mine ? state.formError : null} fieldErrors={mine ? state.fieldErrors : undefined} />
       {mine && state.status === "success" && (
-        <p role="status" data-testid="row-saved" className="text-sm text-green-800">
+        <p role="status" data-testid="row-saved" className="text-label text-ok-text">
           Raden har sparats.
         </p>
       )}
       {retryable && (
-        <p role="status" className="text-sm text-amber-800">
+        <p role="status" className="text-label text-warn-text">
           Ett tillfälligt fel inträffade. Försök igen.
         </p>
       )}
@@ -394,7 +407,13 @@ export function RowEditor({
         <input type="hidden" name="source_clear" value="true" />
       )}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div className={`${styles.line} ${!isUpdate ? styles.creating : ""} tabular-nums`}>
+        <TextField
+          name="description"
+          label="Beskrivning (visas i offert)"
+          defaultValue={v("description", row?.description ?? "")}
+          error={err("description")}
+        />
         <SelectField
           name="row_type"
           label="Radtyp"
@@ -404,6 +423,22 @@ export function RowEditor({
           options={[...ROW_TYPE_OPTIONS]}
           onChange={onRowTypeChange}
         />
+        {rowType === "labor" || rowType === "material" ? (
+          <div
+            className={styles.sourceField}
+            title={sourceSelectOptions.find(option => option.value === sourceValue)?.label}
+          >
+            <SelectField
+              key={`source-${rowType}`}
+              name="row_source_ref"
+              testId="row-source-select"
+              label={rowType === "labor" ? "Prislista (arbetsroll)" : "Prislista (artikel)"}
+              defaultValue={sourceValue}
+              options={sourceSelectOptions}
+              onChange={onSourceChange}
+            />
+          </div>
+        ) : <span className="block py-1 text-center text-text-tertiary" aria-label="Ingen prislista">—</span>}
         <TextField
           name="quantity"
           label="Antal"
@@ -417,15 +452,6 @@ export function RowEditor({
           required
           defaultValue={v("unit", row?.unit ?? "")}
           error={err("unit")}
-        />
-        <TextField
-          name="unit_cost_kronor"
-          label="Kostnad (kr)"
-          defaultValue={v(
-            "unit_cost_kronor",
-            row?.unit_cost_ore != null ? oreToKronorString(row.unit_cost_ore) : "",
-          )}
-          error={err("unit_cost_kronor")}
         />
         <TextField
           key={`price-${priceKey}`}
@@ -443,155 +469,161 @@ export function RowEditor({
           )}
           error={err("markup_percent")}
         />
-        <TextField
-          name="vat_percent"
-          label="Moms (%)"
-          required
-          defaultValue={v(
-            "vat_percent",
-            row?.vat_rate_bp != null ? bpToPercentString(row.vat_rate_bp) : isUpdate ? "" : "25",
-          )}
-          error={err("vat_percent")}
-        />
-        <SelectField
-          name="vat_type"
-          label="Momstyp"
-          defaultValue={v("vat_type", row?.vat_type ?? (isUpdate ? "" : "STANDARD_VAT_25"))}
-          error={err("vat_type")}
-          options={[
-            ...(isUpdate && row?.vat_type == null
-              ? [{ value: "", label: "Välj momstyp för att rätta äldre rad" }]
-              : []),
-            ...VAT_TYPE_OPTIONS,
-          ]}
-        />
-        <SelectField
-          key={`deduction-classification-${rowType}`}
-          name="deduction_classification"
-          label="Avdragsklassificering"
-          defaultValue={deductionClassificationValue}
-          error={err("deduction_classification")}
-          options={[
-            ...(needsExplicitDeductionClassification
-              ? [{ value: "", label: "Välj avdragsklassificering" }]
-              : []),
-            ...deductionClassificationOptions,
-          ]}
-        />
-      </div>
-
-      {/* Pricing-source selection (Story 5.3, AC1/AC2/AC6). Offered for labor (work roles)
-          and material (articles); "manual / no source" is always available + the default.
-          Picking a source prefills the price above; the provenance line explains where the
-          price came from (read from the row's FROZEN captured columns, never a live re-read).
-          Swedish labels only — NO öre/supplier/import jargon. */}
-      {(rowType === "labor" || rowType === "material") && (
-        <div className="flex flex-col gap-2">
-          <SelectField
-            key={`source-${rowType}`}
-            name="row_source_ref"
-            testId="row-source-select"
-            label={rowType === "labor" ? "Prislista (arbetsroll)" : "Prislista (artikel)"}
-            defaultValue={sourceValue}
-            options={sourceSelectOptions}
-            onChange={onSourceChange}
+        {isUpdate && (
+          <p className={styles.amount}>
+            <span className={styles.amountLabel}>Radsumma </span>
+            {lineTotal && lineTotal.ok && lineDisplay ? (
+              <>
+                <span data-testid="row-line-total">{oreToKronorString(lineDisplay.primaryOre)} kr</span>
+                <span data-testid="row-line-total-qualifier" className={styles.amountLabel}>
+                  {posture === "company_excl" ? " (exkl. moms)" : " (inkl. moms)"}
+                </span>
+              </>
+            ) : "—"}
+          </p>
+        )}
+        <div className={styles.option}>
+          <FlagField
+            name="is_optional"
+            label="Tillval (valfri)"
+            checked={isOptional}
+            onChange={setIsOptional}
           />
-          {provenance && provenance.name && (
-            <p
-              data-testid="row-source-provenance"
-              className="text-xs text-zinc-600"
-            >
-              Källa: <span className="font-medium">{provenance.name}</span>
-              {provenance.priceOre != null && (
-                <> · {oreToKronorString(provenance.priceOre)} kr</>
-              )}
-              {provenance.capturedAt && (
-                <> · v. {provenance.capturedAt.slice(0, 10)}</>
-              )}
-            </p>
-          )}
         </div>
-      )}
+        {isUpdate && (
+          <div className={styles.actions}>
+            <button type="submit" disabled={pending} title="Spara rad" data-dirty={rowOperation.hasDraftChanges}
+              className="gap-1 px-2 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-60">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <path d="m3 8 3.5 3.5L13 5" />
+              </svg>
+              <span>{pending ? "Sparar…" : "Spara rad"}</span>
+            </button>
+            <button ref={detailsTrigger} type="button" data-testid="row-details" aria-controls={detailsId}
+              aria-expanded={showDetails} title="Raddetaljer" className="gap-1 px-2 focus-visible:outline-2 focus-visible:outline-ink"
+              onClick={() => showDetails ? closeDetails() : setExpanded(true)}>
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                {[3, 8, 13].map(x => <circle key={x} cx={x} cy="8" r="1.3" />)}
+              </svg>
+              <span>Raddetaljer</span>
+            </button>
+          </div>
+        )}
+      </div>
+      {/* Keep controls mounted so collapsing details preserves drafts and submitted values. */}
+      <div id={detailsId} hidden={!showDetails} className={styles.details}>
+        {isUpdate && (
+          <div className="mt-3 flex flex-wrap items-center gap-3 rounded-control bg-ink px-3 py-2 text-ds-13 text-white">
+            <span className="mr-auto font-medium">Markerad rad</span>
+            {onArchive && (
+              <button
+                type="button"
+                data-testid="row-delete"
+                onClick={() => onArchive(row!)}
+                className="min-h-control-lg rounded-control border border-n-600 px-3 text-ds-13 text-white hover:bg-n-700 focus-visible:outline-2 focus-visible:outline-white lg:min-h-control-md"
+              >
+                Ta bort rad
+              </button>
+            )}
+            <button type="button" className="min-h-control-lg px-2 hover:underline lg:min-h-control-md" onClick={closeDetails}>
+              Avmarkera
+            </button>
+          </div>
+        )}
+        {provenance && provenance.name && (rowType === "labor" || rowType === "material") && (
+          <p data-testid="row-source-provenance" className="mt-1 text-caption text-text-secondary">
+            Källa: <span className="font-medium">{provenance.name}</span>
+            {provenance.priceOre != null && <> · {oreToKronorString(provenance.priceOre)} kr</>}
+            {provenance.capturedAt && <> · v. {provenance.capturedAt.slice(0, 10)}</>}
+          </p>
+        )}
+        <div className="my-3 grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4 [&>div]:min-w-0">
+          <TextField
+            name="unit_cost_kronor"
+            label="Kostnad (kr)"
+            defaultValue={v(
+              "unit_cost_kronor",
+              row?.unit_cost_ore != null ? oreToKronorString(row.unit_cost_ore) : "",
+            )}
+            error={err("unit_cost_kronor")}
+          />
+          <TextField
+            name="vat_percent"
+            label="Moms (%)"
+            required
+            defaultValue={v(
+              "vat_percent",
+              row?.vat_rate_bp != null ? bpToPercentString(row.vat_rate_bp) : isUpdate ? "" : "25",
+            )}
+            error={err("vat_percent")}
+          />
+          <SelectField
+            name="vat_type"
+            label="Momstyp"
+            defaultValue={v("vat_type", row?.vat_type ?? (isUpdate ? "" : "STANDARD_VAT_25"))}
+            error={err("vat_type")}
+            options={[
+              ...(isUpdate && row?.vat_type == null
+                ? [{ value: "", label: "Välj momstyp för att rätta äldre rad" }]
+                : []),
+              ...VAT_TYPE_OPTIONS,
+            ]}
+          />
+          <SelectField
+            key={`deduction-classification-${rowType}`}
+            name="deduction_classification"
+            label="Avdragsklassificering"
+            defaultValue={deductionClassificationValue}
+            error={err("deduction_classification")}
+            options={[
+              ...(needsExplicitDeductionClassification
+                ? [{ value: "", label: "Välj avdragsklassificering" }]
+                : []),
+              ...deductionClassificationOptions,
+            ]}
+          />
 
-      <fieldset className="flex flex-wrap gap-4">
-        <legend className="sr-only">Synlighet, fakturainkludering och tillval</legend>
-        <FlagField name="is_hidden" label="Dold rad" defaultChecked={checked("is_hidden", row?.is_hidden ?? false)} />
-        <FlagField
-          name="included_in_invoice_total"
-          label="Ingår i fakturasumman"
-          checked={includedInInvoiceTotal}
-          onChange={setIncludedInInvoiceTotal}
-        />
-        <FlagField
-          name="is_optional"
-          label="Tillval (valfri)"
-          checked={isOptional}
-          onChange={setIsOptional}
-        />
-        <FlagField
-          name="is_selected"
-          label="Vald (tillval)"
-          checked={isSelected}
-          onChange={(nextSelected) => {
-            setIsSelected(nextSelected);
-            if (isOptional) setIncludedInInvoiceTotal(nextSelected);
-          }}
-        />
-      </fieldset>
-
-      <TextField
-        name="label"
-        label="Etikett (visas i offert)"
-        defaultValue={v("label", row?.label ?? "")}
-        error={err("label")}
-      />
-      <TextField
-        name="description"
-        label="Beskrivning (visas i offert)"
-        defaultValue={v("description", row?.description ?? "")}
-        error={err("description")}
-      />
-      <TextField
-        name="internal_note"
-        label="Intern notering"
-        defaultValue={v("internal_note", row?.internal_note ?? "")}
-        error={err("internal_note")}
-      />
-      <TextField
-        name="quote_note"
-        label="Notering i offert"
-        defaultValue={v("quote_note", row?.quote_note ?? "")}
-        error={err("quote_note")}
-      />
-
-      {lineTotal && lineTotal.ok && lineDisplay && (
-        <p className="text-sm text-zinc-700">
-          Radsumma:{" "}
-          <span data-testid="row-line-total" className="font-medium">
-            {oreToKronorString(lineDisplay.primaryOre)} kr
-          </span>{" "}
-          <span data-testid="row-line-total-qualifier" className="text-xs text-zinc-500">
-            {posture === "company_excl" ? "(exkl. moms)" : "(inkl. moms)"}
-          </span>
-        </p>
-      )}
-
-      <div className="flex items-center justify-between gap-2">
-        <button
-          type="submit"
-          disabled={pending}
-          className="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60"
-        >
-          {pending ? "Sparar…" : isUpdate ? "Spara rad" : "Lägg till rad"}
-        </button>
-        {isUpdate && onArchive && (
-          <button
-            type="button"
-            data-testid="row-delete"
-            onClick={() => onArchive(row!)}
-            className="rounded-md border border-zinc-300 px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-          >
-            Ta bort rad
+            <TextField
+            name="label"
+            label="Etikett (visas i offert)"
+            defaultValue={v("label", row?.label ?? "")}
+            error={err("label")}
+          />
+          <TextField
+            name="internal_note"
+            label="Intern notering"
+            defaultValue={v("internal_note", row?.internal_note ?? "")}
+            error={err("internal_note")}
+          />
+          <TextField
+            name="quote_note"
+            label="Notering i offert"
+            defaultValue={v("quote_note", row?.quote_note ?? "")}
+            error={err("quote_note")}
+          />
+        </div>
+        <fieldset className="flex min-w-0 flex-wrap gap-x-4 gap-y-1">
+          <legend className="sr-only">Synlighet, fakturainkludering och tillval</legend>
+          <FlagField name="is_hidden" label="Dold rad" defaultChecked={checked("is_hidden", row?.is_hidden ?? false)} />
+          <FlagField
+            name="included_in_invoice_total"
+            label="Ingår i fakturasumman"
+            checked={includedInInvoiceTotal}
+            onChange={setIncludedInInvoiceTotal}
+          />
+          <FlagField
+            name="is_selected"
+            label="Vald (tillval)"
+            checked={isSelected}
+            onChange={(nextSelected) => {
+              setIsSelected(nextSelected);
+              if (isOptional) setIncludedInInvoiceTotal(nextSelected);
+            }}
+          />
+        </fieldset>
+        {!isUpdate && (
+          <button type="submit" disabled={pending} className="mt-3 min-h-control-lg rounded-control bg-ink px-4 text-label font-medium text-white hover:bg-n-800 lg:min-h-control-md">
+            {pending ? "Sparar…" : "Lägg till rad"}
           </button>
         )}
       </div>
