@@ -84,12 +84,24 @@ export const TAX_POLICY_2026: TaxPolicy = Object.freeze({
   green: TAX_POLICY_2026_GREEN,
 });
 
+// New estimate window, same immutable values. Keep a distinct identity even
+// when the amounts agree so a mixed-year quote records both resolving facts.
+const TAX_POLICY_2027: TaxPolicy = Object.freeze({
+  id: "SE-TAX-2027-v1",
+  validFrom: "2027-01-01",
+  validTo: "2028-01-01",
+  vat: TAX_POLICY_2026.vat,
+  rot: TAX_POLICY_2026.rot,
+  green: TAX_POLICY_2026.green,
+});
+
 /**
  * The single system registry. It is code-owned rather than tenant-owned and deeply immutable;
  * a changed rule is represented by an added version, never by mutating a historical profile.
  */
 export const TAX_POLICY_REGISTRY: readonly TaxPolicy[] = Object.freeze([
   TAX_POLICY_2026,
+  TAX_POLICY_2027,
 ]);
 
 export type TaxPolicyResolutionErrorCode =

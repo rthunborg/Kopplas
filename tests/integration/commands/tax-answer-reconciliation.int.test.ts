@@ -25,6 +25,8 @@ import { isLocalStackReachable } from "../../support/test-env";
 import { skipUnlessStack } from "../../support/stack-gate";
 import { LOCAL_TEST_QUOTE_PDF_KEY_ID } from "../../support/quote-pdf";
 import { buildQuoteReviewProof } from "../../support/quote-review-proof";
+import { buildFreshQuoteSnapshotFromCustomerVisibleSource as captureQuote } from "@/server/commands/quotes/snapshot-build";
+import { december, january, rolloverSource } from "../../support/quote-tax-rollover";
 import { captureEditorTestIntent } from "./calculation-editor-safety-fixture";
 
 const ROOT = process.cwd();
@@ -967,6 +969,65 @@ describe("Story 10.6 — local Supabase behavior", () => {
         [firstSectionId],
       ),
     ).resolves.toBeDefined();
+  });
+
+  it("[10.6-INT-2027A][P0] validates fresh quote answers against their independent resolving dates", async (testCtx) => {
+    if (skipUnlessStack(testCtx, stackUp)) return;
+    const dec31 = "2026-12-31";
+    const jan1 = "2027-01-01";
+    for (const [capturedAt, payment, finalPayment] of [
+      [december, null, null],
+      [january, null, null],
+      [december, jan1, null],
+      [december, null, jan1],
+      [december, dec31, jan1],
+      [december, jan1, dec31],
+      [january, jan1, jan1],
+    ] as const) {
+      const source = rolloverSource(payment, finalPayment);
+      const { snapshot, quoteCaptureDate } = captureQuote(source, {
+        calculationId: source.header.id, capturedAt,
+      });
+      const answer = snapshot.taxAnswerSnapshot;
+      if (!answer) throw new Error("Missing rollover tax answer");
+      const [result] = await adminQuery<{ valid: boolean; version: string; stale: boolean }>(
+        `select public.is_story_10_6_tax_answer_matches_input($1::jsonb, $2::jsonb, $3::date) as valid,
+                public.story_10_6_tax_rule_version($1::jsonb) as version,
+                public.is_story_10_6_tax_answer_matches_input($1::jsonb, $2::jsonb, $3::date + 1) as stale`,
+        [JSON.stringify(answer), JSON.stringify(source.header.tax_input_snapshot), quoteCaptureDate],
+      );
+      expect(result).toEqual({ valid: true, version: snapshot.taxRuleVersion, stale: false });
+    }
+  });
+
+  it("[10.6-INT-2027B][P0] rejects spoofed IDs, windows, dates and values on both sides of midnight", async (testCtx) => {
+    if (skipUnlessStack(testCtx, stackUp)) return;
+    for (const capturedAt of [december, january]) {
+      const source = rolloverSource();
+      const { snapshot } = captureQuote(source, { calculationId: source.header.id, capturedAt });
+      const policy = snapshot.taxAnswerSnapshot?.vatPolicy;
+      if (!policy) throw new Error("Missing rollover VAT policy");
+      const invalid = [
+        null,
+        { ...policy, id: "SE-TAX-2099-v1" },
+        { ...policy, id: capturedAt === january ? POLICY_ID : "SE-TAX-2027-v1" },
+        { ...policy, validFrom: "2025-01-01" },
+        { ...policy, validTo: "2029-01-01" },
+        { ...policy, resolvingDate: policy.validTo },
+        { ...policy, resolvingDate: policy.validFrom.slice(0, 4) + "-02-29" },
+        { ...policy, resolvingFact: "INVOICE_DATE" },
+        { ...policy, values: { ...policy.values, vat: { standardRateBp: 2400 } } },
+        { ...policy, values: { ...policy.values, rot: { ...policy.values.rot, rateBp: 5000 } } },
+        { ...policy, values: { ...policy.values, green: { ...policy.values.green, fixedPriceEligibleShareBp: 10000 } } },
+      ];
+      const [result] = await adminQuery<{ accepted: boolean; refused: number }>(
+        `select public.is_story_10_6_tax_policy_snapshot($1::jsonb) as accepted,
+                (select count(*)::int from jsonb_array_elements($2::jsonb) as entry(value)
+                 where public.is_story_10_6_tax_policy_snapshot(entry.value) is false) as refused`,
+        [JSON.stringify(policy), JSON.stringify(invalid)],
+      );
+      expect(result).toEqual({ accepted: true, refused: invalid.length });
+    }
   });
 
   it("[10.6-INT-04B][P0] finalized V2 enforces whole-SEK claims and reverse metadata", async (testCtx) => {

@@ -357,8 +357,13 @@ test("live totals resolve the injected policy date and fail loud outside ratifie
   ], "2026-08-18");
   assert.equal(current.ok, true);
 
-  const unresolved = computeSectionTotal([
+  const january = computeSectionTotal([
     row({ unit_sell_ore: 10_000, vat_rate_bp: 2_500 }),
   ], "2027-01-01");
+  assert.deepEqual(january, current);
+
+  const unresolved = computeSectionTotal([
+    row({ unit_sell_ore: 10_000, vat_rate_bp: 2_500 }),
+  ], "2028-01-01");
   assert.deepEqual(unresolved, { ok: false, code: "TAX_POLICY_NO_MATCH" });
 });
