@@ -57,6 +57,8 @@ const files = [
   "min-w-0 space-y-3 [overflow-wrap:anywhere] [&>a]:text-text-primary [&>a]:underline-offset-4",
   "[&>section]:border-transparent [&>section]:bg-n-025",
   "[&_input[type=file]::file-selector-button]:rounded-full [&_input[type=file]::file-selector-button]:bg-n-100 [&_input[type=file]::file-selector-button]:text-ink [&_input[type=file]:hover::file-selector-button]:bg-n-200",
+  "[&_li>form:first-of-type>button]:text-ink [&_li>a]:text-ink",
+  "[&_li>form:first-of-type>button:focus-visible]:ring-ink [&_li>a:focus-visible]:ring-ink",
   "[&>section>form>button[type=submit]]:rounded-full [&>section>form>button[type=submit]]:bg-ink [&>section>form>button[type=submit]:hover]:bg-n-800",
 ].join(" ");
 
