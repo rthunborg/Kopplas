@@ -34,6 +34,8 @@ For user instructions see `docs/process/parallel-auto-bmad.md`.
 
 At every launch and resume read docs/process/mvp.md and docs/process/development-completion-policy.md. Pass both pointers to each worker and reviewer. Keep Strict coverage and independent review. Use delivery_gate.py before done or finalization. Never resume parked work implicitly.
 
+For optional UI comparison follow [Execute Agent Compare](../../../scripts/agent-compare/README.md) on protected `main` for the exact reviewed same-repository PR head. Keep `agent-fix`, provider checks and the owner's exact-head Preview OK.
+
 ## Output discipline
 Work quietly — don't pre-announce or narrate routine reads/detections; just do them. Surface only what the user needs:
 - decisions (with brief rationale);

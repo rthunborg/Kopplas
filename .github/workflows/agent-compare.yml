@@ -4,52 +4,168 @@ on:
     inputs:
       target:
         type: choice
-        description: Reviewed Preview
+        description: Synthetic comparison scenario
         required: true
         options: [crm, kalkyl]
       reviewed_main:
         type: string
-        description: Full reviewed main SHA
+        description: Full reviewed protected main SHA
+        required: true
+      pr:
+        type: string
+        description: Reviewed same-repository pull request number
+        required: true
+      candidate:
+        type: string
+        description: Full reviewed PR head SHA
         required: true
 
 permissions:
   contents: read
-  deployments: read
-  statuses: read
   pull-requests: read
-concurrency: agent-compare-preview
 jobs:
   compare:
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'rthunborg/Kopplas' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 && inputs.reviewed_main == github.sha && github.workflow_ref == 'rthunborg/Kopplas/.github/workflows/agent-compare.yml@refs/heads/main' && github.workflow_sha == github.sha
-    permissions:
-      contents: read
-      deployments: read
-      statuses: read
-      pull-requests: read
-      id-token: write
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    environment:
-      name: agent-compare-preview
-      deployment: false
-    defaults:
-      run:
-        working-directory: scripts/agent-compare
+    timeout-minutes: 45
     env:
-      COMPARE_TARGET: ${{ inputs.target }}
-      REVIEWED_MAIN: ${{ inputs.reviewed_main }}
+      NEXT_TELEMETRY_DISABLED: "1"
+      DO_NOT_TRACK: "1"
+      TARGET: ${{ inputs.target }}
+      CANDIDATE: ${{ inputs.candidate }}
     steps:
+      - name: Require a fresh dispatch from protected main
+        env:
+          ELIGIBLE: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'rthunborg/Kopplas' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 && github.workflow_ref == 'rthunborg/Kopplas/.github/workflows/agent-compare.yml@refs/heads/main' && github.workflow_sha == github.sha }}
+        run: |
+          test "$ELIGIBLE" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: /scripts/agent-compare/
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22'
-      - name: Verify the signed-out comparison deployment
+          sparse-checkout: scripts/agent-compare
+          path: packet
+      - name: Bind reviewed revisions before candidate checkout
         env:
           GH_TOKEN: ${{ github.token }}
-          COMPARE_REVIEW: ${{ vars[inputs.target == 'crm' && 'AGENT_COMPARE_CRM_REVIEW' || 'AGENT_COMPARE_KALKYL_REVIEW'] }}
-        run: node proof.mjs
+          PR: ${{ inputs.pr }}
+          REVIEWED_MAIN: ${{ inputs.reviewed_main }}
+        run: |
+          test "$(git -C packet rev-parse HEAD)" = "$GITHUB_SHA"
+          node packet/scripts/agent-compare/admit.cjs
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+          path: candidate
+      - name: Verify source and canonical reference before install
+        working-directory: candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test -z "$(git status --porcelain)"
+          test "$(git rev-parse HEAD:docs/design/claude-design/v1/handoff)" = 2b4f52d6917578682f625ee37ea733b2d5a78744
+          echo "Verifying $TARGET $CANDIDATE on $ImageOS"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.24.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: candidate/.nvmrc
+      - name: Install frozen dependencies and verify Playwright
+        timeout-minutes: 5
+        working-directory: candidate
+        run: |
+          pnpm install --frozen-lockfile
+          node -e "if(require('@playwright/test/package.json').version !== '1.61.1') process.exit(1)"
+          test "$(git rev-parse HEAD:docs/design/claude-design/v1/handoff/Verksamhetssystem.dc.html)" = 0ae91050880d2adefa921f09eced6d0fc0e23733
+          mkdir -p verification/vendor
+          cd verification/vendor
+          for pkg in react@18.3.1 react-dom@18.3.1 @babel/standalone@7.29.0; do
+            tarball=$(npm pack --silent --ignore-scripts "$pkg")
+            case "$pkg" in
+              react@*) item=umd/react.production.min.js ;;
+              react-dom@*) item=umd/react-dom.production.min.js ;;
+              *) item=babel.min.js ;;
+            esac
+            tar -xOzf "$tarball" "package/$item" > "$(basename "$item")"
+            rm "$tarball"
+          done
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.115.0
+      - name: Start pinned loopback browser
+        id: browser
+        working-directory: candidate
+        timeout-minutes: 5
+        run: node scripts/ci/browser-runtime.mjs start
+      - name: Provision empty synthetic stack
+        working-directory: candidate
+        id: stack
+        timeout-minutes: 12
+        run: |
+          test ! -e supabase/.temp/project-ref
+          docker info >/dev/null
+          test -z "$(docker ps -aq --filter name=supabase_)"
+          test -z "$(docker volume ls -q --filter name=supabase_)"
+          network=$(docker network create --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 "agent-compare-$GITHUB_RUN_ID")
+          echo "network=$network" >> "$GITHUB_OUTPUT"
+          supabase start --network-id "$network" > "$RUNNER_TEMP/stack.log" 2>&1
+          docker network inspect "$network" | jq -e '.[0].Containers | length > 0' >/dev/null
+          echo "Checking Supabase published ports"
+          docker inspect $(docker ps -q --filter name=supabase_) | jq -e '
+            [.[].NetworkSettings.Ports[][]? | .HostIp] |
+            length > 0 and all(. == "127.0.0.1" or . == "::1")'
+          echo "Checking exact ledger and seed"
+          node scripts/verify/check-local-supabase-reset.mjs
+      - name: Render paired synthetic views once
+        timeout-minutes: 14
+        working-directory: candidate
+        env:
+          E2E_PORT: "3000"
+          SUPABASE_TEST_REQUIRED: "1"
+          BOOKING_CONFLICT_ATTESTATION_KEY_ID: test_v1
+          BOOKING_CONFLICT_ATTESTATION_HMAC_SECRET: local-test-only-booking-conflict-attestation-secret-v1
+        run: |
+          packet=../packet/scripts/agent-compare
+          for file in pilot.config.ts tests/e2e/{pair.e2e.spec.ts,app.cjs,design.cjs,seal.cjs,phase.cjs,before-fixture.cjs}; do
+            test ! -e "$file" && test ! -L "$file" || exit 1
+          done
+          cp "$packet/pilot.config.ts.in" pilot.config.ts
+          cp "$packet/pair.e2e.spec.ts.in" tests/e2e/pair.e2e.spec.ts
+          cp "$packet"/{app.cjs,design.cjs,seal.cjs,phase.cjs,before-fixture.cjs} tests/e2e/
+          trap 'rm -f "$RUNNER_TEMP/pair.log" "$RUNNER_TEMP/compare-phase"' EXIT
+          rc=0
+          pnpm exec playwright test --config pilot.config.ts 'tests/e2e/pair\.e2e\.spec\.ts$' --project chromium --workers 1 --retries 0 --reporter=list --trace off > "$RUNNER_TEMP/pair.log" 2>&1 || rc=$?
+          echo "Playwright exit: $rc"
+          node tests/e2e/phase.cjs report
+          test "$rc" = 0
+          test -s "$RUNNER_TEMP/pair.bin"
+      - name: Stop owned browser
+        if: always() && steps.browser.outcome != 'skipped'
+        timeout-minutes: 2
+        working-directory: candidate
+        run: node scripts/ci/browser-runtime.mjs stop
+      - name: Stop isolated stack and verify cleanup
+        if: always() && steps.stack.outputs.network != ''
+        timeout-minutes: 3
+        working-directory: candidate
+        env:
+          NET: ${{ steps.stack.outputs.network }}
+        run: |
+          rc=0
+          supabase stop --no-backup --network-id "$NET" > "$RUNNER_TEMP/stop.log" 2>&1 || rc=$?
+          rm -f "$RUNNER_TEMP/stack.log" "$RUNNER_TEMP/stop.log"
+          if docker network inspect "$NET" >/dev/null 2>&1; then docker network rm "$NET"; fi
+          test -z "$(docker ps -aq --filter name=supabase_)"
+          test -z "$(docker volume ls -q --filter name=supabase_)"
+          docker info >/dev/null
+          test ! -e tests/e2e/.auth/fixture.json
+          test "$rc" = 0
+      - name: Upload encrypted pair only after cleanup
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-compare-${{ github.run_id }}
+          path: ${{ runner.temp }}/pair.bin
+          if-no-files-found: error
+          retention-days: 1
