@@ -1,0 +1,242 @@
+name: One-shot synthetic quote rollover validation
+on:
+  push:
+    branches: [codex/quote-rollover-db-public-20261220]
+permissions:
+  contents: read
+
+# The Coordinator owns this disposable instance, its evidence and its shutdown.
+# A completed run grants neither standing compute nor a migration assignment.
+jobs:
+  fixture:
+    if: github.event.created && github.repository_id == '1269069679' && github.event.repository.visibility == 'public' && github.event.repository.private == false && github.sha == github.event.after && github.event.before == '0000000000000000000000000000000000000000' && github.run_attempt == 1 && github.repository == 'rthunborg/Kopplas'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [clean, forward]
+    env:
+      SOURCE: d8575173ad12214ddfd520070fdc2f0ef23d6e8b
+      BASE: 47b491ba2861c1822da78b02e22542c410d45e04
+      LANE: ${{ matrix.lane }}
+      SEED: 3764665adcbcabd21e6857b311eb466d79c3244f
+      NET_NAME: quote-db-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.lane }}
+      DO_NOT_TRACK: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Bound the qualification window
+        timeout-minutes: 1
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "DEADLINE=$(( $(date +%s) + 1200 ))" >> "$GITHUB_ENV"
+          echo "resource:isolated-quote-$LANE source=$SOURCE workflow=$GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        timeout-minutes: 2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        timeout-minutes: 2
+        with:
+          version: 10.24.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        timeout-minutes: 2
+        with:
+          node-version: 22.23.2
+      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb
+        timeout-minutes: 2
+        with:
+          version: 2.115.0
+      - name: Verify protected inputs and frozen installation
+        timeout-minutes: 3
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$SOURCE"
+          test "$(git rev-parse HEAD^^)" = "$BASE"
+          test "$(git rev-parse HEAD~1^{tree})" = 59b1ed16dcacf442c8e4a937d9bf88d0400a3316
+          test "$(git rev-parse HEAD^^:supabase/migrations)" = d59597940349430e0bac615387b513b4c309ef91
+          test "$(git rev-parse HEAD^:tests/integration/commands/tax-answer-reconciliation.int.test.ts)" = 5ea58b104a8a228576253cd4cb86a21504f13a88
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/quote-rollover-db.yml vercel.json verification/quote-rollover.case)"
+          test "$(git hash-object verification/quote-rollover.case)" = 19f41602f8a3b6581b1121d4c8055ff407467634
+          cp verification/quote-rollover.case "$RUNNER_TEMP/rollover.case"
+          git switch --detach "$SOURCE"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test -z "$(git status --porcelain)"
+          test "$(git rev-parse HEAD:supabase)" = e8be1ec7a9f0d5158e3efdccdf0294b47c55ab36
+          test "$(git rev-parse HEAD:supabase/migrations)" = e97feeac722e2225b8f9939019d1166359cf17a0
+          test "$(git hash-object supabase/config.toml)" = 83df3179be2226e8ceddeb7ba3429bfa2d4943a9
+          test "$(git hash-object supabase/seed.sql)" = "$SEED"
+          test "$(git hash-object scripts/verify/check-local-supabase-reset.mjs)" = e09e5d0f89c1feeb5d4b3f7e7915208f723321b2
+          test "$(git hash-object pnpm-lock.yaml)" = 13b27b5836287115fd70914df16fa4e43fa84f9b
+          test "$(node -p 'process.versions.node.split(".")[0]')" = 22
+          test "$(pnpm --version)" = 10.24.0
+          test "$(supabase --version)" = 2.115.0
+          test ! -e supabase/.temp/project-ref
+          if compgen -G '.env*' | grep -qvE '^\.env(\.test)?\.example$'; then exit 1; fi
+          if compgen -e | grep -E '^(SUPABASE_|NEXT_PUBLIC_SUPABASE_|POSTGRES_|PGHOST|PGPASSWORD|DATABASE_URL|DOCKER_HOST|DOCKER_CONTEXT|OPENAI_API_KEY|S3_)' >/dev/null; then exit 1; fi
+          pnpm install --frozen-lockfile --ignore-scripts --reporter=silent
+          git diff --exit-code --quiet HEAD
+      - name: Isolate startup, validate ledger, seed once and verify
+        id: provision
+        run: |
+          umask 077
+          control=$(mktemp -d "$RUNNER_TEMP/$NET_NAME-control.XXXXXXXX")
+          marker="$control/verified"
+          cat > "$control/qualify.sh" <<'QUALIFY'
+          umask 077
+          lab="$RUNNER_TEMP/$NET_NAME"
+          mkdir "$lab" "$lab/home" "$lab/supabase"
+          export HOME="$lab/home"
+          src="$PWD"
+          case "$LANE" in
+            clean) origin=$SOURCE; count=128; tip=20261219211332 ;;
+            forward) origin=$BASE; count=127; tip=20261207110047 ;;
+            *) exit 1 ;;
+          esac
+          git archive "$origin" supabase/migrations supabase/templates | tar -x -C "$lab"
+          python3 -I - "$lab" <<'PY'
+          import pathlib, sys, tomllib
+          src = pathlib.Path("supabase/config.toml").read_text()
+          target = pathlib.Path(sys.argv[1]) / "supabase" / "config.toml"
+          before, section = src.split("[db.seed]\n")
+          seed, after = section.split("[db.network_restrictions]\n")
+          seed = seed.replace("enabled = true", "enabled = false").replace('sql_paths = ["./seed.sql"]', 'sql_paths = []')
+          target.write_text(before + "[db.seed]\n" + seed + "[db.network_restrictions]\n" + after)
+          expected = tomllib.loads(src)
+          expected["db"]["seed"] = {"enabled": False, "sql_paths": []}
+          actual = tomllib.loads(target.read_text())
+          if actual != expected or actual["db"]["major_version"] != 17 or not actual["local_smtp"]["enabled"]:
+              raise SystemExit("Local bootstrap configuration refused")
+          PY
+          cd "$lab"
+          test ! -e supabase/seed.sql
+          test ! -e supabase/.temp/project-ref
+          find supabase/migrations -maxdepth 1 -type f -name '*.sql' -printf '%f\n' | cut -d_ -f1 | LC_ALL=C sort > expected
+          test "$(wc -l < expected)" = "$count"
+          test "$(tail -1 expected)" = "$tip"
+          docker info >/dev/null
+          containers=$(docker ps -aq)
+          volumes=$(docker volume ls -q)
+          networks=$(docker network ls -q --filter type=custom)
+          listeners=$(ss -H -ltnu)
+          test -z "$containers$volumes$networks"
+          if grep -Eq ':(5432[0-9]|8083)\b' <<< "$listeners"; then exit 1; fi
+          network=$(docker network create --driver bridge --label "quote.owner=$NET_NAME" \
+            --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 "$NET_NAME")
+          [[ "$network" =~ ^[0-9a-f]{64}$ ]]
+          echo "network=$network" >> "$GITHUB_OUTPUT"
+          echo "Checking private bridge before unseeded boot"
+          docker network inspect "$network" | jq -e --arg owner "$NET_NAME" '
+            length == 1 and (.[0] | .Driver == "bridge" and .Name == $owner and
+            .Labels["quote.owner"] == $owner and (.Containers|length)==0 and
+            .Options["com.docker.network.bridge.host_binding_ipv4"] == "127.0.0.1")' >/dev/null
+          supabase start --network-id "$network" > /dev/null 2>&1
+          echo "Checking owned services and every published address"
+          docker network inspect "$network" | jq -e '.[0].Containers | keys | select(length>0)' > members
+          ids=$(docker ps -q --no-trunc)
+          test -n "$ids"
+          docker inspect $ids | jq -e --arg net "$network" --slurpfile members members '
+            (map(.Id)|sort)==$members[0] and
+            all(.[]; (.Name|startswith("/supabase_")) and (.Name|endswith("_kopplas")) and
+              (.NetworkSettings.Networks | map(.NetworkID)==[$net])) and
+            ([.[].NetworkSettings.Ports[][]? | .HostIp] | length>0 and all(.=="127.0.0.1" or .=="::1")) and
+            any(.[]; .Name=="/supabase_db_kopplas" and any(.NetworkSettings.Ports["5432/tcp"][]?; .HostIp=="127.0.0.1" and .HostPort=="54322")) and
+            any(.[]; .Name=="/supabase_kong_kopplas" and any(.NetworkSettings.Ports[][]?; .HostIp=="127.0.0.1" and .HostPort=="54321"))' >/dev/null
+          db=(--user postgres supabase_db_kopplas psql -X -At -v ON_ERROR_STOP=1 -U postgres -d postgres)
+          echo "Checking PostgreSQL 17, empty-start ledger and absence of seed fixtures"
+          docker exec "${db[@]}" -c 'select version from supabase_migrations.schema_migrations order by version' > actual
+          cmp -s expected actual
+          docker exec "${db[@]}" -c "select current_setting('server_version_num')::int / 10000 = 17
+            and to_regclass('test_support.forced_audit_failures') is null
+            and not exists (select 1 from vault.secrets where name='quote_pdf_attestation_test_v1')" | grep -Fxq t
+          cd "$src"
+          git diff --exit-code --quiet HEAD
+          test "$(git hash-object supabase/seed.sql)" = "$SEED"
+          echo "Applying the single pinned local seed"
+          docker exec -i "${db[@]}" --single-transaction -f - < supabase/seed.sql >/dev/null 2>&1
+          (cd "$lab" && node "$src/scripts/verify/check-local-supabase-reset.mjs" >/dev/null 2>&1)
+          echo "Initial $LANE ledger and seeded Auth verified ($count through $tip)"
+          export SUPABASE_TEST_REQUIRED=1 QUOTE_DB_LAB="$lab"
+          dir=tests/integration/commands
+          fixture="$dir/tax-answer-reconciliation.int.test.ts"
+          probe="$dir/quote-boundary-probe.int.test.ts"
+          test ! -e "$probe"
+          head -n 516 "$fixture" > "$probe"
+          cat "$RUNNER_TEMP/rollover.case" >> "$probe"
+          run_suite() {
+            local name=$1 expected=$2 report="$lab/$1.json"
+            shift 2
+            echo "Starting $name"
+            rc=0
+            node node_modules/vitest/vitest.mjs run --retry=0 --reporter=json --outputFile="$report" "$@" >/dev/null 2>&1 || rc=$?
+            test -s "$report"
+            jq -er '
+              [.numTotalTests,.numPassedTests,.numFailedTests,.numPendingTests,.numTodoTests] |
+              select(all(.[]; type=="number" and .>=0 and .<=32)) |
+              "Total/passed/failed/pending/todo " + (map(tostring) | join("/"))
+            ' "$report" 2>/dev/null
+            test "$rc" = 0
+            jq -e --argjson count "$expected" '
+              .success and .numTotalTests==$count and .numPassedTests==$count and
+              .numFailedTests==0 and .numPendingTests==0 and .numTodoTests==0 and
+              ([.testResults[].assertionResults[]] | length==$count and all(.status=="passed"))
+              ' "$report" >/dev/null
+            echo "$name $expected/$expected passed (0 skipped)"
+          }
+          run_suite "$LANE-boundary" 1 "$probe"
+          node scripts/verify/check-local-supabase-reset.mjs >/dev/null 2>&1
+          echo "Final 128-migration ledger verified"
+          run_suite reconciliation 27 "$fixture"
+          if [[ "$LANE" == clean ]]; then
+            run_suite acceptance 2 "$dir/tax-answer-acceptance-job.int.test.ts"
+            run_suite frozen-pdf 2 "$dir/generate-quote-pdf-source-of-truth.int.test.ts"
+          fi
+          git diff --exit-code --quiet HEAD
+          set -C
+          printf '%s\n' "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$GITHUB_SHA:$SOURCE:$SEED" > "$1"
+          QUALIFY
+          remaining=$(( DEADLINE - $(date +%s) ))
+          test "$remaining" -gt 10
+          test ! -e "$marker"
+          timeout -k 5s "${remaining}s" bash -euo pipefail "$control/qualify.sh" "$marker" </dev/null
+          test -f "$marker"
+          test ! -L "$marker"
+          printf '%s\n' "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$GITHUB_SHA:$SOURCE:$SEED" | cmp -s - "$marker"
+          echo "Verified $LANE tax checks, exact 128 migrations and local Auth"
+      - name: Stop owned stack and verify terminal isolation
+        if: always() && steps.provision.outcome != 'skipped'
+        timeout-minutes: 3
+        env:
+          NET: ${{ steps.provision.outputs.network }}
+        run: |
+          lab="$RUNNER_TEMP/$NET_NAME"
+          ids=$(docker network ls --no-trunc -q --filter "label=quote.owner=$NET_NAME")
+          if [[ -z "$NET" && "$ids" =~ ^[0-9a-f]{64}$ ]]; then NET="$ids"; fi
+          test -n "$NET"
+          test -z "$ids" || test "$ids" = "$NET"
+          cd "$lab"
+          export HOME="$lab/home"
+          rc=0
+          if [[ -n "$ids" ]]; then
+            timeout -k 5s 110s supabase stop --no-backup --network-id "$NET" >/dev/null 2>&1 || rc=$?
+          else
+            rc=1
+          fi
+          remaining=$(docker network ls --no-trunc -q --filter "label=quote.owner=$NET_NAME")
+          if [[ -n "$remaining" ]]; then
+            test "$remaining" = "$NET"
+            docker network inspect "$NET" | jq -e '.[0].Containers|length==0' >/dev/null
+            docker network rm "$NET" >/dev/null
+          fi
+          containers=$(docker ps -aq)
+          volumes=$(docker volume ls -q)
+          networks=$(docker network ls -q --filter type=custom)
+          listeners=$(ss -H -ltnu)
+          test -z "$containers$volumes$networks"
+          if grep -Eq ':(5432[0-9]|8083)\b' <<< "$listeners"; then exit 1; fi
+          echo "No residual stack containers, volumes, custom networks or fixture listeners. Stop exit $rc"
+          test "$rc" = 0

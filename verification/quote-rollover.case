@@ -1,0 +1,123 @@
+// Appended only to the pinned Story 10.6 fixture prelude on this ephemeral runner.
+import { constants, copyFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { buildFreshQuoteSnapshot, snapshotToPayload, linesToPayload, attachmentsToPayload } from "@/server/commands/quotes/snapshot-build";
+import type { CommandDbClient } from "@/server/commands/envelope";
+
+async function validator() {
+  const [row] = await adminQuery<{
+    metadata: Record<string, unknown>; body: string; expected: boolean;
+  }>(`
+    select to_jsonb(p) - 'prosrc' as metadata, p.prosrc as body,
+      p.provolatile='i' and not p.prosecdef and p.proconfig=array['search_path=""']
+      and has_function_privilege('authenticated', p.oid, 'execute')
+      and has_function_privilege('service_role', p.oid, 'execute')
+      and not exists (select from aclexplode(coalesce(p.proacl, acldefault('f',p.proowner)))
+                      where grantee=0 and privilege_type='EXECUTE') as expected
+      from pg_catalog.pg_proc p
+      where p.oid='public.is_story_10_6_tax_policy_snapshot(jsonb)'::regprocedure`);
+  expect(row.expected).toBe(true);
+  return row;
+}
+
+async function persisted(id: string) {
+  const [row] = await adminQuery<{ bytes: string; version: string; lines: number }>(`
+    select encode(record_send(v), 'hex') ||
+      (select coalesce(string_agg(encode(record_send(l),'hex'),'' order by id),'')
+         from public.quote_version_lines l where quote_version_id=v.id) ||
+      (select coalesce(string_agg(encode(record_send(a),'hex'),'' order by id),'')
+         from public.quote_version_attachments a where quote_version_id=v.id) as bytes,
+      v.tax_rule_version as version,
+      (select count(*)::int from public.quote_version_lines where quote_version_id=v.id) as lines
+    from public.quote_versions v where v.id=$1`, [id]);
+  expect(row.lines).toBe(1);
+  expect(row.bytes.length).toBeGreaterThan(0);
+  return row;
+}
+
+async function visibleOnlyToOwnerTenant(id: string) {
+  const foreign = await makeAuthedServerClient(fixture.adminB);
+  for (const [actor, allowed] of [[client, true], [foreign, false]] as const) {
+    const read = await actor.from("quote_versions").select("id").eq("id", id);
+    expect(read.error).toBeNull();
+    expect(read.data).toEqual(allowed ? [{ id }] : []);
+  }
+}
+
+it("rollover: validator identity, persistence, checked writes and tenant reads", { timeout: 100_000 }, async (ctx) => {
+  if (skipUnlessStack(ctx, stackUp)) return;
+  const { LANE, QUOTE_DB_LAB, RUNNER_TEMP, NET_NAME } = process.env;
+  if (!QUOTE_DB_LAB || !RUNNER_TEMP || !NET_NAME || !/^quote-db-\d+-1-(clean|forward)$/.test(NET_NAME)
+      || QUOTE_DB_LAB !== resolve(RUNNER_TEMP, NET_NAME) || !NET_NAME.endsWith("-" + LANE)
+      || process.env.SUPABASE_TEST_REQUIRED !== "1" || process.env.GITHUB_ACTIONS !== "true"
+      || existsSync(resolve(QUOTE_DB_LAB, "supabase/.temp/project-ref"))) throw new Error("Unowned fixture");
+  const source = rolloverSource();
+  const policy = captureQuote(source, { calculationId: source.header.id, capturedAt: january })
+    .snapshot.taxAnswerSnapshot?.vatPolicy;
+  expect(policy?.id).toBe("SE-TAX-2027-v1");
+  const acceptsJanuary = async () => (await adminQuery<{ valid: boolean }>(
+    "select public.is_story_10_6_tax_policy_snapshot($1::jsonb) as valid",
+    [JSON.stringify(policy)],
+  ))[0].valid;
+  const before = await validator();
+  const original = LANE === "forward" ? await createFreshV2() : null;
+  if (original) {
+    expect(await acceptsJanuary()).toBe(false);
+    const frozen = await persisted(original.versionId);
+    expect(frozen.version).toBe(POLICY_ID);
+    await visibleOnlyToOwnerTenant(original.versionId);
+    const migration = "supabase/migrations/20261219211332_quote_tax_policy_2027.sql";
+    expect(createHash("sha256").update(readFileSync(migration)).digest("hex"))
+      .toBe("23ca0ddd53a1b5991a690d07967d553445f02e737550ac842643f48b6661ceba");
+    copyFileSync(migration, resolve(QUOTE_DB_LAB, migration), constants.COPYFILE_EXCL);
+    execFileSync("supabase", ["migration", "up", "--local"], {
+      cwd: QUOTE_DB_LAB, timeout: 60_000, stdio: "ignore",
+    });
+    const after = await validator();
+    expect(after.metadata).toStrictEqual(before.metadata);
+    expect(after.body === before.body).toBe(false);
+    expect((await persisted(original.versionId)).bytes === frozen.bytes).toBe(true);
+    await visibleOnlyToOwnerTenant(original.versionId);
+  }
+  expect(await acceptsJanuary()).toBe(true);
+  const built = await buildFreshQuoteSnapshot(client as unknown as CommandDbClient, {
+    calculationId, attachmentFileIds: [], capturedAt: january,
+  });
+  expect(built.quoteCaptureDate).toBe("2027-01-01");
+  expect(built.snapshot.taxRuleVersion).toBe("SE-TAX-2027-v1");
+  const input = {
+    tenantId: fixture.tenantA.id, calculationId, capturedAt: january, customerId,
+    facilityId: null, contactId: null, snapshot: snapshotToPayload(built.snapshot),
+    lines: linesToPayload(built.snapshot) as Record<string, unknown>[],
+    attachments: attachmentsToPayload(built.snapshot) as Record<string, unknown>[],
+  };
+  // Same valid January payload for both actors. A denied attempt must leave no version.
+  const write = (actor: TestServerClient, actorUserId: string) => original
+    ? authorizeAndCreateSuccessor(actor, { ...input, actorUserId, quoteId: original.quoteId,
+        sourceQuoteVersionId: original.versionId, supersedePrior: false })
+    : authorizeAndCreateInitial(actor, { ...input, actorUserId,
+        reviewedCalculationStatus: built.reviewedCalculationStatus,
+        reviewedReadinessRows: built.reviewedReadinessRows.map(row => ({ ...row })),
+        reviewedQuoteCaptureDate: built.quoteCaptureDate });
+  const countVersions = async () => (await adminQuery<{ n: number }>(
+    "select count(*)::int as n from public.quote_versions where tenant_id in ($1, $2)",
+    [fixture.tenantA.id, fixture.tenantB.id],
+  ))[0].n;
+  const priorCount = await countVersions();
+  const denied = await write(await makeAuthedServerClient(fixture.adminB), fixture.adminB.id);
+  expect(denied.data).toBeNull();
+  expect(denied.error).not.toBeNull();
+  expect(await countVersions()).toBe(priorCount);
+  const result = await write(client, fixture.adminA.id);
+  expect(await countVersions()).toBe(priorCount + 1);
+  expect(result.error).toBeNull();
+  const created = Array.isArray(result.data) ? result.data[0] : result.data;
+  const id = (created as { quote_version_id: string }).quote_version_id;
+  expect((await persisted(id)).version).toBe("SE-TAX-2027-v1");
+  const [payload] = await adminQuery<{ exact: boolean }>(
+    "select tax_answer_snapshot=$2::jsonb and payable_ore=12500 as exact from public.quote_versions where id=$1",
+    [id, JSON.stringify(built.snapshot.taxAnswerSnapshot)]);
+  expect(payload.exact).toBe(true);
+  await visibleOnlyToOwnerTenant(id);
+});
