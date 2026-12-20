@@ -44,5 +44,5 @@ async function DocumentsContent({ filters }: { readonly filters: DocumentFilters
   });
   return <DocumentsWorkspace key={context?.ok ? `${context.data.tenantId}:${context.data.userId}` : "unavailable"} authorityIdentity={context?.ok ? `${context.data.tenantId}:${context.data.userId}` : "unavailable"} documentContext={documents.ok ? documents.data.descriptor.context ?? null : null} actions={actions} undoRows={undoRows} rows={data?.rows ?? []} initialFilters={filters} facets={data?.facets ?? { module: [], ownerType: [], purpose: [] }} total={data?.total ?? 0} nextCursor={data?.nextCursor ?? null} loadError={documents.ok ? null : documents.message}
     uploadOwnerOptions={{ customer: customers.rows.map(c => ({ id: c.id, label: c.display_name })), calculation: calculations.rows.map(c => ({ id: c.id, label: c.customer_display_name ? `${c.title} — ${c.customer_display_name}` : c.title })), job: jobs.rows.map(j => ({ id: j.id, label: j.title ?? `${j.customerDisplayName ?? "Jobb"} (${j.id.slice(0, 8)})` })) }}
-    uploadOptionsLoadError={customers.error !== null || calculations.error !== null || jobs.error !== null} />;
+    uploadOptionsLoadError={!documents.ok || customers.error !== null || calculations.error !== null || jobs.error !== null} />;
 }
