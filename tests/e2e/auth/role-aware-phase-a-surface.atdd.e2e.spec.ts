@@ -205,12 +205,12 @@ test.describe("Story 35.5 authorized responsive shell", () => {
           await expect(drawer).toHaveAttribute("aria-modal", "true");
           await assertNavOrder(drawer.getByRole("navigation", { name: "Huvudnavigation" }), expected, landing);
           // A real ordinary anchor performs navigation; no router/history shim.
-          await drawer.getByRole("link", { name: role === "montor" ? "Dashboard" : "Kunder", exact: true }).click();
+          await drawer.getByRole("link", { name: role === "montor" ? "Översikt" : "Kunder", exact: true }).click();
           await expect(drawer).toHaveCount(0);
         } else {
           await assertNavOrder(page.getByRole("navigation", { name: "Huvudnavigation" }), expected, landing);
           await page.getByRole("navigation", { name: "Huvudnavigation" })
-            .getByRole("link", { name: role === "montor" ? "Dashboard" : "Kunder", exact: true }).click();
+            .getByRole("link", { name: role === "montor" ? "Översikt" : "Kunder", exact: true }).click();
         }
         const destination = role === "montor" ? "/dashboard" : "/customers";
         await expect(page).toHaveURL(url => url.pathname === destination);

@@ -477,7 +477,8 @@ test("[P0] external follow-up selected tenant scopes Mine/all/deep links and ent
     for(const url of ["/jobs?view=mine","/jobs"]) {
       await page.goto(url);
       const rows=page.getByTestId("job-list-row");
-      const row=rows.filter({has:page.locator(`a[href="/jobs/${f.jobs.acceptedAssigned.id}"]`)});
+      const expectedHref=`/jobs/${f.jobs.acceptedAssigned.id}${url === "/jobs?view=mine" ? "?view=mine" : ""}`;
+      const row=rows.filter({has:page.locator(`a[href="${expectedHref}"]`)});
       await expect(row).toContainText(`Offert #${source.quote_number}`);
       await expect(rows.getByRole("link",{name:new RegExp(f.jobs.foreign.title)})).toHaveCount(0);
       const filter=page.getByTestId("job-filter-source-quote");await hydrated(filter);

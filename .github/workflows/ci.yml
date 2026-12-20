@@ -424,6 +424,12 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
 
+      - name: Reserve fixed fixture DB port on disposable hosted Linux
+        timeout-minutes: 1
+        env:
+          FIXTURE_PORT_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/ci/reserve-fixture-db-port.mjs
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -737,6 +743,12 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
 
+      - name: Reserve fixed fixture DB port on disposable hosted Linux
+        timeout-minutes: 1
+        env:
+          FIXTURE_PORT_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/ci/reserve-fixture-db-port.mjs
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -913,6 +925,12 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
 
+      - name: Reserve fixed fixture DB port on disposable hosted Linux
+        timeout-minutes: 1
+        env:
+          FIXTURE_PORT_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/ci/reserve-fixture-db-port.mjs
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -1053,6 +1071,12 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+
+      - name: Reserve fixed fixture DB port on disposable hosted Linux
+        timeout-minutes: 1
+        env:
+          FIXTURE_PORT_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/ci/reserve-fixture-db-port.mjs
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

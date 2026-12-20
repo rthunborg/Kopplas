@@ -72,7 +72,7 @@ export function JobEditDialog({
         type="button"
         data-testid="job-edit-open"
         onClick={() => setOpen(true)}
-        className="inline-flex w-fit items-center rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+        className="inline-flex min-h-11 w-fit items-center rounded-full lg:min-h-control-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
       >
         Redigera jobb
       </button>
@@ -114,7 +114,7 @@ export function JobEditDialog({
                 name="title"
                 data-testid="job-edit-title"
                 defaultValue={state.values.title ?? title ?? ""}
-                className="rounded-md border border-zinc-300 px-2 py-1.5"
+                className="min-h-11 rounded-control border border-border-default bg-sunken px-3 py-2 lg:min-h-control-md"
               />
             </label>
 
@@ -124,7 +124,7 @@ export function JobEditDialog({
                 name="status"
                 data-testid="job-edit-status"
                 defaultValue={state.values.status ?? status}
-                className="rounded-md border border-zinc-300 px-2 py-1.5"
+                className="min-h-11 rounded-control border border-border-default bg-sunken px-3 py-2 lg:min-h-control-md"
               >
                 {JOB_STATUSES.map((s) => (
                   <option key={s} value={s}>
@@ -141,7 +141,7 @@ export function JobEditDialog({
                 name="planned_start_date"
                 data-testid="job-edit-planned-start"
                 defaultValue={state.values.planned_start_date ?? plannedStartDate ?? ""}
-                className="rounded-md border border-zinc-300 px-2 py-1.5"
+                className="min-h-11 rounded-control border border-border-default bg-sunken px-3 py-2 lg:min-h-control-md"
               />
             </label>
 
@@ -152,7 +152,7 @@ export function JobEditDialog({
                 name="planned_end_date"
                 data-testid="job-edit-planned-end"
                 defaultValue={state.values.planned_end_date ?? plannedEndDate ?? ""}
-                className="rounded-md border border-zinc-300 px-2 py-1.5"
+                className="min-h-11 rounded-control border border-border-default bg-sunken px-3 py-2 lg:min-h-control-md"
               />
             </label>
 
@@ -161,7 +161,7 @@ export function JobEditDialog({
                 type="submit"
                 disabled={pending}
                 data-testid="job-edit-save"
-                className="inline-flex items-center rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                className="inline-flex min-h-11 items-center rounded-control bg-ink lg:min-h-control-md px-3 py-1.5 text-sm font-medium text-white hover:bg-n-800 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
               >
                 {pending ? "Sparar…" : "Spara"}
               </button>
@@ -169,7 +169,7 @@ export function JobEditDialog({
                 type="button"
                 data-testid="job-edit-cancel"
                 onClick={close}
-                className="inline-flex items-center rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                className="inline-flex min-h-11 items-center rounded-control border border-zinc-300 lg:min-h-control-md bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
               >
                 Avbryt
               </button>
