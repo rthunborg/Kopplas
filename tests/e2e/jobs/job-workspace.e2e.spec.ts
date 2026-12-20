@@ -64,9 +64,11 @@ async function signIn(page: Page, credentials: { email: string; password: string
   await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
 }
 async function selectTab(page: Page, name: TabName) {
-  const tab = page.getByRole("tab", { name, exact: true });
-  // Replaceable mobile composition: overflow retains the same accessible tab names.
-  if (!await tab.isVisible()) await page.getByRole("button", { name: "Mer", exact: true }).click();
+  // Only a mounted workspace can distinguish mobile overflow from a pending stream.
+  const views = page.getByRole("tablist", { name: "Jobbets vyer", exact: true });
+  await ready(views);
+  const tab = views.getByRole("tab", { name, exact: true });
+  if (!await tab.isVisible()) await views.getByRole("button", { name: "Mer", exact: true }).click();
   await tab.click();
   await expect(tab).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("tabpanel", { name, exact: true })).toBeVisible();
@@ -190,6 +192,67 @@ function cardAction(request: Request, jobId: string, title: string): Record<stri
       && "facility_id" in input ? input : null;
   } catch { return null; }
 }
+
+// The acceptedJob seed uses calc.id on this exact accepted version. No edit,
+// save or extra seed is needed to exercise the authorized deep link.
+test("[P0] 35.8 accepted job opens its source calculation across reload and links its exact quote version", async ({ resourcePage: page }) => {
+  const { adminA, acceptedJob, calc } = JSON.parse(await readFile(resolve("tests/e2e/.auth/fixture.json"), "utf8")) as {
+    adminA: { email: string; password: string };
+    acceptedJob: { jobId: string; quoteId: string; sentVersionId: string };
+    calc: { id: string };
+  };
+  const jobPath = `/jobs/${acceptedJob.jobId}`;
+  const quotePath = `/quotes/${acceptedJob.quoteId}/versions/${acceptedJob.sentVersionId}`;
+  await signIn(page, adminA);
+  await page.goto("/jobs");
+  await page.locator(`a[data-testid="job-row"][href="${jobPath}"]`).click();
+  await expect(page).toHaveURL(jobPath);
+  const stage = page.getByTestId("job-stage-calculation");
+  await ready(stage);
+  await stage.click();
+  const checkSelectedSource = async () => {
+    await expect(page).toHaveURL(`${jobPath}?tab=calculation`);
+    await expect(stage).toHaveAttribute("aria-current", "step");
+    const panel = page.locator('[data-testid="job-calculation-panel"]:not([hidden])');
+    await expect(panel.getByTestId("calculation-header").locator('input[name="id"]')).toHaveValue(calc.id);
+    await expect(page.getByTestId("job-stage-quote")).toHaveAttribute("href", quotePath);
+  };
+  await checkSelectedSource();
+  await page.reload();
+  await checkSelectedSource();
+
+  // Planned phases give feedback only. They must not navigate away, lose a
+  // real unsaved draft, change the selected source or submit a server action.
+  const title = page.getByTestId("job-calculation-panel").getByTestId("calculation-header").getByLabel("Titel", { exact: true });
+  await ready(title);
+  // Hydration precedes each editor's asynchronous scope lookup. Do not count
+  // those initialization requests as submissions from planned phases.
+  const editorForms = page.getByTestId("job-calculation-panel").locator("form[data-editor-ready]");
+  await expect.poll(() => editorForms.evaluateAll(forms =>
+    forms.length > 0 && forms.every(form => form.getAttribute("data-editor-ready") === "true"),
+  )).toBe(true);
+  const draft = `Osparad ${crypto.randomUUID()}`;
+  await title.fill(draft);
+  let submissions = 0;
+  const countActions = (request: Request) => {
+    if (request.method() === "POST" && request.headers()["next-action"]) submissions++;
+  };
+  page.on("request", countActions);
+  try {
+    for (const [phase, label] of [
+      ["design", "Projektering"], ["execution", "Genomförande"], ["documentation", "Dokumentering"],
+      ["summary", "Summering"], ["order-lines", "Orderrader"],
+    ]) {
+      await page.getByTestId(`job-stage-${phase}`).click();
+      const feedback = page.getByTestId("job-stage-feedback");
+      await expect(feedback).toHaveAttribute("role", "status");
+      await expect(feedback).toContainText(label);
+      await checkSelectedSource();
+      await expect(title).toHaveValue(draft);
+      expect(submissions).toBe(0);
+    }
+  } finally { page.off("request", countActions); }
+});
 
 // playwright-utils deviation: resourcePage is the project's existing guard-owned browser attachment.
 test.describe("Story 16.5 essential job workspace", () => {
@@ -344,6 +407,14 @@ test.describe("Story 16.5 essential job workspace", () => {
       await expect(page.getByRole("tab", { name: "Översikt", exact: true })).toHaveAttribute("aria-selected", "true");
       await expect(page.getByRole("tab", { name: "Filer", exact: true })).toHaveCount(0);
       await identity(page, jobId, title);
+      for (const phase of ["calculation", "quote", "design", "summary", "order-lines"]) {
+        await expect(page.getByTestId(`job-stage-${phase}`)).toHaveCount(0);
+      }
+      const stages = page.getByRole("navigation", { name: "Jobbets faser", exact: true });
+      await expect(stages.getByText(/^(Kalkyl|Offert)$/)).toHaveCount(0);
+      for (const phase of ["execution", "documentation"]) {
+        await expect(page.getByTestId(`job-stage-${phase}`)).toBeEnabled();
+      }
       const pl = page.getByTestId("job-responsible-pl");
       await expect(pl).toHaveAttribute("data-state", "assigned-name-unavailable");
       await expect(pl).toContainText(/tilldelad|utsedd/i);

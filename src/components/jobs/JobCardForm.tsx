@@ -23,7 +23,7 @@ export interface JobCardOptions {
   error: string | null;
 }
 export type JobCardInitial = Readonly<Record<string, unknown>>;
-const control = "min-h-11 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600";
+const control = "min-h-11 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink";
 
 /** Explicit consent may replace a draft; successful saves preserve the mounted form. */
 export function JobCardForm({jobId, initial = {}, options}: {jobId?:string;initial?:JobCardInitial;options:JobCardOptions}) {
@@ -192,7 +192,7 @@ function JobCardDraft({ jobId, initial = {}, freshInitial, options, confirmed, o
   // A confirmed save is locked against duplicate submit until the user changes a
   // field. Same-route refresh preserves this island, so the edit event starts the
   // next draft explicitly; unresolved attempts remain disabled and untouched.
-  return <form onSubmit={submit} onChangeCapture={requireLeave} onChange={() => { if (saved) setSaved(false); }} data-testid="job-card-form" className="flex w-full min-w-0 max-w-2xl flex-col gap-4">
+  return <form onSubmit={submit} onChangeCapture={requireLeave} onChange={() => { if (saved) setSaved(false); }} data-testid="job-card-form" className={`flex w-full min-w-0 flex-col gap-4 ${jobId ? "[&_input:not([type=checkbox])]:rounded-full [&_input:not([type=checkbox])]:bg-sunken [&_select]:rounded-full [&_select]:bg-sunken [&_button]:w-fit [&_button]:max-w-full [&_button]:rounded-full sm:[&_input:not([type=checkbox])]:min-h-9 sm:[&_select]:min-h-9 sm:[&_button]:min-h-9" : "max-w-2xl"}`}>
     {options.error && <p role="alert">Valen kunde inte läsas. Ladda om sidan för att försöka igen.</p>}
     {error && <p role="alert" data-testid="job-card-unsent" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800">Inte bekräftat sparat. {error} Dina uppgifter finns kvar.</p>}
     {conflict && <div role="alert" data-testid="job-card-stale"><p>Jobbet har ändrats sedan kortet lästes. Utkastet har inte sparats. Läs aktuella uppgifter och granska dem innan du sparar igen.</p><button type="button" data-testid="job-card-read-current" className={control} onClick={() => {
@@ -200,8 +200,8 @@ function JobCardDraft({ jobId, initial = {}, freshInitial, options, confirmed, o
     }}>Läs aktuellt jobbkort</button></div>}
     {unresolved && <button data-testid="job-card-retry" type="button" disabled={pending} onClick={() => attempt.current && void send(attempt.current)} className={control}>Försök spara igen</button>}
     {saved && <p role="status" data-testid="job-card-save-status">Jobbet är sparat.</p>}
-    <fieldset disabled={pending || unresolved || conflict || Boolean(options.error)} className="flex min-w-0 flex-col gap-4 disabled:opacity-60">
-      <legend className="mb-3 text-lg font-semibold">{jobId ? "Jobbkort" : "Nytt jobb"}</legend>
+    <fieldset disabled={pending || unresolved || conflict || Boolean(options.error)} className={jobId ? "grid min-w-0 grid-cols-1 gap-4 disabled:opacity-60 sm:grid-cols-2 [&>details]:col-span-full" : "flex min-w-0 flex-col gap-4 disabled:opacity-60"}>
+      <legend className={jobId ? "mb-3 text-section font-medium" : "mb-3 text-lg font-semibold"}>{jobId ? "Jobbkort" : "Nytt jobb"}</legend>
       <TextField name="title" label="Titel" defaultValue={value("title")} required />
       <label className="flex flex-col gap-1 text-sm">Kund<select required disabled={Boolean(jobId)} name="customer_id" className={control} value={customer} onChange={(e) => {setCustomer(e.target.value); setFacility("");}}>{choices(options.customers).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</select></label>
       <label className="flex flex-col gap-1 text-sm">Anläggning<select required name="facility_id" className={control} value={facility} onChange={(e) => setFacility(e.target.value)}>{choices(options.facilities.filter((f) => f.customerId === customer)).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</select></label>
@@ -218,7 +218,7 @@ function JobCardDraft({ jobId, initial = {}, freshInitial, options, confirmed, o
         <fieldset className="flex min-w-0 flex-col gap-2"><legend>Tillträdestider (Europe/Stockholm)</legend><label><input type="checkbox" checked={windowsKnown} onChange={(e) => setWindowsKnown(e.target.checked)} /> Tillträdestiderna är kända</label>{windowsKnown ? <>{windows.length === 0 && <p role="note" className="text-sm">Inga tillträdestider: inget tidsintervall är tillåtet. Lägg till tider eller välj okänt.</p>}{windows.map((w,i) => <div key={i} data-testid="job-access-window-row" className="flex min-w-0 flex-col gap-2 rounded-md border border-zinc-300 p-3"><label className="flex min-w-0 flex-col">Från<input type="datetime-local" required className={`${control} w-full min-w-0`} value={w.startsAt} onChange={(e) => setWindows(windows.map((old,n) => n === i ? {...old, startsAt:e.target.value} : old))} /></label><label className="flex min-w-0 flex-col">Till<input type="datetime-local" required className={`${control} w-full min-w-0`} value={w.endsAt} onChange={(e) => setWindows(windows.map((old,n) => n === i ? {...old, endsAt:e.target.value} : old))} /></label><button type="button" onClick={() => { requireLeave(); setSaved(false); setWindows(windows.filter((_,n) => n !== i)); }} className={control}>Ta bort tidsintervall {i+1}</button></div>)}<button type="button" className={control} onClick={() => { requireLeave(); setSaved(false); setWindows([...windows,{startsAt:"",endsAt:""}]); }}>Lägg till tidsintervall</button></> : <p className="text-sm">Tillträdet är okänt.</p>}</fieldset>
         <fieldset className="flex flex-col gap-2"><legend>Jobb som ska vara klara först</legend>{[...options.jobs, ...((initial.dependencyJobIds as string[] | null | undefined) ?? []).filter((id) => !options.jobs.some((j) => j.id === id)).map((id) => ({id,label:"Tidigare valt föregående jobb"}))].filter((j) => j.id !== jobId).map((j) => <label key={j.id}><input type="checkbox" name="dependency" data-testid={`job-dependency-${j.id}`} value={j.id} defaultChecked={(initial.dependencyJobIds as string[] | undefined)?.includes(j.id)} /> {j.label}</label>)}</fieldset>
       </div></details>
-      <button type="submit" data-testid="job-card-save" disabled={pending || saved || !customer || !facility} className="min-h-11 rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60">{pending ? "Sparar…" : "Spara jobb"}</button>
+      <button type="submit" data-testid="job-card-save" disabled={pending || saved || !customer || !facility} className="min-h-11 rounded-full bg-ink px-4 py-2 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-60">{pending ? "Sparar…" : "Spara jobb"}</button>
     </fieldset>
   </form>;
 }

@@ -8,7 +8,7 @@
  * shape as the customer dialog: programmatic error association, input preserved on
  * failure, focus returned to the invoking control on close.
  */
-import { useActionState, useEffect } from "react";
+import { useActionState, useEffect, useLayoutEffect, useRef } from "react";
 import { Dialog } from "./Dialog";
 import { DialogActions } from "./CustomerDialog";
 import { FormErrorSummary, TextField } from "./FormField";
@@ -29,10 +29,7 @@ export interface FacilityEditDefaults {
 
 export function FacilityDialog({
   open,
-  onClose,
-  mode,
-  customerId,
-  defaults,
+  ...props
 }: {
   readonly open: boolean;
   readonly onClose: () => void;
@@ -40,23 +37,13 @@ export function FacilityDialog({
   readonly customerId: string;
   readonly defaults?: FacilityEditDefaults;
 }) {
-  // Keyed remount on open gives a clean action state each time (no stale prior-submit
-  // errors) without a reset-on-open effect.
-  const bodyKey = `${open ? "open" : "closed"}:${defaults?.id ?? "new"}`;
+  if (!open) return null;
+  // Keep the action and its busy state local to this open record.
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title={mode === "create" ? "Ny anläggning" : "Redigera anläggning"}
-    >
-      <FacilityDialogBody
-        key={bodyKey}
-        onClose={onClose}
-        mode={mode}
-        customerId={customerId}
-        defaults={defaults}
-      />
-    </Dialog>
+    <FacilityDialogBody
+      key={`${props.customerId}:${props.mode}:${props.defaults?.id ?? "new"}`}
+      {...props}
+    />
   );
 }
 
@@ -73,6 +60,11 @@ function FacilityDialogBody({
 }) {
   const action = mode === "create" ? createFacilityAction : updateFacilityAction;
   const [state, formAction, pending] = useActionState(action, CRM_ACTION_INITIAL);
+  // A second submit can arrive before React renders the disabled controls.
+  const inFlight = useRef(false);
+  useLayoutEffect(() => {
+    if (!pending && state.status === "error") inFlight.current = false;
+  }, [pending, state]);
 
   // Initial focus is owned by the shared `Dialog` (it focuses the first CONTENT field
   // on open); the body must NOT also focus, which would race the parent effect.
@@ -83,9 +75,18 @@ function FacilityDialogBody({
   const v = (field: string, fallback: string | null | undefined): string =>
     state.values[field] ?? fallback ?? "";
 
-  return (
-    <form action={formAction} className="flex flex-col gap-4" noValidate>
-      <FormErrorSummary message={state.formError} />
+  const form = (
+    <form
+      action={formAction}
+      onSubmit={(event) => {
+        if (pending || inFlight.current) event.preventDefault();
+        else inFlight.current = true;
+      }}
+      className="flex min-w-0 flex-col gap-6"
+      aria-busy={pending}
+      noValidate
+    >
+      <FormErrorSummary message={state.formError} fieldErrors={state.fieldErrors} />
       {/* customer_id is required by createFacility; on edit it is forwarded for
           revalidation targeting (the command keys off the facility id). */}
       <input type="hidden" name="customer_id" value={customerId} />
@@ -93,32 +94,50 @@ function FacilityDialogBody({
         <input type="hidden" name="id" value={defaults.id} />
       )}
 
-      <TextField
-        name="name"
-        label="Namn"
-        required
-        defaultValue={v("name", defaults?.name)}
-        error={state.fieldErrors.name}
-      />
-      <TextField
-        name="address_line1"
-        label="Adress"
-        defaultValue={v("address_line1", defaults?.address_line1)}
-      />
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <fieldset className="min-w-0 space-y-4">
+        <legend className="mb-3 text-section font-medium text-text-primary">Anläggningsuppgifter</legend>
         <TextField
-          name="postal_code"
-          label="Postnummer"
-          defaultValue={v("postal_code", defaults?.postal_code)}
+          name="name"
+          label="Namn"
+          required
+          defaultValue={v("name", defaults?.name)}
+          error={state.fieldErrors.name}
         />
+      </fieldset>
+      <fieldset className="min-w-0 space-y-4 border-t border-border-subtle pt-4">
+        <legend className="text-section font-medium text-text-primary">Adress</legend>
         <TextField
-          name="city"
-          label="Ort"
-          defaultValue={v("city", defaults?.city)}
+          name="address_line1"
+          label="Adress"
+          defaultValue={v("address_line1", defaults?.address_line1)}
         />
-      </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <TextField
+            name="postal_code"
+            label="Postnummer"
+            defaultValue={v("postal_code", defaults?.postal_code)}
+          />
+          <TextField
+            name="city"
+            label="Ort"
+            defaultValue={v("city", defaults?.city)}
+          />
+        </div>
+      </fieldset>
 
       <DialogActions onClose={onClose} pending={pending} />
     </form>
+  );
+
+  return (
+    <Dialog
+      open
+      busy={pending}
+      onClose={onClose}
+      title={mode === "create" ? "Ny anläggning" : "Redigera anläggning"}
+      variant="sheet"
+    >
+      {form}
+    </Dialog>
   );
 }

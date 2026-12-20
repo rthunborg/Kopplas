@@ -36,21 +36,19 @@ function formatDate(iso: string | null): string {
 
 export function JobDetailView({
   detail,
+  versionHref,
   cardOptions,
   members,
   membersError,
 }: {
   readonly detail: JobDetail;
+  readonly versionHref: string | null;
   readonly cardOptions?: JobCardOptions;
   readonly members?: JobMembersProjection;
   readonly membersError?: string;
 }) {
   const canEdit = detail.entitlement?.canEdit ?? true;
   const protectedMoney = detail.entitlement?.protectedMoney ?? true;
-  const versionHref =
-    detail.quoteId && detail.quoteVersionId
-      ? `/quotes/${detail.quoteId}/versions/${detail.quoteVersionId}`
-      : null;
   // STANDALONE job (owner decision 2026-07-14): both source refs NULL — no acceptance/commitment
   // exists, so the source-traceability block is replaced by a plain origin note (never a
   // fabricated 0 kr commitment).
@@ -60,16 +58,16 @@ export function JobDetailView({
     <section
       data-testid="job-detail"
       aria-labelledby="job-detail-heading"
-      className="flex min-w-0 flex-col gap-6"
+      className="flex min-w-0 flex-col gap-4"
     >
       {members && <JobMembersPanel jobId={detail.id} initial={members} />}
       {membersError && <section role="alert" data-testid="job-members-read-failed" className="rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-800">
         <p>{membersError}</p><JobWorkspaceRetry>Hämta medlemmar igen</JobWorkspaceRetry>
       </section>}
       {!protectedMoney && <p role="note" data-testid="job-economy-entitlement" className="text-sm text-zinc-600">Ekonomiska uppgifter är inte tillgängliga</p>}
-      {detail.card && <section data-testid="job-operational-card" className="rounded-lg border border-zinc-200 bg-white p-4 text-sm">
-        <h2 className="mb-3 font-semibold">Jobbkort</h2>
-        <dl className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+      {detail.card && <section data-testid="job-operational-card" className="rounded-card bg-card p-5 text-sm">
+        <h2 className="mb-3 text-section font-medium">Jobbkort</h2>
+        <dl className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 xl:grid-cols-3 [&_dt]:text-micro [&_dt]:uppercase [&_dt]:tracking-wide [&_dd]:mt-1">
           {Object.entries({
             "Anläggning": detail.facilityName,
             "Kontakt": detail.contactName,
@@ -98,9 +96,9 @@ export function JobDetailView({
         <div
           data-testid="job-standalone-origin"
           role="note"
-          className="rounded-lg border border-zinc-200 bg-white p-4 text-sm text-zinc-700"
+          className="rounded-card bg-card p-5 text-sm text-zinc-700"
         >
-          <h2 className="mb-1 text-lg font-semibold text-zinc-900">
+          <h2 className="mb-1 text-section font-medium text-text-primary">
             Ursprung och åtagande
           </h2>
           <p>
@@ -111,11 +109,11 @@ export function JobDetailView({
       ) : (
       <div
         data-testid="job-source-traceability"
-        className="flex flex-col gap-4 rounded-lg border border-zinc-200 bg-white p-4"
+        className="flex flex-col gap-4 rounded-card bg-card p-5"
       >
-        <h2 className="text-lg font-semibold text-zinc-900">Ursprung och åtagande</h2>
+        <h2 className="text-section font-medium text-text-primary">Ursprung och åtagande</h2>
 
-        <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+        <dl className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-4 text-ds-13 sm:grid-cols-2 xl:grid-cols-4 [&_dt]:text-micro [&_dt]:uppercase [&_dt]:tracking-wide [&_dd]:break-words">
           {/* Source quote version — a LINK to the version (display-only ref). */}
           <div className="flex flex-col gap-1">
             <dt className="text-zinc-600">Källoffert (version):</dt>
@@ -124,7 +122,7 @@ export function JobDetailView({
                 <Link
                   href={versionHref}
                   data-testid="job-source-quote-version"
-                  className="font-medium text-blue-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                  className="font-medium text-text-primary underline decoration-border-default underline-offset-4 hover:decoration-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
                 >
                   {detail.quoteNumber
                     ? `Offert #${detail.quoteNumber}`
@@ -232,7 +230,7 @@ export function JobDetailView({
       ))}
 
       {/* ── ALLOWED-EDIT AFFORDANCE (AC4) — title / status / planned dates ONLY ── */}
-      {canEdit && <div className="rounded-lg border border-zinc-200 bg-white p-4">
+      {canEdit && <div className="rounded-card bg-card p-5">
         <h2 className="mb-2 text-sm font-semibold text-zinc-900">Redigera</h2>
         <JobEditDialog
           jobId={detail.id}
@@ -242,7 +240,7 @@ export function JobDetailView({
           plannedEndDate={detail.plannedEndDate}
         />
       </div>}
-      {canEdit && cardOptions && <section className="rounded-lg border border-zinc-200 bg-white p-4"><JobCardForm key={detail.id} jobId={detail.id} options={cardOptions} initial={{ ...detail.card, type: detail.type ?? "order", title: detail.title, customer_id: detail.customerId, planned_start_date: detail.plannedStartDate, planned_end_date: detail.plannedEndDate }} /></section>}
+      {canEdit && cardOptions && <section className="rounded-card bg-card p-5"><JobCardForm key={detail.id} jobId={detail.id} options={cardOptions} initial={{ ...detail.card, type: detail.type ?? "order", title: detail.title, customer_id: detail.customerId, planned_start_date: detail.plannedStartDate, planned_end_date: detail.plannedEndDate }} /></section>}
 
     </section>
   );
