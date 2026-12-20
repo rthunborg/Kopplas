@@ -4,10 +4,16 @@ import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 
-const PORT = 54322;
+const DB_PORT = 54322, MAILPIT_PORT = 54324;
 const KEY = 'net.ipv4.ip_local_reserved_ports';
 const FILE = '/proc/sys/net/ipv4/ip_local_reserved_ports';
-const JOBS = new Set(['db', 'recovery-storage-loader', 'e2e', 'dashboard-e2e']);
+// Match the fixed Supabase config. Recovery starts with --exclude mailpit.
+const JOB_PORTS = new Map([
+  ['db', [DB_PORT, MAILPIT_PORT]],
+  ['recovery-storage-loader', [DB_PORT]],
+  ['e2e', [DB_PORT, MAILPIT_PORT]],
+  ['dashboard-e2e', [DB_PORT, MAILPIT_PORT]],
+]);
 class Refused extends Error {}
 const refuse = code => { throw new Refused(code); };
 
@@ -40,7 +46,7 @@ export function serializeReservations(values) {
 function binding(env, platform) {
   if (platform !== 'linux' || env.GITHUB_ACTIONS !== 'true' || env.CI !== 'true' ||
       env.RUNNER_OS !== 'Linux' || env.RUNNER_ENVIRONMENT !== 'github-hosted' ||
-      env.GITHUB_REPOSITORY !== 'rthunborg/Kopplas' || !JOBS.has(env.GITHUB_JOB) ||
+      env.GITHUB_REPOSITORY !== 'rthunborg/Kopplas' || !JOB_PORTS.has(env.GITHUB_JOB) ||
       !/^[1-9][0-9]{0,19}$/.test(env.GITHUB_RUN_ID ?? '') ||
       !/^[1-9][0-9]{0,9}$/.test(env.GITHUB_RUN_ATTEMPT ?? '') ||
       !/^[0-9a-f]{40}$/.test(env.FIXTURE_PORT_SOURCE ?? '')) refuse('RUNNER_REFUSED');
@@ -50,7 +56,7 @@ function binding(env, platform) {
 
 /** All OS effects are supplied by the adapter. Tests must inject inert ports. */
 export async function reserveFixturePort(env, platform, ports) {
-  let bound=null, changed=false;
+  let bound=null, changed=false, occupiedPort;
   const command = async (file,args) => {
     const result = await ports.command(file,args);
     if (!result || result.code !== 0 || typeof result.stdout !== 'string' ||
@@ -61,13 +67,20 @@ export async function reserveFixturePort(env, platform, ports) {
   const unoccupied = async () => {
     // All TCP states, not just LISTEN: an outbound/TIME_WAIT socket can collide.
     // An empty result is a bounded observation, never host ownership certification.
-    if ((await command('/usr/bin/ss',['-H','-tan','( sport = :54322 )'])).trim()) refuse('PORT_OCCUPIED');
-    if ((await command('/usr/bin/docker',['container','ls','--all','--filter','publish=54322','--format','{{.ID}}'])).trim()) refuse('PORT_OCCUPIED');
+    for (const port of JOB_PORTS.get(bound.job)) {
+      if ((await command('/usr/bin/ss',['-H','-tan','( sport = :'+port+' )'])).trim() ||
+          (await command('/usr/bin/docker',['container','ls','--all','--filter','publish='+port,'--format','{{.ID}}'])).trim()) {
+        occupiedPort=port;
+        refuse('PORT_OCCUPIED');
+      }
+    }
   };
   try {
     bound=binding(env,platform);
     const original=serializeReservations(parseReservations(await ports.read(FILE)));
-    const wanted=parseReservations(original); wanted.add(PORT);
+    const required=JOB_PORTS.get(bound.job);
+    const wanted=parseReservations(original);
+    for (const port of required) wanted.add(port);
     const expected=serializeReservations(wanted);
     await unoccupied();
     if (serializeReservations(parseReservations(await ports.read(FILE))) !== original) refuse('RESERVATIONS_CHANGED');
@@ -79,11 +92,12 @@ export async function reserveFixturePort(env, platform, ports) {
     }
     if (serializeReservations(parseReservations(await ports.read(FILE))) !== expected) refuse('READBACK_MISMATCH');
     await unoccupied();
-    return {schemaVersion:1,...bound,port:PORT,status:changed?'RESERVED':'ALREADY_RESERVED',
+    return {schemaVersion:1,...bound,port:DB_PORT,ports:[...required],status:changed?'RESERVED':'ALREADY_RESERVED',
       existingReservationsPreserved:true,ownership:'UNVERIFIED'};
   } catch (error) {
     // No raw command output, addresses, environment or error detail is emitted.
-    return {schemaVersion:1,...(bound??{}),port:PORT,status:'REFUSED',
+    return {schemaVersion:1,...(bound??{}),port:DB_PORT,status:'REFUSED',
+      ...(occupiedPort ? {occupiedPort} : {}),
       reason:error instanceof Refused?error.message:'OPERATION_UNAVAILABLE',
       mutation:changed?'APPLIED_UNQUALIFIED':'NOT_CONFIRMED',ownership:'UNVERIFIED'};
   }
