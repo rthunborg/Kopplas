@@ -26,8 +26,10 @@ import { expectActiveAdminNavigation } from "../support/active-admin-navigation"
 
 interface CalcFixture {
   readonly adminA: { readonly email: string; readonly password: string };
+  readonly tenantA: { readonly id: string };
   readonly calc: {
     readonly id: string;
+    readonly customerId: string;
     readonly title: string;
     readonly sectionId: string;
     readonly rowIds: readonly string[];
@@ -184,7 +186,7 @@ test.describe("Calculation editor UX (Story 5.2 E2E)", () => {
     await expect(page.getByTestId("calculation-not-found")).toBeVisible();
   });
 
-  test("5.2-E2E-06 (AC2): sections can be REORDERED via move-up (server-owned reorder)", async ({
+  test("5.2-E2E-06 (AC2): sections can be REORDERED via the position control (server-owned reorder)", async ({
     page,
   }) => {
     await signIn(page, fixture.adminA.email, fixture.adminA.password);
@@ -204,12 +206,8 @@ test.describe("Calculation editor UX (Story 5.2 E2E)", () => {
       .filter({ hasText: secondTitle });
     await expect(secondSection).toBeVisible();
 
-    // The first section's move-up is always disabled (it is already first).
-    await expect(page.getByTestId("section-move-up").first()).toBeDisabled();
-
     // Read identities from each existing section's rename form, in server-projected order.
-    // Its parent wrapper also owns that section's move-up form; NEXT ordered_section_ids
-    // is deliberately not used as evidence of the current order.
+    // NEXT ordered_section_ids is deliberately not used as evidence of the current order.
     const editors = page.getByTestId("section-editor");
     const readSectionOrder = () => editors.evaluateAll((sections) =>
       sections.map((section) =>
@@ -227,11 +225,30 @@ test.describe("Calculation editor UX (Story 5.2 E2E)", () => {
     expect(startingOrder.filter((id) => id === targetId)).toHaveLength(1);
     const intendedMoves = startingOrder.indexOf(targetId);
     expect(intendedMoves).toBeGreaterThan(0);
-    const reorderForms = page.getByTestId("section-move-up").locator("xpath=ancestor::form[1]");
+    const positioning = async (index: number) => {
+      const grip = editors.nth(index).getByTestId("section-grip");
+      await expect(grip.locator("xpath=ancestor::form[1]")).toHaveAttribute("data-editor-ready", "true");
+      await expect(grip).toBeEnabled();
+      await grip.press("Enter");
+      const dialog = page.getByRole("dialog", { name: `Flytta sektion ${index + 1}`, exact: true });
+      await expect(dialog.getByTestId("section-position")).toHaveValue(String(index + 1));
+      await expect(dialog.getByTestId("section-move-confirm")).toBeDisabled();
+      return dialog;
+    };
+    const expectFirstBoundary = async () => {
+      const dialog = await positioning(0);
+      // No position before one, and no submission for the current position.
+      await expect(dialog.getByTestId("section-position").locator("option"))
+        .toHaveText(startingOrder.map((_, index) => String(index + 1)));
+      await dialog.getByTestId("section-move-cancel").click();
+      await expect(dialog).toHaveCount(0);
+    };
+    await expectFirstBoundary();
+    const editor = page.getByTestId("calculation-editor");
     const expectNoReorderRecovery = async () => {
       await expect(page.getByTestId("section-reorder-error")).toHaveCount(0);
-      await expect(reorderForms.getByRole("button", { name: "Kontrollera resultat", exact: true })).toHaveCount(0);
-      await expect(reorderForms.getByRole("button", { name: "Försök samma åtgärd igen", exact: true })).toHaveCount(0);
+      await expect(editor.getByRole("button", { name: "Kontrollera resultat", exact: true })).toHaveCount(0);
+      await expect(editor.getByRole("button", { name: "Försök samma åtgärd igen", exact: true })).toHaveCount(0);
     };
 
     let confirmedOrder = startingOrder;
@@ -243,9 +260,9 @@ test.describe("Calculation editor UX (Story 5.2 E2E)", () => {
       expect(index).toBe(intendedMoves - step);
       const expectedOrder = [...currentOrder];
       [expectedOrder[index - 1], expectedOrder[index]] = [expectedOrder[index], expectedOrder[index - 1]];
-      const moveUp = editors.nth(index).locator("xpath=..").getByTestId("section-move-up");
-      await expect(moveUp.locator("xpath=ancestor::form[1]")).toHaveAttribute("data-editor-ready", "true");
-      await moveUp.click();
+      const dialog = await positioning(index);
+      await dialog.getByTestId("section-position").selectOption(String(index));
+      await dialog.getByTestId("section-move-confirm").click();
       // Poll reads only: exactly one adjacent server-projected swap must finish before another click.
       await expect.poll(async () => {
         const order = await readSectionOrder();
@@ -257,8 +274,98 @@ test.describe("Calculation editor UX (Story 5.2 E2E)", () => {
     await expect(
       page.getByTestId("section-editor").first(),
     ).toContainText(secondTitle);
-    // Now first → the move-up at index 0 is disabled.
-    await expect(page.getByTestId("section-move-up").first()).toBeDisabled();
+    await expectFirstBoundary();
+    await page.reload();
+    await expect.poll(readSectionOrder).toEqual(confirmedOrder);
+  });
+
+  test("[P0] 35.8 row grip and keyboard persist exact sibling order without saving a price draft", async ({ page }) => {
+    // Private to this test and covered by the seeded tenant's existing teardown.
+    // Only arrangement uses the local factories. Both writes use the real editor.
+    const { adminInsertCalculation, adminInsertSection, adminInsertRow } = await import("../../factories/tenants/calculations");
+    const { closeAdminPool } = await import("../../factories/admin-sql");
+    const seed = async () => {
+      const tenant_id = fixture.tenantA.id;
+      const calculation_id = await adminInsertCalculation({
+        tenant_id, customer_id: fixture.calc.customerId, title: `Ordning ${crypto.randomUUID()}`,
+      });
+      const section_id = await adminInsertSection({ tenant_id, calculation_id });
+      const first = await adminInsertRow({ tenant_id, section_id, quantity: 2, unit_sell_ore: 85000, sort_order: 0 });
+      const second = await adminInsertRow({ tenant_id, section_id, quantity: 1, unit_sell_ore: 50000, sort_order: 1 });
+      return { first, second, url: `/calculations/${calculation_id}` };
+    };
+    const { first, second, url } = await seed().finally(closeAdminPool);
+    await page.setViewportSize({ width: 1440, height: 1800 });
+    await signIn(page, fixture.adminA.email, fixture.adminA.password);
+    await page.goto(url);
+    const grips = page.getByTestId("row-grip");
+    const price = (reader: Page, id: string) => reader.getByTestId("row-edit-form")
+      .filter({ has: reader.locator(`input[name="id"][value="${id}"]`) }).getByLabel("Pris (kr)", { exact: true });
+    const checkOrder = async (reader: Page, expected: string[]) => {
+      await expect.poll(() => reader.getByTestId("row-edit-form").locator('input[name="id"]')
+        .evaluateAll(inputs => inputs.map(input => (input as HTMLInputElement).value))).toEqual(expected);
+      await expect(reader.getByTestId("row-grip").first().locator("xpath=ancestor::form[1]"))
+        .toHaveAttribute("data-editor-protected", "false");
+      await expect(reader.getByTestId("section-lifecycle-error")).toHaveCount(0);
+      const summary = reader.getByTestId("totals-summary").first();
+      await expect(summary.getByTestId("summary-net")).toContainText("2200,00");
+      await expect(summary.getByTestId("summary-vat")).toContainText("550,00");
+      await expect(summary.getByTestId("summary-gross")).toContainText("2750,00");
+    };
+    await checkOrder(page, [first, second]);
+    await expect(grips.first().locator("xpath=ancestor::form[1]")).toHaveAttribute("data-editor-ready", "true");
+    await expect(grips.first()).toBeEnabled();
+    await grips.first().press("Space");
+    const dialog = page.getByRole("dialog", { name: "Flytta rad 1", exact: true });
+    const position = dialog.getByTestId("row-position");
+    await expect(position).toHaveValue("1");
+    await expect(dialog.getByTestId("row-move-confirm")).toBeDisabled();
+    await position.press("End");
+    await expect(position).toHaveValue("2");
+    await position.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(grips.first()).toBeFocused();
+    await checkOrder(page, [first, second]);
+
+    // Exercise pointer capture with actual grip positions and a same-row
+    // invalid drop before the one valid drop onto the second sibling.
+    await grips.first().scrollIntoViewIfNeeded();
+    await grips.last().scrollIntoViewIfNeeded();
+    const drag = async (ontoSecond: boolean) => {
+      const start = await grips.first().boundingBox(), end = await grips.last().boundingBox();
+      if (!start || !end) throw new Error("Both row grips must be reachable");
+      const x = start.x + start.width / 2, y = start.y + start.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      try {
+        await page.mouse.move(ontoSecond ? end.x + end.width / 2 : x + 8, ontoSecond ? end.y + end.height / 2 : y, { steps: 6 });
+      } finally { await page.mouse.up(); }
+    };
+    await drag(false);
+    await checkOrder(page, [first, second]);
+    await drag(true);
+    await checkOrder(page, [second, first]);
+    await page.reload();
+    await checkOrder(page, [second, first]);
+
+    // Move the second row to position one by keyboard while its sibling
+    // holds a different unsaved price. A fresh reader must see only the move.
+    await expect(grips.last().locator("xpath=ancestor::form[1]")).toHaveAttribute("data-editor-ready", "true");
+    await price(page, second).fill("777,00");
+    await grips.last().press("Enter");
+    const move = page.getByRole("dialog", { name: "Flytta rad 2", exact: true });
+    await move.getByTestId("row-position").press("Home");
+    await expect(move.getByTestId("row-position")).toHaveValue("1");
+    await move.getByTestId("row-move-confirm").press("Enter");
+    await checkOrder(page, [first, second]);
+    await expect(price(page, second)).toHaveValue("777,00");
+    const observer = await page.context().newPage();
+    try {
+      await observer.goto(url);
+      await checkOrder(observer, [first, second]);
+      await expect(price(observer, first)).toHaveValue("850,00");
+      await expect(price(observer, second)).toHaveValue("500,00");
+    } finally { await observer.close(); }
   });
 
   test("AC2: a new section can be added and a row created (round-trips through the command)", async ({

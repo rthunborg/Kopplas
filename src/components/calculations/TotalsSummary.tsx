@@ -21,7 +21,7 @@ export function TotalsSummary({
 }: {
   readonly total: SectionTotal;
   readonly view: VatDisplayView;
-  /** True → render as an inline block (narrow viewport) rather than a sticky side panel. */
+  /** True for the narrow summary below the workspace. */
   readonly inline?: boolean;
 }) {
   return (
@@ -29,33 +29,30 @@ export function TotalsSummary({
       data-testid="totals-summary"
       data-inline={inline ? "true" : "false"}
       aria-label="Summering"
-      className={[
-        "flex flex-col gap-3 rounded-lg border border-zinc-200 bg-white p-4",
-        inline ? "" : "lg:sticky lg:top-6",
-      ].join(" ")}
+      className="flex min-w-0 flex-col gap-3"
     >
-      <h2 className="text-sm font-semibold text-zinc-900">Summering</h2>
-      <dl className="flex flex-col gap-2 text-sm">
-        <div className="flex items-center justify-between">
-          <dt className="text-zinc-600">Netto (exkl. moms)</dt>
-          <dd data-testid="summary-net" className="font-medium text-zinc-900">
+      <h2 className="text-section font-medium text-text-primary">Summering</h2>
+      <dl className="grid min-w-0 grid-cols-1 rounded-sheet bg-card tabular-nums sm:grid-cols-3">
+        <div className="min-w-0 px-[22px] py-5">
+          <dt className="text-micro uppercase text-text-tertiary">Netto (exkl. moms)</dt>
+          <dd data-testid="summary-net" className="mt-1.5 text-ds-24 leading-tight font-semibold tracking-[-0.025em] text-text-primary [overflow-wrap:anywhere]">
             {oreToKronorString(total.netOre)} kr
           </dd>
         </div>
-        <div className="flex items-center justify-between">
-          <dt className="text-zinc-600">Moms</dt>
-          <dd data-testid="summary-vat" className="font-medium text-zinc-900">
+        <div className="min-w-0 px-[22px] py-5">
+          <dt className="text-micro uppercase text-text-tertiary">Moms</dt>
+          <dd data-testid="summary-vat" className="mt-1.5 text-ds-24 leading-tight font-medium tracking-[-0.025em] text-text-primary [overflow-wrap:anywhere]">
             {oreToKronorString(total.vatOre)} kr
           </dd>
         </div>
-        <div className="flex items-center justify-between border-t border-zinc-200 pt-2">
-          <dt className="text-zinc-900">Totalt (inkl. moms)</dt>
-          <dd data-testid="summary-gross" className="font-semibold text-zinc-900">
+        <div className="min-w-0 px-[22px] py-5">
+          <dt className="text-micro uppercase text-text-tertiary">Totalt (inkl. moms)</dt>
+          <dd data-testid="summary-gross" className="mt-1.5 text-ds-24 leading-tight font-semibold tracking-[-0.025em] text-text-primary [overflow-wrap:anywhere]">
             {oreToKronorString(total.grossOre)} kr
           </dd>
         </div>
       </dl>
-      <p className="text-xs text-zinc-500">
+      <p className="text-caption text-text-tertiary">
         Belopp beräknas radvis och avrundas till hela öre av kalkylmotorn. Standardvy:{" "}
         {view.posture === "company_excl"
           ? "exkl. moms"

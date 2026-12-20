@@ -53,7 +53,7 @@ export function JobEvidenceLink({
             <button
               type="submit"
               disabled={pending}
-              className="inline-flex w-fit items-center rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-zinc-50 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              className="inline-flex min-h-control-lg w-fit items-center rounded-full border border-border-strong bg-card px-3 py-1 text-ds-13 lg:min-h-control-md font-medium text-ink hover:bg-zinc-50 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
             >
               {pending ? "Öppnar…" : "Öppna bevis"}
             </button>
@@ -63,7 +63,7 @@ export function JobEvidenceLink({
               href={state.signedUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-blue-700 underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              className="text-ink underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
             >
               Visa bevisfil (tidsbegränsad länk)
             </a>

@@ -42,8 +42,8 @@ type Lane = {
   attempt: Attempt | null;
 };
 const emptyLane: Lane = { pending: false, error: null, saved: false, recovery: null, attempt: null };
-const control = "min-h-11 w-full min-w-0 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60";
-const primary = "min-h-11 rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60";
+const control = "min-h-11 min-w-0 max-w-full rounded-full border border-transparent bg-sunken px-3 py-1 text-ds-13 text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-60 lg:min-h-control-md";
+const primary = "min-h-11 w-fit max-w-full rounded-full border border-border-strong bg-card px-3 py-1 text-ds-13 font-medium text-text-primary hover:bg-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-60 lg:min-h-control-md";
 const mutations = { assign: assignJobMemberAction, remove: removeJobMemberAction, lead: setJobLeadAction, dates: updateJobPlanDatesAction };
 
 /** Server projections supply all authority. A lane retains its immutable submission
@@ -169,25 +169,25 @@ export function JobMembersPanel({ jobId, initial }: { jobId: string; initial: Jo
     submit("dates", { planned_start_date: start || null, planned_end_date: end || null }, "dates");
   }
 
-  return <section data-testid="job-members-panel" aria-label="Jobbets medlemmar och planering" className="flex min-w-0 flex-col gap-6 rounded-lg border border-zinc-200 bg-white p-4">
-    <div className="flex min-w-0 flex-col gap-4" aria-busy={crew.pending}>
-      <h2 className="text-lg font-semibold text-zinc-900">Medlemmar och arbetsledare</h2>
+  return <section data-testid="job-members-panel" aria-label="Jobbets medlemmar och planering" className={`grid min-w-0 grid-cols-1 items-start gap-4 text-ds-13 ${projection.canUpdatePlannedDates ? "lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" : ""}`}>
+    <div className="flex min-w-0 flex-col gap-4 rounded-card bg-card p-5" aria-busy={crew.pending}>
+      <h2 className="text-section font-medium text-text-primary">Medlemmar och arbetsledare</h2>
       {projection.members.length === 0 ? <p className="text-sm text-zinc-600">Inga medlemmar ännu.</p> : <ul className="flex min-w-0 flex-col gap-3">
-        {projection.members.map((member) => <li key={member.id} data-testid={`job-member-${member.personProfileId}`} className="flex min-w-0 flex-col gap-2 rounded-md border border-zinc-200 p-3 sm:flex-row sm:items-center sm:justify-between">
+        {projection.members.map((member) => <li key={member.id} data-testid={`job-member-${member.personProfileId}`} className="flex min-w-0 flex-col gap-2 rounded-control bg-sunken px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0"><p className="break-words font-medium text-zinc-900">{member.label}</p><p className="text-sm text-zinc-600">{member.designation === "arbetsledare" ? "Arbetsledare" : "Medlem"}</p></div>
           {projection.canManageCrew && (member.designation !== "arbetsledare" || projection.canSetLead) && <button type="button" className={control} disabled={busy || Boolean(crew.recovery)} onClick={() => submit("remove", { personProfileId: member.personProfileId }, "crew")}>Ta bort medlem</button>}
         </li>)}
       </ul>}
-      {projection.canManageCrew && <div className="flex min-w-0 flex-col gap-2">
-        <label className="flex min-w-0 flex-col gap-1 text-sm">Lägg till person<select className={control} value={person} disabled={busy} onChange={(event) => { setFields((old) => ({...old, person: editJobMemberField(old.person, event.target.value)})); editCrew(); }}>
+      {projection.canManageCrew && <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-end">
+        <label className="flex min-w-0 flex-col gap-1 text-ds-13 sm:flex-1">Lägg till person<select className={control} value={person} disabled={busy} onChange={(event) => { setFields((old) => ({...old, person: editJobMemberField(old.person, event.target.value)})); editCrew(); }}>
           <option value="">Välj person…</option>
           {person && !canAssign && <option value={person} disabled>Tidigare val (välj en aktuell person)</option>}
           {projection.eligiblePeople.filter((candidate) => !projection.members.some((member) => member.personProfileId === candidate.id)).map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.label}</option>)}
         </select></label>
         <button type="button" className={primary} disabled={busy || !canAssign || Boolean(crew.recovery)} onClick={() => submit("assign", { personProfileId: person }, "crew")}>Lägg till medlem</button>
       </div>}
-      {projection.canSetLead && <div className="flex min-w-0 flex-col gap-2">
-        <label className="flex min-w-0 flex-col gap-1 text-sm">Ansvarig arbetsledare<select className={control} value={lead} disabled={busy} onChange={(event) => { setFields((old) => ({...old, lead: editJobMemberField(old.lead, event.target.value)})); editCrew(); }}>
+      {projection.canSetLead && <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-end">
+        <label className="flex min-w-0 flex-col gap-1 text-ds-13 sm:flex-1">Ansvarig arbetsledare<select className={control} value={lead} disabled={busy} onChange={(event) => { setFields((old) => ({...old, lead: editJobMemberField(old.lead, event.target.value)})); editCrew(); }}>
           <option value="">Ingen arbetsledare</option>
           {projection.members.filter((member) => projection.eligiblePeople.some((candidate) => candidate.id === member.personProfileId)).map((member) => <option key={member.id} value={member.personProfileId}>{member.label}</option>)}
           {lead && !projection.members.some((member) => member.personProfileId === lead && projection.eligiblePeople.some((candidate) => candidate.id === lead)) && <option value={lead}>Tidigare val (kontrollera ändringen)</option>}
@@ -196,10 +196,10 @@ export function JobMembersPanel({ jobId, initial }: { jobId: string; initial: Jo
       </div>}
       {feedback(crew, "crew")}
     </div>
-    {projection.canUpdatePlannedDates && <form onSubmit={saveDates} data-testid="job-planned-dates-form" aria-busy={dates.pending} className="flex min-w-0 flex-col gap-3 border-t border-zinc-200 pt-4">
-      <h3 className="font-semibold text-zinc-900">Planerade datum</h3>
-      <label className="flex min-w-0 flex-col gap-1 text-sm">Planerat startdatum<input type="date" className={control} value={start} disabled={busy} onChange={(event) => { setFields((old) => ({...old, dates: editJobMemberField(old.dates, {...old.dates.value, start: event.target.value})})); editDates(); }} /></label>
-      <label className="flex min-w-0 flex-col gap-1 text-sm">Planerat slutdatum<input type="date" className={control} value={end} disabled={busy} onChange={(event) => { setFields((old) => ({...old, dates: editJobMemberField(old.dates, {...old.dates.value, end: event.target.value})})); editDates(); }} /></label>
+    {projection.canUpdatePlannedDates && <form onSubmit={saveDates} data-testid="job-planned-dates-form" aria-busy={dates.pending} className="grid min-w-0 grid-cols-1 items-end gap-3 rounded-card bg-card p-5 sm:grid-cols-2 sm:[&>button]:col-span-full [&>[role]]:col-span-full [&>div]:col-span-full">
+      <h3 className="text-section font-medium text-text-primary sm:col-span-2">Planerade datum</h3>
+      <label className="flex min-w-0 flex-col gap-1 text-ds-13 sm:flex-1">Planerat startdatum<input type="date" className={control} value={start} disabled={busy} onChange={(event) => { setFields((old) => ({...old, dates: editJobMemberField(old.dates, {...old.dates.value, start: event.target.value})})); editDates(); }} /></label>
+      <label className="flex min-w-0 flex-col gap-1 text-ds-13 sm:flex-1">Planerat slutdatum<input type="date" className={control} value={end} disabled={busy} onChange={(event) => { setFields((old) => ({...old, dates: editJobMemberField(old.dates, {...old.dates.value, end: event.target.value})})); editDates(); }} /></label>
       <button type="submit" className={primary} disabled={busy || Boolean(dates.recovery)}>Spara datum</button>
       {feedback(dates, "dates")}
     </form>}

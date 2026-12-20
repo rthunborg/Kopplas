@@ -81,6 +81,8 @@ async function saveRow(page: Page, calculationId: string, form: Locator): Promis
   await page.reload();
   await expect(form).toHaveCount(1);
   await expect(page.getByTestId("totals-summary").first()).toBeVisible();
+  await expect(form).toHaveAttribute("data-editor-ready", "true");
+  await form.getByTestId("row-details").click();
 }
 
 async function saveTaxSettings(
@@ -282,6 +284,7 @@ test.describe("Story 10.6 — tax answer reconciliation", () => {
     const subject = rowForm(page, calculation.subjectRowId);
     await expect(subject).toHaveCount(1);
     await expect(subject).toHaveAttribute("data-editor-ready", "true");
+    await subject.getByTestId("row-details").click();
     const hidden = subject.getByRole("checkbox", { name: "Dold rad" });
     const included = subject.getByRole("checkbox", { name: "Ingår i fakturasumman" });
     const classification = subject.getByLabel("Avdragsklassificering");
