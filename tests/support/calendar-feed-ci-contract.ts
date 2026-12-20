@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { projectCiPerformanceChanges } from "./ci-performance-contract";
+import { projectFixturePortReservations } from "./fixture-port-ci-contract.mjs";
 
 const wrapperPath = new URL("../../scripts/ci/with-calendar-feed-runtime.mjs", import.meta.url);
 const wrapperSha256 = "9545338da04b7ad6ed8166abad634447a6e83f01be0835503334b5c0d15d2784";
@@ -601,7 +602,7 @@ export function projectCalendarFeedCiCommands(workflow: string, wrapperSource = 
     assert.equal(routed.split(current).length - 1, 1, "exact Strict browser routing fragment");
     routed = routed.replace(current, () => previous);
   }
-  let projected = projectStorageSourceMailExclusion(projectTemporaryPicomatchAudit(projectDbStartupFacts(projectCiPerformanceChanges(routed))));
+  let projected = projectFixturePortReservations(projectStorageSourceMailExclusion(projectTemporaryPicomatchAudit(projectDbStartupFacts(projectCiPerformanceChanges(routed)))));
   assert.equal(projected.split(authCleanupEntry).length - 1, 1, "Auth cleanup exact diagnostic workflow fragment");
   const collectorSource = readFileSync(new URL("../../scripts/ci/auth-cleanup-collector.mjs", import.meta.url), "utf8").replaceAll("\r\n", "\n");
   assert.equal(createHash("sha256").update(collectorSource).digest("hex"), authCleanupCollectorSha256, "Auth cleanup reviewed collector source");
