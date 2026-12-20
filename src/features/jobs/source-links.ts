@@ -1,4 +1,5 @@
 import { resolveTenantContext, type ResolveTenantContextOptions } from "@/server/auth/resolve-tenant-context";
+import type { TenantRole } from "@/server/authz/roles";
 import { jobAccess, resolveJobRouteAdmission } from "@/server/authz/job-access";
 import { canAccessPhaseARoute } from "@/server/authz/phase-a-surface";
 import { readJobLeadAdmission } from "@/server/read-models/job-members";
@@ -79,4 +80,17 @@ export async function readJobSourceLinks(
     // A calculation read failure does not invalidate an already verified quote.
     return { ...failed, quoteHref };
   }
+}
+
+/** Only offer the independent directory when both the route and job permit it.
+ * A withheld or failed lookup must not be described as a missing record. */
+export function jobCalculationHelp(
+  detail: Pick<JobDetail, "quoteAcceptanceId" | "quoteVersionId" | "quoteId" | "entitlement">,
+  sources: JobSourceLinks,
+  roles: readonly TenantRole[],
+): "standalone" | "quote" | null {
+  if (sources.unavailable || sources.calculationId || sources.calculationHref
+    || detail.entitlement?.protectedMoney !== true || !canAccessPhaseARoute(roles, "/calculations")) return null;
+  if (detail.quoteAcceptanceId === null && detail.quoteVersionId === null && detail.quoteId === null) return "standalone";
+  return sources.quoteHref ? "quote" : null;
 }

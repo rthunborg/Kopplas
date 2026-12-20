@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readJobSourceLinks } from "@/features/jobs/source-links";
+import { jobCalculationHelp, readJobSourceLinks } from "@/features/jobs/source-links";
 
 const detail = {
   id: "00000000-0000-4000-8000-000000000001",
@@ -125,4 +125,20 @@ test("35.8 indeterminate access and reads give a safe failure, retaining only an
   const f = fixture();
   f.rows.quote_versions.calculation_id = "malformed";
   assert.deepEqual(await readJobSourceLinks(detail, f.client), { ...quoteOnly, unavailable: true });
+});
+
+test("35.8 independent calculation guidance requires job entitlement, route access and a known source state", () => {
+  const standalone = { ...detail, quoteId: null, quoteVersionId: null, quoteAcceptanceId: null };
+  assert.equal(jobCalculationHelp(standalone, empty, ["tenant_admin"]), "standalone");
+  assert.equal(jobCalculationHelp(detail, quoteOnly, ["projektledare"]), "quote");
+  for (const role of ["saljare", "montor", "ekonomi"] as const) {
+    assert.equal(jobCalculationHelp(standalone, empty, [role]), null);
+    assert.equal(jobCalculationHelp(detail, quoteOnly, [role]), null);
+  }
+  assert.equal(jobCalculationHelp(standalone, empty, []), null);
+  assert.equal(jobCalculationHelp({ ...standalone, entitlement: undefined }, empty, ["tenant_admin"]), null);
+  assert.equal(jobCalculationHelp({ ...detail, entitlement: { protectedMoney: false, canEdit: true } }, quoteOnly, ["tenant_admin"]), null);
+  assert.equal(jobCalculationHelp(detail, both, ["tenant_admin"]), null);
+  assert.equal(jobCalculationHelp(detail, empty, ["tenant_admin"]), null);
+  assert.equal(jobCalculationHelp(detail, { ...quoteOnly, unavailable: true }, ["tenant_admin"]), null);
 });

@@ -61,7 +61,7 @@ export function JobFiltersProvider({ children }: { readonly children: ReactNode 
   return <JobFilters.Provider value={{ filters, change }}>{children}</JobFilters.Provider>;
 }
 
-const actionClass = "inline-flex min-h-control-lg items-center rounded-control bg-ink px-4 py-2 text-label font-medium text-white hover:bg-n-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink";
+const actionClass = "inline-flex min-h-control-lg items-center rounded-full bg-ink px-4 py-1 text-ds-13 lg:min-h-control-md font-medium text-white hover:bg-n-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink";
 
 export function JobList({
   selectedJobId,
@@ -185,7 +185,7 @@ export function JobList({
           type="search"
           aria-label="Sök jobb, kund eller offertnummer"
           placeholder="Sök jobb, kund eller offertnummer"
-          className="min-h-control-lg min-w-0 flex-1 basis-56 lg:min-h-control-md rounded-control border border-border-default bg-page px-3 text-table text-text-primary focus-visible:outline-2 focus-visible:outline-ink sm:max-w-[380px]"
+          className="min-h-control-lg min-w-0 flex-1 basis-56 lg:min-h-control-md rounded-full border border-transparent bg-sunken px-3 text-table text-text-primary focus-visible:outline-2 focus-visible:outline-ink sm:max-w-[380px]"
           value={search}
           onChange={event => change({search: event.target.value})}
         />
@@ -216,8 +216,8 @@ export function JobList({
 
       {canCreate && showCreate && <div className="flex min-w-0 flex-col gap-4">
         {cardOptions && <div role="group" aria-label="Välj jobbformulär" className="flex flex-wrap gap-2">
-          <button type="button" aria-pressed={createMode === "card"} onClick={() => setCreateMode("card")} className="min-h-11 rounded-md border border-zinc-300 px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600">Visa planeringskort</button>
-          <button type="button" aria-pressed={createMode === "simple"} onClick={() => setCreateMode("simple")} className="min-h-11 rounded-md border border-zinc-300 px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600">Skapa enkelt jobb</button>
+          <button type="button" aria-pressed={createMode === "card"} onClick={() => setCreateMode("card")} className="min-h-11 rounded-md border border-zinc-300 px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink">Visa planeringskort</button>
+          <button type="button" aria-pressed={createMode === "simple"} onClick={() => setCreateMode("simple")} className="min-h-11 rounded-md border border-zinc-300 px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink">Skapa enkelt jobb</button>
         </div>}
         {cardOptions && createMode === "card" && <JobCardForm options={cardOptions} />}
         {createMode === "simple" && <div>
@@ -281,7 +281,7 @@ export function JobList({
                 optionsLoadError ||
                 customerOptions.length === 0
               }
-              className="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60"
+              className="min-h-control-lg rounded-full bg-ink px-4 py-1 text-ds-13 font-medium text-white hover:bg-n-800 lg:min-h-control-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-60"
             >
               {pending ? "Skapar…" : "Skapa jobb"}
             </button>
@@ -298,7 +298,7 @@ export function JobList({
             data-testid="job-filter-customer"
             value={customerFilter}
             onChange={(e) => change({ customer: e.target.value })}
-            className="min-h-control-lg rounded-control border border-border-default bg-page px-2 py-1.5 text-table text-text-primary"
+            className="min-h-control-lg rounded-full border border-transparent bg-sunken px-3 py-1.5 text-table text-text-primary"
           >
             <option value="">Alla kunder</option>
             {filterCustomerOptions.map((c) => (
@@ -315,7 +315,7 @@ export function JobList({
             data-testid="job-filter-status"
             value={statusFilter}
             onChange={(e) => change({ status: e.target.value })}
-            className="min-h-control-lg rounded-control border border-border-default bg-page px-2 py-1.5 text-table text-text-primary"
+            className="min-h-control-lg rounded-full border border-transparent bg-sunken px-3 py-1.5 text-table text-text-primary"
           >
             <option value="">Alla statusar</option>
             {JOB_STATUSES.map((s) => (
@@ -333,7 +333,7 @@ export function JobList({
             data-testid="job-filter-planned-date"
             value={plannedDateFilter}
             onChange={(e) => change({ date: e.target.value })}
-            className="min-h-control-lg rounded-control border border-border-default bg-page px-2 py-1.5 text-table text-text-primary"
+            className="min-h-control-lg rounded-full border border-transparent bg-sunken px-3 py-1.5 text-table text-text-primary"
           />
         </label>
 
@@ -343,7 +343,7 @@ export function JobList({
             data-testid="job-filter-source-quote"
             value={sourceQuoteFilter}
             onChange={(e) => change({ quote: e.target.value })}
-            className="min-h-control-lg rounded-control border border-border-default bg-page px-2 py-1.5 text-table text-text-primary"
+            className="min-h-control-lg rounded-full border border-transparent bg-sunken px-3 py-1.5 text-table text-text-primary"
           >
             <option value="">Alla offerter</option>
             {/* Standalone jobs (no source quote) are filterable too — never invisible. */}
@@ -366,9 +366,9 @@ export function JobList({
         </div>
       ) : !loadError && (
         <div ref={tableRegion} role="region" aria-label="Jobbtabell" tabIndex={0}
-          className="max-h-[357px] min-w-0 overflow-auto rounded-card border border-border-subtle bg-card focus-visible:outline-2 focus-visible:outline-ink">
+          className="max-h-[357px] min-w-0 overflow-auto rounded-card bg-sunken focus-visible:outline-2 focus-visible:outline-ink">
           <table className="w-full min-w-[640px] border-collapse text-left text-table text-text-secondary">
-            <thead className="sticky top-0 z-10 bg-card text-micro uppercase text-text-tertiary">
+            <thead className="sticky top-0 z-10 bg-sunken text-micro uppercase text-text-tertiary">
               <tr className="[&_th]:border-b [&_th]:border-border-default [&_th]:px-4 [&_th]:py-3 [&_th]:font-medium">
                 <th scope="col">Jobb</th><th scope="col">Kund</th><th scope="col">Status</th>
                 <th scope="col" className="text-right">Källoffert</th><th scope="col" className="text-right">Planerat</th>
@@ -377,11 +377,11 @@ export function JobList({
             <tbody className="divide-y divide-border-subtle">
               {filtered.map(row => (
                 <tr key={row.id} data-testid="job-list-row"
-                  className={`relative hover:bg-hover [&_td]:px-4 [&_td]:py-3 lg:[&_td]:py-2 ${row.id === selectedJobId ? "bg-selected" : ""}`}>
+                  className={`relative hover:bg-active [&_td]:px-4 [&_td]:py-3 ${row.id === selectedJobId ? "bg-n-200" : ""}`}>
                   <td className="max-w-72 break-words text-text-primary">
                     <Link href={`/jobs/${row.id}${explicitMine ? "?view=mine" : ""}`} prefetch={false}
                       data-testid="job-row" aria-current={row.id === selectedJobId ? "page" : undefined}
-                      className="after:absolute after:inset-0 aria-[current=page]:font-medium aria-[current=page]:after:border-l-2 aria-[current=page]:after:border-ink focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ink">
+                      className="after:absolute after:inset-0 aria-[current=page]:font-medium aria-[current=page]:after:border-l-2 aria-[current=page]:after:border-signal focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ink">
                       {row.title ?? row.customerDisplayName ?? "Jobb"}
                     </Link>
                   </td>

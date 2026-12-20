@@ -6,7 +6,7 @@ import {JobDirectory} from "@/components/jobs/JobDirectory";
 import {ReadLoadingRegion} from "@/components/ui/ReadLoadingRegion";
 import {RouteAccessBoundary} from "@/components/app-shell/RouteAccessBoundary";
 import {CalculationWorkspace} from "@/components/calculations/CalculationWorkspace";
-import {readJobSourceLinks} from "@/features/jobs/source-links";
+import {jobCalculationHelp, readJobSourceLinks} from "@/features/jobs/source-links";
 import {JobDetailView} from "@/components/jobs/JobDetailView";
 import {JobWorkspaceShell, JobWorkspaceRetry} from "@/components/jobs/JobWorkspaceShell";
 import {JobWorkspaceSchedule} from "@/components/jobs/JobWorkspaceSchedule";
@@ -69,6 +69,7 @@ async function SelectedJob({workspace, mine}: {
       <JobDirectory selectedJobId={jobId} mine={mine} />
     </Suspense>}
     fullWorkspace={resolveCapability({roles, module: "jobs", capability: "Jobs.ViewAll"}).granted}
+    calculationHelp={jobCalculationHelp(detail, sources, roles)}
     quoteHref={sources.quoteHref}
     sourceUnavailable={sources.unavailable}
     calculation={sources.calculationId && sources.calculationHref ? (
@@ -80,7 +81,7 @@ async function SelectedJob({workspace, mine}: {
     ) : null}
     header={workspace.header} tabs={workspace.tabs} canBook={workspace.schedule?.canManage === true && workspace.schedule.options?.canManage === true}
     actions={detail.entitlement?.canEdit && detail.type && members.ok ? <JobUpgradeDialog jobId={jobId} type={detail.type} expectedState={members.projection.expectedState} /> : undefined}
-    panels={{overview: <div className="space-y-6"><JobDetailView detail={detail} versionHref={sources.quoteHref} members={members.ok ? members.projection : undefined} membersError={members.ok ? undefined : members.message} cardOptions={workspace.cardOptions} />{workspace.events && <JobEventsPanel events={workspace.events} compact />}</div>,
+    panels={{overview: <div className="space-y-4"><JobDetailView detail={detail} versionHref={sources.quoteHref} members={members.ok ? members.projection : undefined} membersError={members.ok ? undefined : members.message} cardOptions={workspace.cardOptions} />{workspace.events && <JobEventsPanel events={workspace.events} compact />}</div>,
       "work-orders": workOrders,
       schedule: workspace.schedule && <JobWorkspaceSchedule reportAction={reportAction} schedule={workspace.schedule} jobId={jobId} customerId={detail.customerId} />,
       files: filesRead && <div className="space-y-4">
