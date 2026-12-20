@@ -1,0 +1,13 @@
+/* Delay the dimmer and spinner even before hydration. No fade or JS timer. */
+.delayed {
+  animation: reveal 0s 180ms backwards;
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

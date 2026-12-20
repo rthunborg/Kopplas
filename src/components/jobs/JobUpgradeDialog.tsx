@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { Dialog } from "@/components/crm/Dialog";
 import { refetchJobMembersAction, upgradeJobToProjektAction } from "@/features/jobs/actions";
 import { canDismissJobUpgradeDraft, createJobUpgradeDraft, transitionJobUpgradeDraft } from "@/features/jobs/job-upgrade-domain";
-const button="min-h-11 rounded-md border border-zinc-300 px-4 py-2 text-sm font-medium focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60";
+const button="min-h-11 max-w-full rounded-full border border-border-strong bg-card px-3 py-1 text-ds-13 font-medium text-text-primary hover:bg-sunken focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-60 lg:min-h-control-md";
 export function JobUpgradeDialog({jobId,expectedState,type}:{readonly jobId:string;readonly expectedState:string;readonly type:"order"|"projekt"}) {
   const [open,setOpen]=useState(false),[consent,setConsent]=useState(false),[error,setError]=useState<string|null>(null);
   const [state,setState]=useState(()=>createJobUpgradeDraft(jobId));
