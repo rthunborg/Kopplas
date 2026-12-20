@@ -1,0 +1,57 @@
+name: Responses 203 dry run
+run-name: Responses 203 dry run
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  validate:
+    if: >-
+      github.repository == 'rthunborg/Kopplas' &&
+      github.repository_id == '1269069679' &&
+      github.ref == 'refs/heads/main' &&
+      vars.RESPONSES_203_CONTROLLER_SHA == github.sha &&
+      github.run_attempt == '1' &&
+      github.actor == 'rthunborg' &&
+      github.event.sender.type == 'User' && github.event.sender.id == 53317458 &&
+      github.event.issue.number == 203 && github.event.issue.pull_request &&
+      contains(github.event.issue.labels.*.name, 'agent-fix') &&
+      github.event.comment.user.id == 53317458 &&
+      github.event.comment.body == 'Please change “documantation” to “documentation” in docs/help/responses-pilot.md.'
+    environment: responses-203
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/pr-feedback
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      # No event, request, response or credential is stored in this artifact.
+      - name: Prepare a static reservation marker
+        run: echo reserved > "$RUNNER_TEMP/reservation.txt"
+      - name: Reserve this run before exposing the project key
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: responses-203-reservation
+          path: ${{ runner.temp }}/reservation.txt
+          overwrite: false
+          retention-days: 7
+          if-no-files-found: error
+      - name: Check only the pinned spelling correction
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PILOT_CONTROLLER_SHA: ${{ vars.RESPONSES_203_CONTROLLER_SHA }}
+          PILOT_KEY: ${{ secrets.RESPONSES_203_KEY }}
+          PILOT_PERMIT: ${{ secrets.RESPONSES_203_PERMIT }}
+        run: node scripts/pr-feedback/responses-entry.mjs
