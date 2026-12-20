@@ -1171,6 +1171,34 @@ def source_pins(repo,p,include_specs=False,commit=None):
             content=source_blob(repo,commit,ref['path']) if commit else path.read_bytes().replace(b'\r\n',b'\n')
             require(hashlib.sha256(content).hexdigest()==ref['sha256'],'Frozen source revision mismatch: '+ref['path'])
 
+def check_numbered_tea(repo,p):
+    """Validate declared evidence against the qualified resolver before issuance."""
+    s=p['stories'][0]
+    paths=s['write_paths']
+    if not any(overlap(x,'_bmad-output/test-artifacts/') for x in paths): return ()
+    relative='scripts/quality/story-tea-route.py'
+    script=_CONTROLLER_FILE.parents[4]/relative
+    # Execute only the exact bytes just checked, never a worker module or cached bytecode.
+    data=script.read_bytes().replace(b'\r\n',b'\n')
+    require(data==source_blob(repo,p['base_sha'],relative),'Refresh the controller to the qualified TEA resolver')
+    route=importlib.util.module_from_spec(importlib.util.spec_from_file_location('numbered_tea',script))
+    exec(compile(data,str(script),'exec'),vars(route))
+    identity=(s['source']['spec_folder'],s['source']['story_id'],s['id'])
+    wt=Path(p['migration_assignment']['worktree']).resolve()
+    require(wt in worktrees(repo) and common(wt)==common(repo),'TEA requires a registered worker checkout')
+    require(not git(wt,'--no-optional-locks','status','--porcelain=v1','-z','--untracked-files=all',
+                    '--no-renames','--ignored=matching','--',route.EVIDENCE),'TEA evidence tree is dirty')
+    try:
+        # Only selected phases are required. A directory can admit both.
+        phases=[k for k,name in route.FILENAMES.items() if any(x.endswith('/'+name) for x in paths)]
+        outputs=[route.output_path(s['id'],paths,phase,identity) for phase in phases or route.FILENAMES]
+        for output in outputs:
+            require(not git(repo,'ls-tree',p['base_sha'],'--',output),'TEA evidence already committed')
+            require(not route.checked_path(wt,output).exists(),'TEA evidence already exists')
+    except ValueError as exc:
+        raise Refusal('Invalid TEA evidence scope: '+str(exc)) from exc
+    return outputs
+
 def stories_pr_plan(repo,p,*,preview=False):
     required=['schema_version','story_source','run_id','epic','coordinator','integration_branch','integration_worktree','base_sha','max_workers','stories','integrated_prerequisites','legacy_reservations','shared_paths','final_required_checks','publication_strategy','repository','base_branch']
     keys(p,required,['workflow_version','migration_assignment'])
@@ -1233,6 +1261,7 @@ def stories_pr_plan(repo,p,*,preview=False):
     require(ancestor(repo,p['base_sha'],head),'Approved source base must already be on qualified main')
     source_pins(repo,p,True,head)
     migration_dispositions(repo,p,preview=preview)
+    if 'migration_assignment' in p: check_numbered_tea(repo,p)
     return p
 
 def story_pr_registered_anchor(repo,p,wt,anchor):
@@ -1449,13 +1478,16 @@ def check_story_pr_namespace(db,p):
     require(not db.execute("SELECT 1 FROM claims WHERE worktree=? AND state!='integrated'",(str(Path(p['integration_worktree']).resolve()),)).fetchone(),'Coordinator checkout owned by worker')
     check_legacy_checkout(db,p,Path(p['integration_worktree']).resolve())
 
-def check_story_pr_claim(db,a,p,claims,*,preview=False,registered=None):
+def check_story_pr_claim(db,a,p,claims,*,preview=False,registered=None,blocked=None):
     """Use the same admission predicates before issuance and at the actual insert."""
     s=story(p,a.story)
     reviewed=migration_dispositions(a.repo,p,vars(a),preview=preview)
     admission=stories_pr_report(a.repo,p,claims,reviewed=reviewed if not claims else set(),registered=registered)
     require(a.story in admission['ready'],'Story not ready: '+canonical(admission['blocked'].get(a.story,[])))
     active=[dict(r) for r in db.execute("SELECT c.*,r.plan FROM claims c JOIN runs r ON c.run=r.run WHERE c.state!='integrated'")]
+    if blocked:
+        # The sole blocked row is being replaced in place, not acquiring another slot.
+        active=[r for r in active if (r['run'],r['story'])!=(blocked['run'],blocked['story'])]
     require(sum(c['run']==a.run for c in active)<p['max_workers'] and len(active)<REPOSITORY_WORKER_LIMIT,'Worker capacity reached; pending and blocked claims retain ownership')
     admit_team(db,p,s,active,Path(a.worktree).resolve(),reviewed)
     for other in active:
@@ -1473,7 +1505,8 @@ def check_story_pr_claim(db,a,p,claims,*,preview=False,registered=None):
     require(a.branch.startswith('codex/') and a.branch!=p['integration_branch'] and branch(wt)==a.branch,'Worker branch identity mismatch')
     clean(wt); head=story_pr_current_main(a.repo,p)
     require('migration_assignment' not in p or head==p['base_sha'],'Migration assignment base changed')
-    require(a.expected_head==head and sha(wt,'HEAD')==head,'Worker must start at exact expected qualified main HEAD')
+    checkpoint=blocked['base_sha'] if blocked and preview else head
+    require(a.expected_head==head and sha(wt,'HEAD')==checkpoint,'Worker must start at exact expected qualified main HEAD')
     require(ancestor(a.repo,p['base_sha'],head),'Approved source base no longer main ancestor')
     source_pins(wt,p); source_pins(wt,p,False,head)
     require(hashlib.sha256((wt/s['spec_path']).read_bytes().replace(b'\r\n',b'\n')).hexdigest()==s['spec_revision'],'Worker approved story spec changed')
@@ -1490,6 +1523,20 @@ def check_unused_numbering(db,run):
         require(not db.execute(f'SELECT 1 FROM {table} WHERE run=?',(run,)).fetchone(),
                 'Numbered run has prior activity: '+table)
 
+def check_numbering_history(repo,old,p):
+    a=old['migration_assignment']; new=p['migration_assignment']
+    version=Path(a['path']).name[:14]; successor=Path(new['path']).name[:14]
+    require(successor>version and new['path']==a['path'].replace('/'+version+'_','/'+successor+'_',1),
+            'Expected fresh forward version of the same migration')
+    prior=old['base_sha']; approval=NUMBERING+version+'.sha256'
+    require(ancestor(repo,prior,new['parent']) and sha(repo,prior+'^1')==a['parent']
+            and changed(repo,a['parent'],prior)==[approval]
+            and not git(repo,'ls-tree',a['parent'],'--',approval)
+            and git(repo,'ls-tree',prior,'--',approval).startswith('100644 blob ')
+            and source_blob(repo,prior,approval)==(digest(dict(old,base_sha=a['parent']))+'\n').encode()
+            and not git(repo,'diff','--name-only',prior,p['base_sha'],'--',approval),
+            'Original numbering approval changed')
+
 def check_replacement_scope(repo,old,p,anchor):
     require(old['schema_version']==2 and len(old['stories'])==1 and 'migration_assignment' in old,
             'Expected an existing single numbered story')
@@ -1502,18 +1549,7 @@ def check_replacement_scope(repo,old,p,anchor):
     ref=target['concurrency_approval_ref']
     require(ref.startswith(prefix) and ref[len(prefix):].strip(),
             'Reviewed permission must bind original plan hash and anchor')
-    version=Path(a['path']).name[:14]; successor=Path(new['path']).name[:14]
-    require(successor>version and new['path']==a['path'].replace('/'+version+'_','/'+successor+'_',1),
-            'Expected fresh forward version of the same migration')
-    # The original approval must still be authentic on the new main lineage.
-    prior=old['base_sha']; approval=NUMBERING+version+'.sha256'
-    require(ancestor(repo,prior,new['parent']) and sha(repo,prior+'^1')==a['parent']
-            and changed(repo,a['parent'],prior)==[approval]
-            and not git(repo,'ls-tree',a['parent'],'--',approval)
-            and git(repo,'ls-tree',prior,'--',approval).startswith('100644 blob ')
-            and source_blob(repo,prior,approval)==(digest(dict(old,base_sha=a['parent']))+'\n').encode()
-            and not git(repo,'diff','--name-only',prior,p['base_sha'],'--',approval),
-            'Original numbering approval changed')
+    check_numbering_history(repo,old,p)
     expected['base_sha']=p['base_sha']
     item['write_paths'][item['write_paths'].index(a['path'])]=new['path']
     item.update(independent_of_pending=True,concurrency_approval_ref=target['concurrency_approval_ref'])
@@ -1541,13 +1577,102 @@ def check_unclaimed_anchor(repo,old,anchor,head,base,preview):
     if preview:
         require(head==anchor,'Stale coordinator anchor')
     else:
-        require(git(repo,'show','-s','--format=%P',head).split()==[anchor,base]
-                and changed(repo,base,head)==paths
-                and not git(repo,'diff','--name-only',anchor,head,'--',*paths),
-                'Expected exact anchor-preserving main merge')
+        anchor_merge(repo,anchor,base,head,paths)
+    return paths
+
+def anchor_merge(repo,anchor,base,head,paths):
+    require(git(repo,'show','-s','--format=%P',head).split()==[anchor,base]
+            and changed(repo,base,head)==paths
+            and not git(repo,'diff','--name-only',anchor,head,'--',*paths),
+            'Expected exact anchor-preserving main merge')
 
 def replace_checkpoint():
     """Synthetic fault hook between the two writes in the same transaction."""
+
+TEA_CORRECTIONS=('preview-tea-correction','correct-blocked-tea')
+NUMBERED_COMMANDS=('preview-numbering','preview-unclaimed','replace-unclaimed',*TEA_CORRECTIONS)
+
+def tea_checkpoint(db,a,old,p,head,preview):
+    """Only the untouched generation following one audited unclaimed replacement."""
+    audit=db.execute('SELECT * FROM unclaimed_replacements WHERE run=?',(a.run,)).fetchone()
+    require(audit and audit['owner']==a.owner and audit['anchor']==a.anchor and
+            audit['after_plan']==canonical(old) and audit['after_hash']==digest(old),
+            'Missing or stale replacement audit')
+    original=json.loads(audit['before_plan'])
+    require(audit['before_hash']==digest(original),'Invalid original plan hash')
+    check_replacement_scope(a.repo,original,old,a.anchor)
+    prior=audit['integration_head']
+    paths=check_unclaimed_anchor(a.repo,original,a.anchor,prior,old['base_sha'],False)
+    if preview:
+        require(head==prior,'Stale integration checkpoint')
+    else:
+        anchor_merge(a.repo,prior,p['base_sha'],head,paths)
+    # Both historical protected decisions must survive on the new lineage.
+    check_numbering_history(a.repo,original,p)
+    check_numbering_history(a.repo,old,p)
+    expected=copy.deepcopy(old)
+    stale='_bmad-output/test-artifacts/atdd-checklist-'+Path(expected['stories'][0]['spec_path']).stem+'.md'
+    tokens=expected['stories'][0]['write_paths']
+    outputs=check_numbered_tea(a.repo,p)
+    require(tokens.count(stale)==1 and len(outputs)==2,'Expected one stale flat TEA checklist')
+    i=tokens.index(stale)
+    tokens[i:i+1]=outputs
+    binding=expected['migration_assignment']; new=p['migration_assignment']
+    tokens[tokens.index(binding['path'])]=new['path']
+    binding.update(parent=new['parent'],path=new['path'])
+    expected['base_sha']=p['base_sha']
+    require(canonical(expected)==canonical(p),'TEA correction changed frozen assignment scope')
+
+    r=read_json(a.request)
+    keys(r,['schema_version','request_id','run_id','story_id','owner','worker','expected_generation',
+            'expected_plan_hash','expected_integration_sha','checkpoint_sha','scope_approval_ref',
+            'expected_block_reason_sha256','recovery_tool_sha256','assignment_digest','review','quiescence'])
+    require(type(r['schema_version']) is int and r['schema_version']==1
+            and type(r['expected_generation']) is int and r['expected_generation']==1
+            and re.fullmatch('[A-Za-z0-9][A-Za-z0-9._-]{0,127}',r['request_id'])
+            and isinstance(r['scope_approval_ref'],str) and r['scope_approval_ref'].strip()
+            and r['expected_plan_hash']==digest(old) and r['expected_integration_sha']==prior
+            and r['checkpoint_sha']==old['base_sha'] and r['recovery_tool_sha256']==recovery_tool_sha256()
+            and r['assignment_digest']==digest(dict(p,base_sha=new['parent']))
+            and (r['run_id'],r['story_id'],r['owner'],r['worker'])==
+                (a.run,p['stories'][0]['id'],a.owner,new['worker']),'Stale or incomplete TEA correction authority')
+    claims=rows(db,a.run)
+    c=claims.get(r['story_id'])
+    require(len(claims)==1 and c and c['state']=='blocked' and c['block_reason'] and c['generation']==1
+            and all(c[k] is None for k in ('result_sha','integration_sha','evidence'))
+            and c['base_sha']==old['base_sha'] and c['worker']==new['worker'] and c['branch']==new['branch']
+            and Path(c['worktree']).resolve()==Path(new['worktree']).resolve(),
+            'Expected the original blocked, unsubmitted generation 1 worker')
+    require(isinstance(c['block_reason'],str) and
+            r['expected_block_reason_sha256']==hashlib.sha256(c['block_reason'].encode('utf-8')).hexdigest(),
+            'TEA correction block reason changed')
+    for table in ('journal','verifications','claim_amendments','finalization_adoptions','story_pr_publications'):
+        require(not db.execute(f'SELECT 1 FROM {table} WHERE run=?',(a.run,)).fetchone(),
+                'TEA correction cannot replace downstream activity: '+table)
+    require(not db.execute('SELECT 1 FROM claim_amendments WHERE request_id=?',(r['request_id'],)).fetchone()
+            and not db.execute("SELECT 1 FROM journal WHERE state='prepared'").fetchone(),
+            'Reused request or unresolved integration')
+    stopped=stopped_writers(r,c,old)
+    review(r['review'],new['parent'],a.owner,['critical-conflict'])
+    require(all(w['identity'].strip()!=r['review']['reviewer'].strip() for w in stopped['writers']),
+            'Independent review must exclude all writers')
+    return c,r,stopped
+
+def record_tea_correction(db,a,old,p,c,r,stopped,response):
+    now=time.time()
+    updated=db.execute("""UPDATE claims SET generation=2,base_sha=?,state='claimed',block_reason=NULL,heartbeat=?
+        WHERE run=? AND story=? AND worker=? AND generation=1 AND base_sha=? AND state='blocked'
+        AND block_reason=? AND result_sha IS NULL AND evidence IS NULL AND integration_sha IS NULL""",
+        (p['base_sha'],now,a.run,c['story'],c['worker'],c['base_sha'],c['block_reason']))
+    require(updated.rowcount==1,'Claim generation compare-and-swap failed')
+    amended=rows(db,a.run)[c['story']]
+    response.update(story_pr_assignment(p,amended),amendment_request_id=r['request_id'],
+                    previous_base_sha=c['base_sha'],replayed=False)
+    db.execute('INSERT INTO claim_amendments VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+               (r['request_id'],a.run,c['story'],digest(r),canonical(old),digest(old),canonical(p),digest(p),
+                canonical(c),canonical(amended),canonical(r),canonical(stopped),canonical(response),now))
+    amendment_checkpoint()
+    return response
 
 def numbering_request(db,a,controller,preview):
     p=a.submitted_plan
@@ -1565,9 +1690,14 @@ def numbering_request(db,a,controller,preview):
         require(run==a.run and digest(old)==a.expected_plan_hash and db.execute(
             "SELECT 1 FROM runs WHERE run=? AND epic=? AND state='active' AND final_sha IS NULL",
             (a.run,p['epic'])).fetchone(),'Stale or inactive original plan')
-    check_unused_numbering(db,run)
+    correction=a.command in TEA_CORRECTIONS
+    if not correction:
+        check_unused_numbering(db,run)
     stories_pr_plan(a.repo,p,preview=preview)
-    if old:
+    blocked=None
+    if correction:
+        blocked,request,stopped=tea_checkpoint(db,a,old,p,head,preview)
+    elif old:
         check_replacement_scope(a.repo,old,p,a.anchor)
         check_unclaimed_anchor(a.repo,old,a.anchor,head,p['base_sha'],preview)
     else:
@@ -1576,11 +1706,17 @@ def numbering_request(db,a,controller,preview):
     candidate=argparse.Namespace(repo=a.repo,run=run,story=p['stories'][0]['id'],expected_head=p['base_sha'],
                                  **{key:binding[key] for key in ('worker','worktree','branch')})
     require(Path(candidate.worktree).resolve()!=controller,'Controller cannot be a worker checkout')
-    wt,main=check_story_pr_claim(db,candidate,p,{},preview=preview,registered=old)
+    wt,main=check_story_pr_claim(db,candidate,p,{},preview=preview,registered=old,blocked=blocked)
     integration_occupancy(db,controller,[(a.repo,p['integration_branch']),(wt,candidate.branch)])
+    if correction:
+        require(stopped_writers(request,blocked,old)==stopped and canonical(read_json(a.request))==canonical(request)
+                and canonical(read_json(a.plan))==canonical(p)
+                and current_controller(a.repo)==controller,'TEA correction inputs changed')
+        clean(wt)
     clean(a.repo)
     require(sha(a.repo,'HEAD')==head and branch(a.repo)==p['integration_branch']
-            and story_pr_main(a.repo)==main and sha(wt,'HEAD')==main and branch(wt)==candidate.branch,
+            and story_pr_main(a.repo)==main and branch(wt)==candidate.branch
+            and sha(wt,'HEAD')==(blocked['base_sha'] if correction and preview else main),
             'Numbering inputs changed')
     response={'schema_version':2,'run_id':run,'qualified_main_sha':main,
               'assignment_digest':digest(dict(p,base_sha=binding['parent'])),
@@ -1588,17 +1724,22 @@ def numbering_request(db,a,controller,preview):
     if preview:
         return dict(response,state='preview',reserved=False)
     before=digest(old); after=digest(p)
-    db.execute('INSERT INTO unclaimed_replacements VALUES(?,?,?,?,?,?,?,?,?)',
-               (run,a.owner,canonical(old),before,canonical(p),after,a.anchor,head,time.time()))
-    replace_checkpoint()
+    if not correction:
+        db.execute('INSERT INTO unclaimed_replacements VALUES(?,?,?,?,?,?,?,?,?)',
+                   (run,a.owner,canonical(old),before,canonical(p),after,a.anchor,head,time.time()))
+        replace_checkpoint()
     updated=db.execute("""UPDATE runs SET plan=?,plan_hash=? WHERE run=? AND owner=?
                          AND state='active' AND plan_hash=? AND final_sha IS NULL""",
                        (canonical(p),after,run,a.owner,before))
     require(updated.rowcount==1,'Stale replacement')
-    return dict(response,state='replaced',before_hash=before,plan_hash=after,anchor=a.anchor,integration_head=head)
+    response.update(before_hash=before,plan_hash=after,anchor=a.anchor,integration_head=head)
+    if correction: return record_tea_correction(db,a,old,p,blocked,request,stopped,response)
+    return dict(response,state='replaced')
 
 def numbered_operation(a):
-    if a.command=='replace-unclaimed':
+    if a.command in {'replace-unclaimed','correct-blocked-tea'}:
+        if a.command=='correct-blocked-tea':
+            require((common(a.repo)/'auto-bmad-parallel.sqlite3').is_file(),'Recovery requires existing store')
         with database(a.repo) as db:
             return numbering_request(db,a,current_controller(a.repo),False)
     store=common(a.repo)/'auto-bmad-parallel.sqlite3'
@@ -1632,6 +1773,7 @@ def execute_story_pr(a):
         require(branch(p['integration_worktree'])==p['integration_branch'],'Coordinator branch identity changed')
         if a.command=='claim':
             require(a.worker and a.generation==1,'New claims require worker and generation 1; automatic transfers are unsupported')
+            if 'migration_assignment' in p: check_numbered_tea(a.repo,p)
             wt,head=check_story_pr_claim(db,a,p,claims)
             replacement=db.execute('SELECT * FROM unclaimed_replacements WHERE run=?',(a.run,)).fetchone()
             if replacement:
@@ -1768,7 +1910,7 @@ def execute_story_pr(a):
 
 def execute(a):
     a.repo=str(top(a.repo))
-    if a.command in {'preview-numbering','preview-unclaimed','replace-unclaimed'}:
+    if a.command in NUMBERED_COMMANDS:
         _STORY_PR_MODULES.clear()
         a.submitted_plan=read_json(a.plan)
         require(isinstance(a.submitted_plan,dict),'Invalid submitted run plan')
@@ -1887,10 +2029,11 @@ def parser():
     p=JsonParser(description=__doc__)
     p.add_argument('--repo',default='.')
     sub=p.add_subparsers(dest='command',required=True)
-    for name in ('preview-numbering','preview-unclaimed','replace-unclaimed'):
+    for name in NUMBERED_COMMANDS:
         cmd=sub.add_parser(name)
         cmd.add_argument('--owner',required=True)
         cmd.add_argument('--plan',required=True)
+        if name in TEA_CORRECTIONS: cmd.add_argument('--request',required=True)
         if name!='preview-numbering':
             cmd.add_argument('--run',required=True)
             cmd.add_argument('--expected-plan-hash',required=True)

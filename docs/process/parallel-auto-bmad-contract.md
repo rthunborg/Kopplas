@@ -1321,6 +1321,72 @@ python -I -B <controller>/parallel_run.py --repo <integration> preview-unclaimed
 python -I -B <controller>/parallel_run.py --repo <integration> replace-unclaimed --owner <coordinator> --run <run> --expected-plan-hash <old-hash> --anchor <old-commit> --plan <private-plan>
 ```
 
+### Correct a blocked numbered story before the first edit
+
+Before a numbered proposal, declare the exact selected outputs under the
+story’s own evidence directory. The controller checks declared artifacts
+against the protected resolver. Phase selection and verification still
+belong to the story workflow.
+
+Use this route only for a generation 1 worker blocked on the old flat
+`atdd-checklist-<spec-stem>.md` allocation after a recorded unclaimed
+replacement. The coordinator, worker, branches, worktrees and epic design
+must stay the same. Keep every writer stopped through recovery. A result,
+publication, later generation or worker delta disqualifies this operation.
+
+1. Verify the stopped worker at its claimed base, the coordinator at the
+   recorded integration head and the original epic anchor. Preserve all three
+   commits. Review current protected main, migration order and isolation.
+   Replace the obsolete checklist in the private plan with the two exact
+   files `atdd-checklist.md` and `automation-summary.md` under
+   `_bmad-output/test-artifacts/<story-key>/`. Use a fresh integrator-issued
+   forward version for the same migration. Set the proposed parent and
+   `base_sha` to current main. Preserve all product scope, checks and rights.
+2. Independently review the assignment digest and request below. Run
+   `preview-tea-correction` from the separate qualified controller with both
+   original checkouts at their stopped checkpoints. Verify the proposed
+   digest, owner and main. Preview grants no writes or reservation.
+3. Obtain separate authorization for the sole new protected assignment file.
+   Verify the exact first parent, one-file diff, digest and current main.
+   Change only `base_sha` in the private proposal to that approved commit.
+   With the writers stopped, fast-forward the clean worker to that commit.
+   On the integration branch merge with
+   the previous integration head as first parent and the approved commit as
+   second parent. Retain only the unchanged epic anchor and test design.
+   Stop on drift or conflict.
+4. Recheck stopped writers and run `correct-blocked-tea` with the same
+   request. Check the returned assignment, append-only amendment and
+   generation 2 status before resuming the original worker. If the result
+   is uncertain, reconcile the audit and Git checkpoints before acting.
+   Do not issue another claim or restore an older plan by hand.
+5. The original worker verifies a fresh generation 2 heartbeat, pins the new
+   native assignment and uses the [story TEA route](development-completion-policy.md#story-scoped-tea-dispatch)
+   for each selected phase. Keep main stable through submission and merge
+   preparation. All original development and release requirements still apply.
+
+Use a private request with integer `schema_version` and `expected_generation`
+both equal to 1. Include `request_id`, `run_id`, `story_id`, `owner`, `worker`,
+`expected_plan_hash`, `expected_integration_sha`, `checkpoint_sha`,
+`scope_approval_ref`, `recovery_tool_sha256` and `quiescence` as defined for
+blocked amendments above. Bind the original stopped worker checkpoint and
+include every writer. Verify external permission and actual writer status
+independently. Set `assignment_digest` to the canonical proposed plan hash
+with its base set to the proposed parent. The independent `review` requires
+`approved: true`, a distinct `reviewer`, `commit` equal to that parent,
+`effort: high` and an empty `unresolved` array.
+
+Confirm that the specific blocker is the obsolete evidence allocation.
+Set `expected_block_reason_sha256` to the lowercase SHA-256 of the stored
+block reason encoded as UTF-8 without trimming or appending a newline.
+A changed reason requires fresh review. Check the entire worker evidence
+directory for uncommitted changes, including ignored files. Preserve any
+unexpected content and resolve it with its owner before continuing.
+
+```text
+python -I -B <controller>/parallel_run.py --repo <integration> preview-tea-correction --owner <coordinator> --run <run> --expected-plan-hash <blocked-plan-hash> --anchor <original-epic-anchor> --plan <private-plan> --request <request>
+python -I -B <controller>/parallel_run.py --repo <integration> correct-blocked-tea --owner <coordinator> --run <run> --expected-plan-hash <blocked-plan-hash> --anchor <original-epic-anchor> --plan <private-plan> --request <request>
+```
+
 ## Failure-only reporter integration on the f0 lineage (2026-11-05)
 
 Owner-approved process continuation selectively reuses the reviewed PR1388773
