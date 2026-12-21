@@ -1,0 +1,149 @@
+name: One-shot synthetic BookingEditor comparison
+on:
+  push:
+    branches: [codex/compare-booking-desktop-20261221]
+permissions:
+  contents: read
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+  DO_NOT_TRACK: "1"
+jobs:
+  pair:
+    if: github.event.created && github.run_attempt == 1 && github.repository == 'rthunborg/Kopplas'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CANDIDATE: 03b288c6e17a6d563bb945aa83035fc66db2d500
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: verification
+          path: packet
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+          path: candidate
+      - name: Verify repository and disposable host
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git -C packet rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C packet cat-file -p HEAD | sed -n '/^$/q; s/^parent //p')" = "$CANDIDATE"
+          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git -C candidate rev-parse 'HEAD^{tree}')" = "2b1ae4c597560d0bc4ccb81ff434947578fe3fdb"
+          test -z "$(git -C candidate status --porcelain)"
+          test "$(git -C candidate rev-parse HEAD:docs/design/claude-design/v1/handoff)" = "2b4f52d6917578682f625ee37ea733b2d5a78744"
+          test ! -e candidate/.env.local
+          test ! -e candidate/.env
+          test ! -e candidate/tests/e2e/.auth/fixture.json
+          echo "Verifying $CANDIDATE on $ImageOS"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.24.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: candidate/.nvmrc
+      - name: Install frozen dependencies and verify Playwright
+        working-directory: candidate
+        run: |
+          pnpm install --frozen-lockfile
+          node -e "if(require('@playwright/test/package.json').version !== '1.61.1') process.exit(1)"
+          test "$(git rev-parse HEAD:docs/design/claude-design/v1/handoff/Verksamhetssystem.dc.html)" = 0ae91050880d2adefa921f09eced6d0fc0e23733
+          mkdir -p verification/vendor
+          cd verification/vendor
+          for pkg in react@18.3.1 react-dom@18.3.1 @babel/standalone@7.29.0; do
+            tarball=$(npm pack --silent --ignore-scripts "$pkg")
+            case "$pkg" in
+              react@*) item=umd/react.production.min.js ;;
+              react-dom@*) item=umd/react-dom.production.min.js ;;
+              *) item=babel.min.js ;;
+            esac
+            tar -xOzf "$tarball" "package/$item" > "$(basename "$item")"
+            rm "$tarball"
+          done
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.115.0
+      - name: Start pinned loopback browser
+        id: browser
+        working-directory: candidate
+        timeout-minutes: 6
+        run: node scripts/ci/browser-runtime.mjs start
+      - name: Provision empty synthetic stack
+        working-directory: candidate
+        id: stack
+        timeout-minutes: 15
+        run: |
+          test ! -e supabase/.temp/project-ref
+          docker info >/dev/null
+          test -z "$(docker ps -aq --filter name=supabase_)"
+          test -z "$(docker volume ls -q --filter name=supabase_)"
+          network=$(docker network create --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 "booking-pair-$GITHUB_RUN_ID")
+          echo "network=$network" >> "$GITHUB_OUTPUT"
+          supabase start --network-id "$network" > "$RUNNER_TEMP/stack.log" 2>&1
+          docker network inspect "$network" | jq -e '.[0].Containers | length > 0' >/dev/null
+          echo "Checking Supabase published ports"
+          docker inspect $(docker ps -q --filter name=supabase_) | jq -e '
+            [.[].NetworkSettings.Ports[][]? | .HostIp] |
+            length > 0 and all(. == "127.0.0.1" or . == "::1")'
+          echo "Checking exact ledger and seed"
+          node scripts/verify/check-local-supabase-reset.mjs
+      - name: Render paired synthetic views once
+        timeout-minutes: 14
+        working-directory: candidate
+        env:
+          E2E_PORT: "3000"
+          SUPABASE_TEST_REQUIRED: "1"
+          BOOKING_CONFLICT_ATTESTATION_KEY_ID: test_v1
+          BOOKING_CONFLICT_ATTESTATION_HMAC_SECRET: local-test-only-booking-conflict-attestation-secret-v1
+        run: |
+          # Only the second existing synthetic assignee receives a short .test label.
+          test "$(git hash-object tests/e2e/support/booking-editor-atdd.ts)" = da5a2eeca3997439b5f55b351ec1585a050e5992
+          node <<'NODE'
+          const fs = require('node:fs');
+          const file = 'tests/e2e/support/booking-editor-atdd.ts';
+          const source = fs.readFileSync(file, 'utf8');
+          const original = 'email: `${token}-${index}@example.test`,';
+          if (source.split(original).length !== 2) throw Error('fixture drift');
+          fs.writeFileSync(file, source.replace(original, 'email: index === 1 ? "ida@a.test" : `${token}-${index}@example.test`,'));
+          NODE
+          cp ../packet/pilot.config.ts .
+          cp ../packet/verification/{pair.e2e.spec.ts,app.cjs,design.cjs,seal.cjs,phase.cjs,before-fixture.cjs} tests/e2e/
+          trap 'rm -f "$RUNNER_TEMP/pair.log" "$RUNNER_TEMP/booking-phase"' EXIT
+          rc=0
+          pnpm exec playwright test --config pilot.config.ts 'tests/e2e/pair\.e2e\.spec\.ts$' --project chromium --workers 1 --retries 0 --reporter=list --trace off > "$RUNNER_TEMP/pair.log" 2>&1 || rc=$?
+          echo "Playwright exit: $rc"
+          node tests/e2e/phase.cjs report
+          test "$rc" = 0
+          test "$(cat "$RUNNER_TEMP/booking-phase")" = sealed
+          test -s "$RUNNER_TEMP/pair.bin"
+      - name: Stop owned browser
+        if: always() && steps.browser.outcome != 'skipped'
+        timeout-minutes: 2
+        working-directory: candidate
+        run: node scripts/ci/browser-runtime.mjs stop
+      - name: Stop isolated stack and verify cleanup
+        if: always() && steps.stack.outputs.network != ''
+        timeout-minutes: 3
+        working-directory: candidate
+        env:
+          NET: ${{ steps.stack.outputs.network }}
+        run: |
+          rc=0
+          supabase stop --no-backup --network-id "$NET" > "$RUNNER_TEMP/stop.log" 2>&1 || rc=$?
+          rm -f "$RUNNER_TEMP/stack.log" "$RUNNER_TEMP/stop.log"
+          if docker network inspect "$NET" >/dev/null 2>&1; then docker network rm "$NET"; fi
+          test -z "$(docker ps -aq --filter name=supabase_)"
+          test -z "$(docker volume ls -q --filter name=supabase_)"
+          docker info >/dev/null
+          test ! -e tests/e2e/.auth/fixture.json
+          test "$rc" = 0
+      - name: Upload encrypted pair only after cleanup
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: booking-pair-${{ github.run_id }}
+          path: ${{ runner.temp }}/pair.bin
+          if-no-files-found: error
+          retention-days: 1
