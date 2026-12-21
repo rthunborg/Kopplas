@@ -1589,7 +1589,8 @@ def anchor_merge(repo,anchor,base,head,paths):
 def replace_checkpoint():
     """Synthetic fault hook between the two writes in the same transaction."""
 
-TEA_CORRECTIONS=('preview-tea-correction','correct-blocked-tea')
+TEA_INVENTORY='inventory-tea-correction'
+TEA_CORRECTIONS=('preview-tea-correction','correct-blocked-tea',TEA_INVENTORY)
 NUMBERED_COMMANDS=('preview-numbering','preview-unclaimed','replace-unclaimed',*TEA_CORRECTIONS)
 
 def tea_checkpoint(db,a,old,p,head,preview):
@@ -1624,9 +1625,10 @@ def tea_checkpoint(db,a,old,p,head,preview):
     require(canonical(expected)==canonical(p),'TEA correction changed frozen assignment scope')
 
     r=read_json(a.request)
-    keys(r,['schema_version','request_id','run_id','story_id','owner','worker','expected_generation',
+    fields=['schema_version','request_id','run_id','story_id','owner','worker','expected_generation',
             'expected_plan_hash','expected_integration_sha','checkpoint_sha','scope_approval_ref',
-            'expected_block_reason_sha256','recovery_tool_sha256','assignment_digest','review','quiescence'])
+            'expected_block_reason_sha256','recovery_tool_sha256','assignment_digest','quiescence']
+    keys(r,fields if a.command==TEA_INVENTORY else fields+['review'])
     require(type(r['schema_version']) is int and r['schema_version']==1
             and type(r['expected_generation']) is int and r['expected_generation']==1
             and re.fullmatch('[A-Za-z0-9][A-Za-z0-9._-]{0,127}',r['request_id'])
@@ -1653,6 +1655,9 @@ def tea_checkpoint(db,a,old,p,head,preview):
             and not db.execute("SELECT 1 FROM journal WHERE state='prepared'").fetchone(),
             'Reused request or unresolved integration')
     stopped=stopped_writers(r,c,old)
+    if a.command==TEA_INVENTORY:
+        require(preview and db.execute('PRAGMA query_only').fetchone()[0]==1,'Read-only inventory required')
+        return c,r,stopped
     review(r['review'],new['parent'],a.owner,['critical-conflict'])
     require(all(w['identity'].strip()!=r['review']['reviewer'].strip() for w in stopped['writers']),
             'Independent review must exclude all writers')
@@ -1721,6 +1726,18 @@ def numbering_request(db,a,controller,preview):
     response={'schema_version':2,'run_id':run,'qualified_main_sha':main,
               'assignment_digest':digest(dict(p,base_sha=binding['parent'])),
               'assignment_path':NUMBERING+Path(binding['path']).name[:14]+'.sha256'}
+    if a.command==TEA_INVENTORY:
+        # Never a preview receipt. Report only bound fingerprints and checked facts.
+        audit=db.execute('SELECT before_hash FROM unclaimed_replacements WHERE run=?',(run,)).fetchone()
+        return dict(schema_version=1,state='inventory',reserved=False,qualified_main_sha=main,
+                    plan_hash=digest(old),assignment_digest=response['assignment_digest'],
+                    generation=blocked['generation'],claim_state=blocked['state'],
+                    claim_sha256=digest(blocked),audit_before_hash=audit['before_hash'],
+                    reservations_sha256=digest(old['legacy_reservations']),
+                    fixture_sha256=digest(binding['fixture']),fixture_conflict=False,
+                    block_reason_sha256=request['expected_block_reason_sha256'],
+                    writers_sha256=request['quiescence']['evidence_sha256'],
+                    request_sha256=digest(request),downstream_records=0)
     if preview:
         return dict(response,state='preview',reserved=False)
     before=digest(old); after=digest(p)
@@ -1736,6 +1753,33 @@ def numbering_request(db,a,controller,preview):
     if correction: return record_tea_correction(db,a,old,p,blocked,request,stopped,response)
     return dict(response,state='replaced')
 
+def inventory_store(store):
+    # A read-only WAL connection can still create shared memory. Refuse WAL
+    # format and any recovery files before SQLite opens this existing store.
+    require(store.is_file() and not store.is_symlink(),'Expected a regular existing store')
+    for suffix in ('-wal','-shm','-journal'):
+        sibling=Path(str(store)+suffix)
+        require(not sibling.exists() and not sibling.is_symlink(),'Store sidecar present')
+    with store.open('rb') as stream:
+        header=stream.read(20)
+        require(header[:16]==b'SQLite format 3\x00' and header[18:]==b'\x01\x01','Expected rollback journal format')
+    info=store.stat()
+    return info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns
+
+def check_inventory_snapshot(db):
+    require(db.in_transaction and db.execute('PRAGMA query_only').fetchone()[0]==1
+            and db.execute('PRAGMA journal_mode').fetchone()[0]=='delete','Expected read-only snapshot')
+    # No bootstrap. Missing controller guard or incomplete competing custody
+    # must not silently exclude a fixture owner from the existing admission join.
+    require(any(r[1]=='controller_guard' and r[6]==2 for r in db.execute('PRAGMA table_xinfo(runs)')),
+            'Unqualified store')
+    for row in db.execute("""SELECT c.story,r.plan,r.plan_hash FROM claims c
+                             LEFT JOIN runs r ON c.run=r.run WHERE c.state!='integrated'"""):
+        plan=json.loads(row['plan'])
+        require(digest(plan)==row['plan_hash'],'Unknown competing plan')
+        item=story(plan,row['story'])
+        strings(item['conflict_domains'],'conflict_domains')
+
 def numbered_operation(a):
     if a.command in {'replace-unclaimed','correct-blocked-tea'}:
         if a.command=='correct-blocked-tea':
@@ -1744,13 +1788,21 @@ def numbered_operation(a):
             return numbering_request(db,a,current_controller(a.repo),False)
     store=common(a.repo)/'auto-bmad-parallel.sqlite3'
     require(store.is_file(),'Preview requires the existing protocol store')
+    inventory=a.command==TEA_INVENTORY
+    if inventory:
+        current_controller(a.repo)
+        identity=inventory_store(store)
     with contextlib.closing(sqlite3.connect(store.as_uri()+'?mode=ro',uri=True)) as db:
         db.row_factory=sqlite3.Row
         db.execute('PRAGMA query_only=ON')
         db.execute('BEGIN')
         controller=register_controller(db,a.repo)
         check_controller_occupancy(db,controller)
-        return numbering_request(db,a,controller,True)
+        if inventory: check_inventory_snapshot(db)
+        result=numbering_request(db,a,controller,True)
+        if inventory:
+            require(db.total_changes==0 and inventory_store(store)==identity,'Store changed during inventory')
+        return result
 
 def execute_story_pr(a):
     require(a.command not in {'integrate','repair','amend-blocked','finalize-exceptions'},'Schema 2 does not support legacy integration or maintenance APIs')
@@ -1909,6 +1961,20 @@ def execute_story_pr(a):
     return response
 
 def execute(a):
+    if a.command==TEA_INVENTORY:
+        # Shared validators can include paths, raw inputs or unrelated IDs in
+        # their diagnostics. This read-only command has a closed output surface.
+        previous=sys.dont_write_bytecode
+        try:
+            sys.dont_write_bytecode=True
+            return execute_controller(a)
+        except Exception:
+            raise Refusal('TEA inventory refused') from None
+        finally:
+            sys.dont_write_bytecode=previous
+    return execute_controller(a)
+
+def execute_controller(a):
     a.repo=str(top(a.repo))
     if a.command in NUMBERED_COMMANDS:
         _STORY_PR_MODULES.clear()
