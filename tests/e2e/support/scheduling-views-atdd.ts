@@ -20,7 +20,68 @@ export function interval(start: string, end: string, assigneeIds: string[] = [])
   const utc = (local: string) => new Date(Date.parse(`${local}:00+02:00`)).toISOString();
   return { startsLocal: start, endsLocal: end, startsAt: utc(start), endsAt: utc(end), assigneeIds };
 }
+type E006Timing = { start: number; timeout: number; retry: number; sequence: number };
+type E006Context = { timing: E006Timing; view: View; period: "day" | "week" | "month" };
+type E006Request = import("@playwright/test").Request;
+const e006Fields = { Person: "personIds", Arbetsroll: "workRoleIds", Jobb: "jobIds", Kund: "customerIds" } as const;
+type E006Filter = keyof typeof e006Fields;
+
+// E006 only. Borrow the existing route's parsed input for comparison. Retain
+// neither the input nor a strong request reference. A terminal event says
+// nothing about HTTP success, server completion or rendering.
+function observeFilter(page: Page, timing: E006Timing, view: View, period: "day" | "week" | "month", filter: E006Filter, value: string) {
+  const sequence = new WeakMap<E006Request, number>();
+  let latest = 0, closed = false, available = true, readMarks = 0;
+  let state: "unobserved" | "pending" | "finished" | "failed" = "unobserved";
+  function mark(phase: "enter" | "exit" | "interrupted" | "read") {
+    if (closed || (phase === "read" && ++readMarks > 8)) return;
+    try {
+      // Fixture setup predates this body clock. Never change the runner's deadline.
+      const elapsedMs = Math.floor(performance.now() - timing.start);
+      console.info("[scheduling-e006] " + JSON.stringify({
+        retry: timing.retry, view, period, filter, phase, elapsedMs,
+        remainingUpperMs: Math.max(0, timing.timeout - elapsedMs),
+        sequence: latest || null, readMarksTruncated: readMarks > 8, transport: available ? state : "unavailable",
+      }));
+    } catch { /* No fallback data or effect on the original assertion. */ }
+  }
+  function read(request: E006Request, first: unknown) {
+    if (closed || !available) return;
+    try {
+      if (request.method() !== "POST" || !request.headers()["next-action"] ||
+          !first || typeof first !== "object" || !("view" in first) || first.view !== views[view] ||
+          !("mode" in first) || first.mode !== period || !("date" in first) || first.date !== DATE ||
+          !("filters" in first) || !first.filters || typeof first.filters !== "object") return;
+      const selected = (first.filters as Record<string, unknown>)[e006Fields[filter]];
+      if (!Array.isArray(selected) || selected.length !== 1 || selected[0] !== value) return;
+      latest = ++timing.sequence;
+      sequence.set(request, latest);
+      state = "pending";
+      mark("read");
+    } catch { available = false; }
+  }
+  function terminal(request: E006Request, outcome: "finished" | "failed") {
+    if (closed || !available || state !== "pending" || sequence.get(request) !== latest) return;
+    state = outcome;
+    mark("read");
+  }
+  const finished = (r: E006Request) => terminal(r, "finished");
+  const failed = (r: E006Request) => terminal(r, "failed");
+  function close() {
+    if (closed) return;
+    closed = true;
+    try { page.off("requestfinished", finished); } catch { /* Best effort on closed page. */ }
+    try { page.off("requestfailed", failed); } catch { /* Independent listener removal. */ }
+  }
+  try {
+    page.on("requestfinished", finished);
+    page.on("requestfailed", failed);
+  } catch { available = false; }
+  return { read, mark, close };
+}
+
 export class SchedulingViewsHarness {
+  private e006: ReturnType<typeof observeFilter> | undefined;
   scenario!: Scenario;
   ids = { role: randomUUID(), noRole: randomUUID(), inactive: randomUUID(), proposal: randomUUID(), collision: randomUUID(), zero: randomUUID(), hidden: randomUUID() };
   people: string[] = [];
@@ -35,6 +96,7 @@ export class SchedulingViewsHarness {
     const request = route.request(); let input: unknown;
     try { input = JSON.parse(request.postData() ?? "null"); } catch { /* Unrelated request. */ }
     const first = Array.isArray(input) ? input[0] : null;
+    this.e006?.read(request, first);
     if (this.readFailureArmed && request.method() === "POST" && request.headers()["next-action"] && first &&
         typeof first === "object" && "view" in first && "filters" in first && "mode" in first) {
       this.readFailureArmed = false; await lifecycle.observeAbort(this.page, "scheduling-injected-read", () => route.abort("failed")); this.failedReadResolve?.();
@@ -115,10 +177,27 @@ export class SchedulingViewsHarness {
     await this.page.getByLabel("Datum", { exact: true }).fill(date); await this.settle();
     await this.page.getByLabel("Period", { exact: true }).selectOption(mode); await this.settle();
   }
-  async filter(label: string, value: string): Promise<void> { await this.page.getByLabel(label, { exact: true }).selectOption(value); await this.settle(); }
-  async applySharedFilters(): Promise<void> {
-    await this.filter("Person", this.people[0]!); await this.filter("Arbetsroll", this.scenario.workRoleId);
-    await this.filter("Jobb", this.scenario.jobId); await this.filter("Kund", this.scenario.customerId);
+  async filter(label: string, value: string, trace?: E006Context): Promise<void> {
+    const observer = trace && Object.hasOwn(e006Fields, label)
+      ? observeFilter(this.page, trace.timing, trace.view, trace.period, label as E006Filter, value)
+      : undefined;
+    this.e006 = observer;
+    try {
+      await this.page.getByLabel(label, { exact: true }).selectOption(value);
+      observer?.mark("enter");
+      let settled = false;
+      try {
+        await this.settle();
+        settled = true;
+      } finally { observer?.mark(settled ? "exit" : "interrupted"); }
+    } finally {
+      observer?.close();
+      this.e006 = undefined;
+    }
+  }
+  async applySharedFilters(trace?: E006Context): Promise<void> {
+    await this.filter("Person", this.people[0]!, trace); await this.filter("Arbetsroll", this.scenario.workRoleId, trace);
+    await this.filter("Jobb", this.scenario.jobId, trace); await this.filter("Kund", this.scenario.customerId, trace);
   }
   async visibleIds(root: Locator = this.page.getByTestId("scheduling-workspace")): Promise<string[]> {
     return [...new Set(await root.locator('article[data-testid^="scheduling-booking-"]:visible').evaluateAll(nodes => nodes.map(n => n.getAttribute("data-testid")!.slice("scheduling-booking-".length))))].sort();
@@ -222,6 +301,8 @@ export class SchedulingViewsHarness {
     await this.insert(randomUUID(), "12:30", "13:00", [this.people[1]!], this.scenario.workRoleId);
   }
   async dispose(): Promise<void> {
+    this.e006?.close(); // Also release when the fixture tears down a timed-out attempt.
+    this.e006 = undefined;
     lifecycle.mark(this.page, "scheduling-dispose", "enter");
     if (!this.scenario) return; await this.page.unroute("**/*", this.readRoute);
     // Delete our dependent bookings before extra profiles. Base fixture owns

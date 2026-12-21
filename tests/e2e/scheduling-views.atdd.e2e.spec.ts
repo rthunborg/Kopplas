@@ -303,12 +303,13 @@ for (const host of ["Schema", "Resurser"] as const) {
     await h.fillRequired(); await h.cancel(); await expect(trigger).toBeFocused(); await expect(trigger).toBeVisible(); expect(await h.sqlBookings()).toEqual(before);
   });
 }
-test("[P1] 15.1-E2E-006 SCOPE-001 AC1 five projections, periods, filters and toolbar editor agree across later pages", async ({ schedulingViews: h }) => {
+test("[P1] 15.1-E2E-006 SCOPE-001 AC1 five projections, periods, filters and toolbar editor agree across later pages", async ({ schedulingViews: h }, testInfo) => {
+  const timing = { start: performance.now(), timeout: testInfo.timeout, retry: testInfo.retry, sequence: 0 };
   await h.seed(true); await h.signIn("manager"); await h.page.setViewportSize({ width: 1440, height: 1000 });
   const shared = [h.ids.role, h.ids.proposal, h.ids.collision, ...h.laterIds].sort();
   for (const [view, modes] of [["Schema", ["day", "week", "month"]], ["Resurser", ["day", "week"]], ["Team", ["week"]], ["Beläggning", ["day", "week", "month"]], ["Min kalender", ["day", "week"]]] as [View, ("day" | "week" | "month")[]][]) {
     for (const mode of modes) {
-      await h.open(view, mode); await h.applySharedFilters();
+      await h.open(view, mode); await h.applySharedFilters({ timing, view, period: mode });
       if (view === "Beläggning") await expect(visibleCell(h, DATE)).toContainText("Bokat 210 min / budget 480 min");
       else if (view === "Schema" && mode === "month") {
         await h.page.locator(`[data-testid="schema-density-day"][data-date="${DATE}"]`).click(); await h.settle();
