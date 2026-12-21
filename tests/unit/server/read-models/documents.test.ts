@@ -266,6 +266,40 @@ test("[P0] 20-P0-02 refresh re-resolves membership and never reuses a previous s
 
 
 
+test("[P0] only issuing or consuming a cursor requires the server pagination key", async () => {
+  const read = await reader();
+  const original = process.env;
+  const rows = Array.from({ length: 51 }, (_, n) => candidate(uid(100 - n)));
+  // Exercise the real adapter branch. Injecting readCandidates uses a test key.
+  const page = (count: number, cursor?: string) => {
+    const query = {
+      select: () => query, eq: () => query, order: () => query,
+      limit: async () => ({ data: rows.slice(0, count), error: null }),
+    };
+    return read(deps([], { client: { from: () => query }, readCandidates: undefined, cursor }));
+  };
+  try {
+    process.env = { ...original };
+    delete process.env.QUOTE_PDF_ATTESTATION_KEY_ID;
+    delete process.env.QUOTE_PDF_ATTESTATION_HMAC_SECRET;
+    for (const count of [0, 1, 50]) {
+      const result = success(await page(count));
+      assert.equal(result.rows.length, count);
+      assert.equal(result.nextCursor, null);
+    }
+    unavailable(await page(51), "SERVER_ERROR");
+    process.env.QUOTE_PDF_ATTESTATION_KEY_ID = "test_v1";
+    process.env.QUOTE_PDF_ATTESTATION_HMAC_SECRET = "unit-only-synthetic-secret";
+    const cursor = success(await page(51)).nextCursor;
+    assert.ok(cursor);
+    assert.equal(success(await page(51, cursor)).rows.length, 1);
+    delete process.env.QUOTE_PDF_ATTESTATION_HMAC_SECRET;
+    unavailable(await page(51, cursor), "SERVER_ERROR");
+  } finally {
+    process.env = original;
+  }
+});
+
 test("[P0] opaque page cursor tampering cannot select a hidden traversal anchor", async () => {
   const read = await reader(); const rows = Array.from({ length: 60 }, (_, i) => candidate(uid(900-i)));
   const cursor = success(await read(deps(rows))).nextCursor!;

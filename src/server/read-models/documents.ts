@@ -89,9 +89,11 @@ export async function readDocuments(deps: DocumentsDeps = {}): Promise<Documents
     const documentContext = contextRef ? await readDocumentContext(contextRef, { client, resolveContext: deps.resolveContext, loadRow: deps.loadRow }) : null;
     if (documentContext && documentContext.state !== "available") return { ok: false, code: documentContext.state === "error" ? "SERVER_ERROR" : "TENANT_ACCESS_DENIED", message: documentContext.state === "error" ? "Dokumentkontexten kunde inte läsas. Försök igen." : "Dokumentkontexten är inte tillgänglig" };
     if (!Object.entries(DOCUMENT_SOURCE_REGISTRY).some(([type, entry]) => (!filters.module || entry.module === filters.module) && (!filters.ownerType || type === filters.ownerType) && (!filters.purpose || (entry.purposes as readonly string[]).includes(filters.purpose)) && resolveCapability({ roles, module: entry.module, capability: entry.capability }).granted)) return unavailable("VALIDATION_FAILED");
-    const key = cursorKey(!!deps.readCandidates), binding = documentFilterIdentity(filters);
+    // A complete first page has no cursor. Never substitute a key for a continuation.
+    const paginationKey = () => cursorKey(!!deps.readCandidates);
+    const binding = documentFilterIdentity(filters);
     const cursor = deps.cursor ?? filters.cursor;
-    const anchor = cursor ? decodeCursor(cursor, tenantId, userId, key, binding) : null;
+    const anchor = cursor ? decodeCursor(cursor, tenantId, userId, paginationKey(), binding) : null;
     const authority = { client, tenantId, roles, mode: "all" as const };
     const sourceRows = new Map<string, Promise<Record<string, unknown> | null>>();
     const loadRow = (table: string, id: string): Promise<Record<string, unknown> | null> => {
@@ -177,7 +179,7 @@ export async function readDocuments(deps: DocumentsDeps = {}): Promise<Documents
       rows[index] = { ...rows[index], canArchive: candidate.archive && bytes, canRestore: candidate.restore && bytes };
     }
     const last = rows.at(-1);
-    return { ok: true, data: { descriptor: { data: { rows, nextCursor: hasMore && last ? encodeCursor({ id: last.linkId, createdAt: last.createdAt }, tenantId, userId, key, binding) : null,
+    return { ok: true, data: { descriptor: { data: { rows, nextCursor: hasMore && last ? encodeCursor({ id: last.linkId, createdAt: last.createdAt }, tenantId, userId, paginationKey(), binding) : null,
       ownerTypes: [...new Set(contextual.map(r => r.ownerType))], total: matched.length, facets }, entitlements: { withheld: [] },
       ...(documentContext ? { context: documentContext, selectedLinkId: deps.selectedLinkId && rows.some(row => row.linkId === deps.selectedLinkId) ? deps.selectedLinkId : null } : {}) } } };
   } catch { return unavailable(); }
