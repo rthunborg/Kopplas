@@ -1,0 +1,156 @@
+name: Observe one Booking E006 filter read
+on:
+  push:
+    branches: [codex/booking-e006-observe-20261220]
+permissions:
+  contents: read
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+  DO_NOT_TRACK: "1"
+jobs:
+  e2e:
+    if: github.event.created && github.run_attempt == 1 && github.repository == 'rthunborg/Kopplas'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CANDIDATE: c24e421ddaf6151898425e3a70019a288f5835c8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.CANDIDATE }}
+          fetch-depth: 2
+          persist-credentials: false
+          path: candidate
+      - name: Verify the isolated test revision
+        working-directory: candidate
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^)" = 023f56e1300634e5fc7fd771f55bda6c22751c4e
+          test "$(git diff --name-only HEAD^ HEAD | sort)" = "$(printf '%s\n' tests/e2e/scheduling-views.atdd.e2e.spec.ts tests/e2e/support/scheduling-views-atdd.ts | sort)"
+          grep -Fx 'test.setTimeout(180_000);' tests/e2e/scheduling-views.atdd.e2e.spec.ts >/dev/null
+          test ! -e supabase/.temp/project-ref
+          test -z "$(git status --porcelain)"
+          test "$(git ls-files 'supabase/migrations/*.sql' | wc -l)" = 127
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.24.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: candidate/.nvmrc
+      - name: Reserve standard hosted e2e fixture ports
+        timeout-minutes: 1
+        working-directory: candidate
+        env:
+          FIXTURE_PORT_SOURCE: ${{ env.CANDIDATE }}
+        run: node scripts/ci/reserve-fixture-db-port.mjs
+      - name: Install frozen dependencies and verify Playwright
+        timeout-minutes: 5
+        working-directory: candidate
+        run: |
+          pnpm install --frozen-lockfile
+          node -e "if(require('@playwright/test/package.json').version !== '1.61.1') process.exit(1)"
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.115.0
+      - name: Start pinned loopback browser
+        id: browser
+        working-directory: candidate
+        timeout-minutes: 6
+        run: node scripts/ci/browser-runtime.mjs start
+      - name: Provision empty synthetic stack
+        working-directory: candidate
+        id: stack
+        timeout-minutes: 13
+        run: |
+          test ! -e supabase/.temp/project-ref
+          docker info >/dev/null
+          test -z "$(docker ps -aq --filter name=supabase_)"
+          test -z "$(docker volume ls -q --filter name=supabase_)"
+          network=$(docker network create --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 "booking-e006-$GITHUB_RUN_ID")
+          echo "network=$network" >> "$GITHUB_OUTPUT"
+          supabase start --network-id "$network" > "$RUNNER_TEMP/stack.log" 2>&1
+          docker network inspect "$network" | jq -e '.[0].Containers | length > 0' >/dev/null
+          echo "Checking Supabase published ports"
+          docker inspect $(docker ps -q --filter name=supabase_) | jq -e '
+            [.[].NetworkSettings.Ports[][]? | .HostIp] |
+            length > 0 and all(. == "127.0.0.1" or . == "::1")'
+          echo "Checking exact ledger and seed"
+          node scripts/verify/check-local-supabase-reset.mjs
+      - name: Observe only E006 and emit fixed labels
+        timeout-minutes: 10
+        working-directory: candidate
+        env:
+          E2E_PORT: "3100"
+          SUPABASE_TEST_REQUIRED: "1"
+          BOOKING_CONFLICT_ATTESTATION_KEY_ID: test_v1
+          BOOKING_CONFLICT_ATTESTATION_HMAC_SECRET: local-test-only-booking-conflict-attestation-secret-v1
+        run: |
+          trap 'rm -f "$RUNNER_TEMP/e006.log" "$RUNNER_TEMP/e006-report.cjs"; rm -rf test-results playwright-report' EXIT
+          rc=0
+          pnpm exec playwright test 'tests/e2e/scheduling-views\.atdd\.e2e\.spec\.ts$' --grep '15[.]1-E2E-006 SCOPE-001' --project=chromium --workers=1 --retries=0 > "$RUNNER_TEMP/e006.log" 2>&1 || rc=$?
+          echo "Native exit $rc"
+          cat > "$RUNNER_TEMP/e006-report.cjs" <<'NODE'
+          const fs = require('node:fs');
+          const fail = () => { throw new Error('E006_EVIDENCE_REFUSED'); };
+          const exactTitle = '[P1] 15.1-E2E-006 SCOPE-001 AC1 five projections, periods, filters and toolbar editor agree across later pages';
+          function summarize(report) {
+            const collect = s => [...(s.specs ?? []), ...(s.suites ?? []).flatMap(collect)];
+            const specs = collect(report);
+            if (specs.length !== 1 || (report.errors ?? []).length) fail();
+            const s = specs[0];
+            if (s.title !== exactTitle || !['scheduling-views.atdd.e2e.spec.ts','tests/e2e/scheduling-views.atdd.e2e.spec.ts'].includes(s.file) || s.tests?.length !== 1) fail();
+            const t = s.tests[0], r = t.results?.[0];
+            if (t.projectName !== 'chromium' || t.expectedStatus !== 'passed' || t.timeout !== 180000 || t.results.length !== 1 || r.retry !== 0 || !['passed','failed','timedOut'].includes(r.status)) fail();
+            const events = [];
+            for (const piece of r.stdout ?? []) {
+              if (typeof piece.text !== 'string') continue;
+              for (const line of piece.text.split(/\r?\n/)) {
+                if (!line.startsWith('[scheduling-e006] ')) continue;
+                if (events.length >= 512) fail();
+                const e = JSON.parse(line.slice('[scheduling-e006] '.length));
+                const keys = ['retry','view','period','filter','phase','elapsedMs','remainingUpperMs','sequence','readMarksTruncated','transport'];
+                if (Object.keys(e).length !== keys.length || keys.some(k => !Object.hasOwn(e,k)) || e.retry !== 0 ||
+                    !['Schema','Resurser','Team','Beläggning','Min kalender'].includes(e.view) ||
+                    !['day','week','month'].includes(e.period) || !['Person','Arbetsroll','Jobb','Kund'].includes(e.filter) ||
+                    !['enter','exit','interrupted','read'].includes(e.phase) || !['unobserved','pending','finished','failed','unavailable'].includes(e.transport) ||
+                    typeof e.readMarksTruncated !== 'boolean' || !Number.isSafeInteger(e.elapsedMs) || e.elapsedMs < 0 || e.elapsedMs > 300000 ||
+                    !Number.isSafeInteger(e.remainingUpperMs) || e.remainingUpperMs !== Math.max(0,180000-e.elapsedMs) ||
+                    !(e.sequence === null || (Number.isSafeInteger(e.sequence) && e.sequence > 0 && e.sequence <= 1000))) fail();
+                events.push(e);
+              }
+            }
+            if (!events.length) fail();
+            return {status:r.status, disposition:r.status === 'passed' && t.status === 'expected' ? 'nonreproduction' : 'failed', events};
+          }
+          module.exports = {summarize};
+          if (require.main === module) {
+            try { const result=summarize(JSON.parse(fs.readFileSync(process.argv[2],'utf8'))); console.log(JSON.stringify(result)); if(result.disposition !== 'nonreproduction') process.exitCode=1; }
+            catch {console.error('E006 evidence unavailable or mismatched'); process.exitCode=1;}
+          }
+          NODE
+          evidence=0
+          node "$RUNNER_TEMP/e006-report.cjs" test-results/general-browser.json || evidence=$?
+          test "$rc" = 0
+          test "$evidence" = 0
+      - name: Stop owned browser
+        if: always() && steps.browser.outcome != 'skipped'
+        timeout-minutes: 2
+        working-directory: candidate
+        run: node scripts/ci/browser-runtime.mjs stop
+      - name: Stop isolated stack and verify cleanup
+        if: always() && steps.stack.outputs.network != ''
+        timeout-minutes: 3
+        working-directory: candidate
+        env:
+          NET: ${{ steps.stack.outputs.network }}
+        run: |
+          rc=0
+          supabase stop --no-backup --network-id "$NET" > "$RUNNER_TEMP/stop.log" 2>&1 || rc=$?
+          rm -f "$RUNNER_TEMP/stack.log" "$RUNNER_TEMP/stop.log"
+          if docker network inspect "$NET" >/dev/null 2>&1; then docker network rm "$NET"; fi
+          test -z "$(docker ps -aq --filter name=supabase_)"
+          test -z "$(docker volume ls -q --filter name=supabase_)"
+          docker info >/dev/null
+          test ! -e tests/e2e/.auth/fixture.json
+          test "$rc" = 0
