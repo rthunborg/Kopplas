@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 
 const entry = "      - name: Reserve fixed fixture DB port on disposable hosted Linux\n        timeout-minutes: 1\n        env:\n          FIXTURE_PORT_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}\n        run: node scripts/ci/reserve-fixture-db-port.mjs\n\n";
 const jobs = ['db','recovery-storage-loader','e2e','dashboard-e2e'];
-const helperSha256 = '99e061e3faea499796d2632b5f8343ddc6a9ba4131898e0f7f8d470b1e5f2406';
+const helperSha256 = '573ddef343ee6ebc8bf77b1a326d417dc2621f2a55baaed16ab6154776168fd7';
 
 // Only the four exact reviewed additions are inverted. Unrelated bytes survive.
 export function projectFixturePortReservations(raw) {

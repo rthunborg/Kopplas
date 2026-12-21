@@ -54,22 +54,39 @@ function binding(env, platform) {
     attempt:env.GITHUB_RUN_ATTEMPT,job:env.GITHUB_JOB};
 }
 
+/** Native callback facts only; killed/SIGKILL alone do not prove a timeout. */
+export function commandFailureCategory(error) {
+  return error.code==='ENOENT'?'UNAVAILABLE':
+    ['EACCES','EPERM'].includes(error.code)?'ACCESS_DENIED':
+    error.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER'?'OUTPUT_LIMIT':
+    error.signal?'TERMINATED':Number.isInteger(error.code)?'NONZERO_EXIT':'UNCLASSIFIED_FAILURE';
+}
+
 /** All OS effects are supplied by the adapter. Tests must inject inert ports. */
 export async function reserveFixturePort(env, platform, ports) {
-  let bound=null, changed=false, occupiedPort;
-  const command = async (file,args) => {
+  let bound=null, changed=false, occupiedPort, commandFailure;
+  const command = async (file,args,kind,phase) => {
     const result = await ports.command(file,args);
     if (!result || result.code !== 0 || typeof result.stdout !== 'string' ||
         typeof result.stderr !== 'string' || result.stderr ||
-        Buffer.byteLength(result.stdout) > 4096) refuse('COMMAND_REFUSED');
+        Buffer.byteLength(result.stdout) > 4096) {
+      // Only fixed categories leave this boundary; never echo adapter fields.
+      const nativeCategories=['UNAVAILABLE','ACCESS_DENIED','OUTPUT_LIMIT','TERMINATED','NONZERO_EXIT','UNCLASSIFIED_FAILURE'];
+      const category=!result?'RESULT_MISSING':result.code !== 0?
+        (nativeCategories.includes(result.failureCategory)?result.failureCategory:'NONZERO_EXIT'):
+        typeof result.stdout !== 'string' || typeof result.stderr !== 'string'?'OUTPUT_INVALID':
+        result.stderr?'STDERR_PRESENT':'STDOUT_OVERSIZE';
+      commandFailure={command:kind,phase,category};
+      refuse('COMMAND_REFUSED');
+    }
     return result.stdout;
   };
-  const unoccupied = async () => {
+  const unoccupied = async phase => {
     // All TCP states, not just LISTEN: an outbound/TIME_WAIT socket can collide.
     // An empty result is a bounded observation, never host ownership certification.
     for (const port of JOB_PORTS.get(bound.job)) {
-      if ((await command('/usr/bin/ss',['-H','-tan','( sport = :'+port+' )'])).trim() ||
-          (await command('/usr/bin/docker',['container','ls','--all','--filter','publish='+port,'--format','{{.ID}}'])).trim()) {
+      if ((await command('/usr/bin/ss',['-H','-tan','( sport = :'+port+' )'],'SS',phase)).trim() ||
+          (await command('/usr/bin/docker',['container','ls','--all','--filter','publish='+port,'--format','{{.ID}}'],'DOCKER',phase)).trim()) {
         occupiedPort=port;
         refuse('PORT_OCCUPIED');
       }
@@ -82,22 +99,23 @@ export async function reserveFixturePort(env, platform, ports) {
     const wanted=parseReservations(original);
     for (const port of required) wanted.add(port);
     const expected=serializeReservations(wanted);
-    await unoccupied();
+    await unoccupied('BEFORE_RESERVATION');
     if (serializeReservations(parseReservations(await ports.read(FILE))) !== original) refuse('RESERVATIONS_CHANGED');
     if (expected !== original) {
       // The sole elevated operation: fixed trusted binary/key, canonical numeric value.
       // No elevated shell, repository script, arbitrary setting or environment input.
-      await command('/usr/bin/sudo',['-n','--','/usr/sbin/sysctl','-q','-w',`${KEY}=${expected}`]);
+      await command('/usr/bin/sudo',['-n','--','/usr/sbin/sysctl','-q','-w',`${KEY}=${expected}`],'SYSCTL','RESERVATION_WRITE');
       changed=true;
     }
     if (serializeReservations(parseReservations(await ports.read(FILE))) !== expected) refuse('READBACK_MISMATCH');
-    await unoccupied();
+    await unoccupied('AFTER_RESERVATION');
     return {schemaVersion:1,...bound,port:DB_PORT,ports:[...required],status:changed?'RESERVED':'ALREADY_RESERVED',
       existingReservationsPreserved:true,ownership:'UNVERIFIED'};
   } catch (error) {
     // No raw command output, addresses, environment or error detail is emitted.
     return {schemaVersion:1,...(bound??{}),port:DB_PORT,status:'REFUSED',
       ...(occupiedPort ? {occupiedPort} : {}),
+      ...(commandFailure ? {commandFailure} : {}),
       reason:error instanceof Refused?error.message:'OPERATION_UNAVAILABLE',
       mutation:changed?'APPLIED_UNQUALIFIED':'NOT_CONFIRMED',ownership:'UNVERIFIED'};
   }
@@ -108,7 +126,8 @@ const runtime = {
   command:(file,args) => new Promise(resolveResult => {
     execFile(file,args,{cwd:'/',shell:false,timeout:2000,maxBuffer:4096,killSignal:'SIGKILL',
       env:{PATH:'/usr/sbin:/usr/bin:/sbin:/bin',LANG:'C',LC_ALL:'C'}},
-    (error,stdout,stderr) => resolveResult({code:error?(Number.isInteger(error.code)?error.code:1):0,stdout,stderr}));
+    (error,stdout,stderr) => resolveResult({code:error?(Number.isInteger(error.code)?error.code:1):0,stdout,stderr,
+      ...(error ? {failureCategory:commandFailureCategory(error)} : {})}));
   })
 };
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
