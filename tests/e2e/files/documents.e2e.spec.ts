@@ -400,7 +400,14 @@ for (const viewport of [
       await page.goto(`/files?${params}`); await expect(page.getByTestId("documents-filter-error").getByRole("alert")).toBeVisible(); await expect(page.getByTestId("file-index-row")).toHaveCount(0);
       await page.goto("/files?cursor=malformed&cursor=also-malformed"); await expect(page.getByTestId("documents-filter-error").getByRole("alert")).toBeVisible(); await expect(page.getByTestId("file-index-row")).toHaveCount(0);
       await page.getByRole("link", { name: "Rensa filter", exact: true }).click(); await expect(page).toHaveURL(/\/files$/); await expect(documentRow(page, data.crm.fileName)).toHaveCount(1);
-      await page.goto("/files?cursor=malformed"); await expect(page.getByTestId("file-index-error")).toBeVisible(); await page.getByRole("button", { name: "Försök igen", exact: true }).click();
+      await page.goto("/files?cursor=malformed"); await expect(page.getByTestId("file-index-error")).toBeVisible();
+      const uploadButton = page.getByTestId("upload-file-button");
+      await waitForHydrated(uploadButton);
+      await uploadButton.click();
+      await expect(page.getByTestId("file-index-upload-options-error")).toBeVisible();
+      await expect(page.getByTestId("file-index-upload-empty-hint")).toHaveCount(0);
+      await expect(page.getByTestId("file-index-upload-submit")).toBeDisabled();
+      await page.getByRole("button", { name: "Försök igen", exact: true }).click();
       await expect(page).toHaveURL(url => !url.searchParams.has("cursor")); await expect(documentRow(page, data.crm.fileName)).toHaveCount(1);
     });
 

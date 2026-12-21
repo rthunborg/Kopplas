@@ -301,8 +301,9 @@ unexpected-success outcomes. Missing/truncated/extra/duplicate records refuse.
 Completion output does not establish a per-method start timestamp or a timing
 balance: alternating groups are count-balanced only, not proven time-balanced.
 
-Both matrices retain `fail-fast: false`, the same setup/action pins, Python 3.12
-and the existing 15-minute Ubuntu and 30-minute Windows job budgets. Keep all
+Both matrices retain `fail-fast: false`, the same setup/action pins and Python 3.12.
+Ubuntu jobs have a 15-minute limit. On Windows, runtime admission retains its
+30-minute limit and the core contracts job has a 40-minute limit. Keep all
 five core commands and check their native exits. Record each command's actual
 executed and skipped counts for the tested revision, including imported tests.
 Historical counts cannot establish coverage. No `always()`, continue-on-error,

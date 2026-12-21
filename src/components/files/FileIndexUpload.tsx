@@ -27,6 +27,7 @@ import { useEffect, useState } from "react";
 import { useActionState } from "react";
 import { useRouter } from "next/navigation";
 import { SelectField } from "@/components/crm/FormField";
+import { Button } from "@/components/ui/Button";
 import { uploadFileAction } from "@/features/files/actions";
 import {
   MAX_UPLOAD_SIZE_DISPLAY,
@@ -102,15 +103,14 @@ export function FileIndexUpload({
 
   return (
     <>
-      <button
+      <Button
         type="button"
         data-testid="upload-file-button"
         onClick={() => setShowUpload((s) => !s)}
         aria-expanded={showUpload}
-        className="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
       >
         Ladda upp fil
-      </button>
+      </Button>
       {showUpload && (
         // Keyed on the successful upload's fileId: a success REMOUNTS the body, clearing the
         // file input + pickers to their defaults (double-submit guard; the DOM and the
@@ -256,20 +256,21 @@ function UploadFormBody({
           type="file"
           name="file"
           onChange={onFileChange}
-          className="block w-full text-sm text-zinc-700 file:mr-3 file:rounded-md file:border-0 file:bg-blue-50 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-blue-800 hover:file:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+          className="block w-full rounded-control text-label text-text-secondary file:mr-ds-5 file:min-h-control-md file:rounded-control file:border file:border-border-strong file:bg-sunken file:px-ds-6 file:font-medium file:text-text-primary hover:file:bg-active focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
         />
       </div>
       <div className="flex justify-end">
         {/* The submit stays ENABLED on a client pre-check verdict — the client error is
             ADVISORY; the SERVER re-validates on submit (R-808). */}
-        <button
+        <Button
           type="submit"
+          variant="primary"
           disabled={pending || optionsLoadError || owners.length === 0}
           data-testid="file-index-upload-submit"
-          className="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60"
+          aria-busy={pending}
         >
           {pending ? "Laddar upp…" : "Ladda upp fil"}
-        </button>
+        </Button>
       </div>
 
       {/* Mutually exclusive with any error region: a fresh pre-check verdict (or a stale
