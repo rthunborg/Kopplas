@@ -1499,6 +1499,138 @@ class StoriesPrTeaCorrection(UnclaimedFixture, unittest.TestCase):
         self.git(self.a, 'merge', '--ff-only', self.base)
         self.plan['base_sha'] = self.base
 
+    def inventory_request(self):
+        request = copy.deepcopy(self.request)
+        del request['review']  # Inventory supplies facts for review; it cannot preapprove itself.
+        return request
+
+    def inventory(self, request=None, **options):
+        return self.call('inventory-tea-correction',
+                         expected_plan_hash=engine.digest(self.prior), anchor=self.anchor,
+                         plan=self.file('proposal', self.plan),
+                         request=self.file('inventory', request if request is not None else self.inventory_request()),
+                         **options)
+
+    def inventory_store_bytes(self):
+        return {suffix: Path(str(self.store)+suffix).read_bytes()
+                if Path(str(self.store)+suffix).exists() else None
+                for suffix in ('', '-wal', '-shm', '-journal')}
+
+    def test_inventory_returns_bound_minimum_without_review_or_store_mutation(self):
+        self.prepare_correction()
+        before = self.inventory_store_bytes()
+        reservations = copy.deepcopy(self.prior['legacy_reservations'])
+        heads = [engine.sha(path, 'HEAD') for path in (self.repo, self.a, self.b, self.controller)]
+        # A read must never fall back to schema bootstrap, status or a mutating transaction.
+        with patch.object(engine, 'database', side_effect=AssertionError('mutating database helper')):
+            result = self.inventory()
+        self.assertEqual((result['state'], result['reserved'], result['generation']), ('inventory', False, 1))
+        self.assertEqual(result['plan_hash'], engine.digest(self.prior))
+        self.assertEqual(result['reservations_sha256'], engine.digest(reservations))
+        self.assertEqual(result['assignment_digest'], engine.digest(self.plan))
+        self.assertIs(result['fixture_conflict'], False)
+        # No whole plans, writer evidence, receipt paths or unrelated story contents are disclosed.
+        serialized = json.dumps(result, sort_keys=True)
+        for private in ('Approved B', 'synthetic-stop', self.request['quiescence']['evidence_path']):
+            self.assertNotIn(private, serialized)
+        self.assertNotIn('legacy_reservations', result)
+        self.assertNotIn('quiescence', result)
+        self.assertEqual(self.prior['legacy_reservations'], reservations)
+        self.assertEqual(self.inventory_store_bytes(), before)
+        self.assertEqual([engine.sha(path, 'HEAD') for path in
+                          (self.repo, self.a, self.b, self.controller)], heads)
+
+    def test_inventory_cli_on_qualified_controller_does_not_create_cache(self):
+        self.prepare_correction()
+        self.git(self.controller, 'switch', '--detach', self.plan['base_sha'])
+        script = self.controller/'.agents/skills/auto-bmad/scripts/parallel_run.py'
+        cache = script.parent/'__pycache__'
+        self.assertFalse(cache.exists())
+        before = self.inventory_store_bytes()
+        args = self.args('inventory-tea-correction',
+                         expected_plan_hash=engine.digest(self.prior), anchor=self.anchor,
+                         plan=self.file('proposal', self.plan),
+                         request=self.file('inventory', self.inventory_request()))
+        result = subprocess.run([sys.executable, '-I', str(script), *args],
+                                capture_output=True, text=True, timeout=90)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['state'], 'inventory')
+        self.assertFalse(cache.exists())
+        self.assertEqual(self.inventory_store_bytes(), before)
+
+    def test_inventory_refuses_wrong_owner_run_identity_and_unreviewed_unknown_fields(self):
+        self.prepare_correction()
+        before = self.inventory_store_bytes()
+        for options in ({'owner':'foreign'}, {'run':'foreign'}):
+            with self.subTest(options=options), self.assertRaises(engine.Refusal):
+                self.inventory(**options)
+        for field, value in [('owner','foreign'), ('run_id','foreign'), ('worker','foreign'),
+                             ('story_id','foreign'), ('expected_generation',2),
+                             ('expected_plan_hash','0'*64), ('checkpoint_sha',self.anchor),
+                             ('assignment_digest','0'*64), ('unexpected','not authorized'),
+                             ('review',self.request['review'])]:
+            request = dict(self.inventory_request(), **{field:value})
+            with self.subTest(field=field), self.assertRaises(engine.Refusal):
+                self.inventory(request)
+            self.assertEqual(self.inventory_store_bytes(), before)
+
+    def test_inventory_refuses_running_or_drifted_worker_and_preserves_store(self):
+        self.prepare_correction(block=False)
+        before = self.inventory_store_bytes()
+        with self.assertRaises(engine.Refusal):
+            self.inventory()
+        self.assertEqual(self.inventory_store_bytes(), before)
+        self.call('block', story=self.story_id, worker='worker-a', reason=self.reason)
+        before = self.inventory_store_bytes()
+        self.write(self.a, 'src/a/dirty.txt', 'Synthetic unfinished writer\n')
+        with self.assertRaises(engine.Refusal):
+            self.inventory()
+        self.assertEqual(self.inventory_store_bytes(), before)
+        self.commit(self.a, 'Synthetic changed worker checkpoint')
+        with self.assertRaises(engine.Refusal):
+            self.inventory()
+        self.assertEqual(self.inventory_store_bytes(), before)
+
+    def test_inventory_refuses_incomplete_changed_and_live_writer_receipts(self):
+        self.prepare_correction()
+        before = self.inventory_store_bytes()
+        request = self.inventory_request()
+        receipt_path = Path(request['quiescence']['evidence_path'])
+        original = receipt_path.read_bytes()
+        for field, value in [('attested',False), ('complete_writer_inventory',False),
+                             ('evidence_sha256','0'*64)]:
+            changed = copy.deepcopy(request)
+            changed['quiescence'][field] = value
+            with self.subTest(field=field), self.assertRaises(engine.Refusal):
+                self.inventory(changed)
+        receipt_path.write_bytes(original+b' ')
+        with self.assertRaises(engine.Refusal):
+            self.inventory(request)
+        receipt_path.write_bytes(original)
+        for change in ('live', 'unknown-worker', 'unknown-field'):
+            receipt = json.loads(original)
+            if change == 'live': receipt['writers'][0]['state'] = 'running'
+            elif change == 'unknown-worker': receipt['worker'] = 'foreign'
+            else: receipt['unexpected'] = 'unknown'
+            receipt_path.write_text(json.dumps(receipt), encoding='utf-8')
+            changed = copy.deepcopy(request)
+            changed['quiescence']['evidence_sha256'] = hashlib.sha256(receipt_path.read_bytes()).hexdigest()
+            with self.subTest(change=change), self.assertRaises(engine.Refusal):
+                self.inventory(changed)
+        receipt_path.write_bytes(original)
+        self.assertEqual(self.inventory_store_bytes(), before)
+
+    def test_inventory_refuses_sidecar_before_open_without_deleting_it(self):
+        self.prepare_correction()
+        # No connection is open: this dummy file cannot represent a valid SQLite WAL.
+        sidecar = Path(str(self.store)+'-wal')
+        self.assertFalse(sidecar.exists())
+        sidecar.write_bytes(b'Synthetic active-or-unknown sidecar')
+        before = self.inventory_store_bytes()
+        with self.assertRaises(engine.Refusal):
+            self.inventory()
+        self.assertEqual(self.inventory_store_bytes(), before)
+
     def test_explicit_correction_rolls_back_then_resolves_both_phases_and_submits(self):
         self.prepare_correction()
         before = self.store.read_bytes()

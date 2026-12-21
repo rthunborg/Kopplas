@@ -300,7 +300,7 @@ export function BookingEditor({open, onClose, draft, options: initialOptions, bo
   return <Dialog open={open} onClose={requestClose} title={bookingId ? "Redigera bokning" : "Ny bokning"}
     busy={pending} variant="compact" initialFocusRef={initialField} subtitle={dates}
     contextHeading={<span className="flex flex-wrap items-baseline gap-x-1.5">
-      <span className="min-w-0 truncate">{personLabel}</span>
+      <span className="min-w-0 line-clamp-2 [overflow-wrap:anywhere]">{personLabel}</span>
       {hours && <span className="tabular-nums">· {hours}</span>}
     </span>}>
     <form onSubmit={save} data-testid="booking-editor" className="flex min-h-0 flex-col accent-ink" aria-busy={pending}>

@@ -1343,6 +1343,27 @@ publication, later generation or worker delta disqualifies this operation.
    `_bmad-output/test-artifacts/<story-key>/`. Use a fresh integrator-issued
    forward version for the same migration. Set the proposed parent and
    `base_sha` to current main. Preserve all product scope, checks and rights.
+
+   Before independent review, use the separate qualified controller to check
+   the proposed plan against the existing stopped claim. Supply the same
+   private request described below with only the `review` field omitted.
+   Bind the original plan hash, block reason, assignment and complete stopped
+   writer evidence from retained receipts. Missing evidence stops the check.
+
+   ```text
+   python -I -B "<controller>/.agents/skills/auto-bmad/scripts/parallel_run.py" --repo "<integration>" inventory-tea-correction --owner <coordinator> --run <run> --expected-plan-hash <blocked-plan-hash> --anchor <original-epic-anchor> --plan <private-plan> --request <inventory-request>
+   ```
+
+   The inventory reads one existing rollback-journal store in SQLite read-only
+   mode with query-only enforcement. A WAL header, recovery sidecar, unknown
+   ownership, active assigned writer, fixture conflict or stale input causes
+   refusal. It runs no bootstrap, repair, status transaction, claim change or
+   worker launch. It suppresses controller bytecode writes. Success returns
+   `state=inventory`, `reserved=false`, the qualified revision, generation and
+   claim state, checked fingerprints and conflict and downstream record facts.
+   It exposes no plan contents or other owners. This snapshot grants no rights
+   and cannot replace independent review or the fresh preview in step 2.
+
 2. Independently review the assignment digest and request below. Run
    `preview-tea-correction` from the separate qualified controller with both
    original checkouts at their stopped checkpoints. Verify the proposed
