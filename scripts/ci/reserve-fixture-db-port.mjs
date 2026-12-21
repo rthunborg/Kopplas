@@ -121,11 +121,20 @@ export async function reserveFixturePort(env, platform, ports) {
   }
 }
 
+/** Pure adapter options, not a launch surface. Only the exact read-only inventory gets 5s. */
+export function fixtureCommandOptions(file,args) {
+  const inventory=file==='/usr/bin/docker' && Array.isArray(args) && [DB_PORT,MAILPIT_PORT].some(port=>{
+    const expected=['container','ls','--all','--filter','publish='+port,'--format','{{.ID}}'];
+    return args.length===expected.length && expected.every((value,index)=>value===args[index]);
+  });
+  return {cwd:'/',shell:false,timeout:inventory?5000:2000,maxBuffer:4096,killSignal:'SIGKILL',
+    env:{PATH:'/usr/sbin:/usr/bin:/sbin:/bin',LANG:'C',LC_ALL:'C'}};
+}
+
 const runtime = {
   read:file => readFile(file,'utf8'),
   command:(file,args) => new Promise(resolveResult => {
-    execFile(file,args,{cwd:'/',shell:false,timeout:2000,maxBuffer:4096,killSignal:'SIGKILL',
-      env:{PATH:'/usr/sbin:/usr/bin:/sbin:/bin',LANG:'C',LC_ALL:'C'}},
+    execFile(file,args,fixtureCommandOptions(file,args),
     (error,stdout,stderr) => resolveResult({code:error?(Number.isInteger(error.code)?error.code:1):0,stdout,stderr,
       ...(error ? {failureCategory:commandFailureCategory(error)} : {})}));
   })
