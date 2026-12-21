@@ -3,6 +3,7 @@
   "crons": [{ "path": "/api/jobs/run", "schedule": "*/5 * * * *" }],
   "git": {
     "deploymentEnabled": {
+      "codex/compare-booking-heading-20261221": false,
       "codex/story-11-3-invitation-identity-binding": false,
       "codex/story-11-3-invitation-lifecycle": false,
       "codex/epic-11-wave-b1a-rbac-mechanism-and-admin-user-management": false,
