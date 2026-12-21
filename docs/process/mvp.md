@@ -22,6 +22,8 @@ GitHub requires `verify`, `db` and `recovery-storage-loader`. The first includes
 
 ## UI story references
 
+For ordinary app actions, use [the shared Button](../../src/components/ui/Button.tsx) with the existing Inter and semantic tokens. Buttons are content-width by default (including inside stacked forms); use `fullWidth` only when the cited design state calls for it. Use one ink primary action per view, outlined secondary for alternatives, and semantic colors for state or destructive feedback rather than decorative blue. Use shared semantic field and typography tokens for new controls; when replacing a legacy control, preserve native submission, keyboard focus, accessible names, disabled/loading behavior and permissions. Migrate older screens in small batches; this introduces no test or merge gate.
+
 Use the [Claude Design export](../design/claude-design/v1/handoff/Verksamhetssystem.dc.html) and its [component source](../design/claude-design/v1/handoff/design-system-source/) as the visual target across the working app. Apply this to existing stories, including #127 and #168, and to new UI work.
 
 1. Before work starts on any UI story, record the exact Claude Design export location, screen, route and state in the story spec. If the screen or state is absent, say what is missing and cite the closest canonical design-system example. Add annotations only when they materially clarify the intended behavior or layout.
