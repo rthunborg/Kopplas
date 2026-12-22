@@ -1,0 +1,110 @@
+name: Responses comment proposals
+run-name: Feedback PR ${{ github.event.issue.number }} comment ${{ github.event.comment.id }}
+on:
+  issue_comment:
+    types: [created]
+
+# Independent intake per comment. No shared pending slot or automatic retries.
+permissions: {}
+env:
+  COMMENTS_MAIN: ${{ vars.RESPONSES_COMMENTS_MAIN }}
+  PR_FIX_ENABLED: ${{ vars.PR_FIX_ENABLED }}
+  RESPONSES_FIX_TARGET: ${{ vars.RESPONSES_FIX_TARGET }}
+  RESPONSES_203_CONTROLLER_SHA: ${{ vars.RESPONSES_203_CONTROLLER_SHA }}
+
+jobs:
+  collect:
+    if: >-
+      github.event.issue.pull_request && github.event.issue.state == 'open' &&
+      contains(github.event.issue.labels.*.name, 'agent-fix') &&
+      github.repository == 'rthunborg/Kopplas' && github.repository_id == '1269069679' &&
+      github.actor == 'rthunborg' && github.actor_id == '53317458' &&
+      github.run_attempt == '1' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.RESPONSES_COMMENTS_MAIN == github.sha && vars.PR_FIX_ENABLED == 'false' &&
+      !vars.RESPONSES_FIX_TARGET && !vars.RESPONSES_203_CONTROLLER_SHA
+    outputs:
+      plan: ${{ steps.result.outputs.plan }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/pr-feedback
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - id: result
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/pr-feedback/comment-entry.mjs collect
+
+  model:
+    needs: collect
+    if: github.run_attempt == '1' && github.ref_protected && vars.RESPONSES_COMMENTS_MAIN == github.sha
+    environment:
+      name: responses-comments-model
+      deployment: false
+    outputs:
+      candidate: ${{ steps.result.outputs.candidate }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/pr-feedback
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Refresh immutable plan before spending
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PLAN: ${{ needs.collect.outputs.plan }}
+        run: node scripts/pr-feedback/comment-entry.mjs refresh
+      - id: result
+        env:
+          PLAN: ${{ needs.collect.outputs.plan }}
+          COMMENT_KEY: ${{ secrets.RESPONSES_COMMENTS_KEY }}
+        run: node scripts/pr-feedback/comment-entry.mjs model
+
+  validate:
+    needs: [collect, model]
+    if: github.run_attempt == '1' && github.ref_protected && vars.RESPONSES_COMMENTS_MAIN == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/pr-feedback
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Recheck live authority and publish only to this run summary
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PLAN: ${{ needs.collect.outputs.plan }}
+          CANDIDATE: ${{ needs.model.outputs.candidate }}
+        run: node scripts/pr-feedback/comment-entry.mjs validate
