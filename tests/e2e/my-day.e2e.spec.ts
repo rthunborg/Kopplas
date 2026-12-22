@@ -276,9 +276,22 @@ test.describe("15.6 Min dag essential production-server journeys", () => {
         && request.url() === dayUrl && request.headers()["next-action"] === read
         && isDeepStrictEqual(e09Parse(request.postData() ?? ""), [{ date, mode: "day", noticePage: 1 }]);
       const browserReads: Request[] = [];
-      const observeRead = (request: Request) => { if (isDayRead(request)) browserReads.push(request); };
+      // First occurrence only, in observer order. Never serialize requests or raw errors.
+      const order = new Set<"fetch" | "fetched" | "release" | "fulfill" | "fulfilled"
+        | "finished" | "failed" | "second-read" | "queued-held" | "terminal" | "clean">();
+      const observeRead = (request: Request) => {
+        if (isDayRead(request)) {
+          browserReads.push(request);
+          if (browserReads.length === 2) order.add("second-read");
+        }
+      };
       let oldFinished = false, queuedDateMatched = false;
-      const observeFinish = (request: Request) => { if (request === browserReads[0]) oldFinished = true; };
+      const observeFinish = (request: Request) => {
+        if (request === browserReads[0]) { oldFinished = true; order.add("finished"); }
+      };
+      const observeFailure = (request: Request) => {
+        if (request === browserReads[0]) order.add("failed");
+      };
       const oldFetched = barrier<void>(), releaseOld = barrier<void>(), oldDelivered = barrier<void>();
       const releaseQueuedFailure = barrier<void>();
       // playwright-utils deviation: dependency absent; fault the actual read action,
@@ -290,11 +303,15 @@ test.describe("15.6 Min dag essential production-server journeys", () => {
           delayNext = false;
           try {
             expect(isSelection(route.request(), REPORT_DATE)).toBe(true);
+            order.add("fetch");
             const response = await route.fetch();
             expect(response.ok()).toBe(true);
+            order.add("fetched");
             oldFetched.resolve(undefined);
             await releaseOld.promise;
+            order.add("fulfill");
             await route.fulfill({ response });
+            order.add("fulfilled");
             oldDelivered.resolve(undefined);
           } catch (error) { oldFetched.reject(error); oldDelivered.reject(error); throw error; }
           return;
@@ -303,6 +320,7 @@ test.describe("15.6 Min dag essential production-server journeys", () => {
           if (!queuedFailureHeld) {
             queuedDateMatched = isSelection(route.request(), "2026-10-13");
             queuedFailureHeld = true;
+            order.add("queued-held");
             await releaseQueuedFailure.promise;
           }
           await route.abort("failed"); return;
@@ -318,6 +336,7 @@ test.describe("15.6 Min dag essential production-server journeys", () => {
         // Bind completion to the browser's own request, never the Route wrapper.
         page.on("request", observeRead);
         page.on("requestfinished", observeFinish);
+        page.on("requestfailed", observeFailure);
         delayNext = true;
         await keyboardActivate(page, page.getByRole("button", { name: "Uppdatera", exact: true }));
         await oldFetched.promise;
@@ -329,10 +348,13 @@ test.describe("15.6 Min dag essential production-server journeys", () => {
         const oldRequest = browserReads[0];
         expect(isSelection(oldRequest, REPORT_DATE)).toBe(true);
         expect(oldFinished || !!oldRequest.failure() || !!oldRequest.existingResponse()).toBe(false);
+        order.add("release");
         releaseOld.resolve(undefined);
         await oldDelivered.promise;
         await expect.poll(() => oldFinished || !!oldRequest.failure()).toBe(true);
+        order.add("terminal");
         expect(oldFinished && !oldRequest.failure()).toBe(true);
+        order.add("clean");
         const response = oldRequest.existingResponse();
         if (!response || response.request() !== oldRequest || !response.ok() || await response.finished() !== null)
           throw new Error("Older Min dag read did not complete successfully in the browser");
@@ -351,6 +373,7 @@ test.describe("15.6 Min dag essential production-server journeys", () => {
         expect(browserReads.length).toBe(2);
         page.off("request", observeRead);
         page.off("requestfinished", observeFinish);
+        page.off("requestfailed", observeFailure);
         releaseQueuedFailure.resolve(undefined);
         await expect(page.getByText("Anslutning krävs", { exact: true })).toBeVisible();
         await expect(agenda(page).getByRole("article")).toHaveCount(0);
@@ -427,9 +450,17 @@ test.describe("15.6 Min dag essential production-server journeys", () => {
           await expect(bookingCard(page, f.missingBooking)).toContainText(changedDescription);
           expect(gestures).toHaveLength(2);
         } finally { page.off("request", observeGestureRead); }
+      } catch (error) {
+        const failure = browserReads[0]?.failure();
+        const category = !failure ? "none" : failure.errorText === "net::ERR_ABORTED" ? "aborted"
+          : failure.errorText === "net::ERR_FAILED" ? "failed" : "other";
+        test.info().annotations.push({ type: "my-day-e03-first-read",
+          description: JSON.stringify({ order: [...order], category }) });
+        throw error;
       } finally {
         page.off("request", observeRead);
         page.off("requestfinished", observeFinish);
+        page.off("requestfailed", observeFailure);
         releaseOld.resolve(undefined); releaseQueuedFailure.resolve(undefined);
         await page.unrouteAll({ behavior: "wait" });
       }
