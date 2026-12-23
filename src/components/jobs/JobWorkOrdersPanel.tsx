@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import type { JobWorkOrdersProjection } from "@/server/read-models/job-work-orders";
 import { resolveWorkOrderCreateSelection, selectWorkOrderDependencyWarnings, canReceiveWorkOrderPaneProjection, type WorkOrderPaneSelection } from "@/features/jobs/work-orders-domain";
 import {reconcileJobWorkspaceChild, jobWorkspaceChildHref} from "@/features/jobs/job-workspace-domain";
+import { Button } from "@/components/ui/Button";
 import { WorkOrderPane, WORK_ORDER_STATUS_LABELS } from "./WorkOrderPane";
 
 /** Cards and selection are presentation only; the projection supplies current capabilities. */
@@ -98,22 +99,35 @@ export function JobWorkOrdersPanel({jobId, initial, initialWorkOrderId, filesPan
   const missing = selected?.id && !projection.rows.some((row) => row.id === selected.id);
   const jobEdges = projection.dependencies.some((edge) => edge.dependent.jobId === jobId && edge.dependent.workOrderId === null);
   const jobWarnings = selectWorkOrderDependencyWarnings(projection.dependencyWarnings, {jobId, workOrderId: null}).length > 0;
-  return <section aria-busy={navigating} data-testid="job-work-orders-panel" aria-label="Arbetsorder" className="flex min-w-0 flex-col gap-4 rounded-lg border border-zinc-200 bg-white p-4">
+  return <section aria-busy={navigating} data-testid="job-work-orders-panel" aria-label="Arbetsorder" className="flex min-w-0 flex-col gap-4 rounded-card bg-sunken text-text-primary">
     <fieldset disabled={navigating} className="flex min-w-0 flex-col gap-4 border-0 p-0">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h2 className="text-lg font-semibold text-zinc-900">Arbetsorder</h2>
-      {projection.canEditWorkOrders && <button type="button" className="min-h-11 rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600" onClick={() => select(null, true)}>Ny arbetsorder</button>}
+      <h2 className="text-lg font-semibold tracking-[-0.01em] text-text-primary">Arbetsorder</h2>
+      {projection.canEditWorkOrders && (
+        <Button
+          type="button"
+          variant={selected ? "secondary" : "primary"}
+          size="sm"
+          className="max-sm:min-h-control-lg pointer-coarse:min-h-control-lg"
+          onClick={() => select(null, true)}
+        >
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" className="size-3.5">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          Ny arbetsorder
+        </Button>
+      )}
     </div>
-    {projection.rows.length === 0 ? <p className="text-sm text-zinc-600">Inga arbetsorder ännu.</p> : <ul className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2">
-      {projection.rows.map((row) => <li key={row.id} data-testid={`work-order-${row.id}`} className="min-w-0 rounded-md border border-zinc-200 p-3">
-        <button type="button" aria-pressed={selected?.id === row.id} className="min-h-11 w-full break-words rounded-md text-left font-medium text-blue-700 underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600" onClick={() => select(row.id)}>{row.title}</button>
-        <p className="mt-1 text-sm text-zinc-800">{WORK_ORDER_STATUS_LABELS[row.status]}</p>
-        <p className="mt-1 break-words text-sm text-zinc-600">{row.assignees.map((person) => person.label).join(", ") || "Ingen tilldelad"}</p>
-        <p className="mt-1 text-sm text-zinc-600">{row.plannedStartDate ?? "Okänd start"} – {row.plannedEndDate ?? "Okänt slut"}</p>
+    {projection.rows.length === 0 ? <p className="rounded-card bg-card px-4 py-row-block text-label text-text-secondary">Inga arbetsorder ännu.</p> : <ul className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2">
+      {projection.rows.map((row) => <li key={row.id} data-testid={`work-order-${row.id}`} className="min-w-0 rounded-card bg-card px-4 py-row-block has-[button[aria-pressed=true]]:bg-selected has-[button[aria-pressed=true]]:shadow-[inset_2px_0_0_var(--color-ink)]">
+        <button type="button" aria-pressed={selected?.id === row.id} className="min-h-control-lg w-full cursor-pointer break-words rounded-control text-left text-ds-15 font-medium text-text-primary underline decoration-border-strong underline-offset-4 hover:decoration-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink sm:pointer-fine:min-h-control-sm" onClick={() => select(row.id)}>{row.title}</button>
+        <p className="mt-1 text-label font-medium text-text-primary">{WORK_ORDER_STATUS_LABELS[row.status]}</p>
+        <p className="mt-1 break-words text-label text-text-secondary">{row.assignees.map((person) => person.label).join(", ") || "Ingen tilldelad"}</p>
+        <p className="mt-1 break-words text-label tabular-nums text-text-secondary">{row.plannedStartDate ?? "Okänd start"} – {row.plannedEndDate ?? "Okänt slut"}</p>
       </li>)}
     </ul>}
     {selected && <>
-      <button type="button" className="min-h-11 self-start rounded-md px-3 text-sm text-blue-700 underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600" onClick={() => select(null)}>Stäng arbetsorder</button>
+      <Button type="button" size="sm" className="max-sm:min-h-control-lg pointer-coarse:min-h-control-lg" onClick={() => select(null)}>Stäng arbetsorder</Button>
       {missing ? <p role="alert" className="text-sm text-red-800">Arbetsordern kunde inte öppnas. Välj en aktuell arbetsorder.</p>
         : <WorkOrderPane key={selected.key} jobId={jobId} workOrderId={selected.id} projection={projection} filesPanel={selected.id ? filesPanels[selected.id] : undefined} onReceive={(next, createdId) => receive(next, createdId, selected.key)} onDirtyChange={rememberDirty} />}
     </>}
