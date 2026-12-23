@@ -70,12 +70,12 @@ admission-variable packets for the normal required gates. Keep active loops and
 E15's optional privileged diagnostics on their existing owned controls until
 explicit adoption; this lane does not discharge their remaining acceptance.
 
-Automatic Vercel Preview deployments remain disabled by owner policy until
-explicitly re-enabled. This records policy, not verified hosted configuration.
-A checkpoint push is not deployment authorization. Verify production
-auto-deployment separately before any merge and retain the deployment approval
-gate; a future protected milestone preview needs qualified backend, test data,
-secrets, schema, authentication, mail and integrations plus explicit approval.
+For optional routine comparison use [Execute Agent Compare](../../scripts/agent-compare/README.md)
+on GitHub Actions without a Vercel login or deployment. For human UI approval,
+verify the protected Preview and obtain owner OK for the exact current PR head
+under [MVP policy](mvp.md#ui-story-references). Preserve the separate provider
+checks and authorizations for [automatic delivery](automatic-deployment-delivery-2026-11-03.md).
+A checkpoint alone grants no deployment authority.
 
 Standing authorization for bounded independently reviewed checkpoint pushes and
 CI runs does not waive exact-head evidence, operation ownership, independent

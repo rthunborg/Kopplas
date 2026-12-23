@@ -29,6 +29,14 @@ Use the [Claude Design export](../design/claude-design/v1/handoff/Verksamhetssys
 1. Before work starts on any UI story, record the exact Claude Design export location, screen, route and state in the story spec. If the screen or state is absent, say what is missing and cite the closest canonical design-system example. Add annotations only when they materially clarify the intended behavior or layout.
 2. Surface material deviations or scope conflicts before implementation. Preserve approved features, accessibility, live permissions, tenant boundaries, calculation rules and data safeguards. Never substitute sample data for real records.
 3. Keep planned controls visible only within the approved story, active manifest scope and the user's role. Clearly mark unimplemented actions as unavailable. Pointer or keyboard activation must give accessible Swedish feedback such as “Funktionen är inte tillgänglig ännu.” Apart from that feedback, do not change state, navigate, write data, imply success or disclose restricted information. Keep implemented actions that are ineligible in the current state distinct and respect their actual eligibility and permission rules.
-4. Pair the current commit’s Preview with the cited reference and short steps to reach the matching state. Ask Rasmus for his OK. Technical checks cannot supply that decision.
+4. Verify the protected Preview points to the exact current PR head. Pair it with the cited reference and short steps to reach the matching state. Ask Rasmus for his OK. Technical checks cannot supply that decision.
+
+### Optional Agent Compare
+
+For routine comparison, manually run [Execute Agent Compare](../../scripts/agent-compare/README.md) in GitHub Actions from protected `main` against the exact reviewed head SHA of a PR in this repository. Use normal sign-in with synthetic accounts in the isolated job and verify cleanup. This requires no Vercel sign-in or deployment.
+
+The reviewing agent must privately open both renders before reporting a comparison. Check the app and design show the intended role, screen, state and viewport. Record material differences and any limits with the reviewed SHA. A successful job alone establishes no visual result. Keep `agent-fix`, Strict checks, provider verification and the owner's current-head Preview OK separate.
+
+## Delivery and reporting
 
 List non-Strict defects, preserve failed evidence, verify Strict effects and applicable Preview OK, and satisfy actual branch protection. Never treat a previous failure as a pass. Report weekly in one page with new user workflows, known issues and Preview links and steps. Keep pilot messages as drafts unless sending is expressly approved.

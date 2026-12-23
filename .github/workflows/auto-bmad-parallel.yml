@@ -186,10 +186,29 @@ jobs:
 
           def diagnostic_capture(argv, limit, deadline, closed):
               # Only the controller owns Popen; the raw reader owns its transferred fd.
-              read_fd = write_fd = child = None
-              transferred = False
+              read_fd = write_fd = error_fd = error_write = child = None
+              transferred = error_transferred = False
+              error_done = threading.Event()
+              error_empty = [None]
               done, overflow = threading.Event(), threading.Event()
               output = [None]
+              def drain_errors(fd):
+                  # A successful Git exit can still hide a failed stat. Discard all text.
+                  try:
+                      size = 0
+                      while chunk := os.read(fd, 4096):
+                          size += len(chunk)
+                          if size > 262_144:
+                              break
+                      error_empty[0] = size == 0
+                  except BaseException:
+                      pass
+                  finally:
+                      try:
+                          os.close(fd)
+                      except BaseException:
+                          error_empty[0] = None
+                      error_done.set()
               def read_pipe(fd):
                   try:
                       data, complete = bytearray(), False
@@ -216,22 +235,29 @@ jobs:
                   if closed.is_set() or time.monotonic() >= deadline:
                       return None, diagnostic_empty("TIMEOUT", "DEADLINE")
                   read_fd, write_fd = os.pipe()
+                  error_fd, error_write = os.pipe()
                   child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=write_fd,
-                                           stderr=subprocess.DEVNULL, shell=False, bufsize=0)
+                                           stderr=error_write, shell=False, bufsize=0)
                   os.close(write_fd)
                   write_fd = None
+                  os.close(error_write)
+                  error_write = None
                   if closed.is_set() or time.monotonic() >= deadline:
                       return None, diagnostic_empty("TIMEOUT", "DEADLINE", settlement="UNVERIFIED")
                   reader = threading.Thread(target=read_pipe, args=(read_fd,), daemon=True)
                   reader.start()
                   transferred = True
+                  threading.Thread(target=drain_errors, args=(error_fd,), daemon=True).start()
+                  error_transferred = True
                   try:
                       code = child.wait(timeout=max(0, min(1.5, deadline - time.monotonic())))
                   except subprocess.TimeoutExpired:
                       return None, diagnostic_empty("TIMEOUT", "DEADLINE", settlement="UNVERIFIED")
                   if closed.is_set():
                       return None, diagnostic_empty("UNAVAILABLE", "OUTPUT_UNSETTLED", settlement="UNVERIFIED")
-                  if not done.wait(max(0, min(0.05, deadline - time.monotonic()))):
+                  settle = min(deadline, time.monotonic() + 0.05)
+                  if (not done.wait(max(0, settle - time.monotonic())) or
+                          not error_done.wait(max(0, settle - time.monotonic())) or error_empty[0] is None):
                       return None, diagnostic_empty("UNAVAILABLE", "OUTPUT_UNSETTLED", code, "UNVERIFIED")
                   if overflow.is_set():
                       return None, diagnostic_empty("TRUNCATED", "BYTE_LIMIT", code, "EXITED")
@@ -239,6 +265,8 @@ jobs:
                       return None, diagnostic_empty("UNAVAILABLE", "OUTPUT_UNSETTLED", code, "UNVERIFIED")
                   if code != 0:
                       return None, diagnostic_empty("UNAVAILABLE", "COMMAND_ERROR", code, "EXITED")
+                  if not error_empty[0]:
+                      return None, diagnostic_empty("UNAVAILABLE", "STDERR_PRESENT", code, "EXITED")
                   return output[0][0], diagnostic_empty("COMPLETE", code=code, settlement="EXITED")
               except BaseException:
                   return None, diagnostic_empty("UNAVAILABLE", "LAUNCH_ERROR", settlement="UNVERIFIED" if child else "NOT_STARTED")
@@ -249,7 +277,8 @@ jobs:
                           child.wait(timeout=max(0, min(0.25, deadline + 0.25 - time.monotonic())))
                       except BaseException:
                           pass
-                  for fd in (write_fd, read_fd if not transferred else None):
+                  for fd in (write_fd, read_fd if not transferred else None,
+                             error_write, error_fd if not error_transferred else None):
                       if fd is not None:
                           try:
                               os.close(fd)
