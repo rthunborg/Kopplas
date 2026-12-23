@@ -27,6 +27,7 @@ import { useActionState } from "react";
 import { uploadFileAction } from "@/features/files/actions";
 import { FilePreviewRow } from "@/components/files/FilePreviewRow";
 import { RevalidateFields } from "@/components/files/RevalidateFields";
+import { Button } from "@/components/ui/Button";
 import {
   ALLOWED_MIME_TYPES,
   MAX_UPLOAD_SIZE_DISPLAY,
@@ -151,7 +152,7 @@ export function EntityFilePanel(props: EntityFilePanelProps) {
       {/* The owning entity + purpose — each file has a clear owner + purpose (AC1). */}
       <dl className="mb-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-zinc-700">
         <dt className="text-zinc-500">Ägare</dt>
-        <dd data-testid={tid("file-panel-owner")}>{props.ownerLabel}</dd>
+        <dd className="min-w-0 wrap-anywhere" data-testid={tid("file-panel-owner")}>{props.ownerLabel}</dd>
         <dt className="text-zinc-500">Syfte</dt>
         <dd data-testid={tid("file-panel-purpose")}>
           {PURPOSE_LABEL[props.purpose] ?? props.purpose}
@@ -187,20 +188,21 @@ export function EntityFilePanel(props: EntityFilePanelProps) {
           type="file"
           name="file"
           onChange={onFileChange}
-          className="block w-full text-sm text-zinc-700 file:mr-3 file:rounded-md file:border-0 file:bg-blue-50 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-blue-800 hover:file:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+          className="block w-full rounded-control text-label text-text-secondary file:mr-ds-5 file:min-h-control-md max-sm:file:min-h-control-lg pointer-coarse:file:min-h-control-lg file:rounded-control file:border file:border-border-strong file:bg-sunken file:px-ds-6 file:font-medium file:text-text-primary hover:file:bg-active focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
         />
         {/* The submit stays ENABLED even on a client pre-check verdict — the client error is
             ADVISORY (instant feedback); the SERVER remains the authority and re-validates on
             submit (a client bypass is still rejected server-side, R-808). Only a pending submit
             disables it. */}
-        <button
+        <Button
           type="submit"
+          variant="primary"
+          className="max-sm:min-h-control-lg pointer-coarse:min-h-control-lg"
           disabled={pending}
           data-testid={tid("file-upload-submit")}
-          className="w-fit rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60"
         >
           {pending ? "Laddar upp…" : "Ladda upp fil"}
-        </button>
+        </Button>
       </form>
 
       {/* Success announcement (non-color text cue, announced). */}
