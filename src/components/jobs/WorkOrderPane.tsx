@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@/components/ui/Button";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   createWorkOrderAction, updateWorkOrderAction, setWorkOrderAssigneesAction, setWorkOrderStatusAction,
@@ -13,8 +14,8 @@ import type { JobWorkOrdersProjection, WorkOrderEndpoint, WorkOrderRow, WorkOrde
 export const WORK_ORDER_STATUS_LABELS: Record<WorkOrderStatus, string> = {
   created: "Skapad", in_progress: "Pågår", done: "Klar", cancelled: "Avbruten",
 };
-const control = "min-h-11 w-full min-w-0 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60";
-const primary = "min-h-11 rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60";
+const control = "min-h-control-md w-full min-w-0 rounded-control border-0 bg-sunken px-3 py-1.5 text-ds-14 font-normal text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-60 max-sm:min-h-control-lg pointer-coarse:min-h-control-lg";
+const action = "max-sm:min-h-control-lg pointer-coarse:min-h-control-lg";
 type Field<T> = ReturnType<typeof createWorkOrderField<T>>;
 type Details = {title: string; description: string; start: string; end: string};
 type Fields = {details: Field<Details>; assignees: Field<string[]>; status: Field<WorkOrderStatus>; dependencies: Field<WorkOrderEndpoint[]>};
@@ -184,8 +185,8 @@ export function WorkOrderPane({jobId, workOrderId, projection, filesPanel, onRec
       {lane.attempt && <p className="mt-2 break-words">Referens: {lane.attempt.input.commandId}</p>}
     </div>}
     {lane.recovery && <div className="flex flex-col gap-2">
-      {!lane.attempt?.createOutcomeUnresolved && (lane.recovery === "stale" || lane.recovery === "ready") && <button type="button" data-testid={`${prefix}-refetch`} className={control} disabled={lane.pending} onClick={() => void refetch()}>Hämta aktuella uppgifter</button>}
-      <button type="button" data-testid={`${prefix}-retry`} className={control} disabled={lane.pending || lane.recovery === "stale" || !editable} onClick={retry}>Försök spara igen</button>
+      {!lane.attempt?.createOutcomeUnresolved && (lane.recovery === "stale" || lane.recovery === "ready") && <Button type="button" data-testid={`${prefix}-refetch`} className={action} disabled={lane.pending} onClick={() => void refetch()}>Hämta aktuella uppgifter</Button>}
+      <Button type="button" data-testid={`${prefix}-retry`} className={action} disabled={lane.pending || lane.recovery === "stale" || !editable} onClick={retry}>Försök spara igen</Button>
       <p className="text-sm text-zinc-600">{lane.attempt?.createOutcomeUnresolved ? "Det ursprungliga skapandet kontrolleras med samma referens. Inget nytt skapande skickas och dina nya fältändringar finns kvar som utkast." : lane.recovery === "uncertain" ? "Samma försök skickas igen. Nya ändringar finns kvar som osparat utkast." : "Ditt utkast finns kvar. Kontrollera det mot de aktuella uppgifterna innan du sparar igen."}</p>
       {lane.recovery === "ready" && row && <p className="break-words text-sm text-zinc-700">Aktuell rubrik: {row.title}. Status: {WORK_ORDER_STATUS_LABELS[row.status]}. Aktuella datum: {row.plannedStartDate ?? "okänt"} – {row.plannedEndDate ?? "okänt"}.</p>}
     </div>}
@@ -194,51 +195,51 @@ export function WorkOrderPane({jobId, workOrderId, projection, filesPanel, onRec
     {lane.recovery === "ready" && (lane.attempt?.operation === "dependencies" || lane.attempt?.operation === "jobDependencies") && <p className="break-words text-sm text-zinc-700">Aktuella synliga förutsättningar: {values(projection, jobId, workOrderId).dependencies.map((endpoint) => projection.prerequisiteOptions.find((option) => key(option) === key(endpoint))?.label ?? "Tidigare val").join(", ") || "Inga"}. Ditt urval ovan är utkastet som nästa försök sparar.</p>}
     {lane.saved && <p role="status" data-testid={`${prefix}-save-status`} className="text-sm text-zinc-800">Det skickade försöket är bekräftat sparat. {dirty && "Andra fältändringar är fortfarande osparade."}</p>}
   </>;
-  const dependencies = <section aria-label={jobDependenciesOnly ? "Jobbets arbetsorderberoenden" : "Arbetsorderns beroenden"} className="flex min-w-0 flex-col gap-3 border-t border-zinc-200 pt-4">
-    <h3 className="font-semibold text-zinc-900">{jobDependenciesOnly ? "Jobbets förutsättningar i arbetsorder" : "Förutsättningar"}</h3>
+  const dependencies = <section aria-label={jobDependenciesOnly ? "Jobbets arbetsorderberoenden" : "Arbetsorderns beroenden"} className="flex min-w-0 flex-col gap-3 border-t border-border-subtle pt-4">
+    <h3 className="text-section font-medium text-text-primary">{jobDependenciesOnly ? "Jobbets förutsättningar i arbetsorder" : "Förutsättningar"}</h3>
     {fields.dependencies.value.length > 0 && <ul className="flex min-w-0 flex-col gap-2">{fields.dependencies.value.map((endpoint) =>
-      <li key={key(endpoint)} className="flex min-w-0 flex-col gap-2 rounded-md border border-zinc-200 p-3 sm:flex-row sm:items-center sm:justify-between">
+      <li key={key(endpoint)} className="flex min-w-0 flex-col gap-2 rounded-control border border-border-default p-3 sm:flex-row sm:items-center sm:justify-between">
         <span className="break-words text-sm">{projection.prerequisiteOptions.find((option) => key(option) === key(endpoint))?.label ?? "Tidigare val (kontrollera aktuell åtkomst)"}</span>
-        {editable && <button type="button" className={control} onClick={() => edit("dependencies", fields.dependencies.value.filter((other) => key(other) !== key(endpoint)))}>Ta bort förutsättning</button>}
+        {editable && <Button type="button" className={action} onClick={() => edit("dependencies", fields.dependencies.value.filter((other) => key(other) !== key(endpoint)))}>Ta bort förutsättning</Button>}
       </li>)}</ul>}
     {editable && <>
-      <label className="flex min-w-0 flex-col gap-1 text-sm">Förutsättning<select className={control} value="" onChange={(event) => {
+      <label className="flex min-w-0 flex-col gap-1 text-label font-medium text-text-secondary">Förutsättning<select className={control} value="" onChange={(event) => {
         const selected = options.find((option) => key(option) === event.target.value);
         if (selected && !fields.dependencies.value.some((endpoint) => key(endpoint) === key(selected))) edit("dependencies", [...fields.dependencies.value, {jobId: selected.jobId, workOrderId: selected.workOrderId}]);
       }}><option value="">Välj förutsättning…</option>{options.filter((option) => !fields.dependencies.value.some((endpoint) => key(endpoint) === key(option))).map((option) => <option key={key(option)} value={key(option)}>{option.label}</option>)}</select></label>
-      <button type="button" className={primary} disabled={blocked} onClick={() => submit(jobDependenciesOnly ? "jobDependencies" : "dependencies")}>Spara beroenden</button>
+      <Button type="button" className={action} disabled={blocked} onClick={() => submit(jobDependenciesOnly ? "jobDependencies" : "dependencies")}>Spara beroenden</Button>
     </>}
     {warnings.filter((warning) => warning.state !== "clear").map((warning, index) => <p key={index} role="note" data-testid={`${prefix}-dependency-warning`} className="rounded-md border border-zinc-300 p-3 text-sm">{warning.state === "delay" ? "Risk för försening: en förutsättning slutar efter planerad start." : "Tidpunkten är okänd. Datum saknas eller kan inte bedömas."} {warning.label ?? ""}</p>)}
   </section>;
-  if (jobDependenciesOnly) return <div data-work-order-protected={protectedDraft} className="flex min-w-0 flex-col gap-3">{dependencies}{feedback}</div>;
-  return <section data-testid="work-order-pane" data-work-order-protected={protectedDraft} aria-label={creating ? "Ny arbetsorder" : "Arbetsorderdetalj"} aria-busy={lane.pending} className="flex min-w-0 flex-col gap-4 rounded-lg border border-zinc-200 bg-white p-4">
-    <h3 className="break-words text-lg font-semibold text-zinc-900">{creating ? "Ny arbetsorder" : row?.title ?? "Arbetsorder"}</h3>
+  if (jobDependenciesOnly) return <div data-work-order-protected={protectedDraft} className="flex min-w-0 flex-col gap-3 rounded-card bg-card p-4">{dependencies}{feedback}</div>;
+  return <section data-testid="work-order-pane" data-work-order-protected={protectedDraft} aria-label={creating ? "Ny arbetsorder" : "Arbetsorderdetalj"} aria-busy={lane.pending} className="flex min-w-0 flex-col gap-4 rounded-card bg-card p-4">
+    <h3 className="break-words text-ds-17 font-medium text-text-primary">{creating ? "Ny arbetsorder" : row?.title ?? "Arbetsorder"}</h3>
     <form onSubmit={(event) => { event.preventDefault(); submit(creating ? "create" : "update"); }} className="flex min-w-0 flex-col gap-3">
-      <label className="flex min-w-0 flex-col gap-1 text-sm">Rubrik<input ref={titleInput} className={control} value={title} required maxLength={256} readOnly={!editable} onChange={(event) => edit("details", {...fields.details.value, title: event.target.value})} /></label>
-      <label className="flex min-w-0 flex-col gap-1 text-sm">Beskrivning<textarea className={control} rows={4} value={description} maxLength={10000} readOnly={!editable} onChange={(event) => edit("details", {...fields.details.value, description: event.target.value})} /></label>
-      <label className="flex min-w-0 flex-col gap-1 text-sm">Planerat startdatum<input type="date" min="0001-01-01" max="9999-12-31" className={control} value={start} readOnly={!editable} onChange={(event) => edit("details", {...fields.details.value, start: event.target.value})} /></label>
-      <label className="flex min-w-0 flex-col gap-1 text-sm">Planerat slutdatum<input type="date" min="0001-01-01" max="9999-12-31" className={control} value={end} readOnly={!editable} onChange={(event) => edit("details", {...fields.details.value, end: event.target.value})} /></label>
-      {editable && <button type="submit" className={primary} disabled={blocked}>{creating ? "Skapa arbetsorder" : "Spara arbetsorder"}</button>}
+      <label className="flex min-w-0 flex-col gap-1 text-label font-medium text-text-secondary">Rubrik<input ref={titleInput} className={control} value={title} required maxLength={256} readOnly={!editable} onChange={(event) => edit("details", {...fields.details.value, title: event.target.value})} /></label>
+      <label className="flex min-w-0 flex-col gap-1 text-label font-medium text-text-secondary">Beskrivning<textarea className={control} rows={4} value={description} maxLength={10000} readOnly={!editable} onChange={(event) => edit("details", {...fields.details.value, description: event.target.value})} /></label>
+      <label className="flex min-w-0 flex-col gap-1 text-label font-medium text-text-secondary">Planerat startdatum<input type="date" min="0001-01-01" max="9999-12-31" className={control} value={start} readOnly={!editable} onChange={(event) => edit("details", {...fields.details.value, start: event.target.value})} /></label>
+      <label className="flex min-w-0 flex-col gap-1 text-label font-medium text-text-secondary">Planerat slutdatum<input type="date" min="0001-01-01" max="9999-12-31" className={control} value={end} readOnly={!editable} onChange={(event) => edit("details", {...fields.details.value, end: event.target.value})} /></label>
+      {editable && <Button type="submit" variant="primary" className={action} disabled={blocked}>{creating ? "Skapa arbetsorder" : "Spara arbetsorder"}</Button>}
     </form>
     {feedback}
     {!creating && <>
-      <section aria-label="Tilldelning" className="flex min-w-0 flex-col gap-3 border-t border-zinc-200 pt-4">
-        <h3 className="font-semibold text-zinc-900">Tilldelade personer</h3>
-        {editable ? <><label className="flex min-w-0 flex-col gap-1 text-sm">Tilldelade personer<select multiple size={Math.min(6, Math.max(3, projection.eligiblePeople.length))} className={control} value={fields.assignees.value} onChange={(event) => edit("assignees", Array.from(event.target.selectedOptions, (option) => option.value).sort())}>
+      <section aria-label="Tilldelning" className="flex min-w-0 flex-col gap-3 border-t border-border-subtle pt-4">
+        <h3 className="text-section font-medium text-text-primary">Tilldelade personer</h3>
+        {editable ? <><label className="flex min-w-0 flex-col gap-1 text-label font-medium text-text-secondary">Tilldelade personer<select multiple size={Math.min(6, Math.max(3, projection.eligiblePeople.length))} className={control} value={fields.assignees.value} onChange={(event) => edit("assignees", Array.from(event.target.selectedOptions, (option) => option.value).sort())}>
           {projection.eligiblePeople.map((person) => <option key={person.id} value={person.id}>{person.label}</option>)}
           {fields.assignees.value.filter((id) => !projection.eligiblePeople.some((person) => person.id === id)).map((id) => <option key={id} value={id}>{row?.assignees.find((person) => person.id === id)?.label ?? "Tidigare tilldelning"} (inte längre aktuell; avmarkera)</option>)}
-        </select></label><button type="button" className={primary} disabled={blocked} onClick={() => submit("assignees")}>Spara tilldelning</button></>
+        </select></label><Button type="button" className={action} disabled={blocked} onClick={() => submit("assignees")}>Spara tilldelning</Button></>
         : <p className="break-words text-sm text-zinc-700">{row?.assignees.map((person) => person.label).join(", ") || "Ingen tilldelad"}</p>}
       </section>
-      <section aria-label="Arbetsorderstatus" className="flex min-w-0 flex-col gap-3 border-t border-zinc-200 pt-4">
-        <h3 className="font-semibold text-zinc-900">Status</h3>
+      <section aria-label="Arbetsorderstatus" className="flex min-w-0 flex-col gap-3 border-t border-border-subtle pt-4">
+        <h3 className="text-section font-medium text-text-primary">Status</h3>
         <p className="text-sm text-zinc-700">{row ? WORK_ORDER_STATUS_LABELS[row.status] : "Okänd"}</p>
         {editable && row && (row.status === "created" || row.status === "in_progress") && <>
-          <label className="flex min-w-0 flex-col gap-1 text-sm">Arbetsorderstatus<select className={control} value={fields.status.value} onChange={(event) => edit("status", event.target.value as WorkOrderStatus)}>
+          <label className="flex min-w-0 flex-col gap-1 text-label font-medium text-text-secondary">Arbetsorderstatus<select className={control} value={fields.status.value} onChange={(event) => edit("status", event.target.value as WorkOrderStatus)}>
             {(["created", "in_progress", "done", "cancelled"] as const).filter((status) => status === fields.status.value || status === row.status || canTransitionWorkOrderStatus(row.status, status, {canReopen: false})).map((status) => <option key={status} value={status}>{WORK_ORDER_STATUS_LABELS[status]}</option>)}
-          </select></label><button type="button" className={primary} disabled={blocked || !canTransitionWorkOrderStatus(row.status, fields.status.value, {canReopen: false})} onClick={() => submit("status")}>Spara status</button>
+          </select></label><Button type="button" className={action} disabled={blocked || !canTransitionWorkOrderStatus(row.status, fields.status.value, {canReopen: false})} onClick={() => submit("status")}>Spara status</Button>
         </>}
-        {editable && projection.canReopenWorkOrders && row && (row.status === "done" || row.status === "cancelled") && <button type="button" className={control} disabled={blocked} onClick={() => { const status = row.status === "done" ? "in_progress" : "created"; edit("status", status); submit("status", {status}); }}>Återöppna arbetsorder</button>}
+        {editable && projection.canReopenWorkOrders && row && (row.status === "done" || row.status === "cancelled") && <Button type="button" className={action} disabled={blocked} onClick={() => { const status = row.status === "done" ? "in_progress" : "created"; edit("status", status); submit("status", {status}); }}>Återöppna arbetsorder</Button>}
       </section>
       {dependencies}
       {filesPanel}

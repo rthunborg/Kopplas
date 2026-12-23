@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-import {reserveFixturePort,parseReservations,serializeReservations} from '../../scripts/ci/reserve-fixture-db-port.mjs';
+import {reserveFixturePort,parseReservations,serializeReservations,commandFailureCategory,fixtureCommandOptions} from '../../scripts/ci/reserve-fixture-db-port.mjs';
 import {projectFixturePortReservations} from './fixture-port-ci-contract.mjs';
 
 const env={GITHUB_ACTIONS:'true',CI:'true',RUNNER_OS:'Linux',RUNNER_ENVIRONMENT:'github-hosted',
@@ -103,6 +103,65 @@ test('nonzero, unavailable, stderr or oversized observation fails closed without
   assert.ok(!JSON.stringify(result).includes('PRIVATE'));
 });
 
+test('command refusals expose only fixed command, phase and bounded failure category',async()=>{
+  const cases=[
+    [null,'RESULT_MISSING'],
+    [{code:1,stdout:'PRIVATE',stderr:'PRIVATE'},'NONZERO_EXIT'],
+    [{code:0,stdout:null,stderr:''},'OUTPUT_INVALID'],
+    [{code:0,stdout:'',stderr:'PRIVATE'},'STDERR_PRESENT'],
+    [{code:0,stdout:'PRIVATE'.repeat(700),stderr:''},'STDOUT_OVERSIZE'],
+    ...['UNAVAILABLE','ACCESS_DENIED','OUTPUT_LIMIT','TERMINATED','NONZERO_EXIT','UNCLASSIFIED_FAILURE'].map(failureCategory=>
+      [{code:1,stdout:'PRIVATE',stderr:'PRIVATE',failureCategory},failureCategory]),
+    [{code:1,stdout:'PRIVATE',stderr:'',failureCategory:'PRIVATE_TIMEOUT'},'NONZERO_EXIT'],
+  ];
+  for(const [failure,category] of cases) {
+    for(const [file,command,phase] of [
+      ['/usr/bin/ss','SS','BEFORE_RESERVATION'],
+      ['/usr/bin/docker','DOCKER','BEFORE_RESERVATION'],
+      ['/usr/bin/sudo','SYSCTL','RESERVATION_WRITE'],
+      ['/usr/bin/ss','SS','AFTER_RESERVATION'],
+      ['/usr/bin/docker','DOCKER','AFTER_RESERVATION'],
+    ]) {
+      const s=state(),original=s.ports.command;
+      s.ports.command=async(f,args)=>{
+        if(f===file && (phase!=='AFTER_RESERVATION' || privileged(s).length===1)) {
+          s.calls.push({file:f,args});return failure;
+        }
+        return original(f,args);
+      };
+      const r=await run(s);
+      assert.equal(r.reason,'COMMAND_REFUSED');
+      assert.deepEqual(r.commandFailure,{command,phase,category});
+      assert.equal(r.mutation,phase==='AFTER_RESERVATION'?'APPLIED_UNQUALIFIED':'NOT_CONFIRMED');
+      assert.equal(s.calls.filter(c=>c.file===file).length,phase==='AFTER_RESERVATION'?3:1);
+      assert.ok(!JSON.stringify(r).includes('PRIVATE'));
+    }
+  }
+});
+
+test('native error classification uses fixed facts without claiming a timeout from termination',()=>{
+  for(const [error,expected] of [
+    [{code:'ENOENT'},'UNAVAILABLE'],[{code:'EACCES'},'ACCESS_DENIED'],[{code:'EPERM'},'ACCESS_DENIED'],
+    [{code:'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',killed:true,signal:'SIGKILL'},'OUTPUT_LIMIT'],
+    [{code:null,killed:true,signal:'SIGKILL'},'TERMINATED'],[{code:7},'NONZERO_EXIT'],
+    [{code:'PRIVATE',message:'PRIVATE',killed:true},'UNCLASSIFIED_FAILURE'],
+    [{code:'ETIMEDOUT',message:'PRIVATE'},'UNCLASSIFIED_FAILURE'],
+  ]) assert.equal(commandFailureCategory(error),expected);
+});
+
+test('success, occupancy and unavailable adapter exceptions gain no command failure metadata',async()=>{
+  assert.equal(Object.hasOwn(await run(state()),'commandFailure'),false);
+  for(const throws of [false,true]) {
+    const s=state();s.ports.command=async()=>{
+      if(throws) throw Error('PRIVATE');
+      return {code:0,stdout:'PRIVATE',stderr:''};
+    };
+    const r=await run(s);
+    assert.equal(r.reason,throws?'OPERATION_UNAVAILABLE':'PORT_OCCUPIED');
+    assert.equal(Object.hasOwn(r,'commandFailure'),false);
+  }
+});
+
 test('changed reservation snapshot refuses without a write',async()=>{
   const s=state();let reads=0;
   s.ports.read=async()=>++reads===1?'22':'22,77';
@@ -190,8 +249,45 @@ test('exact inverse on '+newline+' checkout restores original bytes and rejects 
 
 test('runtime adapter grants only fixed sysctl command with scrubbed environment and bounded execution',async()=>{
   const source=await readFile(new URL('../../scripts/ci/reserve-fixture-db-port.mjs',import.meta.url),'utf8');
-  assert.ok(source.includes("command('/usr/bin/sudo',['-n','--','/usr/sbin/sysctl','-q','-w',`${KEY}=${expected}`])"));
-  assert.ok(source.includes("cwd:'/',shell:false,timeout:2000,maxBuffer:4096,killSignal:'SIGKILL'"));
+  assert.ok(source.includes("command('/usr/bin/sudo',['-n','--','/usr/sbin/sysctl','-q','-w',`${KEY}=${expected}`],'SYSCTL','RESERVATION_WRITE')"));
+  assert.ok(source.includes("execFile(file,args,fixtureCommandOptions(file,args),"));
   assert.ok(source.includes("env:{PATH:'/usr/sbin:/usr/bin:/sbin:/bin',LANG:'C',LC_ALL:'C'}"));
   assert.ok(!source.includes('ip_local_port_range'));
+});
+
+
+test('adapter gives only exact fixed read-only Docker inventory 5s and keeps all other commands at 2s',()=>{
+  const expected=timeout=>({cwd:'/',shell:false,timeout,maxBuffer:4096,killSignal:'SIGKILL',
+    env:{PATH:'/usr/sbin:/usr/bin:/sbin:/bin',LANG:'C',LC_ALL:'C'}});
+  for(const port of [54322,54324]) {
+    const args=['container','ls','--all','--filter','publish='+port,'--format','{{.ID}}'];
+    assert.deepEqual(fixtureCommandOptions('/usr/bin/docker',args),expected(5000));
+    assert.deepEqual(args,['container','ls','--all','--filter','publish='+port,'--format','{{.ID}}']);
+    for(const [file,changed] of [
+      ['/usr/bin/ss',args],['docker',args],['/usr/bin/sudo',args],
+      ['/usr/bin/docker',[...args,'--extra']],['/usr/bin/docker',args.slice(1)],
+      ...args.map((value,index)=>['/usr/bin/docker',args.map((v,i)=>i===index?'PRIVATE':v)]),
+      ['/usr/bin/docker',undefined],['/usr/bin/docker',null],['/usr/bin/docker',Array(7)],
+    ]) assert.deepEqual(fixtureCommandOptions(file,changed),expected(2000));
+  }
+  assert.deepEqual(fixtureCommandOptions('/usr/bin/ss',['-H','-tan','( sport = :54322 )']),expected(2000));
+  assert.deepEqual(fixtureCommandOptions('/usr/bin/sudo',['-n','--','/usr/sbin/sysctl','-q','-w',
+    'net.ipv4.ip_local_reserved_ports=54322,54324']),expected(2000));
+});
+
+test('serial maximum command budget stays below unchanged 60s workflow step for every eligible job',async()=>{
+  const raw=(await readFile(new URL('../../.github/workflows/ci.yml',import.meta.url),'utf8')).replaceAll('\r\n','\n');
+  for(const job of ['db','recovery-storage-loader','e2e','dashboard-e2e']) {
+    const s=state(''),r=await run(s,{...env,GITHUB_JOB:job});
+    assert.equal(r.status,'RESERVED');
+    const docker=s.calls.filter(c=>c.file==='/usr/bin/docker');
+    const other=s.calls.filter(c=>c.file!=='/usr/bin/docker');
+    assert.equal(docker.length,job==='recovery-storage-loader'?2:4);
+    assert.equal(other.length,job==='recovery-storage-loader'?3:5);
+    const commandBudget=s.calls.reduce((sum,c)=>sum+fixtureCommandOptions(c.file,c.args).timeout,0);
+    assert.equal(commandBudget,job==='recovery-storage-loader'?16000:30000);
+    assert.ok(commandBudget<60000);
+    const segment=raw.split(`  ${job}:\n`)[1].split(/^  [A-Za-z0-9_-]+:\n/m)[0];
+    assert.ok(segment.includes('      - name: Reserve fixed fixture DB port on disposable hosted Linux\n        timeout-minutes: 1\n'));
+  }
 });
