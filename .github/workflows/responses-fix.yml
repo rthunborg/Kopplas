@@ -1,0 +1,168 @@
+name: Responses feedback proposal
+run-name: Responses feedback PR ${{ inputs.pr }}
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Opted-in non-draft PR number
+        required: true
+        type: string
+      head:
+        description: Full reviewed PR commit SHA
+        required: true
+        type: string
+      comment:
+        description: Original owner issue-comment ID
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: responses-feedback-proposal
+  cancel-in-progress: false
+
+env:
+  PR_FIX_ENABLED: ${{ vars.PR_FIX_ENABLED }}
+  RESPONSES_203_CONTROLLER_SHA: ${{ vars.RESPONSES_203_CONTROLLER_SHA }}
+  RESPONSES_FIX_TARGET: ${{ vars.RESPONSES_FIX_TARGET }}
+
+jobs:
+  collect:
+    if: >-
+      github.repository == 'rthunborg/Kopplas' && github.repository_id == '1269069679' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.actor == 'rthunborg' && github.actor_id == '53317458' &&
+      github.run_attempt == '1' &&
+      vars.PR_FIX_ENABLED == 'false' && !vars.RESPONSES_203_CONTROLLER_SHA &&
+      vars.RESPONSES_FIX_TARGET == format('{0}:{1}:{2}:{3}', github.sha, inputs.pr, inputs.head, inputs.comment)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+    outputs:
+      plan: ${{ steps.result.outputs.plan }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/pr-feedback
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - id: result
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/pr-feedback/responses-fix-entry.mjs collect
+
+  model:
+    needs: [collect]
+    if: github.run_attempt == '1' && github.ref == 'refs/heads/main' && github.ref_protected
+    environment:
+      name: responses-fix-model
+      deployment: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+    outputs:
+      candidate: ${{ steps.result.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/pr-feedback
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      # Static, create-only reservation for this run. No model input or output.
+      - name: Prepare single-attempt reservation
+        run: echo reserved > "$RUNNER_TEMP/reservation.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: responses-fix-reservation
+          path: ${{ runner.temp }}/reservation.txt
+          overwrite: false
+          retention-days: 7
+          if-no-files-found: error
+      - name: Recheck live admission after environment review
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PLAN: ${{ needs.collect.outputs.plan }}
+        run: node scripts/pr-feedback/responses-fix-entry.mjs refresh
+      - id: result
+        env:
+          PLAN: ${{ needs.collect.outputs.plan }}
+          RESPONSES_FIX_KEY: ${{ secrets.RESPONSES_FIX_KEY }}
+          MODEL_PERMIT: ${{ secrets.MODEL_PERMIT }}
+        run: node scripts/pr-feedback/responses-fix-entry.mjs model
+
+  validate:
+    needs: [collect, model]
+    if: github.run_attempt == '1' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+    outputs:
+      proposal: ${{ steps.result.outputs.proposal }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/pr-feedback
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - id: result
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PLAN: ${{ needs.collect.outputs.plan }}
+          CANDIDATE: ${{ needs.model.outputs.candidate }}
+        run: node scripts/pr-feedback/responses-fix-entry.mjs validate
+
+  release:
+    needs: [collect, model, validate]
+    if: github.run_attempt == '1' && github.ref == 'refs/heads/main' && github.ref_protected
+    environment:
+      name: responses-fix-release
+      deployment: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/pr-feedback
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - id: result
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PLAN: ${{ needs.collect.outputs.plan }}
+          CANDIDATE: ${{ needs.model.outputs.candidate }}
+          PROPOSAL: ${{ needs.validate.outputs.proposal }}
+          RELEASE_PERMIT: ${{ secrets.RELEASE_PERMIT }}
+        run: node scripts/pr-feedback/responses-fix-entry.mjs release

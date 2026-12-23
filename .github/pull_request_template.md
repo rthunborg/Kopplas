@@ -43,4 +43,6 @@ Confirm alignment with the Phase B manifest. Link any explicit owner decision fo
 
 ## UI / Manual Verification
 
-For UI, link the Preview, give short click steps and request owner OK. Verify agent-fix. Follow docs/process/mvp.md.
+For UI, verify `agent-fix`, link the protected Preview for the current PR head, give short click steps and request owner OK. Follow `docs/process/mvp.md`.
+
+<!-- Optional Agent Compare (scripts/agent-compare/README.md). If used, report the exact reviewed head and findings after the agent opens both renders privately. Keep images and keys out of the PR. -->
