@@ -22,7 +22,7 @@
  * upload authority is the `uploadFile` command's server-side gate; the client pre-check
  * (blocked-type / too-large) is a UX nicety that the server re-validates identically.
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useActionState } from "react";
 import { uploadFileAction } from "@/features/files/actions";
 import { FilePreviewRow } from "@/components/files/FilePreviewRow";
@@ -100,6 +100,20 @@ export function EntityFilePanel(props: EntityFilePanelProps) {
     UPLOAD_ACTION_INITIAL,
   );
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [selectedName, setSelectedName] = useState("");
+
+  // React resets the native form during action settlement, even when JSX onReset is silent.
+  useEffect(() => {
+    const input = fileInputRef.current;
+    const form = input?.form;
+    if (!input || !form) return;
+    const syncAfterReset = () => {
+      queueMicrotask(() => setSelectedName(input.files?.[0]?.name ?? ""));
+    };
+    form.addEventListener("reset", syncAfterReset);
+    return () => form.removeEventListener("reset", syncAfterReset);
+  }, []);
+
   // Namespace the testids when a suffix is provided (secondary panels on a multi-panel page).
   const suffix = props.testIdSuffix ? `-${props.testIdSuffix}` : "";
   const tid = (base: string) => `${base}${suffix}`;
@@ -120,6 +134,7 @@ export function EntityFilePanel(props: EntityFilePanelProps) {
 
   function onFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.currentTarget.files?.[0] ?? null;
+    setSelectedName(file?.name ?? "");
     if (!file) {
       setClientError(null);
       return;
@@ -143,7 +158,7 @@ export function EntityFilePanel(props: EntityFilePanelProps) {
     <section
       data-testid={tid("entity-file-panel")}
       aria-labelledby={headingId}
-      className="rounded-lg border border-zinc-200 bg-white p-4 text-sm"
+      className="@container min-w-0 rounded-lg border border-zinc-200 bg-white p-4 text-sm"
     >
       <h3 id={headingId} className="mb-2 font-medium text-zinc-800">
         Filer
@@ -159,119 +174,137 @@ export function EntityFilePanel(props: EntityFilePanelProps) {
         </dd>
       </dl>
 
-      {/* Allowed types + size expectation (from the Task-1 policy display strings). */}
-      <p data-testid={tid("file-panel-allowed-types")} className="text-zinc-600">
-        Tillåtna filtyper: {ALLOWED_TYPES_DISPLAY}.
-      </p>
-      <p data-testid={tid("file-panel-size-limit")} className="text-zinc-600">
-        Max filstorlek: {MAX_UPLOAD_SIZE_DISPLAY}.
-      </p>
-
-      {/* The upload form — a file <input> + submit. NO raw path / bucket / tenant field. */}
-      <form action={action} className="mt-3 flex flex-col gap-2">
-        <input type="hidden" name="owner_type" value={props.ownerType} />
-        <input type="hidden" name="owner_id" value={props.ownerId} />
-        <input type="hidden" name="purpose" value={props.purpose} />
-        <RevalidateFields
-          parentCustomerId={props.parentCustomerId}
-          parentQuoteId={props.parentQuoteId}
-          parentVersionId={props.parentVersionId}
-          parentJobId={props.parentJobId}
-        />
-        <label className="font-medium text-zinc-700" htmlFor={inputId}>
-          Välj en fil att ladda upp
-        </label>
-        <input
-          id={inputId}
-          ref={fileInputRef}
-          data-testid={tid("file-input")}
-          type="file"
-          name="file"
-          onChange={onFileChange}
-          className="block w-full rounded-control text-label text-text-secondary file:mr-ds-5 file:min-h-control-md max-sm:file:min-h-control-lg pointer-coarse:file:min-h-control-lg file:rounded-control file:border file:border-border-strong file:bg-sunken file:px-ds-6 file:font-medium file:text-text-primary hover:file:bg-active focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-        />
-        {/* The submit stays ENABLED even on a client pre-check verdict — the client error is
-            ADVISORY (instant feedback); the SERVER remains the authority and re-validates on
-            submit (a client bypass is still rejected server-side, R-808). Only a pending submit
-            disables it. */}
-        <Button
-          type="submit"
-          variant="primary"
-          className="max-sm:min-h-control-lg pointer-coarse:min-h-control-lg"
-          disabled={pending}
-          data-testid={tid("file-upload-submit")}
-        >
-          {pending ? "Laddar upp…" : "Ladda upp fil"}
-        </Button>
-      </form>
-
-      {/* Success announcement (non-color text cue, announced). */}
-      {state.status === "success" ? (
-        <p role="status" data-testid={tid("file-upload-success")} className="mt-2 text-green-800">
-          Filen laddades upp.
-        </p>
-      ) : null}
-
-      {/* The FOUR distinct user-safe error states — each a role="alert" with its data-testid.
-          Only the ACTIVE state renders; the four testids never collapse into one region. */}
-      {errorState === "BLOCKED_TYPE" ? (
-        <p role="alert" data-testid={tid("file-error-blocked-type")} className="mt-2 text-red-800">
-          {errorMessage ?? UPLOAD_ERROR_MESSAGES.BLOCKED_TYPE}
-        </p>
-      ) : null}
-      {errorState === "TOO_LARGE" ? (
-        <p role="alert" data-testid={tid("file-error-too-large")} className="mt-2 text-red-800">
-          {errorMessage ?? UPLOAD_ERROR_MESSAGES.TOO_LARGE}
-        </p>
-      ) : null}
-      {errorState === "NETWORK_OR_SERVER" ? (
-        <p
-          role="alert"
-          data-testid={tid("file-error-network-or-server")}
-          className="mt-2 text-amber-800"
-        >
-          {errorMessage ?? UPLOAD_ERROR_MESSAGES.NETWORK_OR_SERVER}
-        </p>
-      ) : null}
-      {errorState === "PERMISSION" ? (
-        <p role="alert" data-testid={tid("file-error-permission")} className="mt-2 text-red-800">
-          {errorMessage ?? UPLOAD_ERROR_MESSAGES.PERMISSION}
-        </p>
-      ) : null}
-
-      {/* The existing linked-files list (own-tenant only; RLS enforces). */}
-      <div className="mt-4">
-        <h4 className="mb-1 font-medium text-zinc-700">Uppladdade filer</h4>
-        {props.readError ? (
-          <p role="alert" data-testid={tid("file-panel-list-error")} className="text-red-800">
-            {props.readError}
+      <div className="grid min-w-0 items-start gap-4 @min-[40rem]:grid-cols-2">
+        <div className="min-w-0 rounded-control border border-dashed border-border-strong bg-sunken p-4">
+          {/* Allowed types + size expectation (from the Task-1 policy display strings). */}
+          <p id={tid("file-panel-allowed-types")} data-testid={tid("file-panel-allowed-types")} className="text-label text-text-secondary">
+            Tillåtna filtyper: {ALLOWED_TYPES_DISPLAY}.
           </p>
-        ) : (
-          <ul data-testid={tid("file-panel-existing-list")} className="flex flex-col gap-1">
-            {props.files.length === 0 ? (
-              <li data-testid={tid("file-panel-empty")} className="text-zinc-500">
-                Inga filer uppladdade ännu.
-              </li>
-            ) : (
-              props.files.map((f, i) => (
-                <FilePreviewRow
-                  key={f.linkId}
-                  file={f}
-                  tid={tid}
-                  index={i}
-                  purpose={props.purpose}
-                  ownerType={props.ownerType}
-                  ownerId={props.ownerId}
-                  parentCustomerId={props.parentCustomerId}
-                  parentQuoteId={props.parentQuoteId}
-                  parentVersionId={props.parentVersionId}
-                  parentJobId={props.parentJobId}
-                  uploadInputId={inputId}
-                />
-              ))
-            )}
-          </ul>
-        )}
+          <p id={tid("file-panel-size-limit")} data-testid={tid("file-panel-size-limit")} className="text-label text-text-secondary">
+            Max filstorlek: {MAX_UPLOAD_SIZE_DISPLAY}.
+          </p>
+
+          {/* The upload form — a file <input> + submit. NO raw path / bucket / tenant field. */}
+          <form
+            action={action}
+            className="mt-3 flex min-w-0 flex-col items-start gap-2"
+          >
+            <input type="hidden" name="owner_type" value={props.ownerType} />
+            <input type="hidden" name="owner_id" value={props.ownerId} />
+            <input type="hidden" name="purpose" value={props.purpose} />
+            <RevalidateFields
+              parentCustomerId={props.parentCustomerId}
+              parentQuoteId={props.parentQuoteId}
+              parentVersionId={props.parentVersionId}
+              parentJobId={props.parentJobId}
+            />
+            <label
+              htmlFor={inputId}
+              className="relative inline-flex min-h-control-md max-w-full items-center rounded-control border border-border-strong bg-white px-ds-6 text-label font-medium text-text-primary hover:bg-active focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink max-sm:min-h-control-lg pointer-coarse:min-h-control-lg"
+            >
+              Välj en fil att ladda upp
+              <input
+                id={inputId}
+                ref={fileInputRef}
+                data-testid={tid("file-input")}
+                type="file"
+                name="file"
+                onChange={onFileChange}
+                aria-describedby={[
+                  tid("file-panel-allowed-types"),
+                  tid("file-panel-size-limit"),
+                  tid("file-panel-selected-name"),
+                ].join(" ")}
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              />
+            </label>
+            <p id={tid("file-panel-selected-name")} aria-live="polite" className="max-w-full wrap-anywhere text-label text-text-secondary">
+              {selectedName ? <bdi>{selectedName}</bdi> : "Ingen fil vald"}
+            </p>
+            {/* The submit stays ENABLED even on a client pre-check verdict — the client error is
+                ADVISORY (instant feedback); the SERVER remains the authority and re-validates on
+                submit (a client bypass is still rejected server-side, R-808). Only a pending submit
+                disables it. */}
+            <Button
+              type="submit"
+              variant="primary"
+              className="max-sm:min-h-control-lg pointer-coarse:min-h-control-lg"
+              disabled={pending}
+              data-testid={tid("file-upload-submit")}
+            >
+              {pending ? "Laddar upp…" : "Ladda upp fil"}
+            </Button>
+          </form>
+
+          {/* Success announcement (non-color text cue, announced). */}
+          {state.status === "success" ? (
+            <p role="status" data-testid={tid("file-upload-success")} className="mt-2 text-green-800">
+              Filen laddades upp.
+            </p>
+          ) : null}
+
+          {/* The FOUR distinct user-safe error states — each a role="alert" with its data-testid.
+              Only the ACTIVE state renders; the four testids never collapse into one region. */}
+          {errorState === "BLOCKED_TYPE" ? (
+            <p role="alert" data-testid={tid("file-error-blocked-type")} className="mt-2 text-red-800">
+              {errorMessage ?? UPLOAD_ERROR_MESSAGES.BLOCKED_TYPE}
+            </p>
+          ) : null}
+          {errorState === "TOO_LARGE" ? (
+            <p role="alert" data-testid={tid("file-error-too-large")} className="mt-2 text-red-800">
+              {errorMessage ?? UPLOAD_ERROR_MESSAGES.TOO_LARGE}
+            </p>
+          ) : null}
+          {errorState === "NETWORK_OR_SERVER" ? (
+            <p
+              role="alert"
+              data-testid={tid("file-error-network-or-server")}
+              className="mt-2 text-amber-800"
+            >
+              {errorMessage ?? UPLOAD_ERROR_MESSAGES.NETWORK_OR_SERVER}
+            </p>
+          ) : null}
+          {errorState === "PERMISSION" ? (
+            <p role="alert" data-testid={tid("file-error-permission")} className="mt-2 text-red-800">
+              {errorMessage ?? UPLOAD_ERROR_MESSAGES.PERMISSION}
+            </p>
+          ) : null}
+        </div>
+
+        {/* The existing linked-files list (own-tenant only; RLS enforces). */}
+        <div className="min-w-0">
+          <h4 className="mb-1 font-medium text-zinc-700">Uppladdade filer</h4>
+          {props.readError ? (
+            <p role="alert" data-testid={tid("file-panel-list-error")} className="text-red-800">
+              {props.readError}
+            </p>
+          ) : (
+            <ul data-testid={tid("file-panel-existing-list")} className="flex flex-col gap-1">
+              {props.files.length === 0 ? (
+                <li data-testid={tid("file-panel-empty")} className="text-zinc-500">
+                  Inga filer uppladdade ännu.
+                </li>
+              ) : (
+                props.files.map((f, i) => (
+                  <FilePreviewRow
+                    key={f.linkId}
+                    file={f}
+                    tid={tid}
+                    index={i}
+                    purpose={props.purpose}
+                    ownerType={props.ownerType}
+                    ownerId={props.ownerId}
+                    parentCustomerId={props.parentCustomerId}
+                    parentQuoteId={props.parentQuoteId}
+                    parentVersionId={props.parentVersionId}
+                    parentJobId={props.parentJobId}
+                    uploadInputId={inputId}
+                  />
+                ))
+              )}
+            </ul>
+          )}
+        </div>
       </div>
     </section>
   );
