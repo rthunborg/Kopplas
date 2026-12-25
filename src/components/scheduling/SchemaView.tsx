@@ -63,7 +63,7 @@ export function CalendarSlots({ date, personId, host, onSelect, onEdit, bookings
         <button type="button" disabled={data?.canManage===false} aria-disabled={occupied}
           data-testid={`${host}-slot`} data-start={start} data-person={personId ?? ""}
           aria-label={`${date} ${timeLabel}${personId ? " för resurs" : ""}`}
-          className={`min-h-11 w-full rounded border px-2 text-left text-sm focus-visible:ring-2 focus-visible:ring-blue-600 ${occupied ? "border-blue-200 bg-blue-50" : "border-zinc-200 bg-white"}`}
+          className={`min-h-11 w-full rounded-[999px] border px-3 text-left text-ds-13 text-ink tabular-nums hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink ${occupied ? "border-n-200 bg-inset" : "border-n-150 bg-white"}`}
           onPointerDown={event => {
             if (event.button !== 0 || occupied) return;
             selection.current = start; moved.current = false; suppressPointerClick.current = false; event.currentTarget.focus();
