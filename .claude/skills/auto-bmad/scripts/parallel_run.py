@@ -454,6 +454,9 @@ CREATE TABLE IF NOT EXISTS unclaimed_replacements(run TEXT PRIMARY KEY, owner TE
 CREATE TRIGGER IF NOT EXISTS immutable_unclaimed_update BEFORE UPDATE ON unclaimed_replacements BEGIN SELECT RAISE(ABORT,'Replacement audit is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS immutable_unclaimed_delete BEFORE DELETE ON unclaimed_replacements BEGIN SELECT RAISE(ABORT,'Replacement audit is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS immutable_unclaimed_insert BEFORE INSERT ON unclaimed_replacements WHEN EXISTS(SELECT 1 FROM unclaimed_replacements WHERE run=NEW.run) BEGIN SELECT RAISE(ABORT,'Replacement audit is append-only'); END;
+CREATE TABLE IF NOT EXISTS active_jobs_successors(request_id TEXT PRIMARY KEY, run TEXT NOT NULL UNIQUE, story TEXT NOT NULL, before_snapshot TEXT NOT NULL, request TEXT NOT NULL, stopped_writers TEXT NOT NULL, response TEXT NOT NULL, created REAL NOT NULL);
+CREATE TRIGGER IF NOT EXISTS immutable_active_jobs_successors_update BEFORE UPDATE ON active_jobs_successors BEGIN SELECT RAISE(ABORT,'Successor audit is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS immutable_active_jobs_successors_delete BEFORE DELETE ON active_jobs_successors BEGIN SELECT RAISE(ABORT,'Successor audit is append-only'); END;
 '''
 
 # Existing helpers do not know about the controller. A process-local check or a
@@ -497,7 +500,7 @@ def protect_store(db):
         db.execute("""ALTER TABLE runs ADD COLUMN controller_guard INTEGER
                       GENERATED ALWAYS AS (current_parallel_controller()) VIRTUAL""")
     for table in ('runs','claims','journal','verifications','claim_amendments',
-                  'finalization_adoptions','story_pr_publications','unclaimed_replacements'):
+                  'finalization_adoptions','story_pr_publications','unclaimed_replacements','active_jobs_successors'):
         for action in ('INSERT','UPDATE','DELETE'):
             db.execute(f"""CREATE TRIGGER IF NOT EXISTS controller_{table}_{action}
                 BEFORE {action} ON {table} WHEN current_parallel_controller() IS NOT 1
@@ -784,6 +787,195 @@ def stopped_writers(request,c,p):
 
 def amendment_checkpoint():
     """No-op, patched only by synthetic tests to simulate transactional failure."""
+
+
+# One historical schema-1 checkpoint only. These are committed review inputs,
+# never request-selected refs, environment overrides or a generic merge waiver.
+ACTIVE_JOBS_SUCCESSOR = {
+    'run':'e19-2-active-jobs-20261211', 'story':'19-2-the-v1-widget-set', 'epic':'19',
+    'generation':3, 'plan_hash':'cf9c2d5462d309336ecabd53805fd1a7c96b2ecd0b86820a60b669fd90aed1aa',
+    'base':'ed81d0fed301516d7217148bf6adefe42bded61d',
+    'result':'27119d36b3d0c379e221dfe9fbd362ccfbdd1dc5',
+    'integration':'d0dc9bc921dc71252a65713fd14e4319ca576b67',
+    'before':'e5b452094ba0914ed2fc96916289c608f30bf7d1',
+    'source_base':'c8006820244d4c6d1351b4d83a85ecd61fee7627',
+    'source':'3667d38e80930f40301d7239ad49e41f75487254',
+    'source_tree':'f11de7ab5b4bcf4aea02a406a2a85063cda7c769',
+    'minimum_main':'438de827143917498fc64d02444b7295b0aae6b3',
+    'assignment':'.codex/migration-assignments/20261224090841.sha256',
+}
+ACTIVE_JOBS_EXTRA_PATHS = ['playwright.config.ts','tests/e2e/dashboard/playwright.config.ts',
+                          'tests/support/dashboard-active-jobs-browser.ts']
+ACTIVE_JOBS_CARRY_PATHS = ['_bmad-output/auto-bmad/state/epic/epic-19.yaml',
+    '_bmad-output/test-artifacts/story-19-2-slice-a-tea-triage.json',
+    '_bmad-output/test-artifacts/test-design-epic-19-slice-a-addendum.md']
+ACTIVE_JOBS_MAIN_CHECKS = ['checkpoint-admission','build-and-unit','verify','db',
+                         'recovery-storage-loader','e2e','dashboard-e2e']
+ACTIVE_JOBS_DELIVERY_PATHS = ['.agents/skills/auto-bmad/scripts/parallel_run.py',
+    '.claude/skills/auto-bmad/scripts/parallel_run.py',
+    '.agents/skills/auto-bmad/scripts/tests/test_parallel_run.py',
+    '.claude/skills/auto-bmad/scripts/tests/test_parallel_run.py',
+    'docs/process/parallel-auto-bmad-contract.md']
+
+
+def active_jobs_tree(repo,commit):
+    entries={}
+    for entry in git(repo,'ls-tree','-r','-z',commit).split('\x00'):
+        if not entry: continue
+        meta,path=entry.split('\t',1)
+        path_token(path)
+        require(path not in entries,'Duplicate successor tree path')
+        entries[path]=meta
+    return entries
+
+
+def active_jobs_successor_tree(repo,p,main,head):
+    """Read immutable objects only; exact main overlay, including its policy files."""
+    pin=ACTIVE_JOBS_SUCCESSOR
+    require(sha(repo,main)==main and sha(repo,head)==head,'Successor requires exact commit IDs')
+    require(ancestor(repo,pin['minimum_main'],main),'Qualified main predates protected assignment')
+    require(set(changed(repo,pin['minimum_main'],main))<=set(ACTIVE_JOBS_DELIVERY_PATHS),
+            'Qualified main contains unrelated changes beyond the reviewed controller delivery')
+    require(git(repo,'rev-list','--parents','-n','1',head).split()==
+            [head,pin['integration'],main,pin['source']], 'Successor requires exact ordered native/main/source parents')
+    require(ancestor(repo,main,head) and ancestor(repo,pin['source_base'],main),
+            'Successor lost qualified main ancestry')
+    require(git(repo,'rev-parse',pin['source']+'^{tree}')==pin['source_tree'],'Pinned private source tree changed')
+    require(ancestor(repo,pin['integration'],pin['source']) and ancestor(repo,pin['source_base'],pin['source']),
+            'Pinned source lost native or protected base ancestry')
+    base=active_jobs_tree(repo,pin['source_base']); source=active_jobs_tree(repo,pin['source'])
+    current=active_jobs_tree(repo,main); actual=active_jobs_tree(repo,head)
+    require(pin['assignment'] in current and current[pin['assignment']]==
+            active_jobs_tree(repo,pin['minimum_main']).get(pin['assignment']),
+            'Protected assignment changed or missing on qualified main')
+    delta={path for path in base.keys()|source.keys() if base.get(path)!=source.get(path)}
+    allowed=set(story(p,pin['story'])['write_paths']+p['shared_paths']+
+                ACTIVE_JOBS_EXTRA_PATHS+ACTIVE_JOBS_CARRY_PATHS)
+    require(delta and delta<=allowed and set(ACTIVE_JOBS_EXTRA_PATHS)<=delta,
+            'Pinned source changed outside exact reviewed successor scope')
+    expected=current.copy()
+    native=active_jobs_tree(repo,pin['integration'])
+    for path in delta:
+        require(all(tree.get(path,'100644 blob missing').startswith(('100644 blob ','100755 blob '))
+                    for tree in [base,source,current]),'Successor symlink/submodule change unsupported')
+        require(current.get(path) in (base.get(path),source.get(path)),
+                'Qualified main changed a successor preimage: '+path)
+        if path in ACTIVE_JOBS_CARRY_PATHS:
+            require(native.get(path)==source.get(path),'Historical coordinator carry changed')
+        if path in source: expected[path]=source[path]
+        else: expected.pop(path,None)
+    require(actual==expected,'Successor tree is not the exact qualified-main overlay')
+    return sorted(delta)
+
+
+def active_jobs_successor_checkpoint():
+    """No-op fault boundary for synthetic rollback tests only."""
+
+
+def adopt_active_jobs_successor(a):
+    """One audited awaiting-verification checkpoint; no Git, worker or test launch."""
+    require((common(a.repo)/'auto-bmad-parallel.sqlite3').is_file(),'Successor requires an existing store')
+    r=read_json(a.request); pin=ACTIVE_JOBS_SUCCESSOR
+    keys(r,['schema_version','request_id','run_id','story_id','owner','worker','expected_generation',
+            'expected_plan_hash','expected_integration_sha','qualified_main_sha','checkpoint_sha',
+            'source_sha','source_tree','add_write_paths','scope_approval_ref','reason',
+            'reviewed_tooling_sha','tool_sha256','tooling_ci','quiescence','review'])
+    require(type(r['schema_version']) is int and r['schema_version']==1,'Unsupported successor schema')
+    require(isinstance(r['request_id'],str) and re.fullmatch('[A-Za-z0-9][A-Za-z0-9._-]{0,127}',r['request_id']),
+            'Invalid successor request ID')
+    for field in ['scope_approval_ref','reason']:
+        require(isinstance(r[field],str) and r[field].strip(),'Successor '+field+' required')
+    require((a.run,a.story)==(pin['run'],pin['story']), 'Unsupported successor assignment')
+    for field,value in [('run_id',a.run),('story_id',a.story),('owner',a.owner),
+                        ('expected_generation',pin['generation']),('expected_plan_hash',pin['plan_hash']),
+                        ('expected_integration_sha',pin['integration']),('source_sha',pin['source']),
+                        ('source_tree',pin['source_tree']),('add_write_paths',ACTIVE_JOBS_EXTRA_PATHS)]:
+        require(r[field]==value,'Pinned successor '+field+' mismatch')
+    require(type(r['expected_generation']) is int,'Successor generation must be an integer')
+    require(r['tool_sha256']==recovery_tool_sha256(),'Successor executable digest mismatch')
+    with database(a.repo) as db:
+        p=get_run(db,a); c=get_claim(db,a); claims=rows(db,a.run)
+        run=db.execute('SELECT * FROM runs WHERE run=?',(a.run,)).fetchone()
+        require(run['state']=='active' and run['plan_hash']==pin['plan_hash'] and p['schema_version']==1
+                and p['epic']==pin['epic'] and set(claims)=={a.story},'Successor plan/state changed')
+        require(c['state']=='awaiting-verification' and c['generation']==pin['generation']
+                and c['worker']==r['worker'] and c['base_sha']==pin['base']
+                and c['result_sha']==pin['result'] and c['integration_sha']==pin['integration'],
+                'Original awaiting checkpoint identity changed')
+        journal=db.execute('SELECT * FROM journal WHERE run=? AND story=?',(a.run,a.story)).fetchone()
+        require(journal is not None and journal['state']=='merged' and journal['before_sha']==pin['before']
+                and journal['result_sha']==pin['result'] and journal['after_sha']==pin['integration'],
+                'Original integration journal changed')
+        require(not db.execute("SELECT 1 FROM journal WHERE state='prepared'").fetchone(),
+                'Prepared repository integration prevents successor adoption')
+        require(not db.execute('SELECT 1 FROM verifications WHERE run=?',(a.run,)).fetchone(),
+                'Existing verification prevents this one-time successor')
+        require(not db.execute('SELECT 1 FROM active_jobs_successors WHERE run=? OR request_id=?',
+                               (a.run,r['request_id'])).fetchone(),'Successor already recorded')
+        main=r['qualified_main_sha']; head=r['checkpoint_sha']; target=p['integration_worktree']
+        require(main==story_pr_main(a.repo) and r['reviewed_tooling_sha']==main,
+                'Successor must bind current qualified main/tooling')
+        maintenance_identity(a.repo,p,claims,r)
+        paths=active_jobs_successor_tree(a.repo,p,main,head)
+        validate_plan(a.repo,p)
+        revised=copy.deepcopy(p); s=story(revised,a.story)
+        require(not set(ACTIVE_JOBS_EXTRA_PATHS)&set(s['write_paths']),'Successor paths already owned')
+        s['write_paths']+=ACTIVE_JOBS_EXTRA_PATHS
+        validate_plan(a.repo,revised)
+        require(not legacy_conflicts(a.repo,revised,s),'Legacy ownership collision during successor adoption')
+        path_overlaps=[]
+        for other in db.execute("SELECT c.*,r.plan,r.plan_hash FROM claims c JOIN runs r ON c.run=r.run WHERE c.state!='integrated'"):
+            if other['run']==a.run and other['story']==a.story: continue
+            op=json.loads(other['plan']); require(digest(op)==other['plan_hash'],'Other run plan integrity failure')
+            require(not resource_conflict(s,story(op,other['story'])),'Successor conflicts with repository claim')
+            matched=[path for path in ACTIVE_JOBS_EXTRA_PATHS if any(overlap(path,token)
+                     for token in story(op,other['story'])['write_paths']+op['shared_paths'])]
+            if matched: path_overlaps.append({'run':other['run'],'story':other['story'],'paths':matched})
+        for other in db.execute("SELECT plan,plan_hash FROM runs WHERE state!='finalized'"):
+            op=json.loads(other['plan']); require(digest(op)==other['plan_hash'],'Other run plan integrity failure')
+            require(not any(resource_conflict(s,reservation) for reservation in op['legacy_reservations']),
+                    'Successor conflicts with retained reservation')
+            for reservation in op['legacy_reservations']:
+                matched=[path for path in ACTIVE_JOBS_EXTRA_PATHS if any(overlap(path,token)
+                         for token in reservation['write_paths'])]
+                if matched: path_overlaps.append({'run':op['run_id'],'reservation':reservation['worktree'],'paths':matched})
+        snapshots=[]; ci=artifact_json(r['tooling_ci'],snapshots)
+        keys(ci,['schema_version','commit','result','required_checks','checks','source_ref'])
+        require(type(ci['schema_version']) is int and ci['schema_version']==1 and ci['commit']==main
+                and ci['result']=='passed' and strings(ci['required_checks'],'qualified main checks')
+                and set(ACTIVE_JOBS_MAIN_CHECKS)<=set(ci['required_checks'])
+                and isinstance(ci['source_ref'],str) and ci['source_ref'].strip(),
+                'Qualified main CI receipt missing or incomplete')
+        checks(ci['checks'],ci['required_checks'],main)
+        stopped=final_writers(db,p,claims,r['quiescence'],head,snapshots,[])
+        review(r['review'],head,p['coordinator'],['critical-conflict','transactional-integrity'])
+        require(r['review']['reviewer'] not in {w['identity'] for w in stopped['writers']},
+                'Successor reviewer must be independent of all stopped writers')
+        # Git cannot join SQLite. Silence is attested by the complete roster;
+        # recheck all registered identities and immutable receipts immediately at CAS.
+        for wt,ref,expected in [(target,p['integration_branch'],head),(c['worktree'],c['branch'],pin['result'])]:
+            clean(wt)
+            require(branch(wt)==ref and sha(wt,'HEAD')==expected and sha(a.repo,ref)==expected,
+                    'Stopped successor checkout changed')
+        require(story_pr_main(a.repo)==main,'Qualified main changed during successor adoption')
+        require(all(Path(ref['path']).read_bytes()==data for ref,data in snapshots),
+                'Successor receipt changed before compare-and-swap')
+        before={'plan':p,'claim':c,'journal':dict(journal)}
+        response={'run_id':a.run,'story_id':a.story,'state':'awaiting-verification',
+                  'generation':c['generation'],'integration_sha':head,'previous_integration_sha':pin['integration'],
+                  'qualified_main_sha':main,'plan_hash':digest(revised),'successor_request_id':r['request_id'],
+                  'changed_paths':paths,'cross_checkout_path_overlaps':path_overlaps,
+                  'next':'Fresh exact-head checks and independent review remain required; no writer release'}
+        updated=db.execute("UPDATE runs SET plan=?,plan_hash=? WHERE run=? AND owner=? AND state='active' AND plan_hash=?",
+                           (canonical(revised),digest(revised),a.run,a.owner,pin['plan_hash']))
+        require(updated.rowcount==1,'Successor plan compare-and-swap failed')
+        updated=db.execute("UPDATE claims SET integration_sha=? WHERE run=? AND story=? AND worker=? AND generation=? AND state='awaiting-verification' AND base_sha=? AND result_sha=? AND integration_sha=?",
+                           (head,a.run,a.story,c['worker'],pin['generation'],pin['base'],pin['result'],pin['integration']))
+        require(updated.rowcount==1,'Successor claim compare-and-swap failed')
+        db.execute('INSERT INTO active_jobs_successors VALUES(?,?,?,?,?,?,?,?)',
+                   (r['request_id'],a.run,a.story,canonical(before),canonical(r),canonical(stopped),canonical(response),time.time()))
+        active_jobs_successor_checkpoint()
+        return response
 
 def amend_blocked(a):
     """Explicit additive readmission at a stopped-writer checkpoint; no Git mutation."""
@@ -1997,6 +2189,7 @@ def execute_controller(a):
         return report(a.repo,validate_plan(a.repo,a.submitted_plan))
     if a.command=='integrate': return integrate(a)
     if a.command=='amend-blocked': return amend_blocked(a)
+    if a.command=='adopt-active-jobs-successor': return adopt_active_jobs_successor(a)
     if a.command=='finalize-exceptions': return finalize_exceptions(a)
     with database(a.repo) as db:
         if a.command=='init':
@@ -2104,13 +2297,13 @@ def parser():
             cmd.add_argument('--run',required=True)
             cmd.add_argument('--expected-plan-hash',required=True)
             cmd.add_argument('--anchor',required=True)
-    for name in ['version','plan','init','status','claim','heartbeat','block','submit','submit-integrated','integrate','repair','verify','finalize','amend-blocked','finalize-exceptions','prepare-pr-merge','observe-pr-merge']:
+    for name in ['version','plan','init','status','claim','heartbeat','block','submit','submit-integrated','integrate','repair','verify','finalize','amend-blocked','adopt-active-jobs-successor','finalize-exceptions','prepare-pr-merge','observe-pr-merge']:
         cmd=sub.add_parser(name)
         if name in {'plan','init'}: cmd.add_argument('--plan',required=True)
         if name not in {'version','plan'}: cmd.add_argument('--owner',required=True)
         if name not in {'version','plan','init'}: cmd.add_argument('--run',required=True)
-        if name in {'claim','heartbeat','block','submit','submit-integrated','integrate','repair','verify','amend-blocked','prepare-pr-merge','observe-pr-merge'}: cmd.add_argument('--story',required=True)
-        if name=='finalize-exceptions': cmd.add_argument('--request',required=True)
+        if name in {'claim','heartbeat','block','submit','submit-integrated','integrate','repair','verify','amend-blocked','adopt-active-jobs-successor','prepare-pr-merge','observe-pr-merge'}: cmd.add_argument('--story',required=True)
+        if name in {'finalize-exceptions','adopt-active-jobs-successor'}: cmd.add_argument('--request',required=True)
         if name=='amend-blocked':
             cmd.add_argument('--worker',required=True); cmd.add_argument('--generation',type=int,required=True); cmd.add_argument('--request',required=True)
         if name in {'claim','heartbeat','block','submit'}:
