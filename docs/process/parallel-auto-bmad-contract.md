@@ -1504,3 +1504,81 @@ Current boot, named actor/command/handle observations and independently reviewed
 exact requests are real execution inputs. Synthetic adapter fixtures establish
 code behavior only. Runtime tests, applicable Preview OK, PR qualification and
 release validation retain their recorded requirements.
+
+## Active Jobs schema-1 successor checkpoint
+
+`adopt-active-jobs-successor --owner <recorded-owner> --run <recorded-run>
+--story <recorded-story> --request <reviewed-json>` is a one-time, pinned tooling
+operation for the retained generation-3 Active Jobs awaiting-verification claim.
+It is **not** a generic repair/merge waiver, a claim replacement, worker release,
+verification, finalization or permission to operate a real assignment. Tooling
+publication/integration and a subsequent exact operational authorization remain
+separate decisions. The generic `repair` merge/path guards are unchanged.
+
+The original plan digest, run/story, generation, base, submitted result and native
+integration checkpoint are committed constants. Coordinator/worker identities
+come from the authenticated retained plan and registered claim, not a new identity
+in the request. The source is exactly `3667d38e80930f40301d7239ad49e41f75487254`,
+tree `f11de7ab5b4bcf4aea02a406a2a85063cda7c769`. No alternate source is supported.
+
+Prepare the successor **outside this command**, only with separate Git/custody
+authority. Its exact ordered parents must be the original native integration,
+then the independently qualified current protected main, then that source. Main
+must descend from protected `438de827143917498fc64d02444b7295b0aae6b3`. Changes
+since that baseline are confined to this repair's two controller mirrors, two
+targeted test mirrors and this contract. Unrelated later main changes refuse;
+this command does not silently rebase or resolve them. This allows delivery of
+the reviewed controller on main without an impossible pre-delivery-main pin.
+
+The full successor tree is checked as an exact overlay of the pinned source
+delta from c800 onto **current main**, retaining all other main files, including
+the exact protected migration-assignment blob. A changed overlay preimage,
+missing assignment, unexpected file/mode, extra parent or symlink/submodule
+change refuses. The three historical epic/test-artifact carry files must match
+the native checkpoint; they do not become worker-owned paths. Only these exact
+additional paths are appended to the otherwise byte-preserved plan:
+
+- `playwright.config.ts`
+- `tests/e2e/dashboard/playwright.config.ts`
+- `tests/support/dashboard-active-jobs-browser.ts`
+
+The request binds schema1, a unique request ID, the recorded run/story/owner and
+worker, exact generation/plan/checkpoint, source SHA/tree, current-main/tooling
+SHA and executable digest, the exact additions, scope-approval reference/reason,
+hashed qualified-main CI and stopped-writer artifacts, and an independent High
+review of the exact successor. The CI artifact uses the existing check format
+and includes all seven applicable normal jobs. The complete writer inventory
+uses the existing final-writer format, binding the original plan and proposed
+checkpoint, covering the coordinator, assigned worker, previous reviewers and
+all subsequent authors/verifiers with terminal source references. The adoption
+reviewer must be outside that entire roster. Evidence is an independently
+reviewed attestation, not automatic proof of scheduler state or external grants.
+
+The qualified, clean separate maintenance controller remains mandatory. The
+registered integration branch must already equal the reviewed successor; the
+stopped worker branch remains at the submitted result. No prepared repository
+journal, existing verification or previous successor is admitted. Existing
+legacy/resource checks remain enforced. Exact case-insensitive file/prefix
+overlaps for the three additions against other active claims/shared paths and
+retained reservations are reported in the audit response. Consistent with the
+existing contract, cross-checkout path overlap alone is not a new global lock
+or authority transfer; actual shared-resource conflicts still refuse.
+
+Immediately before compare-and-swap, checkout/main identities, clean state and
+hashed artifact bytes are rechecked. One transaction appends an immutable
+`active_jobs_successors` audit and updates only the plan's three additions and
+claim integration checkpoint. The original journal, result/evidence, generation,
+base, owner, branch and claim state are preserved. Transactional failure rolls
+back all these changes; duplicate requests refuse. The command performs read-only
+Git validation, with no Git mutation, provider, test, service, fixture or worker
+operation.
+
+State remains `awaiting-verification`. Original story checks, exact-head
+independent review and final checks retain their ordinary validators. Historical
+RLS/browser receipts are evidence for their recorded SHAs only. They are never
+relabeled as successor passes. This repair's local tests cover read-only tree
+validation and synthetic refusals/rollback; they do not exercise successful live
+adoption. All 16 targeted cases live directly in the already-enrolled
+`test_parallel_run.py` mirrors, so the existing Claims, recovery and integration
+CI step discovers them without a workflow edit. Focused local execution is not
+a claim that the full enrolled module or hosted qualification has run.

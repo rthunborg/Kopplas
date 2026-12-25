@@ -2315,4 +2315,238 @@ class StoriesPrCustody(StoriesPrFixture, unittest.TestCase):
         self.assertEqual(self.claim('b', expected_head=merged)['base_sha'], merged)
 
 
+
+# Synthetic successor refusals/rollback only; no successful adoption or live store.
+class ActiveJobsSuccessorRefusals(PilotFixture, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.plan['stories']=self.plan['stories'][:1]
+        self.plan['stories'][0]['write_paths']=['src/a/result.txt','spec/a.md']
+        self.init(); self.claim('a')
+        self.submit('a',self.evidence('a'))
+        self.native=self.merge('a')['integration_sha']
+        self.original_result=engine.sha(self.a,'HEAD')
+        self.journal_before=self.base
+        self.assignment='.codex/migration-assignments/20261224090841.sha256'
+        self.write(self.b,self.assignment,'a'*64+'\n')
+        self.minimum=self.commit(self.b,'synthetic protected assignment')
+        # This source predates the controller delivery, as does the real source.
+        # Deliberately do not enroll the later protected assignment in source.
+        for path in engine.ACTIVE_JOBS_EXTRA_PATHS:
+            self.write(self.repo,path,'synthetic exact test path\n')
+        self.source=self.commit(self.repo,'synthetic browser helper')
+        self.write(self.b,'docs/process/parallel-auto-bmad-contract.md','synthetic reviewed controller delivery\n')
+        self.main=self.commit(self.b,'synthetic qualified controller delivery')
+        self.git(self.repo,'update-ref','refs/remotes/origin/main',self.main)
+        self.git(self.c,'checkout','--detach',self.main)
+        self.write(self.c,'src/a/result.txt','a complete\n')
+        for path in engine.ACTIVE_JOBS_EXTRA_PATHS:
+            self.write(self.c,path,'synthetic exact test path\n')
+        self.git(self.c,'add','--all'); tree=self.git(self.c,'write-tree')
+        self.head=self.new_head(tree)
+        self.git(self.repo,'reset','--hard',self.head)
+        self.pin={'run':'pilot','story':'a','epic':'99','owner':'coordinator-session','worker':'worker-a',
+                  'generation':3,'plan_hash':engine.digest(self.plan),'base':self.base,
+                  'result':self.original_result,'integration':self.native,'before':self.journal_before,
+                  'source_base':self.base,'source':self.source,
+                  'source_tree':self.git(self.repo,'rev-parse',self.source+'^{tree}'),
+                  'minimum_main':self.minimum,'assignment':self.assignment}
+        self.pin_patch=patch.object(engine,'ACTIVE_JOBS_SUCCESSOR',self.pin); self.pin_patch.start()
+        self.maintenance_patch=patch.object(engine,'maintenance_identity',return_value=str(self.controller))
+        self.maintenance_mock=self.maintenance_patch.start()
+        with engine.database(self.repo) as db:
+            row=db.execute('SELECT evidence FROM claims WHERE run=? AND story=?',('pilot','a')).fetchone()
+            e=json.loads(row[0]); e['generation']=3
+            db.execute('UPDATE claims SET generation=3,evidence=? WHERE run=? AND story=?',
+                       (engine.canonical(e),'pilot','a'))
+        self.quiet={'schema_version':1,'run_id':'pilot','owner':'coordinator-session',
+                    'plan_hash':engine.digest(self.plan),'integration_sha':self.head,
+                    'complete_writer_inventory':True,'includes_subsequent_authors_and_verifiers':True,
+                    'inventory_source_refs':['synthetic terminal permission inventory'],
+                    'writers':[{'identity':who,'role':role,'state':'stopped','evidence_ref':'synthetic terminal'}
+                               for who,role in [('coordinator-session','coordinator'),('worker-a','worker'),
+                                                ('independent-reviewer','prior-reviewer'),
+                                                ('subsequent-author','author'),('subsequent-verifier','verifier')]]}
+        ci={'schema_version':1,'commit':self.main,'result':'passed',
+            'required_checks':engine.ACTIVE_JOBS_MAIN_CHECKS.copy(),
+            'checks':[self.check(self.main,name) for name in engine.ACTIVE_JOBS_MAIN_CHECKS],
+            'source_ref':'synthetic qualified main CI'}
+        for c in ci['checks']: c['environment']={'SUPABASE_TEST_REQUIRED':'1'}
+        self.request={'schema_version':1,'request_id':'synthetic-active-jobs-successor','run_id':'pilot',
+            'story_id':'a','owner':'coordinator-session','worker':'worker-a','expected_generation':3,
+            'expected_plan_hash':engine.digest(self.plan),'expected_integration_sha':self.native,
+            'qualified_main_sha':self.main,'checkpoint_sha':self.head,'source_sha':self.source,
+            'source_tree':self.pin['source_tree'],'add_write_paths':engine.ACTIVE_JOBS_EXTRA_PATHS.copy(),
+            'scope_approval_ref':'synthetic exact scope decision','reason':'synthetic refusal contracts',
+            'reviewed_tooling_sha':self.main,'tool_sha256':engine.recovery_tool_sha256(),
+            'tooling_ci':self.artifact('main-ci',ci),'quiescence':self.artifact('quiet',self.quiet),
+            'review':{**self.review(self.head,'high'),'reviewer':'successor-independent-reviewer'}}
+
+    def tearDown(self):
+        if hasattr(self,'maintenance_patch'): self.maintenance_patch.stop()
+        if hasattr(self,'pin_patch'): self.pin_patch.stop()
+        super().tearDown()
+
+    def new_head(self,tree,parents=None):
+        parents=parents or [self.native,self.main,self.source]
+        args=['commit-tree',tree]
+        for parent in parents: args+=['-p',parent]
+        return self.git(self.repo,*args,'-m','synthetic successor checkpoint')
+
+    def artifact(self,name,value):
+        path=self.file(name,value)
+        return {'path':str(path),'sha256':hashlib.sha256(path.read_bytes()).hexdigest()}
+
+    def snapshot(self):
+        # Logical committed state only; no real store, resource or volume exists.
+        with engine.database(self.repo) as db:
+            return {table:[tuple(row) for row in db.execute('SELECT * FROM '+table)] for table in
+                    ['runs','claims','journal','verifications','claim_amendments','active_jobs_successors']}
+
+    def invoke(self):
+        return self.call('adopt-active-jobs-successor',story='a',request=self.file('request',self.request))
+
+    def refuse(self,match):
+        before=self.snapshot()
+        with self.assertRaisesRegex(engine.Refusal,match): self.invoke()
+        self.assertEqual(self.snapshot(),before)
+
+    def test_valid_tree_is_read_only_and_retains_main_and_assignment(self):
+        before=self.snapshot(); status=self.git(self.repo,'status','--porcelain')
+        paths=engine.active_jobs_successor_tree(self.repo,self.plan,self.main,self.head)
+        self.assertEqual(set(paths),{'src/a/result.txt',*engine.ACTIVE_JOBS_EXTRA_PATHS})
+        self.assertTrue(engine.ancestor(self.repo,self.main,self.head))
+        self.assertEqual(self.git(self.repo,'rev-parse',self.main+':'+self.assignment),
+                         self.git(self.repo,'rev-parse',self.head+':'+self.assignment))
+        self.assertEqual(self.snapshot(),before)
+        self.assertEqual(self.git(self.repo,'status','--porcelain'),status)
+
+    def test_transactional_refusal_rolls_back_every_record_and_preserves_journal(self):
+        with patch.object(engine,'active_jobs_successor_checkpoint',side_effect=engine.Refusal('synthetic atomic refusal')) as checkpoint:
+            self.refuse('synthetic atomic refusal')
+            checkpoint.assert_called_once()
+        self.maintenance_mock.assert_called_once()
+
+    def test_pinned_request_fields_cannot_widen_assignment(self):
+        original=copy.deepcopy(self.request)
+        for field,value in [('expected_generation',4),('worker','another-worker'),('expected_plan_hash','0'*64),
+                            ('expected_integration_sha',self.base),('source_sha',self.main),
+                            ('source_tree','0'*40),('add_write_paths',engine.ACTIVE_JOBS_EXTRA_PATHS+['src/auth.ts'])]:
+            with self.subTest(field=field):
+                self.request=copy.deepcopy(original); self.request[field]=value
+                self.refuse('Pinned successor|Original awaiting checkpoint')
+
+    def test_wrong_owner_and_run_refused(self):
+        before=self.snapshot()
+        for kwargs in [{'owner':'other-owner'},{'run':'other-run'},{'story':'b'}]:
+            with self.subTest(kwargs=kwargs),self.assertRaisesRegex(engine.Refusal,'Unsupported successor assignment|Pinned successor owner|Exact coordinator owner'):
+                self.call('adopt-active-jobs-successor',request=self.file('request',self.request),
+                          **{'story':'a',**kwargs})
+        self.assertEqual(self.snapshot(),before)
+
+    def test_nonawaiting_or_changed_claim_refused(self):
+        for column,value in [('state','running'),('generation',4),('base_sha',self.main),
+                             ('result_sha',self.base),('integration_sha',self.source)]:
+            with self.subTest(column=column):
+                with engine.database(self.repo) as db:
+                    old=db.execute('SELECT '+column+' FROM claims').fetchone()[0]
+                    db.execute('UPDATE claims SET '+column+'=?',(value,))
+                self.refuse('Original awaiting checkpoint')
+                with engine.database(self.repo) as db: db.execute('UPDATE claims SET '+column+'=?',(old,))
+
+    def test_changed_journal_refused(self):
+        with engine.database(self.repo) as db: db.execute('UPDATE journal SET after_sha=?',(self.source,))
+        self.refuse('Original integration journal')
+
+    def test_existing_verification_refused(self):
+        with engine.database(self.repo) as db:
+            db.execute('INSERT INTO verifications VALUES(?,?,?,?)',('pilot','a',self.native,'{}'))
+        self.refuse('Existing verification')
+
+    def test_replay_and_audit_mutation_refused(self):
+        with engine.database(self.repo) as db:
+            db.execute('INSERT INTO active_jobs_successors VALUES(?,?,?,?,?,?,?,?)',
+                       ('prior','pilot','a','{}','{}','{}','{}',0))
+        self.refuse('Successor already recorded')
+        for sql in ['UPDATE active_jobs_successors SET request=\'{}\'','DELETE FROM active_jobs_successors']:
+            with self.subTest(sql=sql),self.assertRaisesRegex(sqlite3.IntegrityError,'append-only'):
+                with engine.database(self.repo) as db: db.execute(sql)
+
+    def test_main_and_tooling_pins_refused(self):
+        original=copy.deepcopy(self.request)
+        for field,value in [('qualified_main_sha',self.minimum),('reviewed_tooling_sha',self.minimum),
+                            ('tool_sha256','0'*64)]:
+            with self.subTest(field=field):
+                self.request=copy.deepcopy(original); self.request[field]=value
+                self.refuse('current qualified main/tooling|executable digest')
+
+    def test_wrong_source_tree_and_parent_order_refused(self):
+        tree=self.git(self.repo,'rev-parse',self.head+'^{tree}')
+        for parents in [[self.native,self.source,self.main],[self.native,self.source]]:
+            with self.subTest(parents=parents),self.assertRaisesRegex(engine.Refusal,'ordered native/main/source parents'):
+                engine.active_jobs_successor_tree(self.repo,self.plan,self.main,self.new_head(tree,parents))
+        with patch.dict(self.pin,source_tree='0'*40),self.assertRaisesRegex(engine.Refusal,'source tree changed'):
+            engine.active_jobs_successor_tree(self.repo,self.plan,self.main,self.head)
+
+    def test_assignment_deletion_and_unrelated_tree_change_refused(self):
+        for path,value in [(self.assignment,None),('src/unrelated.txt','unreviewed')]:
+            with self.subTest(path=path):
+                self.git(self.c,'reset','--hard',self.main)
+                self.write(self.c,'src/a/result.txt','a complete\n')
+                for extra in engine.ACTIVE_JOBS_EXTRA_PATHS: self.write(self.c,extra,'synthetic exact test path\n')
+                if value is None: (self.c/path).unlink()
+                else: self.write(self.c,path,value)
+                self.git(self.c,'add','--all'); tree=self.git(self.c,'write-tree')
+                with self.assertRaisesRegex(engine.Refusal,'exact qualified-main overlay'):
+                    engine.active_jobs_successor_tree(self.repo,self.plan,self.main,self.new_head(tree))
+
+    def test_unrelated_current_main_product_drift_refused(self):
+        self.write(self.b,'src/unrelated.txt','not a reviewed controller delivery')
+        drift=self.commit(self.b,'unrelated product change')
+        tree=self.git(self.repo,'rev-parse',self.head+'^{tree}')
+        head=self.new_head(tree,[self.native,drift,self.source])
+        with self.assertRaisesRegex(engine.Refusal,'unrelated changes'):
+            engine.active_jobs_successor_tree(self.repo,self.plan,drift,head)
+
+    def test_active_missing_and_duplicate_writers_refused(self):
+        variants=[]
+        q=copy.deepcopy(self.quiet); q['writers'][1]['state']='running'; variants.append(q)
+        q=copy.deepcopy(self.quiet); q['writers']=q['writers'][1:]; variants.append(q)
+        q=copy.deepcopy(self.quiet); q['writers'].append(q['writers'][1]); variants.append(q)
+        q=copy.deepcopy(self.quiet); q['includes_subsequent_authors_and_verifiers']=False; variants.append(q)
+        for number,q in enumerate(variants):
+            with self.subTest(number=number):
+                self.request['quiescence']=self.artifact('quiet-negative',q)
+                self.refuse('writer|coordinator|inventory')
+
+    def test_review_must_be_high_independent_and_unresolved_free(self):
+        original=copy.deepcopy(self.request['review'])
+        for field,value in [('effort','low'),('reviewer','worker-a'),('reviewer','coordinator-session'),
+                            ('reviewer','independent-reviewer'),('approved',False),('unresolved',['finding'])]:
+            with self.subTest(field=field,value=value):
+                self.request['review']=copy.deepcopy(original); self.request['review'][field]=value
+                self.refuse('review|Review|High|high|Sensitive')
+
+    def test_receipt_replacement_and_race_refused(self):
+        ref=self.request['quiescence']; Path(ref['path']).write_text('{}',encoding='utf-8')
+        self.refuse('receipt hash mismatch')
+        self.request['quiescence']=self.artifact('quiet',self.quiet)
+        self.maintenance_mock.reset_mock()
+        with patch.object(engine,'story_pr_main',side_effect=lambda repo: self.main if
+                          self.maintenance_mock.call_count==0 else self.minimum):
+            self.refuse('Qualified main changed')
+
+    def test_original_repair_still_rejects_merges_and_scope_is_unchanged(self):
+        self.refuse_original_repair()
+        self.assertEqual(self.plan['stories'][0]['write_paths'],['src/a/result.txt','spec/a.md'])
+        self.assertEqual(self.plan['stories'][0]['required_checks'],['unit'])
+
+    def refuse_original_repair(self):
+        before=self.snapshot()
+        with self.assertRaisesRegex(engine.Refusal,'Repair cannot integrate unassigned branches'):
+            self.call('repair',story='a',expected_head=self.native,
+                      evidence=self.file('combined',self.combined(self.head)))
+        self.assertEqual(self.snapshot(),before)
+
+
 if __name__=='__main__': unittest.main()
