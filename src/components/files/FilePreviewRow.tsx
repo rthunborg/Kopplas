@@ -128,7 +128,7 @@ export function FilePreviewRow({
             type="submit"
             disabled={pending}
             data-testid={rid("file-preview-button")}
-            className="inline-flex w-fit items-center rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-zinc-50 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            className="inline-flex w-fit items-center rounded-control border border-border-strong bg-card px-3 py-1.5 text-sm font-medium text-text-primary enabled:hover:bg-hover disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
           >
             {openLabel}
           </button>
@@ -147,7 +147,7 @@ export function FilePreviewRow({
               type="submit"
               disabled={pending}
               data-testid={rid("file-preview-reopen")}
-              className="inline-flex w-fit items-center rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-zinc-50 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              className="inline-flex w-fit items-center rounded-control border border-border-strong bg-card px-3 py-1.5 text-sm font-medium text-text-primary enabled:hover:bg-hover disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
             >
               {pending ? "Öppnar…" : "Länken har gått ut — öppna igen"}
             </button>
@@ -162,7 +162,7 @@ export function FilePreviewRow({
           target="_blank"
           rel="noopener noreferrer"
           data-testid={rid("file-preview-link")}
-          className="w-fit text-sm text-blue-700 underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+          className="w-fit text-sm text-text-primary underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
         >
           Öppna fil (tidsbegränsad länk)
         </a>
@@ -240,7 +240,7 @@ export function FilePreviewRow({
         <a
           href={`#${uploadInputId}`}
           data-testid={rid("replace-file")}
-          className="w-fit text-sm text-blue-700 underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+          className="w-fit text-sm text-text-primary underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
         >
           Ersätt (ladda upp ny fil)
         </a>
