@@ -62,14 +62,75 @@ function components(savedPreferences = new Map<string, string>(), summaryDraft:(
   for(const name of ["ResourcesView","TeamView","CapacityView","PersonalCalendarView","IntervalSelectionDialog"])modules[`./${name}`]={[name]:marker};
   modules["../resources/BookingEditor"]={BookingEditor:marker};
   modules["../resources/BookingEntry"]={bookingSummaryDraft:summaryDraft};
+  const grid=load("scheduling/PeopleDayGrid.tsx"),timeline=load("scheduling/JobTimeline.tsx");
+  modules["./PeopleDayGrid"]=grid;
+  modules["./JobTimeline"]=timeline;
   const workspace=load("scheduling/SchedulingWorkspace.tsx");
   type Component=(props:Record<string,unknown>)=>ElementNode;
-  return {block:block.BookingBlock as Component,slots:schema.CalendarSlots as Component,personal:personal.PersonalCalendarView as Component,
+  return {people:grid.PeopleDayGrid as Component,jobs:timeline.JobTimeline as Component,block:block.BookingBlock as Component,slots:schema.CalendarSlots as Component,personal:personal.PersonalCalendarView as Component,
     toolbar:toolbar.SchedulingToolbar as Component,workspace:workspace.SchedulingWorkspace as Component,marker,reportEntry,listeners,effects,
     render:(fn:()=>ElementNode)=>{cursor=0;return fn();},writes:()=>writes};
 }
 function slot(nodes:ElementNode[],start="2026-10-12T12:30:00.000000Z"){return nodes.find(node=>node.props["data-testid"]==="schema-slot"&&node.props["data-start"]===start)!;}
 function invoke(node:ElementNode,name:string,event:unknown={}){(node.props[name] as Handler)(event);}
+
+test("Personer keeps both Stockholm fold instants selectable and omits the spring gap", () => {
+  for (const [date, count] of [["2026-03-29", 46], ["2026-10-25", 50]] as const) {
+    const c = components(), actual: { startsAt: string; endsAt: string; personId?: string }[] = [];
+    const tree = c.people({ input: { ...input, date }, data: data([]), bookings: [],
+      onSelect: (selection: typeof actual[number]) => actual.push(selection) });
+    const slots = children(tree).filter(node => node.props["data-testid"] === "people-slot" && node.props["data-person"] === "person");
+    assert.equal(slots.length, count);
+    assert.equal(slots.filter(node => node.props.tabIndex === 0).length, 1);
+    const repeated = slots.filter(node => String(node.props["aria-label"]).includes(" 02:00 "));
+    assert.equal(repeated.length, count === 50 ? 2 : 0);
+    for (const target of repeated) invoke(target, "onClick", { detail: 0, currentTarget: { focus() {} } });
+    if (count === 50) {
+      assert.deepEqual(actual.map(s => s.startsAt), ["2026-10-25T00:00:00.000000Z", "2026-10-25T01:00:00.000000Z"]);
+      for (const s of actual) {
+        assert.equal(s.personId, "person");
+        assert.equal(times.parseUtcInstant(s.endsAt) - times.parseUtcInstant(s.startsAt), BigInt(1800000000));
+      }
+    }
+  }
+});
+
+test("Personer disables occupied times, clips only display and forwards the original edit", () => {
+  const b = booking({ startsAt: "2026-10-11T21:00:00Z" });
+  const unrelated = booking({ id: "another-day", startsAt: "2026-10-13T04:00:00Z", endsAt: "2026-10-13T06:00:00Z" });
+  const proposals: { booking: SchedulingBookingSummary }[] = [];
+  const c = components(), nodes = children(c.people({ input, data: data([b, unrelated]), bookings: [b, unrelated],
+    onEdit: (proposal: typeof proposals[number]) => proposals.push(proposal) }));
+  assert.ok(!nodes.some(node => node.props["data-testid"] === "people-booking-another-day"));
+  const actual = nodes.find(node => node.props["data-testid"] === "people-booking-booking")!;
+  assert.equal(actual.props["data-clipped-start"], "2026-10-11T22:00:00.000000Z");
+  assert.equal(nodes.find(node => node.props["data-start"] === "2026-10-12T06:00:00.000000Z" && node.props["data-person"] === "person")!.props.disabled, true);
+  invoke(actual, "onClick", { currentTarget: { focus() {} } });
+  assert.equal(proposals.length, 1);
+  assert.equal(proposals[0].booking, b);
+});
+
+test("week and month presentations stay on the schema reader with the original date and filters", () => {
+  const c = components(), reads: SchedulingReadInput[] = [];
+  const initialInput = { ...input, mode: "week", filters: { ...input.filters, personIds: ["person"] } };
+  const initial = { data: data([]), entitlements: { withheld: [] } };
+  const props = { initial, initialInput, readAction: async (request: SchedulingReadInput) => { reads.push(request); return initial; } };
+  const tree = c.render(() => c.workspace(props));
+  assert.ok(children(tree).some(node => node.type === c.people));
+  const controls = children(tree).find(node => typeof node.props.onLayout === "function")!;
+  invoke(controls, "onLayout", "jobs");
+  assert.equal(reads.length, 1);
+  assert.deepEqual({ ...reads[0] }, { ...initialInput, mode: "month" });
+});
+
+test("personal-only read never exposes the person grid or job timeline", () => {
+  const c = components();
+  const tree = c.render(() => c.workspace({ initialInput: { ...input, view: "personal", mode: "week" },
+    initial: { data: data([], false), entitlements: { withheld: [] } } }));
+  assert.ok(!children(tree).some(node => node.type === c.people || node.type === c.jobs));
+  const controls = children(tree).find(node => typeof node.props.onLayout === "function")!;
+  assert.equal(controls.props.layout, "calendar");
+});
 
 test("personal week preserves manager controls and own-only entitlement without granting gestures",()=>{
   for(const manager of [true,false]){
