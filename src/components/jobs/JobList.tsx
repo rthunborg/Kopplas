@@ -21,6 +21,7 @@
  */
 import { createContext, useActionState, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
+import { NavigationPendingHint } from "@/components/ui/NavigationPendingHint";
 import { JobCardForm, type JobCardOptions } from "./JobCardForm";
 import { useRouter } from "next/navigation";
 import { FormErrorSummary, SelectField, TextField } from "@/components/crm/FormField";
@@ -380,9 +381,10 @@ export function JobList({
                   className={`relative hover:bg-active [&_td]:px-4 [&_td]:py-3 ${row.id === selectedJobId ? "bg-n-200" : ""}`}>
                   <td className="max-w-72 break-words text-text-primary">
                     <Link href={`/jobs/${row.id}${explicitMine ? "?view=mine" : ""}`} prefetch={false}
-                      data-testid="job-row" aria-current={row.id === selectedJobId ? "page" : undefined}
+                      data-testid="job-row" aria-label={row.title ?? row.customerDisplayName ?? "Jobb"} aria-current={row.id === selectedJobId ? "page" : undefined}
                       className="after:absolute after:inset-0 aria-[current=page]:font-medium aria-[current=page]:after:border-l-2 aria-[current=page]:after:border-signal focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ink">
                       {row.title ?? row.customerDisplayName ?? "Jobb"}
+                      <NavigationPendingHint label="Läser jobb…" />
                     </Link>
                   </td>
                   <td className="max-w-60 break-words">{row.customerDisplayName ?? "—"}</td>
