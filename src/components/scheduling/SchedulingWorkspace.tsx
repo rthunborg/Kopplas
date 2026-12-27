@@ -193,6 +193,7 @@ export function SchedulingWorkspace({ initial, initialInput, readAction }: {
       }} />
     {reset && <p role="status" className="text-sm">Sparade inställningar återställdes eftersom de inte längre är tillgängliga.</p>}
     {loading ? <p role="status">Läser planering…</p> : failure ? <p role="alert">{failure}<button className="min-h-11 px-3 underline" onClick={() => void read(input)}>Försök igen</button></p> : !data.canView ? <p>Du saknar behörighet att visa planeringen.</p> : <>
+      {layout === "people" && !projection.uniqueCount && <p>Inga bokningar matchar perioden och filtren.</p>}
       {layout === "people" && <PeopleDayGrid {...props} />}
       {layout === "jobs" && <JobTimeline {...props} today={today} reopen={openJob} onMonth={date => switchLayout("jobs", date)} onDay={date => switchLayout("people", date)} />}
       {layout === "calendar" && input.view === "schema" && <SchemaView {...props} />}

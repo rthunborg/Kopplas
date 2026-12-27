@@ -315,3 +315,29 @@ test("selected interval caller keeps generic toolbar create derived and existing
   assert.deepEqual({...editor.props.proposal as Record<string,unknown>},{startsAt:proposal.startsAt,endsAt:proposal.endsAt,assigneeIds:proposal.assigneeIds});
   assert.equal((editor.props.draft as Record<string,unknown>).description,b.description);
 });
+
+
+test("empty scheduling defaults retain a visible empty notice without hiding the person grid or leaking busy/error states",async()=>{
+  const notice="Inga bokningar matchar perioden och filtren.";
+  const initialInput={...input,mode:"week"};
+  const make=(overrides:Partial<SchedulingReadData>={})=>({initial:{data:{...data([]),...overrides},entitlements:{withheld:[]}},initialInput,readAction:async()=>({data:{...data([]),...overrides},entitlements:{withheld:[]}})});
+  const notices=(tree:ElementNode)=>children(tree).filter(node=>node.type==="p"&&node.props.children===notice);
+  const c=components(),props=make();
+  let tree=c.render(()=>c.workspace(props));
+  assert.equal(notices(tree).length,1,"default Personer must explain an empty successful result");
+  assert(children(tree).some(node=>node.type===c.people),"keep the empty person grid available");
+  assert(children(tree).indexOf(notices(tree)[0]!)<children(tree).findIndex(node=>node.type===c.people),"show the notice before the tall grid");
+  const toolbar=children(tree).find(node=>typeof node.props.onLayout==="function")!;
+  invoke(toolbar,"onLayout","jobs");
+  await Promise.resolve();await Promise.resolve();
+  tree=c.render(()=>c.workspace(props));
+  assert.equal(notices(tree).length,0,"Jobb retains its own monthly empty message");
+  assert(children(tree).some(node=>node.type===c.jobs));
+  for(const state of [{error:"Read unavailable"},{canView:false}]){const gated=components();assert.equal(notices(gated.render(()=>gated.workspace(make(state)))).length,0);}
+  const capacityView=components();assert.equal(notices(capacityView.render(()=>capacityView.workspace({...make(),initialInput:{...initialInput,view:"capacity"}}))).length,0);
+  for(const item of [booking(),booking({startsAt:"2026-10-13T06:00:00Z",endsAt:"2026-10-13T07:00:00Z"})]){const populated=components();assert.equal(notices(populated.render(()=>populated.workspace(make({bookings:[item]})))).length,0,"do not call the whole period empty when another day contains a booking");}
+  const busy=components(),busyProps=make();const busyTree=busy.render(()=>busy.workspace(busyProps));
+  const busyToolbar=children(busyTree).find(node=>typeof node.props.onChange==="function")!;
+  invoke(busyToolbar,"onChange",{...initialInput,date:"2026-10-13"});
+  assert.equal(notices(busy.render(()=>busy.workspace(busyProps))).length,0,"do not claim empty while the next read is pending");
+});
