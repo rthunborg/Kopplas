@@ -64,3 +64,11 @@ test("healthy rows retain native quote links, existing labels and values without
   assert.match(html, /2 versioner/);
   assert.doesNotMatch(html, /quote-list-empty|quote-list-error|quote-list-retry/);
 });
+
+test("Offerter creation and filter controls use compact ink and neutral design without changing native semantics", () => {
+  const html = render({ rows: [], loadError: null, canStartQuoteFromCalculation: true });
+  assert.match(html, /data-testid="new-quote-button"[^>]*class="[^"]*bg-ink[^"]*"/);
+  assert.match(html, /<button[^>]*data-testid="quote-filter-has-follow-up"[^>]*aria-pressed="false"[^>]*type="button"[^>]*class="[^"]*border-border-strong/);
+  assert.match(html, /<button[^>]*data-testid="quote-filter-overdue-follow-up"[^>]*aria-pressed="false"/);
+  assert.doesNotMatch(html, /bg-blue-700|ring-blue-600/);
+});
