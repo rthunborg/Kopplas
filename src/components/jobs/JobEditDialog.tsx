@@ -14,6 +14,7 @@
  * field-worker states are present by construction.
  */
 import { useActionState, useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/Button";
 import { updateJobAction } from "@/features/jobs/actions";
 import {
   JOB_ACTION_INITIAL,
@@ -24,6 +25,9 @@ import {
   JOB_STATUS_LABELS,
   type JobStatus,
 } from "@/features/jobs/types";
+
+const fieldClassName =
+  "min-h-control-lg w-full min-w-0 max-w-full rounded-control border border-border-default bg-sunken px-3 py-1.5 text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink lg:min-h-control-md";
 
 export interface JobEditDialogProps {
   readonly jobId: string;
@@ -66,16 +70,16 @@ export function JobEditDialog({
   }
 
   return (
-    <div className="flex flex-col gap-2">
-      <button
+    <div className="flex min-w-0 flex-col gap-2">
+      <Button
         ref={triggerRef}
         type="button"
         data-testid="job-edit-open"
         onClick={() => setOpen(true)}
-        className="inline-flex min-h-11 w-fit items-center rounded-full lg:min-h-control-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+        className="max-lg:min-h-control-lg"
       >
         Redigera jobb
-      </button>
+      </Button>
 
       {open && (
         <div
@@ -86,9 +90,9 @@ export function JobEditDialog({
           onKeyDown={(e) => {
             if (e.key === "Escape") close();
           }}
-          className="flex flex-col gap-3 rounded-lg border border-zinc-300 bg-white p-4 shadow-sm"
+          className="@container flex min-w-0 flex-col gap-3 rounded-control border border-border-default bg-card p-4 shadow-sm"
         >
-          <h3 id="job-edit-heading" className="text-sm font-semibold text-zinc-900">
+          <h3 id="job-edit-heading" className="text-sm font-semibold text-text-primary">
             Redigera jobb
           </h3>
 
@@ -96,35 +100,37 @@ export function JobEditDialog({
             <p
               role="alert"
               data-testid="job-edit-error"
-              className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800"
+              className="rounded-control border border-border-default bg-risk-surface px-3 py-2 text-sm text-risk-text"
             >
               {state.formError}
               {isRetryableJobError(state) ? " Försök igen." : ""}
             </p>
           )}
 
-          <form action={formAction} className="flex flex-col gap-3">
+          <form action={formAction} className="flex min-w-0 flex-col gap-3">
             <input type="hidden" name="id" value={jobId} />
 
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-zinc-700">Titel</span>
+            <label className="flex min-w-0 flex-col gap-1 text-sm">
+              <span className="text-text-secondary">Titel</span>
               <input
                 ref={firstFieldRef}
                 type="text"
                 name="title"
                 data-testid="job-edit-title"
                 defaultValue={state.values.title ?? title ?? ""}
-                className="min-h-11 rounded-control border border-border-default bg-sunken px-3 py-2 lg:min-h-control-md"
+                className={fieldClassName}
               />
             </label>
 
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-zinc-700">Status</span>
+            <label className="flex min-w-0 flex-col gap-1 text-sm">
+              <span className="text-text-secondary">Status</span>
               <select
+                // React resets uncontrolled selects after a form action. Rebind the returned status on failure.
+                key={state.values.status ?? status}
                 name="status"
                 data-testid="job-edit-status"
                 defaultValue={state.values.status ?? status}
-                className="min-h-11 rounded-control border border-border-default bg-sunken px-3 py-2 lg:min-h-control-md"
+                className={fieldClassName}
               >
                 {JOB_STATUSES.map((s) => (
                   <option key={s} value={s}>
@@ -134,45 +140,49 @@ export function JobEditDialog({
               </select>
             </label>
 
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-zinc-700">Planerat startdatum</span>
-              <input
-                type="date"
-                name="planned_start_date"
-                data-testid="job-edit-planned-start"
-                defaultValue={state.values.planned_start_date ?? plannedStartDate ?? ""}
-                className="min-h-11 rounded-control border border-border-default bg-sunken px-3 py-2 lg:min-h-control-md"
-              />
-            </label>
+            <div className="grid min-w-0 grid-cols-1 gap-3 @min-[26rem]:grid-cols-2">
+              <label className="flex min-w-0 flex-col gap-1 text-sm">
+                <span className="text-text-secondary">Planerat startdatum</span>
+                <input
+                  type="date"
+                  name="planned_start_date"
+                  data-testid="job-edit-planned-start"
+                  defaultValue={state.values.planned_start_date ?? plannedStartDate ?? ""}
+                  className={fieldClassName}
+                />
+              </label>
 
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-zinc-700">Planerat slutdatum</span>
-              <input
-                type="date"
-                name="planned_end_date"
-                data-testid="job-edit-planned-end"
-                defaultValue={state.values.planned_end_date ?? plannedEndDate ?? ""}
-                className="min-h-11 rounded-control border border-border-default bg-sunken px-3 py-2 lg:min-h-control-md"
-              />
-            </label>
+              <label className="flex min-w-0 flex-col gap-1 text-sm">
+                <span className="text-text-secondary">Planerat slutdatum</span>
+                <input
+                  type="date"
+                  name="planned_end_date"
+                  data-testid="job-edit-planned-end"
+                  defaultValue={state.values.planned_end_date ?? plannedEndDate ?? ""}
+                  className={fieldClassName}
+                />
+              </label>
 
-            <div className="flex gap-2">
-              <button
+            </div>
+
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <Button
                 type="submit"
                 disabled={pending}
                 data-testid="job-edit-save"
-                className="inline-flex min-h-11 items-center rounded-control bg-ink lg:min-h-control-md px-3 py-1.5 text-sm font-medium text-white hover:bg-n-800 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+                variant="primary"
+                className="max-lg:min-h-control-lg"
               >
                 {pending ? "Sparar…" : "Spara"}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
                 data-testid="job-edit-cancel"
                 onClick={close}
-                className="inline-flex min-h-11 items-center rounded-control border border-zinc-300 lg:min-h-control-md bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+                className="max-lg:min-h-control-lg"
               >
                 Avbryt
-              </button>
+              </Button>
             </div>
           </form>
         </div>

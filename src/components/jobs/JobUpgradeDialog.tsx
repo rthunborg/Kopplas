@@ -1,9 +1,10 @@
 "use client";
 import { useRef, useState } from "react";
 import { Dialog } from "@/components/crm/Dialog";
+import { Button } from "@/components/ui/Button";
 import { refetchJobMembersAction, upgradeJobToProjektAction } from "@/features/jobs/actions";
 import { canDismissJobUpgradeDraft, createJobUpgradeDraft, transitionJobUpgradeDraft } from "@/features/jobs/job-upgrade-domain";
-const button="min-h-11 max-w-full rounded-full border border-border-strong bg-card px-3 py-1 text-ds-13 font-medium text-text-primary hover:bg-sunken focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-60 lg:min-h-control-md";
+const button="max-lg:min-h-11 whitespace-normal break-words py-2 lg:py-1";
 export function JobUpgradeDialog({jobId,expectedState,type}:{readonly jobId:string;readonly expectedState:string;readonly type:"order"|"projekt"}) {
   const [open,setOpen]=useState(false),[consent,setConsent]=useState(false),[error,setError]=useState<string|null>(null);
   const [state,setState]=useState(()=>createJobUpgradeDraft(jobId));
@@ -46,16 +47,19 @@ export function JobUpgradeDialog({jobId,expectedState,type}:{readonly jobId:stri
     } catch {if(generation.current === currentGeneration) {setError("Resultatet är okänt. Försök igen med samma bekräftelse.");setState(value=>transitionJobUpgradeDraft(value,{type:"failed",...identity,code:"SERVER_ERROR"}));}}
     finally {if(generation.current === currentGeneration)operation.current=null;}
   }
-  return <>{type === "order" && <button type="button" data-testid="job-upgrade-open" className={button} onClick={()=>{if(!request.current)baseline.current=expectedState;setOpen(true);}}>Uppgradera till projekt</button>}
+  return <>{type === "order" && <Button type="button" size="md" variant="secondary" data-testid="job-upgrade-open" className={button} onClick={()=>{if(!request.current)baseline.current=expectedState;setOpen(true);}}>Uppgradera till projekt</Button>}
     <Dialog open={open} onClose={close} title="Uppgradera till projekt" busy={busy || !!state.unresolved}>
       <div data-testid="job-upgrade-dialog" className="space-y-4">
         <p>Ändringen är enkelriktad: ett projekt kan inte ändras tillbaka till order. Jobbets identitet, status och kopplingar behålls.</p>
         <p>Medlemmar och arbetsorder finns redan för både order och projekt. Betalningsplan är inte tillgänglig; ekonomi kräver separat behörighet och funktionalitet.</p>
         {state.status === "persisted" ? <p role="status" data-testid="job-upgrade-save-status">Sparad i systemet. Jobbet är nu ett projekt.</p> : <>
-          <label className="flex min-h-11 items-center gap-3"><input type="checkbox" data-testid="job-upgrade-consent" checked={consent} disabled={busy || !!state.unresolved} onChange={e=>setConsent(e.target.checked)}/>Jag bekräftar uppgraderingen</label>
+          <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="accent-ink" data-testid="job-upgrade-consent" checked={consent} disabled={busy || !!state.unresolved} onChange={e=>setConsent(e.target.checked)}/>Jag bekräftar uppgraderingen</label>
           {error && <p role="alert" data-testid="job-upgrade-error">{error}</p>}
-          {stale && <button type="button" className={button} data-testid="job-upgrade-refetch" disabled={busy || !!state.unresolved} onClick={refetch}>Hämta aktuellt jobb och bekräfta igen</button>}
-          <button type="button" className={button} data-testid={state.status === "failed" ? "job-upgrade-retry":"job-upgrade-confirm"} disabled={!consent || busy} onClick={save}>{state.status === "submitting" ? "Sparar…":state.status === "failed" ? "Försök igen":"Uppgradera"}</button>
+          <div className="flex flex-wrap items-start gap-3">
+            {stale && <Button type="button" size="md" variant="primary" className={button} data-testid="job-upgrade-refetch" disabled={busy || !!state.unresolved} onClick={refetch}>Hämta aktuellt jobb och bekräfta igen</Button>}
+            <Button type="button" size="md" variant={stale ? "secondary" : "primary"} className={button} data-testid={state.status === "failed" ? "job-upgrade-retry":"job-upgrade-confirm"} disabled={!consent || busy} onClick={save}>{state.status === "submitting" ? "Sparar…":state.status === "failed" ? "Försök igen":"Uppgradera"}</Button>
+          </div>
+          {stale && <p role="status" aria-live="polite" aria-atomic="true" className="min-h-5 text-ds-13 text-text-secondary">{state.status === "refetching" ? "Hämtar aktuellt jobb…" : ""}</p>}
         </>}
       </div>
     </Dialog></>;

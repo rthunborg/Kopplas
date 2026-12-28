@@ -12,7 +12,9 @@
  * list-page quick-create form could not carry that review authority, so this page links to the
  * calculation workflow instead of exposing a submission that is guaranteed to fail.
  */
-import { useState } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { Button } from "@/components/ui/Button";
 import Link from "next/link";
 import { StatusBadge } from "./StatusBadge";
 import {
@@ -36,6 +38,59 @@ const STATUS_FILTER_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: "lost", label: "Förlorad/Avböjd" },
 ];
 
+function QuoteListReadFailure({ loadError }: { readonly loadError: string }) {
+  const router = useRouter();
+  const [isRetryPending, startRetry] = useTransition();
+  const retryInFlight = useRef(false);
+  const [retryFeedback, setRetryFeedback] = useState<{ offline: boolean } | null>(null);
+
+  // Each attempt changes feedback identity, so even a batched no-op refresh releases the guard.
+  useEffect(() => {
+    if (!isRetryPending) retryInFlight.current = false;
+  }, [isRetryPending, retryFeedback]);
+
+  function retryRead() {
+    if (retryInFlight.current || isRetryPending) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setRetryFeedback({ offline: true });
+      return;
+    }
+    retryInFlight.current = true;
+    setRetryFeedback({ offline: false });
+    startRetry(() => router.refresh());
+  }
+
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <p
+        role="alert"
+        data-testid="quote-list-error"
+        className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800"
+      >
+        {loadError}
+      </p>
+      <Button
+        data-testid="quote-list-retry"
+        onClick={retryRead}
+        loading={isRetryPending}
+        className="max-lg:min-h-11"
+        aria-describedby="quote-list-retry-status"
+      >
+        Försök igen
+      </Button>
+      <p id="quote-list-retry-status" role="status" aria-live="polite" className="text-sm text-text-secondary">
+        {isRetryPending
+          ? "Läser offerter igen…"
+          : retryFeedback?.offline
+            ? "Du verkar vara offline. Kontrollera anslutningen och försök igen."
+            : retryFeedback
+              ? "Kunde fortfarande inte läsa offerterna."
+              : ""}
+      </p>
+    </div>
+  );
+}
+
 export function QuoteList({
   rows,
   loadError,
@@ -55,17 +110,17 @@ export function QuoteList({
     <section
       data-testid="quote-list"
       aria-labelledby="quotes-heading"
-      className="flex flex-col gap-6 p-6"
+      className="flex min-w-0 flex-col gap-4 p-4 sm:p-6"
     >
-      <div className="flex items-center justify-between gap-4">
-        <h1 id="quotes-heading" className="text-2xl font-semibold text-zinc-900">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 id="quotes-heading" className="text-ds-24 font-medium tracking-tight text-text-primary">
           Offerter
         </h1>
         {canStartQuoteFromCalculation && (
           <Link
             href="/calculations"
             data-testid="new-quote-button"
-            className="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            className="inline-flex min-h-control-md max-w-full w-fit items-center justify-center rounded-control border border-transparent bg-ink px-ds-6 text-ds-13 font-medium text-inverse-text hover:bg-n-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink max-lg:min-h-11"
           >
             Skapa offert från kalkyl
           </Link>
@@ -73,25 +128,19 @@ export function QuoteList({
       </div>
 
       {loadError && (
-        <p
-          role="alert"
-          data-testid="quote-list-error"
-          className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800"
-        >
-          {loadError}
-        </p>
+        <QuoteListReadFailure loadError={loadError} />
       )}
 
       {/* Story 10.2 (AC4): the status filter. Selecting Förlorad/Avböjd (→ status='lost') switches the
           list to the Förlustorsak column view surfacing the joined reason. */}
-      <div className="flex flex-wrap items-end gap-4">
-        <label className="flex w-fit flex-col gap-1 text-sm">
-          <span className="text-zinc-700">Status</span>
+      <div className="flex flex-wrap items-end gap-3 rounded-control bg-sunken p-3">
+        <label className="flex min-w-0 w-fit max-w-full flex-col gap-1 text-ds-13">
+          <span className="text-text-secondary">Status</span>
           <select
             data-testid="quote-status-filter"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-md border border-zinc-300 px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            className="min-h-control-md max-w-full rounded-control border border-border-subtle bg-card px-3 text-ds-13 text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink max-lg:min-h-11"
           >
             {STATUS_FILTER_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
@@ -104,39 +153,31 @@ export function QuoteList({
         {/* Story 10.3 (AC2): the follow-up attribute filters — toggle buttons that narrow the list to
             quotes with an open follow-up / an OVERDUE open follow-up. Functional (correct rows), not
             decorative. Clicking an active filter clears it. */}
-        <div className="flex flex-col gap-1 text-sm">
-          <span className="text-zinc-700">Uppföljning</span>
-          <div className="flex gap-2">
-            <button
+        <div className="flex min-w-0 flex-col gap-1 text-ds-13">
+          <span className="text-text-secondary">Uppföljning</span>
+          <div className="flex flex-wrap gap-2">
+            <Button
               type="button"
               data-testid="quote-filter-has-follow-up"
               aria-pressed={followUpFilter === "has"}
               onClick={() => setFollowUpFilter((f) => (f === "has" ? "" : "has"))}
-              className={[
-                "rounded-md border px-3 py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600",
-                followUpFilter === "has"
-                  ? "border-blue-400 bg-blue-50 text-blue-900"
-                  : "border-zinc-300 text-zinc-700 hover:bg-zinc-50",
-              ].join(" ")}
+              variant={followUpFilter === "has" ? "primary" : "secondary"}
+              className="max-lg:min-h-11"
             >
               Har uppföljning
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               data-testid="quote-filter-overdue-follow-up"
               aria-pressed={followUpFilter === "overdue"}
               onClick={() =>
                 setFollowUpFilter((f) => (f === "overdue" ? "" : "overdue"))
               }
-              className={[
-                "rounded-md border px-3 py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-600",
-                followUpFilter === "overdue"
-                  ? "border-rose-400 bg-rose-50 text-rose-900"
-                  : "border-zinc-300 text-zinc-700 hover:bg-zinc-50",
-              ].join(" ")}
+              variant={followUpFilter === "overdue" ? "primary" : "secondary"}
+              className="max-lg:min-h-11"
             >
               Försenad uppföljning
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -158,56 +199,56 @@ export function QuoteList({
         // header is always available in this filter view.
         if (statusFilter === "lost") {
           return (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto rounded-control border border-border-subtle">
               <table
                 data-testid="quote-list-lost-table"
-                className="w-full text-sm"
+                className="w-full min-w-[32rem] text-ds-13"
               >
                 <thead>
-                  <tr className="border-b border-zinc-200 text-left text-zinc-600">
-                    <th scope="col" className="py-2 pr-3 font-medium">Kund</th>
-                    <th scope="col" className="py-2 pr-3 font-medium">Offert</th>
-                    <th scope="col" className="py-2 pr-3 font-medium">Förlustorsak</th>
-                    <th scope="col" className="py-2 pr-3 font-medium">Status</th>
+                  <tr className="border-b border-border-subtle bg-sunken text-left text-ds-11 uppercase tracking-wide text-text-secondary">
+                    <th scope="col" className="px-3 py-2 font-medium">Kund</th>
+                    <th scope="col" className="px-3 py-2 font-medium">Offert</th>
+                    <th scope="col" className="px-3 py-2 font-medium">Förlustorsak</th>
+                    <th scope="col" className="px-3 py-2 font-medium">Status</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredRows.length === 0 ? (
+                  {filteredRows.length === 0 ? (loadError ? null : (
                     <tr>
-                      <td colSpan={4} className="py-3 text-zinc-600">
+                      <td colSpan={4} className="px-3 py-3 text-text-secondary">
                         Inga förlorade/avböjda offerter.
                       </td>
                     </tr>
-                  ) : (
+                  )) : (
                     filteredRows.map((row) => (
                       <tr
                         key={row.id}
                         data-testid="quote-list-lost-row"
-                        className="border-b border-zinc-100"
+                        className="border-b border-border-subtle last:border-b-0"
                       >
-                        <td className="py-2 pr-3 text-zinc-900">
+                        <td className="px-3 py-2 text-text-primary">
                           <Link
                             href={`/quotes/${row.id}`}
-                            className="font-medium text-blue-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                            className="rounded-control font-medium text-text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
                           >
                             {row.customer_display_name ?? "—"}
                           </Link>
                         </td>
-                        <td className="py-2 pr-3 text-zinc-700">
+                        <td className="px-3 py-2 text-text-secondary">
                           {row.latest_quote_number
                             ? `#${row.latest_quote_number}`
                             : "Utan nummer"}
                         </td>
-                        <td data-testid="quote-list-lost-reason" className="py-2 pr-3 text-zinc-900">
+                        <td data-testid="quote-list-lost-reason" className="px-3 py-2 text-text-primary">
                           {row.lost_reason
                             ? `${lostOutcomeLabel(row.lost_reason.outcome)} · ${lostCategoryLabel(row.lost_reason.category)}`
                             : "—"}
                         </td>
-                        <td className="py-2 pr-3">
+                        <td className="px-3 py-2">
                           {row.latest_status ? (
                             <StatusBadge status={row.latest_status} />
                           ) : (
-                            <span className="text-xs text-zinc-500">—</span>
+                            <span className="text-ds-12 text-text-tertiary">—</span>
                           )}
                         </td>
                       </tr>
@@ -220,8 +261,9 @@ export function QuoteList({
         }
 
         if (filteredRows.length === 0) {
+          if (loadError) return null;
           return (
-            <p data-testid="quote-list-empty" className="text-sm text-zinc-600">
+            <p data-testid="quote-list-empty" className="text-ds-13 text-text-secondary">
               {rows.length === 0
                 ? "Inga offerter ännu. Öppna en kalkyl, granska underlaget och skapa offerten därifrån."
                 : "Inga offerter matchar det valda statusfiltret."}
@@ -230,19 +272,19 @@ export function QuoteList({
         }
 
         return (
-          <ul className="flex flex-col gap-2">
+          <ul className="flex flex-col divide-y divide-border-subtle overflow-hidden rounded-control border border-border-subtle bg-card">
             {filteredRows.map((row) => (
               <li key={row.id}>
                 <Link
                   href={`/quotes/${row.id}`}
                   data-testid="quote-list-row"
-                  className="flex items-center justify-between gap-4 rounded-md border border-zinc-200 px-4 py-3 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                  className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-2.5 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink"
                 >
-                  <div className="flex flex-col">
-                    <span className="text-sm font-medium text-zinc-900">
+                  <div className="flex min-w-0 flex-col">
+                    <span className="break-words [overflow-wrap:anywhere] text-ds-13 font-medium text-text-primary">
                       {row.customer_display_name ?? "—"}
                     </span>
-                    <span className="text-xs text-zinc-600">
+                    <span className="[overflow-wrap:anywhere] text-ds-12 text-text-secondary">
                       {row.latest_quote_number
                         ? `Offert #${row.latest_quote_number}`
                         : "Utan nummer"}{" "}
@@ -250,7 +292,7 @@ export function QuoteList({
                       {row.version_count === 1 ? "version" : "versioner"}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {/* Story 10.3 (AC2): an OVERDUE open follow-up escalates the row visually (a
                         StatusBadge-style badge — text-first, color redundant). Story 10.4 (Task 4.3):
                         the tone + label are drawn from the SHARED status.ts follow-up authority (the
@@ -270,7 +312,7 @@ export function QuoteList({
                     {row.latest_status ? (
                       <StatusBadge status={row.latest_status} />
                     ) : (
-                      <span className="text-xs text-zinc-500">—</span>
+                      <span className="text-ds-12 text-text-tertiary">—</span>
                     )}
                   </div>
                 </Link>
