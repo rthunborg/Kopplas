@@ -22,7 +22,7 @@ type Fields = {details: Field<Details>; assignees: Field<string[]>; status: Fiel
 type Operation = "create" | "update" | "assignees" | "status" | "dependencies" | "jobDependencies";
 type Input = Record<string, unknown> & {commandId: string; jobId: string; expectedState: string; workOrderId?: string};
 type Attempt = {operation: Operation; input: Input; draft: ReturnType<typeof createWorkOrderDraft>; createOutcomeUnresolved?: boolean};
-type Lane = {pending: boolean; error: string | null; saved: boolean; attempt: Attempt | null; recovery: "uncertain" | "stale" | "ready" | null};
+type Lane = {feedbackSource?: "save" | "refresh"; pending: boolean; error: string | null; saved: boolean; attempt: Attempt | null; recovery: "uncertain" | "stale" | "ready" | null};
 const emptyLane: Lane = {pending: false, error: null, saved: false, attempt: null, recovery: null};
 const actions = {create: createWorkOrderAction, update: updateWorkOrderAction, assignees: setWorkOrderAssigneesAction,
   status: setWorkOrderStatusAction, dependencies: setWorkOrderDependenciesAction, jobDependencies: setJobWorkOrderDependenciesAction};
@@ -67,6 +67,29 @@ function reconcile(fields: Fields, projection: JobWorkOrdersProjection, jobId: s
     }
   }
   return next;
+}
+
+/** Refreshing the server projection does not submit or confirm a draft. */
+export function WorkOrderFeedback({prefix, pending, feedbackSource, error, reference}:
+  Pick<Lane, "pending" | "feedbackSource" | "error"> & {prefix: string; reference?: string}) {
+  const reading = feedbackSource === "refresh";
+  const command = reference && <p className="mt-2 break-words">Referens: {reference}</p>;
+  if (pending) {
+    return <p role="status" className="text-sm text-text-secondary">
+      {reading ? "Hämtar aktuella uppgifter…" : "Sparar…"}
+    </p>;
+  }
+  if (error) {
+    return <div role="alert" data-testid={`${prefix}-error`} className="rounded-control bg-risk-surface p-3 text-sm text-risk-text">
+      <p>{!reading && "Inte bekräftat sparat. "}{error}</p>
+      {command}
+    </div>;
+  }
+  if (!reading) return null;
+  return <div className="rounded-control bg-sunken p-3 text-sm text-text-primary">
+    <p role="status">Aktuella uppgifter är hämtade. Kontrollera ändringen innan du försöker spara igen.</p>
+    {command}
+  </div>;
 }
 
 /** Replaceable presentation over operation-specific drafts and server-resolved authority. */
@@ -115,7 +138,7 @@ export function WorkOrderPane({jobId, workOrderId, projection, filesPanel, onRec
   async function send(attempt: Attempt) {
     if (lock.current) return;
     lock.current = true;
-    setLane((current) => ({...current, pending: true, saved: false, error: null, attempt}));
+    setLane((current) => ({...current, feedbackSource: "save", pending: true, saved: false, error: null, attempt}));
     try {
       const result = await actions[attempt.operation](attempt.input);
       if (result.ok) {
@@ -151,13 +174,13 @@ export function WorkOrderPane({jobId, workOrderId, projection, filesPanel, onRec
   async function refetch() {
     if (lock.current || !lane.attempt || lane.attempt.createOutcomeUnresolved) return;
     lock.current = true;
-    setLane((current) => ({...current, pending: true, saved: false}));
+    setLane((current) => ({...current, feedbackSource: "refresh", pending: true, saved: false, error: null}));
     try {
       const result = await refetchJobWorkOrdersAction(jobId);
       if (!result.ok) { setLane((current) => ({...current, pending: false, error: result.message})); return; }
       setFields((current) => reconcile(current, result.projection, jobId, workOrderId, undefined, lane.attempt!.operation));
       onReceive(result.projection);
-      setLane((current) => ({...current, pending: false, recovery: "ready", error: "Aktuella uppgifter är hämtade. Kontrollera ändringen och försök igen."}));
+      setLane((current) => ({...current, pending: false, recovery: "ready", error: null}));
     } catch { setLane((current) => ({...current, pending: false, error: "Aktuella uppgifter kunde inte hämtas. Försök igen."})); }
     finally { lock.current = false; }
   }
@@ -179,11 +202,13 @@ export function WorkOrderPane({jobId, workOrderId, projection, filesPanel, onRec
   }
   const prefix = jobDependenciesOnly ? "job-work-order-dependencies" : "work-order";
   const feedback = <>
-    {lane.pending && <p role="status" className="text-sm text-zinc-600">Sparar…</p>}
-    {lane.error && <div role="alert" data-testid={`${prefix}-error`} className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800">
-      <p>Inte bekräftat sparat. {lane.error}</p>
-      {lane.attempt && <p className="mt-2 break-words">Referens: {lane.attempt.input.commandId}</p>}
-    </div>}
+    <WorkOrderFeedback
+      prefix={prefix}
+      pending={lane.pending}
+      feedbackSource={lane.feedbackSource}
+      error={lane.error}
+      reference={lane.attempt?.input.commandId}
+    />
     {lane.recovery && <div className="flex flex-col gap-2">
       {!lane.attempt?.createOutcomeUnresolved && (lane.recovery === "stale" || lane.recovery === "ready") && <Button type="button" data-testid={`${prefix}-refetch`} className={action} disabled={lane.pending} onClick={() => void refetch()}>Hämta aktuella uppgifter</Button>}
       <Button type="button" data-testid={`${prefix}-retry`} className={action} disabled={lane.pending || lane.recovery === "stale" || !editable} onClick={retry}>Försök spara igen</Button>

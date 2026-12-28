@@ -118,6 +118,20 @@ function CustomerDialogBody({ onClose,onBusy,mode,defaults: incoming,existingCus
   const [type,setType]=useState<CustomerType>((savedSession?.key===sessionKey? savedSession.values.customer_type as CustomerType:undefined)??defaults?.customer_type??"private");
   const [name,setName]=useState(savedSession?.key===sessionKey? savedSession.values.display_name??defaults?.display_name??"":defaults?.display_name??"");
   const formRef=useRef<HTMLFormElement>(null);
+  const errorSummaryRef=useRef<HTMLDivElement>(null);
+  const offlineErrorRef=useRef<CrmActionState|null>(null);
+  useLayoutEffect(() => {
+    // Only the exact local offline reply owns this one-use presentation request.
+    if(offlineErrorRef.current!==state) return;
+    offlineErrorRef.current=null;
+    if(decision||refreshConsent||Object.values(state.fieldErrors).some(Boolean)) return;
+    const summary=errorSummaryRef.current;
+    if(!summary) return;
+    const bounds=summary.getBoundingClientRect();
+    if(bounds.top>=0&&bounds.bottom<=window.innerHeight) return;
+    summary.scrollIntoView({block:"nearest",behavior:"instant"});
+    summary.focus({preventScroll:true});
+  },[state,decision,refreshConsent]);
   const mounted=useRef(true);
   const inFlight=useRef(false);
   const dirty=useRef(false);
@@ -229,7 +243,9 @@ function CustomerDialogBody({ onClose,onBusy,mode,defaults: incoming,existingCus
       invalidEmail.focus(); return;
     }
     if(!navigator.onLine) {
-      setState({ ...CRM_ACTION_INITIAL,status: "error",formError: "Anslutning krävs. Uppgifterna är oskickade. Försök igen när du är ansluten." }); return;
+      const offlineError: CrmActionState={ ...CRM_ACTION_INITIAL,status: "error",formError: "Anslutning krävs. Uppgifterna är oskickade. Försök igen när du är ansluten." };
+      offlineErrorRef.current=offlineError;
+      setState(offlineError); return;
     }
     let admitted=false;
     try { admitted=beginCustomerSubmission(window.sessionStorage); } catch { /* No safe storage, no dispatch. */ }
@@ -272,7 +288,9 @@ function CustomerDialogBody({ onClose,onBusy,mode,defaults: incoming,existingCus
 
   return (
     <form ref={formRef} action={formAction} onReset={(event) => { if(!allowReset.current) event.preventDefault(); }} onInput={remember} onChange={remember} className="flex flex-col gap-4" noValidate>
-      <FormErrorSummary message={state.formError} fieldErrors={state.fieldErrors} />
+      <div ref={errorSummaryRef} tabIndex={-1}>
+        <FormErrorSummary message={state.formError} fieldErrors={state.fieldErrors} />
+      </div>
       {(safety!=="clear"&&!pending||unknown)&&<p role="alert" className="rounded-control bg-warn-surface p-3 text-body text-warn-text">Ett resultat är obekräftat eller säker lagring är inte tillgänglig. Det går inte att säkert spara en ny kundåtgärd i den här fliken.</p>}
       {state.code==="COMMAND_CONFLICT"&&<div className="rounded-control bg-warn-surface p-3 text-body text-warn-text"><p>Kundens uppgifter har ändrats. {reviewRequired?"Utkastet är kastat. Inga nya uppgifter är bekräftade.":"Ditt utkast är oskickat."} Hämta aktuella uppgifter och granska dem innan du redigerar igen.</p><button type="button" disabled={refreshing||pending||unknown||safety!=="clear"} className="min-h-control-lg underline" onClick={() => {decisionReturnRef.current=document.activeElement as HTMLElement|null;setRefreshConsent(true);}}>Hämta aktuella uppgifter och granska</button></div>}
       {refreshConsent&&<DirtyDecision pending={false} blocked={false} refresh

@@ -107,6 +107,7 @@ export function FileIndexUpload({
         type="button"
         data-testid="upload-file-button"
         onClick={() => setShowUpload((s) => !s)}
+        disabled={pending}
         aria-expanded={showUpload}
       >
         Ladda upp fil
@@ -143,6 +144,8 @@ function UploadFormBody({
   readonly optionsLoadError: boolean;
 }) {
   const [ownerType, setOwnerType] = useState<UploadOwnerType>("customer");
+  // The localized native-file label reflects only the current action-state selection.
+  const [fileName, setFileName] = useState<string | null>(null);
   // The client-side pre-check verdict (blocked-type / too-large) on file selection — instant
   // feedback BEFORE the round-trip; the server re-validates identically (R-808).
   const [clientError, setClientError] = useState<UploadErrorState | null>(null);
@@ -154,10 +157,12 @@ function UploadFormBody({
   const serverStateStale = touchedAgainst === state;
 
   const showSuccess =
-    state.status === "success" && !serverStateStale && clientError === null;
+    !pending && state.status === "success" && !serverStateStale && clientError === null;
   const errorState: UploadErrorState | null =
-    clientError ??
-    (!serverStateStale && state.status === "error" ? state.errorState : null);
+    pending
+      ? null
+      : clientError ??
+        (!serverStateStale && state.status === "error" ? state.errorState : null);
   const errorMessage =
     clientError !== null
       ? UPLOAD_ERROR_MESSAGES[clientError]
@@ -169,6 +174,7 @@ function UploadFormBody({
     // Any new selection invalidates the PREVIOUS submit outcome's display.
     setTouchedAgainst(state);
     const file = e.currentTarget.files?.[0] ?? null;
+    setFileName(file?.name ?? null);
     if (!file) {
       setClientError(null);
       return;
@@ -194,84 +200,98 @@ function UploadFormBody({
       className="flex w-full max-w-xl flex-col gap-4 rounded-lg border border-zinc-200 bg-white p-4"
       noValidate
     >
-      {/* The purpose is DERIVED from the owner type (a fixed mapping — never a free choice). */}
-      <input type="hidden" name="purpose" value={OWNER_TYPE_PURPOSES[ownerType]} />
-      <SelectField
-        name="owner_type"
-        label="Koppla till"
-        required
-        defaultValue={ownerType}
-        onChange={(value) => {
-          if ((UPLOAD_OWNER_TYPES as readonly string[]).includes(value)) {
-            setOwnerType(value as UploadOwnerType);
-          }
-        }}
-        testId="file-index-upload-owner-type"
-        options={UPLOAD_OWNER_TYPES.map((t) => ({
-          value: t,
-          label: OWNER_TYPE_LABELS[t],
-        }))}
-      />
-      {optionsLoadError ? (
-        <p
-          role="alert"
-          data-testid="file-index-upload-options-error"
-          className="text-sm text-red-800"
-        >
-          Ägarlistorna kunde inte läsas — försök igen om en stund.
-        </p>
-      ) : owners.length === 0 ? (
-        <p className="text-sm text-zinc-600" data-testid="file-index-upload-empty-hint">
-          Det finns ingen {OWNER_TYPE_LABELS[ownerType].toLowerCase()} att koppla
-          filen till ännu — en fil behöver alltid en ägare.
-        </p>
-      ) : (
+      <fieldset disabled={pending} aria-busy={pending} className="flex min-w-0 flex-col gap-4 border-0 p-0">
+        {/* The purpose is DERIVED from the owner type (a fixed mapping — never a free choice). */}
+        <input type="hidden" name="purpose" value={OWNER_TYPE_PURPOSES[ownerType]} />
         <SelectField
-          key={ownerType /* reset the picked owner when the type changes */}
-          name="owner_id"
-          label={OWNER_TYPE_LABELS[ownerType]}
+          name="owner_type"
+          label="Koppla till"
           required
-          defaultValue=""
-          testId="file-index-upload-owner"
-          options={[
-            { value: "", label: "Välj…" },
-            ...owners.map((o) => ({ value: o.id, label: o.label })),
-          ]}
+          defaultValue={ownerType}
+          onChange={(value) => {
+            if ((UPLOAD_OWNER_TYPES as readonly string[]).includes(value)) {
+              setOwnerType(value as UploadOwnerType);
+            }
+          }}
+          testId="file-index-upload-owner-type"
+          options={UPLOAD_OWNER_TYPES.map((t) => ({
+            value: t,
+            label: OWNER_TYPE_LABELS[t],
+          }))}
         />
-      )}
-      <p className="text-sm text-zinc-600">
-        Tillåtna filtyper: {ALLOWED_TYPES_DISPLAY}. Max filstorlek:{" "}
-        {MAX_UPLOAD_SIZE_DISPLAY}.
-      </p>
-      <div className="flex flex-col gap-1">
-        <label
-          htmlFor="file-index-upload-input"
-          className="text-sm font-medium text-zinc-800"
-        >
-          Välj en fil att ladda upp
-        </label>
-        <input
-          id="file-index-upload-input"
-          data-testid="file-index-upload-input"
-          type="file"
-          name="file"
-          onChange={onFileChange}
-          className="block w-full rounded-control text-label text-text-secondary file:mr-ds-5 file:min-h-control-md file:rounded-control file:border file:border-border-strong file:bg-sunken file:px-ds-6 file:font-medium file:text-text-primary hover:file:bg-active focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-        />
-      </div>
-      <div className="flex justify-end">
-        {/* The submit stays ENABLED on a client pre-check verdict — the client error is
-            ADVISORY; the SERVER re-validates on submit (R-808). */}
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={pending || optionsLoadError || owners.length === 0}
-          data-testid="file-index-upload-submit"
-          aria-busy={pending}
-        >
-          {pending ? "Laddar upp…" : "Ladda upp fil"}
-        </Button>
-      </div>
+        {optionsLoadError ? (
+          <p
+            role="alert"
+            data-testid="file-index-upload-options-error"
+            className="text-sm text-red-800"
+          >
+            Ägarlistorna kunde inte läsas — försök igen om en stund.
+          </p>
+        ) : owners.length === 0 ? (
+          <p className="text-sm text-zinc-600" data-testid="file-index-upload-empty-hint">
+            Det finns ingen {OWNER_TYPE_LABELS[ownerType].toLowerCase()} att koppla
+            filen till ännu — en fil behöver alltid en ägare.
+          </p>
+        ) : (
+          <SelectField
+            key={ownerType /* reset the picked owner when the type changes */}
+            name="owner_id"
+            label={OWNER_TYPE_LABELS[ownerType]}
+            required
+            defaultValue=""
+            testId="file-index-upload-owner"
+            options={[
+              { value: "", label: "Välj…" },
+              ...owners.map((o) => ({ value: o.id, label: o.label })),
+            ]}
+          />
+        )}
+        <p className="text-sm text-zinc-600">
+          Tillåtna filtyper: {ALLOWED_TYPES_DISPLAY}. Max filstorlek:{" "}
+          {MAX_UPLOAD_SIZE_DISPLAY}.
+        </p>
+        <div className="flex min-w-0 flex-col items-start gap-ds-3 rounded-control border border-dashed border-border-strong bg-sunken p-ds-6">
+          <input
+            id="file-index-upload-input"
+            data-testid="file-index-upload-input"
+            type="file"
+            name="file"
+            onChange={onFileChange}
+            aria-describedby="file-index-upload-name"
+            className="peer sr-only"
+          />
+          <label
+            htmlFor="file-index-upload-input"
+            className="inline-flex min-h-control-md cursor-pointer items-center rounded-control border border-border-strong bg-card px-ds-6 text-label font-medium text-text-primary hover:bg-hover peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ink peer-disabled:cursor-not-allowed peer-disabled:opacity-50"
+          >
+            Välj en fil att ladda upp
+          </label>
+          <span
+            id="file-index-upload-name"
+            className="max-w-full break-all text-label text-text-secondary"
+          >
+            {serverStateStale && fileName ? fileName : "Ingen fil vald"}
+          </span>
+        </div>
+        <div className="flex justify-end">
+          {/* The submit stays ENABLED on a client pre-check verdict — the client error is
+              ADVISORY; the SERVER re-validates on submit (R-808). */}
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={pending || optionsLoadError || owners.length === 0}
+            data-testid="file-index-upload-submit"
+            aria-busy={pending}
+          >
+            {pending ? "Laddar upp…" : "Ladda upp fil"}
+          </Button>
+        </div>
+      </fieldset>
+      {pending ? (
+        <p role="status" data-testid="file-index-upload-pending" className="text-sm text-text-secondary">
+          Filen laddas upp. Vänta tills uppladdningen är klar.
+        </p>
+      ) : null}
 
       {/* Mutually exclusive with any error region: a fresh pre-check verdict (or a stale
           server outcome) suppresses the success announcement. */}

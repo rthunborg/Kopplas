@@ -4,6 +4,7 @@ import { createSupabaseServerClient } from "@/server/db/supabase-server-client";
 import { resolveTenantContext } from "@/server/auth/resolve-tenant-context";
 import { executeBoundDocumentLifecycle } from "@/server/commands/documents/lifecycle";
 import { DocumentsWorkspace } from "@/components/documents/DocumentFilters";
+import { ReadLoadingRegion } from "@/components/ui/ReadLoadingRegion";
 import { readDocuments } from "@/server/read-models/documents";
 import { parseDocumentFilters, type DocumentFilters } from "@/features/documents/filters";
 import { readCustomerList } from "@/features/crm/read";
@@ -14,8 +15,35 @@ export default async function FilesPage({ searchParams }: { readonly searchParam
   const query = await searchParams, params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) for (const item of Array.isArray(value) ? value : value === undefined ? [] : [value]) params.append(key, item);
   const filters = parseDocumentFilters(params);
-  if (!filters.ok) return <section className="p-3 md:p-6"><h1 className="text-2xl font-semibold">Dokument</h1><div data-testid="documents-filter-error"><p role="alert">{filters.message}</p><a href="/files" data-testid="documents-context-root" className="text-blue-700 underline">Rensa filter</a></div></section>;
-  return <Suspense fallback={<section className="flex flex-col gap-6 p-6"><h1 className="text-2xl font-semibold text-zinc-900">Dokument</h1><p role="status">Läser in dokument…</p></section>}><DocumentsContent filters={filters.data} /></Suspense>;
+  if (!filters.ok) {
+    return (
+      <section className="flex min-w-0 flex-col gap-4 p-4 text-text-primary md:p-6">
+        <h1 className="text-title font-medium">Dokument</h1>
+        <div data-testid="documents-filter-error" className="flex flex-col items-start gap-ds-5">
+          <p role="alert">{filters.message}</p>
+          <a
+            href="/files"
+            data-testid="documents-context-root"
+            className="inline-flex min-h-control-lg w-fit items-center rounded-control bg-ink px-ds-7 text-ds-15 font-medium text-inverse-text hover:bg-n-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+          >
+            Rensa filter
+          </a>
+        </div>
+      </section>
+    );
+  }
+  return (
+    <Suspense
+      fallback={
+        <section className="flex min-w-0 flex-col gap-4 p-4 text-text-primary md:p-6">
+          <h1 className="text-title font-medium">Dokument</h1>
+          <ReadLoadingRegion label="Läser in dokument…" />
+        </section>
+      }
+    >
+      <DocumentsContent filters={filters.data} />
+    </Suspense>
+  );
 }
 async function DocumentsContent({ filters }: { readonly filters: DocumentFilters }) {
   const client = await createSupabaseServerClient();
