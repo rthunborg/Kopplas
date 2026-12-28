@@ -66,8 +66,19 @@ test("customer links keep committed identity, native destination and reserved pe
     assert.match(link, /class="min-w-0 truncate"/);
     assert.match(link, /class="shrink-0"><span data-testid="navigation-pending-hint" data-pending="false"/);
     assert.match(link, /role="status" aria-live="polite" aria-atomic="true" class="sr-only"><\/span>/);
-    assert.doesNotMatch(link, /aria-disabled|aria-busy|tabindex="-1"|Läser kund…/);
+    assert.doesNotMatch(link, /aria-disabled|aria-busy|tabindex="-1"|Laddar kund…/);
   }
+});
+test("pending customer keeps its name and announces the established loading message", () => {
+  pending = true;
+  try {
+    const html = renderToStaticMarkup(createElement(CustomerList, { directory, currentCustomerId: "a" }));
+    const target = html.match(/<a[^>]*href="\/customers\/b"[^>]*>[\s\S]*?<\/a>/)?.[0];
+    assert.ok(target);
+    assert.match(target, /aria-label="Beta AB"/);
+    assert.match(target, /role="status"[^>]*aria-live="polite"[^>]*>Laddar kund…<\/span>/);
+    assert.doesNotMatch(target, /aria-current|aria-disabled|aria-busy/);
+  } finally { pending = false; }
 });
 test("failed and empty directory states remain distinct from pending navigation", () => {
   const empty = renderToStaticMarkup(createElement(CustomerList, { directory: { ...directory, rows: [] } }));

@@ -173,7 +173,7 @@ export function CustomerList({ directory, currentCustomerId }: {
                             onNavigate={() => setFacilityId(null)}
                             className="flex min-w-0 items-center text-text-primary after:absolute after:inset-0 focus-visible:outline-2 focus-visible:outline-ink">
                             <span className="min-w-0 truncate">{item.displayName}</span>
-                            <span className="shrink-0"><NavigationPendingHint label="Läser kund…" /></span>
+                            <span className="shrink-0"><NavigationPendingHint label="Laddar kund…" /></span>
                           </Link>
                           <span className={`${caption} truncate`}>{[item.typeLabel, item.identifier || item.city].filter(Boolean).join(" · ")}</span>
                         </div>
