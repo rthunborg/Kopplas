@@ -75,3 +75,34 @@ test("failed option reads retain disabled fieldset and alert instead of offering
   assert.match(html, /<select(?=[^>]*name="customer_id")(?=[^>]*disabled="")[^>]*>/);
   assert.match(html, /data-testid="job-card-save"/);
 });
+
+test("planning controls group responsively without changing native field names or checkbox behavior", () => {
+  for (const edit of [false, true]) {
+    const html = render(edit);
+    assert.ok(html.includes('@container/job-planning'));
+    const groups = [
+      ['job-card-planning-basics', '@min-[60rem]/job-planning:grid-cols-4'],
+      ['job-card-planning-date-limits', '@min-[52rem]/job-planning:grid-cols-3'],
+      ['job-card-planning-dates', '@min-[38rem]/job-planning:grid-cols-2'],
+      ['job-card-planning-people', '@min-[38rem]/job-planning:grid-cols-2'],
+      ['job-access-window-row', '@min-[38rem]/job-planning:grid-cols-2'],
+    ];
+    for (const [testId, desktop] of groups) {
+      const group = html.match(new RegExp('<div[^>]*data-testid="' + testId + '"[^>]*>'))?.[0];
+      assert.ok(group, testId);
+      assert.ok(group.includes('grid-cols-1'), testId + ' must stack');
+      assert.ok(group.includes(desktop), testId + ' must compact on wide containers');
+    }
+    const names = ['priority','estimated_duration_minutes','planned_travel_minutes','crew_size','earliest_date','desired_date','latest_date','planned_start_date','planned_end_date','customer_presence_required','responsible_project_manager_id'];
+    let previous = -1;
+    for (const name of names) {
+      const index = html.indexOf('name="' + name + '"');
+      assert.ok(index > previous, name + ' retains form order');
+      assert.equal(html.lastIndexOf('name="' + name + '"'), index, name + ' appears once');
+      previous = index;
+    }
+    assert.ok(html.includes('lg:pointer-fine:[&amp;_input:not([type=checkbox])]:min-h-control-md'));
+    assert.ok(html.includes('[&amp;_input[type=checkbox]]:accent-ink'));
+    assert.match(html, /type="datetime-local"/);
+  }
+});
