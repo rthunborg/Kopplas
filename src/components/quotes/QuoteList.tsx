@@ -12,7 +12,9 @@
  * list-page quick-create form could not carry that review authority, so this page links to the
  * calculation workflow instead of exposing a submission that is guaranteed to fail.
  */
-import { useState } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { Button } from "@/components/ui/Button";
 import Link from "next/link";
 import { StatusBadge } from "./StatusBadge";
 import {
@@ -35,6 +37,59 @@ const STATUS_FILTER_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: "accepted", label: "Accepterad" },
   { value: "lost", label: "Förlorad/Avböjd" },
 ];
+
+function QuoteListReadFailure({ loadError }: { readonly loadError: string }) {
+  const router = useRouter();
+  const [isRetryPending, startRetry] = useTransition();
+  const retryInFlight = useRef(false);
+  const [retryFeedback, setRetryFeedback] = useState<{ offline: boolean } | null>(null);
+
+  // Each attempt changes feedback identity, so even a batched no-op refresh releases the guard.
+  useEffect(() => {
+    if (!isRetryPending) retryInFlight.current = false;
+  }, [isRetryPending, retryFeedback]);
+
+  function retryRead() {
+    if (retryInFlight.current || isRetryPending) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setRetryFeedback({ offline: true });
+      return;
+    }
+    retryInFlight.current = true;
+    setRetryFeedback({ offline: false });
+    startRetry(() => router.refresh());
+  }
+
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <p
+        role="alert"
+        data-testid="quote-list-error"
+        className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800"
+      >
+        {loadError}
+      </p>
+      <Button
+        data-testid="quote-list-retry"
+        onClick={retryRead}
+        loading={isRetryPending}
+        className="max-lg:min-h-11"
+        aria-describedby="quote-list-retry-status"
+      >
+        Försök igen
+      </Button>
+      <p id="quote-list-retry-status" role="status" aria-live="polite" className="text-sm text-text-secondary">
+        {isRetryPending
+          ? "Läser offerter igen…"
+          : retryFeedback?.offline
+            ? "Du verkar vara offline. Kontrollera anslutningen och försök igen."
+            : retryFeedback
+              ? "Kunde fortfarande inte läsa offerterna."
+              : ""}
+      </p>
+    </div>
+  );
+}
 
 export function QuoteList({
   rows,
@@ -73,13 +128,7 @@ export function QuoteList({
       </div>
 
       {loadError && (
-        <p
-          role="alert"
-          data-testid="quote-list-error"
-          className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800"
-        >
-          {loadError}
-        </p>
+        <QuoteListReadFailure loadError={loadError} />
       )}
 
       {/* Story 10.2 (AC4): the status filter. Selecting Förlorad/Avböjd (→ status='lost') switches the
@@ -172,13 +221,13 @@ export function QuoteList({
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredRows.length === 0 ? (
+                  {filteredRows.length === 0 ? (loadError ? null : (
                     <tr>
                       <td colSpan={4} className="py-3 text-zinc-600">
                         Inga förlorade/avböjda offerter.
                       </td>
                     </tr>
-                  ) : (
+                  )) : (
                     filteredRows.map((row) => (
                       <tr
                         key={row.id}
@@ -220,6 +269,7 @@ export function QuoteList({
         }
 
         if (filteredRows.length === 0) {
+          if (loadError) return null;
           return (
             <p data-testid="quote-list-empty" className="text-sm text-zinc-600">
               {rows.length === 0
