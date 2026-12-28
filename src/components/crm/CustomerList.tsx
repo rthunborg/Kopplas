@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import Link, { useLinkStatus } from "next/link";
+import Link from "next/link";
+import { NavigationPendingHint } from "@/components/ui/NavigationPendingHint";
 import { CustomerDialog } from "./CustomerDialog";
 import { CUSTOMER_TYPE_LABELS } from "./customer-presentation";
 import { selectDirectory } from "./directory-selection";
@@ -168,10 +169,11 @@ export function CustomerList({ directory, currentCustomerId }: {
                             className="size-4 accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink" />
                         </label>
                         <div className="relative grid min-w-0 flex-1 gap-[3px] py-3.5">
-                          <Link href={`/customers/${item.id}`} aria-current={currentCustomerId === item.id ? "page" : undefined}
+                          <Link href={`/customers/${item.id}`} aria-label={item.displayName} aria-current={currentCustomerId === item.id ? "page" : undefined}
                             onNavigate={() => setFacilityId(null)}
-                            className="truncate text-text-primary after:absolute after:inset-0 focus-visible:outline-2 focus-visible:outline-ink">
-                            <CustomerNavigationLabel name={item.displayName} />
+                            className="flex min-w-0 items-center text-text-primary after:absolute after:inset-0 focus-visible:outline-2 focus-visible:outline-ink">
+                            <span className="min-w-0 truncate">{item.displayName}</span>
+                            <span className="shrink-0"><NavigationPendingHint label="Läser kund…" /></span>
                           </Link>
                           <span className={`${caption} truncate`}>{[item.typeLabel, item.identifier || item.city].filter(Boolean).join(" · ")}</span>
                         </div>
@@ -211,8 +213,11 @@ export function CustomerList({ directory, currentCustomerId }: {
                 : !facility ? <p className={hint}>Välj en anläggning för att se jobb.</p>
                 : jobs.length === 0 ? <p className={hint}>Inga jobb att visa för anläggningen.</p>
                 : jobs.map(job => (
-                  <Link key={job.id} href={`/jobs/${job.id}`} className="grid min-h-control-lg gap-1.5 border-b border-border-subtle px-4 py-3.5 text-ds-14 leading-5 hover:bg-n-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink">
-                    <span className="[overflow-wrap:anywhere]">{job.title || "Jobb"}</span>
+                  <Link key={job.id} href={`/jobs/${job.id}`} aria-label={`${job.title || "Jobb"} ${JOB_STATUS_LABELS[job.status]}`} className="grid min-h-control-lg gap-1.5 border-b border-border-subtle px-4 py-3.5 text-ds-14 leading-5 hover:bg-n-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{job.title || "Jobb"}</span>
+                      <span className="shrink-0"><NavigationPendingHint label="Läser jobb…" /></span>
+                    </span>
                     <span className="flex items-center gap-1.5 font-medium text-text-primary">
                       <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${job.status === "in_progress" ? "bg-signal" : "bg-text-secondary"}`} />
                       {JOB_STATUS_LABELS[job.status]}
@@ -274,8 +279,4 @@ function ErrorIcon() {
       <path d="M12 9v3.75m0 3.75h.008M10.06 3.54 1.7 18a1.5 1.5 0 0 0 1.3 2.25h18a1.5 1.5 0 0 0 1.3-2.25L13.94 3.54a1.5 1.5 0 0 0-2.88 0Z" />
     </svg>
   );
-}
-function CustomerNavigationLabel({name}: {readonly name: string}) {
-  const {pending} = useLinkStatus();
-  return <>{name}{pending && <span role="status" className="ml-2 text-caption text-text-tertiary">Laddar kund…</span>}</>;
 }
