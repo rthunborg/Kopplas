@@ -18,6 +18,7 @@
  * job / second create affordance / error state on the idempotency deep-link (AC5).
  */
 import Link from "next/link";
+import { NavigationPendingHint } from "@/components/ui/NavigationPendingHint";
 import { oreToKronorString } from "@/features/calculations/money-input";
 import { type JobDetail } from "@/features/jobs/types";
 import { JobCardForm, type JobCardOptions } from "./JobCardForm";
@@ -87,7 +88,7 @@ export function JobDetailView({
         </dl>
         {detail.card.accessWindows && detail.card.accessWindows.length > 0 && <ul className="mt-3 flex flex-col gap-1">{detail.card.accessWindows.map((window,i) => <li key={i}>{new Date(window.startsAt).toLocaleString("sv-SE",{timeZone:"Europe/Stockholm"})} – {new Date(window.endsAt).toLocaleString("sv-SE",{timeZone:"Europe/Stockholm"})} (Stockholm)</li>)}</ul>}
       </section>}
-      {detail.dependencyWarnings?.map((warning) => warning.status === "clear" ? null : <p key={warning.prerequisiteJobId} role="note" data-testid={warning.status === "warning" ? "job-dependency-warning" : "job-dependency-unknown"} className="rounded-md border border-zinc-300 p-3 text-sm">{warning.status === "warning" ? "Ett föregående jobb slutar efter det här jobbets planerade start." : "Datum saknas för att bedöma ett föregående jobb."} <Link href={`/jobs/${warning.prerequisiteJobId}`} className="underline">Öppna föregående jobb</Link></p>)}
+      {detail.dependencyWarnings?.map((warning) => warning.status === "clear" ? null : <p key={warning.prerequisiteJobId} role="note" data-testid={warning.status === "warning" ? "job-dependency-warning" : "job-dependency-unknown"} className="rounded-md border border-zinc-300 p-3 text-sm">{warning.status === "warning" ? "Ett föregående jobb slutar efter det här jobbets planerade start." : "Datum saknas för att bedöma ett föregående jobb."} <Link href={`/jobs/${warning.prerequisiteJobId}`} aria-label="Öppna föregående jobb" className="underline">Öppna föregående jobb<span className="inline-flex align-middle"><NavigationPendingHint label="Läser föregående jobb…" /></span></Link></p>)}
 
       {/* ── SOURCE TRACEABILITY (AC1, read-only immutable refs) ────────────────── */}
       {/* A STANDALONE job has NO acceptance/commitment — render an origin note instead of the
@@ -121,12 +122,14 @@ export function JobDetailView({
               {versionHref ? (
                 <Link
                   href={versionHref}
+                  aria-label={detail.quoteNumber ? `Offert #${detail.quoteNumber}` : "Öppna offertversion"}
                   data-testid="job-source-quote-version"
                   className="font-medium text-text-primary underline decoration-border-default underline-offset-4 hover:decoration-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
                 >
                   {detail.quoteNumber
                     ? `Offert #${detail.quoteNumber}`
                     : "Öppna offertversion"}
+                  <span className="inline-flex align-middle"><NavigationPendingHint label="Läser offertversion…" /></span>
                 </Link>
               ) : (
                 <span data-testid="job-source-quote-version" className="text-zinc-900">

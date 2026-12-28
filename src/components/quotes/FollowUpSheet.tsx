@@ -17,6 +17,7 @@
  */
 import { useState } from "react";
 import { Dialog } from "@/components/crm/Dialog";
+import { Button } from "@/components/ui/Button";
 import {
   isRetryableFollowUpError,
   type FollowUpActionState,
@@ -73,24 +74,26 @@ export function FollowUpSheet({
   return (
     <div
       data-testid="complete-follow-up-section"
-      className="flex flex-col gap-3 rounded-lg border border-zinc-200 bg-white p-4"
+      className="flex flex-col gap-3 rounded-lg border border-border-default bg-card p-4 text-text-primary"
     >
       <div className="flex items-center justify-between gap-4">
-        <h3 className="text-sm font-semibold text-zinc-900">Uppföljning</h3>
+        <h3 className="text-sm font-semibold text-text-primary">Uppföljning</h3>
       </div>
-      <p className="text-sm text-zinc-600">
+      <p className="text-sm text-text-secondary">
         Det finns en öppen uppföljning på offerten. Klarmarkera den med ett utfall när den är avslutad.
       </p>
 
       <div className="flex justify-end">
-        <button
+        <Button
           type="button"
           data-testid="complete-follow-up-open"
           onClick={() => setOpen(true)}
-          className="rounded-md border border-blue-300 bg-blue-50 px-4 py-2 text-sm font-medium text-blue-900 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+          variant="secondary"
+          size="md"
+          className="max-lg:min-h-11"
         >
           Klarmarkera
-        </button>
+        </Button>
       </div>
 
       <Dialog open={dialogOpen} onClose={closeDialog} busy={pending} title="Klarmarkera uppföljning">
@@ -115,18 +118,18 @@ export function FollowUpSheet({
            * panel), so the message is actually seen on error.
            */}
           {!bannerDismissed && state.status === "error" && state.formError && (
-            <p role="alert" data-testid="complete-follow-up-error" className="text-sm text-red-800">
+            <p role="alert" data-testid="complete-follow-up-error" className="text-sm text-risk-text">
               {state.formError}
             </p>
           )}
           {!bannerDismissed && retryable && (
-            <p role="status" className="text-sm text-amber-800">
+            <p role="status" className="text-sm text-warn-text">
               Försök igen.
             </p>
           )}
 
           <label className="flex flex-col gap-1 text-sm">
-            <span className="text-zinc-700">Utfall</span>
+            <span className="text-text-secondary">Utfall</span>
             <textarea
               name="outcome"
               data-testid="complete-follow-up-outcome"
@@ -135,27 +138,31 @@ export function FollowUpSheet({
               onChange={(e) => setOutcome(e.target.value)}
               maxLength={4000}
               aria-required="true"
-              className="rounded-md border border-zinc-300 px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              className="rounded-control border border-border-strong bg-card px-3 py-2 text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
             />
           </label>
 
-          <div className="flex justify-end gap-2">
-            <button
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
               type="button"
               onClick={closeDialog}
               disabled={pending}
-              className="rounded-md border border-zinc-300 px-4 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60"
+              variant="secondary"
+              size="md"
+              className="max-lg:min-h-11"
             >
               Avbryt
-            </button>
-            <button
+            </Button>
+            <Button
               type="submit"
               disabled={confirmDisabled}
               data-testid="complete-follow-up-confirm"
-              className="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60"
+              variant="primary"
+              size="md"
+              className="max-lg:min-h-11"
             >
               {pending ? "Klarmarkerar…" : "Bekräfta"}
-            </button>
+            </Button>
           </div>
         </form>
       </Dialog>
