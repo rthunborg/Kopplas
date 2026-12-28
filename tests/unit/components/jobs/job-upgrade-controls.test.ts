@@ -56,3 +56,8 @@ test("an order exposes the real enabled neutral upgrade opener without calling s
 test("a project exposes no upgrade action or closed dialog content", () => {
   assert.equal(renderToStaticMarkup(React.createElement(JobUpgradeDialog, { ...props, type: "projekt" })), "");
 });
+
+test("upgrade consent retains its native control with the neutral design accent", () => {
+  const source = readFileSync(new URL("src/components/jobs/JobUpgradeDialog.tsx", root), "utf8");
+  assert.match(source, /<input type="checkbox" className="accent-ink" data-testid="job-upgrade-consent" checked=\{consent\} disabled=\{busy \|\| !!state\.unresolved\} onChange=\{e=>setConsent\(e\.target\.checked\)\}\/>/);
+});

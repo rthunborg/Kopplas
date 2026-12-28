@@ -53,7 +53,7 @@ export function JobUpgradeDialog({jobId,expectedState,type}:{readonly jobId:stri
         <p>Ändringen är enkelriktad: ett projekt kan inte ändras tillbaka till order. Jobbets identitet, status och kopplingar behålls.</p>
         <p>Medlemmar och arbetsorder finns redan för både order och projekt. Betalningsplan är inte tillgänglig; ekonomi kräver separat behörighet och funktionalitet.</p>
         {state.status === "persisted" ? <p role="status" data-testid="job-upgrade-save-status">Sparad i systemet. Jobbet är nu ett projekt.</p> : <>
-          <label className="flex min-h-11 items-center gap-3"><input type="checkbox" data-testid="job-upgrade-consent" checked={consent} disabled={busy || !!state.unresolved} onChange={e=>setConsent(e.target.checked)}/>Jag bekräftar uppgraderingen</label>
+          <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="accent-ink" data-testid="job-upgrade-consent" checked={consent} disabled={busy || !!state.unresolved} onChange={e=>setConsent(e.target.checked)}/>Jag bekräftar uppgraderingen</label>
           {error && <p role="alert" data-testid="job-upgrade-error">{error}</p>}
           <div className="flex flex-wrap items-start gap-3">
             {stale && <Button type="button" size="md" variant="primary" className={button} data-testid="job-upgrade-refetch" disabled={busy || !!state.unresolved} onClick={refetch}>Hämta aktuellt jobb och bekräfta igen</Button>}
