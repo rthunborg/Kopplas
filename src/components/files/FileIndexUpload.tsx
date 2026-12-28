@@ -144,6 +144,8 @@ function UploadFormBody({
   readonly optionsLoadError: boolean;
 }) {
   const [ownerType, setOwnerType] = useState<UploadOwnerType>("customer");
+  // The localized native-file label reflects only the current action-state selection.
+  const [fileName, setFileName] = useState<string | null>(null);
   // The client-side pre-check verdict (blocked-type / too-large) on file selection — instant
   // feedback BEFORE the round-trip; the server re-validates identically (R-808).
   const [clientError, setClientError] = useState<UploadErrorState | null>(null);
@@ -172,6 +174,7 @@ function UploadFormBody({
     // Any new selection invalidates the PREVIOUS submit outcome's display.
     setTouchedAgainst(state);
     const file = e.currentTarget.files?.[0] ?? null;
+    setFileName(file?.name ?? null);
     if (!file) {
       setClientError(null);
       return;
@@ -247,21 +250,28 @@ function UploadFormBody({
           Tillåtna filtyper: {ALLOWED_TYPES_DISPLAY}. Max filstorlek:{" "}
           {MAX_UPLOAD_SIZE_DISPLAY}.
         </p>
-        <div className="flex flex-col gap-1">
-          <label
-            htmlFor="file-index-upload-input"
-            className="text-sm font-medium text-zinc-800"
-          >
-            Välj en fil att ladda upp
-          </label>
+        <div className="flex min-w-0 flex-col items-start gap-ds-3 rounded-control border border-dashed border-border-strong bg-sunken p-ds-6">
           <input
             id="file-index-upload-input"
             data-testid="file-index-upload-input"
             type="file"
             name="file"
             onChange={onFileChange}
-            className="block w-full rounded-control text-label text-text-secondary file:mr-ds-5 file:min-h-control-md file:rounded-control file:border file:border-border-strong file:bg-sunken file:px-ds-6 file:font-medium file:text-text-primary hover:file:bg-active focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+            aria-describedby="file-index-upload-name"
+            className="peer sr-only"
           />
+          <label
+            htmlFor="file-index-upload-input"
+            className="inline-flex min-h-control-md cursor-pointer items-center rounded-control border border-border-strong bg-card px-ds-6 text-label font-medium text-text-primary hover:bg-hover peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ink peer-disabled:cursor-not-allowed peer-disabled:opacity-50"
+          >
+            Välj en fil att ladda upp
+          </label>
+          <span
+            id="file-index-upload-name"
+            className="max-w-full break-all text-label text-text-secondary"
+          >
+            {serverStateStale && fileName ? fileName : "Ingen fil vald"}
+          </span>
         </div>
         <div className="flex justify-end">
           {/* The submit stays ENABLED on a client pre-check verdict — the client error is
