@@ -318,3 +318,27 @@ describe("actual time report controller interaction regressions",()=>{
   expect(html).toContain("Alla personer");expect(html).toContain("Alla jobb och utan jobb");expect(html).toContain("Montör");expect(html).toContain("Verkstad");
  });
 });
+
+describe("Time reports presentation without changing authority", () => {
+  const initial: TimeReportReadResult = { ok: true, status: "success", data: {
+    userId: "owner", canReportOwn: false, canReview: true, weekStart: "2026-10-19",
+    reports: [], totalMinutes: 75, bookedDates: [], jobs: [], people: [{id:"owner",label:"Testperson"}],
+    bookings: [], prefill: null, missingDates: [], byPerson:[{userId:"owner",minutes:75}], byJob:[{jobId:null,minutes:75}],
+  } };
+  test("keeps the existing native tab and dates while clearly styling the selected mode", () => {
+    const html = renderToStaticMarkup(createElement(TimeReportWorkspace,{ initial, initialQuery:{mode:"review",weekStart:"2026-10-19"} }));
+    expect(html).toMatch(/role="tab" aria-selected="true"[^>]*aria-selected:bg-ink[^>]*>Granska<\/button>/);
+    expect(html).toMatch(/role="tab" aria-selected="false"[^>]*>Min vecka<\/button>/);
+    expect(html).toContain("2026-10-19");
+    expect(html).toContain('data-testid="time-report-review-total">1 h 15 min');
+    expect(html).toContain('data-testid="time-report-person-total-owner">1 h 15 min');
+    expect(html).toContain('data-testid="time-report-unlinked-total">1 h 15 min');
+  });
+  test("does not render review tabs, filters or a filing action for unauthorized viewer", () => {
+    const restricted = {...initial, data:{...initial.data, canReview:false}};
+    const html = renderToStaticMarkup(createElement(TimeReportWorkspace,{ initial:restricted, initialQuery:{mode:"own",weekStart:"2026-10-19"} }));
+    expect(html).not.toContain('role="tablist"');
+    expect(html).not.toContain('aria-label="Person"');
+    expect(html).not.toContain('Ny tidrapport');
+  });
+});
