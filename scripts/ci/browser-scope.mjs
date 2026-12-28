@@ -120,6 +120,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 
 // Only repository-owned literal spec paths reach Playwright. No input is a CLI filter.
 export function focusedBrowserArgs(scope) {
+  const jobSelection = "tests/e2e/jobs/job-selection-loading.e2e.spec.ts";
   const files = [
     "tests/e2e/files/entity-file-panel.e2e.spec.ts", "tests/e2e/files/file-lock-panel.e2e.spec.ts",
     "tests/e2e/files/entity-file-preview.e2e.spec.ts", "tests/e2e/files/file-index-scope.e2e.spec.ts",
@@ -131,7 +132,7 @@ export function focusedBrowserArgs(scope) {
     // role changes run under their own proxy and fixtures in dashboard-e2e.
     return ["run", "test:smoke", ...new Set([
       ...[...focused.values()].flat().filter(path => path.startsWith("tests/e2e/")),
-      ...files, "tests/e2e/quotes/quote-sent-lock.e2e.spec.ts",
+      ...files, jobSelection, "tests/e2e/quotes/quote-sent-lock.e2e.spec.ts",
       "tests/e2e/quotes/quote-acceptance-capture.e2e.spec.ts",
       "tests/e2e/quotes/quote-accept-create-job.e2e.spec.ts",
       "tests/e2e/quotes/quote-new-version.e2e.spec.ts",
@@ -140,6 +141,7 @@ export function focusedBrowserArgs(scope) {
   }
   const specs = focused.get(scope)?.filter(path => path.startsWith("tests/e2e/"));
   if (scope === "crm" || scope === "jobs") specs.push(...files);
+  if (scope === "jobs") specs.push(jobSelection);
   if (!specs?.length) throw new Error("Unrecognized functional browser scope");
   return ["run", "test:e2e", ...specs, "--reporter=list,json"];
 }

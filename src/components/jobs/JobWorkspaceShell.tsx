@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { NavigationPendingHint } from "@/components/ui/NavigationPendingHint";
 import {useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode} from "react";
 import {useRouter, useSearchParams} from "next/navigation";
 import {jobWorkspaceHref, selectJobWorkspaceTab, type JobWorkspaceTab, type JobWorkspaceTabDescriptor} from "@/features/jobs/job-workspace-domain";
@@ -198,7 +199,7 @@ export function JobWorkspaceShell({header, tabs, panels, actions, canBook, direc
             }
           }}>Kalkyl</button>}
         {quoteHref ? (
-          <Link href={quoteHref} data-testid="job-stage-quote" className={`${stage} ${middle} ${available}`}>Offert</Link>
+          <Link href={quoteHref} data-testid="job-stage-quote" aria-label="Offert" className={`${stage} ${middle} ${available}`}>Offert<span className="inline-flex shrink-0 align-middle"><NavigationPendingHint label="Läser offert…" /></span></Link>
         ) : fullWorkspace && (
           <span data-testid="job-stage-quote" aria-disabled="true" className={`${stage} ${middle} bg-inset text-text-disabled`}>Offert</span>
         )}
@@ -241,9 +242,10 @@ export function JobWorkspaceShell({header, tabs, panels, actions, canBook, direc
               ? "Jobbet är fristående och saknar källoffert. Välj ett jobb som skapats från en accepterad offert med kalkyl."
               : "Ingen kalkyl är tillgänglig via den här offerten. Välj ett annat jobb eller öppna kalkyllistan."}
           </p>
-          <Link ref={calculationGuide} href="/calculations" aria-describedby="job-calculation-help"
+          <Link ref={calculationGuide} href="/calculations" aria-label="Öppna kalkyllistan" aria-describedby="job-calculation-help"
             className={`inline-flex ${control} border border-border-strong bg-card text-text-primary hover:bg-hover`}>
             Öppna kalkyllistan
+            <span className="inline-flex align-middle"><NavigationPendingHint label="Läser kalkyllistan…" /></span>
           </Link>
         </div>
     )}
