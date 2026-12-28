@@ -130,6 +130,107 @@ function entryController(prefill?:TimeReportBookingPrefill,responses:TimeReportM
 const ownPrefill:TimeReportBookingPrefill={bookingId:"5cc959bf-c106-45c3-8241-44f1101c6860",date:"2026-10-25",startsAt:"2026-10-25T01:30:00Z",endsAt:"2026-10-25T02:30:00Z",minutes:60,jobId:null};
 const reviewReport={id:"2b538f2c-37a5-45e6-baca-03db78dbb21b",date:"2026-10-20",minutes:75,bookedMinutesAtFiling:60.1,bookingId:ownPrefill.bookingId,jobId:"a0a2a2c6-6aad-4cc4-95a9-7a1c7419bd86",status:"submitted",note:null,reviewNote:null,reviewRevision:2};
 
+describe("TimeReportWorkspace read refresh", () => {
+  const weekStart = "2026-10-19";
+  const initial: Extract<TimeReportReadResult, { ok: true }> = {
+    ok: true, status: "success",
+    data: {
+      userId: "owner", canReportOwn: true, canReview: true, weekStart,
+      reports: [{ ...reviewReport, status: "submitted", userId: "owner", createdAt: "2026-10-20T08:00:00Z", reviewedBy: null, reviewedAt: null }],
+      totalMinutes: 75, bookedDates: [], jobs: [], people: [], bookings: [], prefill: null,
+      missingDates: [], byPerson: [], byJob: [],
+    },
+  };
+  function setup(mode: "own" | "review" = "own") {
+    const reads: ReturnType<typeof deferred<TimeReportReadResult>>[] = [];
+    const readAction = vi.fn(() => {
+      const read = deferred<TimeReportReadResult>();
+      reads.push(read);
+      return read.promise;
+    });
+    const initialQuery = { mode, weekStart };
+    const workspace = actualController("TimeReportWorkspace", { initial, initialQuery, readAction });
+    const button = (label: string) => findControllerNode(workspace.render(), node =>
+      node.type === "button" && !node.props.role && controllerText(node) === label);
+    const refresh = () => fire(button("Uppdatera"), "onClick");
+    const sheet = () => findControllerNode(workspace.render(), node => node.type === PersonalTimesheet);
+    async function settle(index: number, response: TimeReportReadResult) {
+      reads[index].resolve(response);
+      // The VM controller awaits a promise from the test realm.
+      await new Promise<void>(done => setImmediate(done));
+    }
+    return { ...workspace, settle, readAction, initialQuery, button, refresh, sheet };
+  }
+
+  test("keeps the committed week and announces a refresh until the latest read settles", async () => {
+    const view = setup();
+    view.refresh();
+    view.refresh();
+    expect(view.readAction.mock.calls).toEqual([[view.initialQuery], [view.initialQuery]]);
+    const status = () => findControllerNode(view.render(), node => node.props.role === "status");
+    expect(controllerText(status())).toBe("Uppdaterar tidrapporter…");
+    expect(view.sheet().props.result).toBe(initial);
+    await view.settle(0, { ok: false, status: "error", code: "STALE" });
+    expect(view.sheet().props.result).toBe(initial);
+    expect(controllerText(status())).toBe("Uppdaterar tidrapporter…");
+    const updated = { ...initial, data: { ...initial.data, reports: [], totalMinutes: 0 } };
+    await view.settle(1, updated);
+    expect(view.sheet().props.result).toBe(updated);
+    expect(controllerText(status())).toBe("");
+  });
+
+  test("retains review totals without opening stale rows or discarding a dirty dialog", async () => {
+    const view = setup("review");
+    const editor = () => findControllerNode(view.render(), node => node.type === TimeReportReview);
+    fire(view.button("Granska"), "onClick");
+    fire(editor(), "onDirtyChange", true);
+    view.refresh();
+    expect(controllerText(view.render())).toContain("1 h 15 min");
+    expect(view.button("Granska").props.disabled).toBe(true);
+    fire(findControllerNode(view.render(), node => node.props.title === "Granska tidrapport"), "onClose");
+    expect(view.confirm).toHaveBeenCalledOnce();
+    expect(editor().props.report).toBe(initial.data.reports[0]);
+    await view.settle(0, initial);
+    expect(view.button("Granska").props.disabled).toBeFalsy();
+    expect(editor().props.report).toBe(initial.data.reports[0]);
+  });
+
+  test("a refresh during a week change cannot show the old report under the new date", async () => {
+    const view = setup();
+    view.refresh();
+    fire(view.button("Nästa vecka"), "onClick");
+    view.refresh();
+    expect(view.readAction).toHaveBeenLastCalledWith({ mode: "own", weekStart: "2026-10-26", week: undefined });
+    expect(controllerText(view.render())).toContain("Läser tidrapporter…");
+    expect(view.sheet).toThrow("Actual controller node not found");
+    await view.settle(0, initial);
+    await view.settle(1, initial);
+    expect(view.sheet).toThrow("Actual controller node not found");
+    const error = { ok: false, status: "error", code: "READ_FAILED" } as const;
+    await view.settle(2, error);
+    expect(view.sheet().props.result).toBe(error);
+    fire(view.sheet(), "onRetry");
+    expect(controllerText(view.render())).toContain("Läser tidrapporter…");
+    await view.settle(3, error);
+  });
+
+  test("same-week review filter changes and post-save reads still replace stale rows", async () => {
+    const view = setup("review");
+    fire(findControllerNode(view.render(), node => node.props["aria-label"] === "Person"), "onChange", { target: { value: "owner" } });
+    view.refresh();
+    expect(view.readAction).toHaveBeenLastCalledWith({ ...view.initialQuery, personId: "owner" });
+    expect(controllerText(view.render())).not.toContain("Rapporterat i urvalet");
+    await view.settle(0, initial);
+    await view.settle(1, initial);
+    fire(findControllerNode(view.render(), node => node.type === TimeReportEntry), "onSaved");
+    view.refresh();
+    expect(controllerText(view.render())).toContain("Läser tidrapporter…");
+    expect(controllerText(view.render())).not.toContain("Rapporterat i urvalet");
+    await view.settle(2, initial);
+    await view.settle(3, initial);
+  });
+});
+
 describe("actual time report controller interaction regressions",()=>{
  test("R1-01 a lost response then authority denial retains the exact attempt and editing lock until confirmation",async()=>{
   const entry=entryController(undefined,[{status:"error",code:"SERVER_ERROR",message:"Lost response",uncertain:true},{status:"error",code:"PERMISSION_DENIED",message:"Access denied",uncertain:false},{status:"success",reportId:"same-report"}]);
@@ -216,4 +317,28 @@ describe("actual time report controller interaction regressions",()=>{
   expect(html.match(/<select\b[^>]*aria-label="Jobb"/g)).toHaveLength(1);
   expect(html).toContain("Alla personer");expect(html).toContain("Alla jobb och utan jobb");expect(html).toContain("Montör");expect(html).toContain("Verkstad");
  });
+});
+
+describe("Time reports presentation without changing authority", () => {
+  const initial: TimeReportReadResult = { ok: true, status: "success", data: {
+    userId: "owner", canReportOwn: false, canReview: true, weekStart: "2026-10-19",
+    reports: [], totalMinutes: 75, bookedDates: [], jobs: [], people: [{id:"owner",label:"Testperson"}],
+    bookings: [], prefill: null, missingDates: [], byPerson:[{userId:"owner",minutes:75}], byJob:[{jobId:null,minutes:75}],
+  } };
+  test("keeps the existing native tab and dates while clearly styling the selected mode", () => {
+    const html = renderToStaticMarkup(createElement(TimeReportWorkspace,{ initial, initialQuery:{mode:"review",weekStart:"2026-10-19"} }));
+    expect(html).toMatch(/role="tab" aria-selected="true"[^>]*aria-selected:bg-ink[^>]*>Granska<\/button>/);
+    expect(html).toMatch(/role="tab" aria-selected="false"[^>]*>Min vecka<\/button>/);
+    expect(html).toContain("2026-10-19");
+    expect(html).toContain('data-testid="time-report-review-total">1 h 15 min');
+    expect(html).toContain('data-testid="time-report-person-total-owner">1 h 15 min');
+    expect(html).toContain('data-testid="time-report-unlinked-total">1 h 15 min');
+  });
+  test("does not render review tabs, filters or a filing action for unauthorized viewer", () => {
+    const restricted = {...initial, data:{...initial.data, canReview:false}};
+    const html = renderToStaticMarkup(createElement(TimeReportWorkspace,{ initial:restricted, initialQuery:{mode:"own",weekStart:"2026-10-19"} }));
+    expect(html).not.toContain('role="tablist"');
+    expect(html).not.toContain('aria-label="Person"');
+    expect(html).not.toContain('Ny tidrapport');
+  });
 });
