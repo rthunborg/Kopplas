@@ -1,0 +1,23 @@
+/* Reserve the same space before and during navigation. Delay only the visual
+ * feedback on fast transitions; the live status remains immediate. */
+.slot {
+  display: inline-flex;
+  width: 1rem;
+  height: 1rem;
+  margin-inline-start: .25rem;
+  vertical-align: middle;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pending {
+  opacity: 1;
+  animation: revealPending 0s 180ms backwards;
+}
+
+@keyframes revealPending {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

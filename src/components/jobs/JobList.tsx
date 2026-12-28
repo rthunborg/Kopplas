@@ -19,8 +19,9 @@
  * token/route list). Status is conveyed as TEXT (a11y — WCAG 1.4.1: never color alone). NO new nav
  * item — "Jobb/Order" already exists in the seven-item shell.
  */
-import { createContext, useActionState, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useActionState, useContext, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
+import { NavigationPendingHint, PendingHint } from "@/components/ui/NavigationPendingHint";
 import { JobCardForm, type JobCardOptions } from "./JobCardForm";
 import { useRouter } from "next/navigation";
 import { FormErrorSummary, SelectField, TextField } from "@/components/crm/FormField";
@@ -93,6 +94,7 @@ export function JobList({
   readonly personal?: boolean;
 }) {
   const router = useRouter();
+  const [readRetryPending, startReadRetry] = useTransition();
   const selection = useContext(JobFilters);
   if (!selection) throw new Error("Missing Jobs filter provider");
   const { filters, change } = selection;
@@ -205,13 +207,13 @@ export function JobList({
       {bookingPanel}
 
       {loadError && (
-        <p
-          role="alert"
-          data-testid="job-list-error"
-          className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800"
-        >
-          {loadError} <button type="button" className="min-h-control-lg px-2 underline" onClick={() => router.refresh()}>Försök läsa jobb igen</button>
-        </p>
+        <div className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">
+          <span role="alert" data-testid="job-list-error">{loadError}</span>{" "}
+          <span className="inline-flex items-center align-middle">
+            <button type="button" className="min-h-control-lg px-2 underline" aria-disabled={readRetryPending} onClick={() => { if (!readRetryPending) startReadRetry(() => router.refresh()); }}>Försök läsa jobb igen</button>
+            <PendingHint pending={readRetryPending} label="Läser jobb…" />
+          </span>
+        </div>
       )}
 
       {canCreate && showCreate && <div className="flex min-w-0 flex-col gap-4">
@@ -380,9 +382,10 @@ export function JobList({
                   className={`relative hover:bg-active [&_td]:px-4 [&_td]:py-3 ${row.id === selectedJobId ? "bg-n-200" : ""}`}>
                   <td className="max-w-72 break-words text-text-primary">
                     <Link href={`/jobs/${row.id}${explicitMine ? "?view=mine" : ""}`} prefetch={false}
-                      data-testid="job-row" aria-current={row.id === selectedJobId ? "page" : undefined}
+                      data-testid="job-row" aria-label={row.title ?? row.customerDisplayName ?? "Jobb"} aria-current={row.id === selectedJobId ? "page" : undefined}
                       className="after:absolute after:inset-0 aria-[current=page]:font-medium aria-[current=page]:after:border-l-2 aria-[current=page]:after:border-signal focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ink">
                       {row.title ?? row.customerDisplayName ?? "Jobb"}
+                      <NavigationPendingHint label="Läser jobb…" />
                     </Link>
                   </td>
                   <td className="max-w-60 break-words">{row.customerDisplayName ?? "—"}</td>
