@@ -307,7 +307,8 @@ test("E35-7 cancels a settings link and Back without replacing the terms draft o
         await leave;
         await expect(page).toHaveURL(/\/settings$/);
         await page.getByRole("link", { name: /^Offertvillkor/ }).click();
-        await expect(page.getByLabel("Offertvillkor")).toHaveValue("");
+        await expect(page).toHaveURL(/\/settings\/quote-terms$/);
+        await expect(page.getByRole("textbox", { name: "Offertvillkor", exact: true })).toHaveValue("");
     } finally {
         await cleanupFixture(own);
     }

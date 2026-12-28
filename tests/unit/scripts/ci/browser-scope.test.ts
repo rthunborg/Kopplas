@@ -32,6 +32,7 @@ test("shared, cross-module, new or uncertain effects include the dashboard permi
     "src/features/pricing/actions.ts", "src/server/authz/require.ts", "src/server/auth/login.ts",
     "src/lib/money/vat.ts", "src/scope/manifest.ts", "supabase/migrations/20261215120000_change.sql",
     "tests/support/test-env.ts", "src/components/jobs/New.tsx", "docs/run.js", "pnpm-lock.yaml",
+    "tests/e2e/jobs/job-selection-loading.e2e.spec.ts",
     ".github/workflows/ci.yml", "scripts/ci/browser-scope.mjs", "other",
   ]) assert.deepEqual(classify([path, ...docs]), broad, path);
   assert.deepEqual(classify(["src/components/crm/CustomerList.tsx", "tests/e2e/calendar-feed.e2e.spec.ts"]), broad);
@@ -93,8 +94,8 @@ test("Strict selections name real functional specs and never turn into a full re
   for (const [scope, expected] of Object.entries({
     auth: ["admin-user-management-roles.atdd", "auth-mail-callback", "operator-console.atdd"],
     pricing: ["pricing"], calculations: ["tax-answer-reconciliation", "calculation-mutation-safety"],
-    crm: ["customers", "entity-file-panel"], jobs: ["job-accepted-lock", "job-members", "entity-file-panel"],
-    calendar: ["calendar-feed"], strict: ["role-catalogue-contract", "file-lock-panel", "quote-sent-lock"],
+    crm: ["customers", "entity-file-panel"], jobs: ["job-selection-loading", "job-accepted-lock", "job-members", "entity-file-panel"],
+    calendar: ["calendar-feed"], strict: ["job-selection-loading", "role-catalogue-contract", "file-lock-panel", "quote-sent-lock"],
   })) {
     const args = browserArgs({GITHUB_EVENT_NAME: "pull_request", STRICT_BROWSER_SCOPE: scope});
     for (const name of expected) assert.ok(args.some((arg: string) => arg.endsWith("/" + name + ".e2e.spec.ts")), name);

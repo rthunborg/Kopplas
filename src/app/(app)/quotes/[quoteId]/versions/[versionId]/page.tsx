@@ -9,6 +9,7 @@
  * `force-dynamic`; the `(app)` layout is the auth boundary (no auth mechanism added here).
  */
 import Link from "next/link";
+import { NavigationPendingHint } from "@/components/ui/NavigationPendingHint";
 import { QuoteDetailView } from "@/components/quotes/QuoteDetailView";
 import { readQuoteDetail } from "@/features/quotes/read";
 import { renderAcceptanceFilesPanel } from "@/features/files/acceptance-panel";
@@ -59,9 +60,11 @@ export default async function QuoteVersionPage({
           </p>
           <Link
             href="/quotes"
+            aria-label="Tillbaka till offerter"
             className="mt-4 inline-flex rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-100"
           >
             Tillbaka till offerter
+            <span className="inline-flex align-middle"><NavigationPendingHint label="Läser offerter…" /></span>
           </Link>
         </div>
       </section>
