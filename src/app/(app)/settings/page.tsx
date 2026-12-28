@@ -8,6 +8,7 @@
  * lives under the existing Inställningar tree.
  */
 import Link from "next/link";
+import { NavigationPendingHint } from "@/components/ui/NavigationPendingHint";
 
 export const dynamic = "force-dynamic";
 
@@ -47,10 +48,14 @@ export default function SettingsPage() {
           <li key={link.href}>
             <Link
               href={link.href}
+              aria-label={`${link.title} ${link.description}`}
               className="block min-h-control-lg rounded-control border border-border-subtle bg-card px-4 py-3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
             >
               <span className="block text-body font-medium text-text-primary">
-                {link.title}
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{link.title}</span>
+                  <span className="shrink-0"><NavigationPendingHint label={`Läser ${link.title.toLocaleLowerCase("sv-SE")}…`} /></span>
+                </span>
               </span>
               <span className="mt-1 block text-label text-text-secondary">
                 {link.description}
