@@ -264,7 +264,7 @@ function UploadFormBody({
               onBlur={() => { retryOwnedFocus.current = false; }}
               data-testid="file-index-upload-options-retry"
             >
-              Försök igen
+              Läs in ägarlistorna igen
             </Button>
             <span role="status" aria-live="polite" className="text-sm text-text-secondary">
               {optionsRetryPending ? "Hämtar ägarlistor…" : ""}

@@ -183,3 +183,20 @@ test("recovery falls back to type for empty owners and never steals another cont
   outside.focusElsewhere(); outside.render(false);
   assert.deepEqual(outside.focused(), []);
 });
+
+
+test("owner-list retry has a distinct visible and accessible name from the directory retry", () => {
+  const h = uploadHarness(); let tree = h.render();
+  const expected = "Läs in ägarlistorna igen";
+  for (const phase of ["failed", "pending", "failed-again"]) {
+    const retry = byTestId(tree, "file-index-upload-options-retry")!;
+    assert.equal(retry.props.children, expected, `${phase}: visible owner-list purpose`);
+    assert.equal(retry.props["aria-label"] ?? retry.props.children, expected, `${phase}: accessible owner-list purpose`);
+    assert.notEqual(retry.props.children, "Försök igen", "generic name remains reserved for the directory retry");
+    if (phase === "failed") retry.props.onClick();
+    else h.settle();
+    tree = h.render();
+  }
+  assert.equal(h.refreshes(), 1);
+  assert.equal(h.submissions(), 0);
+});
