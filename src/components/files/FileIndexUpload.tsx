@@ -23,7 +23,7 @@
  * "Filen laddades upp" beside a fresh blocked-type verdict, and no stale server error masking a
  * new selection). NO raw storage-path / bucket / tenant field.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useActionState } from "react";
 import { useRouter } from "next/navigation";
 import { SelectField } from "@/components/crm/FormField";
@@ -143,6 +143,30 @@ function UploadFormBody({
   readonly ownerOptions: UploadOwnerOptions;
   readonly optionsLoadError: boolean;
 }) {
+  const router = useRouter();
+  const [optionsRetryPending, startOptionsRetry] = useTransition();
+  const optionsRetryInFlight = useRef(false);
+  const retryOwnedFocus = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (optionsLoadError || !retryOwnedFocus.current) return;
+    retryOwnedFocus.current = false;
+    // Removal of the focused retry must not strand keyboard users on the page body.
+    // A user who moved to the file/type picker or elsewhere keeps their own focus.
+    if (document.activeElement !== document.body) return;
+    const form = formRef.current;
+    const target = form?.querySelector<HTMLSelectElement>('select[name="owner_id"]')
+      ?? form?.querySelector<HTMLSelectElement>('select[name="owner_type"]');
+    target?.focus();
+  }, [optionsLoadError]);
+  useEffect(() => {
+    if (!optionsRetryPending) optionsRetryInFlight.current = false;
+  }, [optionsRetryPending]);
+  const retryOwnerOptions = () => {
+    if (pending || optionsRetryInFlight.current) return;
+    optionsRetryInFlight.current = true;
+    startOptionsRetry(() => router.refresh());
+  };
   const [ownerType, setOwnerType] = useState<UploadOwnerType>("customer");
   // The localized native-file label reflects only the current action-state selection.
   const [fileName, setFileName] = useState<string | null>(null);
@@ -195,6 +219,7 @@ function UploadFormBody({
 
   return (
     <form
+      ref={formRef}
       action={formAction}
       data-testid="file-index-upload-form"
       className="flex w-full max-w-xl flex-col gap-4 rounded-lg border border-zinc-200 bg-white p-4"
@@ -220,13 +245,31 @@ function UploadFormBody({
           }))}
         />
         {optionsLoadError ? (
-          <p
-            role="alert"
-            data-testid="file-index-upload-options-error"
-            className="text-sm text-red-800"
-          >
-            Ägarlistorna kunde inte läsas — försök igen om en stund.
-          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <p
+              role="alert"
+              data-testid="file-index-upload-options-error"
+              className="text-sm text-red-800"
+            >
+              Ägarlistorna kunde inte läsas — försök igen om en stund.
+            </p>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={retryOwnerOptions}
+              disabled={pending}
+              aria-disabled={pending || optionsRetryPending}
+              aria-busy={optionsRetryPending}
+              onFocus={() => { retryOwnedFocus.current = true; }}
+              onBlur={() => { retryOwnedFocus.current = false; }}
+              data-testid="file-index-upload-options-retry"
+            >
+              Försök igen
+            </Button>
+            <span role="status" aria-live="polite" className="text-sm text-text-secondary">
+              {optionsRetryPending ? "Hämtar ägarlistor…" : ""}
+            </span>
+          </div>
         ) : owners.length === 0 ? (
           <p className="text-sm text-zinc-600" data-testid="file-index-upload-empty-hint">
             Det finns ingen {OWNER_TYPE_LABELS[ownerType].toLowerCase()} att koppla
