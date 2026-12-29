@@ -135,7 +135,7 @@ export function QuoteList({
 
       {/* Story 10.2 (AC4): the status filter. Selecting Förlorad/Avböjd (→ status='lost') switches the
           list to the Förlustorsak column view surfacing the joined reason. */}
-      <div className="flex flex-wrap items-end gap-3 rounded-control bg-sunken p-3">
+      <div className="flex flex-wrap items-end gap-x-3 gap-y-2 rounded-control border border-border-default bg-card p-3">
         <label className="flex min-w-0 w-fit max-w-full flex-col gap-1 text-ds-13">
           <span className="text-text-secondary">Status</span>
           <select
@@ -143,7 +143,7 @@ export function QuoteList({
             data-testid="quote-status-filter"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="min-h-control-md max-w-full rounded-control border border-border-subtle bg-card px-3 text-ds-13 text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink max-lg:min-h-11"
+            className="min-h-control-md max-w-full rounded-control border-0 bg-sunken px-3 text-ds-13 text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink max-lg:min-h-11"
           >
             {STATUS_FILTER_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
