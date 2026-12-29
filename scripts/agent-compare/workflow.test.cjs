@@ -16,7 +16,7 @@ const api = (pull = pr, main = env.GITHUB_SHA) => endpoint => {
   assert.equal(endpoint, 'pulls/127');
   return pull;
 };
-for (const TARGET of ['crm', 'kalkyl']) {
+for (const TARGET of ['crm', 'kalkyl', 'notifications', 'work-hours']) {
   test('admits exact revisions for ' + TARGET, () => admit({ ...env, TARGET }, api()));
 }
 for (const [field, value] of Object.entries({ PR: '../1', TARGET: 'url', CANDIDATE: 'main', REVIEWED_MAIN: env.CANDIDATE })) {
@@ -53,4 +53,13 @@ test('both renderers have fixed phases and matched viewports', () => {
     assert.ok(marks.length >= 8);
     for (const [, mark] of marks) assert.ok(file('phase.cjs').includes("'" + mark + "'"));
   }
+});
+test('registry dispatch and nonvisual skip precede candidate code and expensive steps',()=>{
+ assert.match(workflow,/target:\n        type: string/);assert.doesNotMatch(workflow,/options: \[crm/);
+ assert.match(workflow,/id: recipe/);
+ const candidate=workflow.indexOf('path: candidate');
+ assert.ok(workflow.lastIndexOf("if: steps.recipe.outputs.visual == 'true'",candidate)>workflow.indexOf('admit.cjs'));
+ for(const name of ['Verify source and canonical reference before install','Install frozen dependencies and verify Playwright','Start pinned loopback browser','Provision empty synthetic stack','Render paired synthetic views once'])assert.ok(workflow.includes(name+"\n        if: steps.recipe.outputs.visual == 'true'"));
+ assert.ok(workflow.indexOf('bind.cjs')<workflow.indexOf('pnpm install'));
+ assert.ok(workflow.includes('docker network create --internal'));
 });

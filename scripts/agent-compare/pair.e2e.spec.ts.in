@@ -5,10 +5,10 @@ const mark = require('./phase.cjs');
 test.beforeAll(() => { mark('browser'); });
 
 test('Capture app and canonical reference with synthetic data', async ({ browser }) => {
-  if (!['crm', 'kalkyl'].includes(process.env.TARGET!) || !/^[a-f0-9]{40}$/.test(process.env.CANDIDATE!)) {
+  if (!Object.hasOwn(require('./scenarios.cjs').targets, process.env.TARGET!) || !/^[a-f0-9]{40}$/.test(process.env.CANDIDATE!)) {
     throw Error('Invalid capture input');
   }
-  test.setTimeout(120000);
+  test.setTimeout(300000);
   mark('design-integrity');
   const design = await require('./design.cjs')(browser);
   mark('fixture-read');

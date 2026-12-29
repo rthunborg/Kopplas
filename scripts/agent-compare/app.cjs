@@ -7,6 +7,8 @@ const path = require("node:path");
 // Capture only the ordinary seeded administrator UI. The caller owns the
 // disposable app/database lifecycle; no database or auth shortcut exists here.
 module.exports = async function captureApp(browser) {
+  const scenario = require('./scenarios.cjs').get(process.env.TARGET);
+  if (!['legacy-crm','legacy-kalkyl'].includes(scenario.recipe)) return require('./registered-app.cjs')(browser);
   const origin = "http://127.0.0.1:3000";
   const allowedOrigins = new Set([
     origin,
@@ -16,6 +18,7 @@ module.exports = async function captureApp(browser) {
   let context;
   let stage = "fixture";
   let blocked = false;
+  let signedIn = false;
   try {
     const fixture = JSON.parse(readFileSync(path.join(process.cwd(),
       "tests/e2e/.auth/fixture.json"), "utf8"));
@@ -41,7 +44,7 @@ module.exports = async function captureApp(browser) {
     context.setDefaultNavigationTimeout(30000);
     await context.route("**/*", async route => {
       let permitted = false;
-      try { permitted = allowedOrigins.has(new URL(route.request().url()).origin); }
+      try { permitted = allowedOrigins.has(new URL(route.request().url()).origin) && (!signedIn || ["GET","HEAD"].includes(route.request().method())); }
       catch { /* malformed/external URLs fail closed */ }
       if (!permitted) {
         blocked = true;
@@ -71,6 +74,7 @@ module.exports = async function captureApp(browser) {
     require('./phase.cjs')('login-submit');
     await submit.click();
     await page.waitForURL(url => url.origin === origin && url.pathname === "/dashboard");
+    signedIn = true;
 
     if (process.env.TARGET === 'crm') {
       require('./phase.cjs')('crm-navigation');

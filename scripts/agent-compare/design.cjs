@@ -11,6 +11,10 @@ const { execFileSync } = require('node:child_process');
 module.exports = async function captureDesign(browser) {
   const root = process.cwd();
   const revision = process.env.CANDIDATE;
+  const registry = require('./scenarios.cjs');
+  const recipe = registry.get(process.env.TARGET);
+  if (!/^[a-f0-9]{40}$/.test(revision || '') || execFileSync('git',['rev-parse',revision+':docs/design/claude-design/v1/handoff'],{cwd:root,encoding:'utf8'}).trim() !== registry.TREE || execFileSync('git',['rev-parse',revision+':docs/design/claude-design/v1/handoff/Verksamhetssystem.dc.html'],{cwd:root,encoding:'utf8'}).trim() !== registry.DESIGN) throw Error('Canonical source pin mismatch');
+  if (recipe.reference === 'none') { require('./phase.cjs')('design-none'); return {}; }
   const prefix = 'docs/design/claude-design/v1/handoff/';
   const origin = 'http://canonical-design.invalid';
   const vendor = new Map([
@@ -59,7 +63,29 @@ module.exports = async function captureDesign(browser) {
     require('./phase.cjs')('design-nav');
     // The static export starts on its demo role picker, before navigation exists.
     await page.getByRole('button', { name: 'Johan Ek · Ägare', exact: true }).click({ timeout: 15000 });
-    if (process.env.TARGET === 'crm') {
+    if (!['legacy-crm','legacy-kalkyl'].includes(recipe.recipe)) {
+      require('./phase.cjs')('design-nearest');
+      const target = process.env.TARGET;
+      if (recipe.reference === 'nearest-only') {
+        await page.getByRole('button', {name:'\u00d6versikt',exact:true}).click();
+        await page.getByText('3 kr\u00e4ver \u00e5tg\u00e4rd idag',{exact:true}).waitFor({state:'visible'});
+      } else if (recipe.reference === 'nearest-controls-only') {
+        await page.getByRole('button',{name:'Inst\u00e4llningar',exact:true}).click();
+        await page.getByRole('button',{name:'Bjud in anv\u00e4ndare',exact:true}).click();
+        await page.getByRole('dialog',{name:'Bjud in anv\u00e4ndare',exact:true}).waitFor({state:'visible'});
+      } else throw Error('Unsupported canonical recipe');
+      await page.evaluate(async()=>{await document.fonts.ready;});
+      if (!await page.evaluate(()=>document.fonts.check('14px Inter')) || errors.length || refused.length) throw Error('Nearest reference refused');
+      const result = {};
+      for (const [view,size] of [['Desktop',registry.dimensions('Desktop')],['Mobile',registry.dimensions('Mobile')]]) {
+        await page.setViewportSize(size);
+        if (target === 'notifications') await page.getByText('P\u00e5minnelser',{exact:true}).first().scrollIntoViewIfNeeded();
+        else await page.getByRole('dialog',{name:'Bjud in anv\u00e4ndare',exact:true}).scrollIntoViewIfNeeded();
+        result['design'+view+'Nearest'] = await page.screenshot({type:'png',fullPage:false,animations:'disabled'});
+      }
+      if (errors.length || refused.length) throw Error('Nearest reference refused');
+      return result;
+    } else if (process.env.TARGET === 'crm') {
       await page.getByRole('button', { name: 'Kunder', exact: true }).click({ timeout: 45000 });
       require('./phase.cjs')('design-search');
       await page.getByPlaceholder('Sök kund, anläggning eller adress', { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
@@ -84,7 +110,7 @@ module.exports = async function captureDesign(browser) {
       const inlineCard = await page.screenshot({ type: 'png', fullPage: false, animations: 'disabled' });
       if (errors.length || refused.length) throw new Error('Canonical card capture refused');
       return { summary, inlineCard };
-    } else {
+    } else if (recipe.recipe === 'legacy-kalkyl') {
       await page.getByRole('button', { name: 'Jobb', exact: true }).click({ timeout: 45000 });
       require('./phase.cjs')('design-job');
       await page.getByPlaceholder('Sök jobb, kund eller anläggning', { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
@@ -112,7 +138,7 @@ module.exports = async function captureDesign(browser) {
       if (errors.length || refused.length) throw new Error('Canonical grid refused');
       require('./phase.cjs')('design-capture');
       return await page.screenshot({ type: 'png', fullPage: false, animations: 'disabled' });
-    }
+    } else throw Error('Unsupported canonical recipe');
   } finally {
     await context.close();
   }
