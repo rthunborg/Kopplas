@@ -1,15 +1,215 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 'use strict';
+
+// Used only for the two fixed Offerter read recipes. No post-login POST branch,
+// action interception exception, fake response or server write is registered.
+function offerRequestAllowed(url,method,signedIn){
+ try{
+  const u=new URL(url);
+  return ['http://127.0.0.1:3000','http://127.0.0.1:54321','http://localhost:54321'].includes(u.origin)
+   && !u.username && !u.password && (!signedIn||['GET','HEAD'].includes(method));
+ }catch{return false;}
+}
 const fs = require('node:fs');
 const path = require('node:path');
 const registry = require('./scenarios.cjs');
 const fault = require('./read-fault.cjs');
 const mark = require('./phase.cjs');
 const origin = 'http://127.0.0.1:3000';
+async function captureOffers(browser,target){
+ if(!['offers','offer-follow-up'].includes(target))throw Error('UNVERIFIED_OFFER_RECIPE');
+ const fixture=JSON.parse(fs.readFileSync(path.join(process.cwd(),'tests/e2e/.auth/fixture.json'),'utf8'));
+ registry.uuid(fixture.adminA?.id);registry.uuid(fixture.tenantA?.id);
+ registry.uuid(fixture.followUpQuote?.id);registry.uuid(fixture.followUpQuote?.sentVersionId);
+ if(![fixture.adminA.email,fixture.adminA.password,fixture.tenantA.name].every(x=>typeof x==='string'&&x.length>0))throw Error('Offer fixture unavailable');
+ const {expect}=require('@playwright/test');
+ const observations=registry.observations(),images={};
+ for(const [view,viewport] of [['Desktop',registry.dimensions('Desktop')],['Mobile',registry.dimensions('Mobile')]]){
+  let context;let blocked=false,signedIn=false;
+  for(const key of ['emptyBellFreshness','emptyFocus','bellFreshness','bellFocus','lateReplies','lateCancellation','leaveHeldRead'])observations[view+key]='NOT_APPLICABLE';
+  if(target==='offers')observations[view+'unsentControls']='NOT_APPLICABLE';
+  try{
+   context=await browser.newContext({viewport,deviceScaleFactor:1,locale:'sv-SE',timezoneId:'Europe/Stockholm',reducedMotion:'reduce',serviceWorkers:'block',acceptDownloads:false});
+   context.setDefaultTimeout(20000);
+   await context.route('**/*',async route=>{
+    const request=route.request();
+    if(!offerRequestAllowed(request.url(),request.method(),signedIn)){blocked=true;await route.abort('blockedbyclient');}
+    else await route.continue();
+   });
+   await context.routeWebSocket('**/*',socket=>{blocked=true;socket.close();});
+   const page=await context.newPage();
+   mark('registered-login');
+   await page.goto(origin+'/login',{waitUntil:'domcontentloaded'});
+   await page.waitForFunction(()=>Array.from(document.querySelectorAll('button')).some(el=>el.textContent.trim()==='Logga in'&&Object.keys(el).some(key=>key.startsWith('__react'))));
+   await page.getByLabel('E-post',{exact:true}).fill(fixture.adminA.email);
+   await page.getByLabel('Lösenord',{exact:true}).fill(fixture.adminA.password);
+   await page.getByRole('button',{name:'Logga in',exact:true}).click();
+   await page.waitForURL(u=>u.origin===origin&&u.pathname==='/dashboard');signedIn=true;
+   await page.goto(origin+registry.route(target,fixture),{waitUntil:'domcontentloaded'});
+   const tenant=page.getByTestId('tenant-context');await expect(tenant).toHaveText(fixture.tenantA.name);
+   observations[view+'tenantCue']=await tenant.isVisible()?'PASSED':'OBSERVED';
+   async function capture(state){
+    await page.evaluate(async()=>{await document.fonts.ready;});
+    if(blocked)throw Error('Offer read boundary refused');
+    images['app'+view+state]=await page.screenshot({type:'png',animations:'disabled',fullPage:false});
+   }
+   mark('registered-ordinary');
+   if(target==='offers'){
+    await expect(page.getByRole('heading',{name:'Offerter',exact:true,level:1})).toBeVisible();
+    const rows=page.getByTestId('quote-list-row');
+    await expect(rows.first()).toBeVisible();
+    await expect(page.locator('a[href="/quotes/'+fixture.followUpQuote.id+'"]')).toBeVisible();
+    observations[view+'ordinaryState']='PASSED';await capture('Ordinary');
+    await page.getByTestId('quote-status-filter').selectOption('draft');
+    await page.getByTestId('quote-filter-overdue-follow-up').click();
+    await expect(page.getByTestId('quote-list-empty')).toHaveText('Inga offerter matchar de valda filtren.');
+    await expect(rows).toHaveCount(0);await capture('FilteredEmpty');
+    mark('offers-filter-reset');
+    await page.getByRole('button',{name:'Rensa filter',exact:true}).focus();
+    await page.keyboard.press('Enter');
+    const status=page.getByTestId('quote-status-filter');
+    await expect(status).toHaveValue('');
+    await expect(page.getByTestId('quote-filter-overdue-follow-up')).toHaveAttribute('aria-pressed','false');
+    await expect(rows.first()).toBeVisible();await expect(page.getByTestId('quote-list-empty')).toHaveCount(0);
+    observations[view+'filteredReset']=await status.evaluate(el=>el===document.activeElement)?'PASSED':'OBSERVED';
+    await capture('FilterReset');
+   }else{
+    mark('offers-unsent-dialog');
+    const open=page.getByTestId('plan-follow-up-open');await expect(open).toBeVisible();await open.click();
+    const dialog=page.getByRole('dialog',{name:'Planera uppföljning',exact:true});await expect(dialog).toBeVisible();
+    const form=dialog.getByTestId('plan-follow-up-form');
+    await expect(form.locator('input[name="quote_id"]')).toHaveValue(fixture.followUpQuote.id);
+    await expect(form.locator('input[name="quote_version_id"]')).toHaveValue(fixture.followUpQuote.sentVersionId);
+    const note=dialog.getByTestId('plan-follow-up-note'),date=dialog.getByTestId('plan-follow-up-due-date');
+    await expect(note).toHaveValue('');await expect(date).toHaveValue('');
+    await expect(dialog.getByTestId('plan-follow-up-confirm')).toBeDisabled();
+    observations[view+'ordinaryState']='PASSED';await capture('Dialog');
+    const today=await date.getAttribute('min');if(!/^\d{4}-\d{2}-\d{2}$/.test(today||''))throw Error('Offer date boundary unavailable');
+    await date.fill(today);await note.fill('COMPARE UNSENT FOLLOW-UP NOTE');
+    await expect(dialog.getByTestId('plan-follow-up-confirm')).toBeEnabled();
+    await expect(note).toHaveValue('COMPARE UNSENT FOLLOW-UP NOTE');
+    observations[view+'unsentControls']='PASSED';await capture('UnsentDraft');
+    // Deliberately never submit. Pending/error/success/persistence remain
+    // UNVERIFIED; even an accidental POST would be aborted by the global guard.
+    await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);
+    observations[view+'focus']=await open.evaluate(el=>el===document.activeElement)?'PASSED':'OBSERVED';
+   }
+   observations[view+'mobileFit']=await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)?'PASSED':'OBSERVED';
+   if(blocked)throw Error('Offer read boundary refused');
+  }finally{if(context)await context.close();}
+ }
+ return {images,observations};
+}
+async function captureDocumentHours(browser,target){
+ if(!['document-owner-read','person-schedule-draft'].includes(target))throw Error('UNVERIFIED_DOCUMENT_HOURS_RECIPE');
+ const documentRead=target==='document-owner-read';
+ const fixture=JSON.parse(fs.readFileSync(path.join(process.cwd(),'tests/e2e/.auth/fixture.json'),'utf8'));
+ registry.uuid(fixture.adminA?.id);registry.uuid(fixture.tenantA?.id);
+ if(documentRead)registry.uuid(fixture.crm?.company?.id);
+ else{registry.uuid(fixture.adminUserManagement?.resourceProfileMembershipId);registry.uuid(fixture.workRole?.id);}
+ if(![fixture.adminA.email,fixture.adminA.password,fixture.tenantA.name].every(x=>typeof x==='string'&&x.length>0))throw Error('Document hours fixture unavailable');
+ const {expect}=require('@playwright/test');
+ const images={},observations=registry.observations();
+ for(const [view,viewport] of [['Desktop',registry.dimensions('Desktop')],['Mobile',registry.dimensions('Mobile')]]){
+  let context;let blocked=false,signedIn=false;
+  for(const key of ['emptyBellFreshness','emptyFocus','bellFreshness','bellFocus','lateReplies','lateCancellation','leaveHeldRead','filteredReset','emptyRetry'])observations[view+key]='NOT_APPLICABLE';
+  if(documentRead)observations[view+'unsentControls']='NOT_APPLICABLE';
+  try{
+   context=await browser.newContext({viewport,deviceScaleFactor:1,locale:'sv-SE',timezoneId:'Europe/Stockholm',reducedMotion:'reduce',serviceWorkers:'block',acceptDownloads:false});
+   context.setDefaultTimeout(20000);
+   await context.route('**/*',async route=>{
+    const request=route.request();
+    if(!offerRequestAllowed(request.url(),request.method(),signedIn)){blocked=true;await route.abort('blockedbyclient');}
+    else await route.continue();
+   });
+   await context.routeWebSocket('**/*',socket=>{blocked=true;socket.close();});
+   const page=await context.newPage();
+   mark('registered-login');await page.goto(origin+'/login',{waitUntil:'domcontentloaded'});
+   await page.waitForFunction(()=>Array.from(document.querySelectorAll('button')).some(el=>el.textContent.trim()==='Logga in'&&Object.keys(el).some(key=>key.startsWith('__react'))));
+   await page.getByLabel('E-post',{exact:true}).fill(fixture.adminA.email);
+   await page.getByLabel('Lösenord',{exact:true}).fill(fixture.adminA.password);
+   await page.getByRole('button',{name:'Logga in',exact:true}).click();
+   await page.waitForURL(u=>u.origin===origin&&u.pathname==='/dashboard');signedIn=true;
+   await page.goto(origin+registry.route(target,fixture),{waitUntil:'domcontentloaded'});
+   const tenant=page.getByTestId('tenant-context');await expect(tenant).toHaveText(fixture.tenantA.name);
+   observations[view+'tenantCue']=await tenant.isVisible()?'PASSED':'OBSERVED';
+   async function capture(state){
+    await page.evaluate(async()=>{await document.fonts.ready;});
+    if(blocked)throw Error('Document hours read boundary refused');
+    images['app'+view+state]=await page.screenshot({type:'png',animations:'disabled',fullPage:false});
+   }
+   if(documentRead){
+    mark('document-owner-read');
+    await expect(page.getByRole('heading',{name:'Dokument',exact:true,level:1})).toBeVisible();
+    await page.waitForFunction(()=>{const el=document.querySelector('[data-testid="upload-file-button"]');return el&&Object.keys(el).some(key=>key.startsWith('__react'));});
+    await page.getByTestId('upload-file-button').click();
+    const owner=page.getByTestId('file-index-upload-owner');
+    await expect(owner.locator('option[value="'+fixture.crm.company.id+'"]')).toHaveCount(1);
+    await expect(page.getByTestId('file-index-upload-submit')).toBeDisabled();
+    observations[view+'ordinaryState']='PASSED';await owner.scrollIntoViewIfNeeded();await capture('OwnerOptions');
+    // Natural validation failure from the exact already-covered malformed cursor.
+    // No fabricated backend reply or fault category; no file is picked or opened.
+    await page.goto(origin+'/files?cursor=malformed',{waitUntil:'domcontentloaded'});
+    await expect(page.getByTestId('file-index-error')).toBeVisible();
+    await page.waitForFunction(()=>{const el=document.querySelector('[data-testid="upload-file-button"]');return el&&Object.keys(el).some(key=>key.startsWith('__react'));});
+    await page.getByTestId('upload-file-button').click();
+    const retry=page.getByTestId('file-index-upload-options-retry');
+    await expect(retry).toHaveText('Läs in ägarlistorna igen');
+    await expect(page.getByRole('button',{name:'Försök igen',exact:true})).toHaveCount(1);
+    await expect(page.getByTestId('file-index-upload-options-error')).toBeVisible();
+    await expect(page.getByTestId('file-index-upload-submit')).toBeDisabled();
+    await expect(page.getByTestId('file-index-upload-empty-hint')).toHaveCount(0);
+    observations[view+'errorState']='PASSED';await retry.scrollIntoViewIfNeeded();await capture('ReadError');
+    const exactRead=request=>{
+     const u=new URL(request.url()),headers=request.headers();
+     return request.method()==='GET'&&u.origin===origin&&u.pathname==='/files'&&u.searchParams.get('cursor')==='malformed'&&headers.rsc==='1'&&!headers['next-router-prefetch'];
+    };
+    const completed=page.waitForResponse(response=>exactRead(response.request()));
+    // Keep an action/focus failure from leaving an unobserved rejection on close;
+    // the actual awaited promise still refuses if the GET does not settle.
+    void completed.catch(()=>{});
+    await retry.focus();await page.keyboard.press('Enter');
+    const response=await completed;if(!response.ok()||await response.finished())throw Error('Document owner read response unsettled');
+    await expect(retry).toHaveAttribute('aria-disabled','false');
+    await expect(page.getByTestId('file-index-upload-options-error')).toBeVisible();
+    await expect(page.getByTestId('file-index-upload-submit')).toBeDisabled();
+    observations[view+'focus']=await retry.evaluate(el=>el===document.activeElement)?'PASSED':'OBSERVED';
+    await capture('RepeatedFailure');
+    // Deliberately do not clear cursor: that changes the authority key/remounts.
+    // No recovery, pending, selected-File retention or owner success is claimed.
+   }else{
+    mark('schedule-local-draft');
+    const panel=page.locator('section[aria-labelledby="resource-schedule-heading"]');
+    await expect(panel.getByRole('heading',{name:'Arbetstid och kapacitet',exact:true})).toBeVisible();
+    await expect(panel.getByTestId('resource-profile-status')).toHaveText('Aktiv');
+    await expect(panel.locator('input[name="membershipId"]')).toHaveValue(fixture.adminUserManagement.resourceProfileMembershipId);
+    await expect(panel.locator('input[name="employmentPercentage"]')).toHaveValue('');
+    await expect(panel.getByTestId('resource-save-status')).toHaveCount(0);
+    await panel.scrollIntoViewIfNeeded();observations[view+'ordinaryState']='PASSED';await capture('Schedule');
+    const role=panel.getByTestId('resource-default-work-role');
+    await expect(role.locator('option[value="'+fixture.workRole.id+'"]')).toHaveCount(1);
+    await panel.locator('input[name="employmentPercentage"]').fill('90');
+    await role.selectOption(fixture.workRole.id);
+    await expect(panel.getByTestId('resource-unsaved-status')).toHaveText('Du har osparade ändringar.');
+    await expect(panel.getByTestId('resource-save-status')).toHaveCount(0);
+    await expect(panel.getByTestId('resource-save-error')).toHaveCount(0);
+    await expect(role).toHaveValue(fixture.workRole.id);
+    await expect(panel.locator('input[name="employmentPercentage"]')).toHaveValue('90');
+    observations[view+'unsentControls']='PASSED';await role.scrollIntoViewIfNeeded();await capture('UnsentDraft');
+    // No #240 retry selector and no submit, simulated pending, save or action.
+   }
+   observations[view+'mobileFit']=await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)?'PASSED':'OBSERVED';
+   if(blocked)throw Error('Document hours read boundary refused');
+  }finally{if(context)await context.close();}
+ }
+ return {images,observations};
+}
 module.exports = async function captureRegistered(browser) {
  const target = process.env.TARGET;
  const recipe = registry.get(target);
- if (!['personal-notifications','membership-resource','read-page'].includes(recipe.recipe)) throw Error('UNVERIFIED_UNSUPPORTED_READ_RECIPE');
+ if (!['personal-notifications','membership-resource','offerter-read','document-owner-read','person-schedule-draft','read-page'].includes(recipe.recipe)) throw Error('UNVERIFIED_UNSUPPORTED_READ_RECIPE');
+ if(recipe.recipe==='offerter-read')return captureOffers(browser,target);
+ if(['document-owner-read','person-schedule-draft'].includes(recipe.recipe))return captureDocumentHours(browser,target);
  const notification=recipe.recipe==='personal-notifications';
  const fixture = JSON.parse(fs.readFileSync(path.join(process.cwd(),'tests/e2e/.auth/fixture.json'),'utf8'));
  registry.uuid(fixture.adminA?.id); registry.uuid(fixture.tenantA?.id);
@@ -174,3 +374,4 @@ module.exports = async function captureRegistered(browser) {
  }
  return {images,observations};
 };
+module.exports.offerRequestAllowed=offerRequestAllowed;
