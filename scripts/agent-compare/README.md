@@ -63,6 +63,16 @@ Neither successful capture nor matching pixels establishes financial correctness
 
 Run offline contracts with `node --test scripts/agent-compare/*.test.cjs` using Node 22. No application, credentials or provider session is needed.
 
+## Offerter read recipes
+
+`offers` captures the actual seeded own-tenant `/quotes` index at desktop and phone sizes, its draft-plus-overdue filtered-empty state and keyboard `Rensa filter` recovery/focus. Filtered empty is **not** an empty database or a read failure. Real read-error/server retry, every status, finance and quote transitions remain UNVERIFIED. `FilterReset` image names describe the actual client-filter operation.
+
+`offer-follow-up` opens the actual `Planera uppföljning` dialog on the fixture's dedicated sent quote, verifies both hidden fixture identities, and captures the initial dialog and an unsent local due-date/note draft. Escape/focus is observed. It never submits or intercepts an action POST. All post-login POSTs remain blocked by the same global read-only boundary. Consequently pending/saving/error/success, persistence and the pending-specific behavior in #249 are **UNVERIFIED**. No mocked pending frame or fake successful response is produced.
+
+Both use the exact pinned Claude master **Jobb → Byte av alla armaturer → Offert → Offertinställningar** as their nearest genuine form/control reference. The master has neither a standalone Offerter index nor these follow-up/dialog/pending/filter states. The reference is controls-only; no state, workflow, money or tax parity is claimed. Historical financial examples rendered in the master are design material, not current tax guidance or validated product calculations. Actual images must be reviewed together and their different content/layout stated honestly.
+
+Registry targets, fixed routes, state fields, viewport/encryption/reader metadata and nearest-reference selection reside in protected-main reviewed code. No workflow, setup/fixture/dependency binding, service, permission, financial or product source is changed for these recipes. Existing four recipe digests and observation/envelope contracts remain unchanged; old packets retain their original format/readers. Real captures require ordinary exact-head protected-main registration, current setup equality, isolated app/Auth fixture and all existing closure checks. Source-only/offline tests do not establish browser capture, server correctness or end-user acceptance.
+
 ## Internal-only stack transport
 
 Docker 28 does not program published-port forwarding on an internal bridge. The pinned Supabase 2.115.0 fresh bootstrap nevertheless connects from the host to `127.0.0.1:54322`. Compare therefore binds its own two host listeners **before** invoking start: `127.0.0.1:54322` forwards only to the exact owned database at container port 5432, and `127.0.0.1:54321` only to the exact owned Kong gateway at port 8000. This repairs a source-level incompatibility; it does not establish the historical cause of any failed run.

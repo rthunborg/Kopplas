@@ -7,7 +7,7 @@ const admit=require('./admit.cjs');const vm=require('node:vm');
 const id='413c1994-11c1-4996-a962-716ead8a1111';const other='413c1994-11c1-4996-a962-716ead8a2222';
 const fixture={adminUserManagement:{resourceProfileMembershipId:id,deactivatedResourceProfileMembershipId:other}};
 test('only registered frozen bounded recipes and routes, no runtime URLs/args',()=>{
- assert.deepEqual(Object.keys(registry.targets),['crm','kalkyl','notifications','work-hours']);
+ assert.deepEqual(Object.keys(registry.targets),['crm','kalkyl','notifications','offers','offer-follow-up','work-hours']);
  for(const name of Object.keys(registry.targets))assert.ok(Object.isFrozen(registry.get(name)));
  for(const bad of ['__proto__','constructor','https://other.invalid','../crm',{},['crm'],null])assert.throws(()=>registry.get(bad));
  assert.equal(registry.route('notifications',fixture),'/notifications');
