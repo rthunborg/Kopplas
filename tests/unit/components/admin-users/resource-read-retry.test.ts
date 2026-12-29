@@ -20,7 +20,7 @@ function load(path: string): Record<string, unknown> {
     if (name === "@/features/admin-users/actions") return { lifecycleAdminUserAction: forbidden };
     if (name === "@/features/admin-users/action-state") return { ADMIN_USERS_INITIAL: {status:"idle"}, operationIdForAdminUsersSubmit: forbidden };
     if (name === "@/components/resources/PersonSchedulePanel") return {PersonSchedulePanel: () => React.createElement("p",null,"SCHEDULE")};
-    if (name === "@/components/ui/Button") { const {Button} = load("components/ui/Button.tsx") as {Button: import("react").ComponentType<Record<string,unknown>>}; return {Button:(props:Record<string,unknown>)=>{retry=props.onClick as ()=>void;return React.createElement(Button,props)}}; }
+    if (name === "@/components/ui/Button") { const {Button} = load("components/ui/Button.tsx") as {Button: import("react").ComponentType<Record<string,unknown>>}; return {Button:(props:Record<string,unknown>)=>{if (props.type === "button" && props.children === "Försök läsa arbetstid igen") retry=props.onClick as ()=>void;return React.createElement(Button,props)}}; }
     if (name === "@/components/ui/NavigationPendingHint") return load("components/ui/NavigationPendingHint.tsx");
     if (name === "./NavigationPendingHint.module.css") return {slot:"slot",pending:"pending"};
     return require(name);
