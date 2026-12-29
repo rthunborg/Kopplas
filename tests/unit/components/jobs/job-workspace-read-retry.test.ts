@@ -10,7 +10,7 @@ function mount(pending=false,throwRead=false){
  let reads=0;const effects:Array<()=>void>=[];
  const compiled={exports:{} as Record<string,unknown>};
  const code=ts.transpileModule(body,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
- new Function("require","module","exports","useRouter","useTransition","useRef","useEffect","PendingHint","control",code)(require,compiled,compiled.exports,()=>({refresh:()=>{reads++;if(throwRead)throw Error("inert read failure");}}),()=>[pending,(callback:()=>void)=>callback()],()=>({current:false}),(effect:()=>void)=>effects.push(effect),()=>null,"original-control");
+ new Function("require","module","exports","useRouter","useTransition","useRef","useEffect","PendingHint","control","useContext","ShellReadContext",code)(require,compiled,compiled.exports,()=>({refresh:()=>{reads++;if(throwRead)throw Error("inert read failure");}}),()=>[pending,(callback:()=>void)=>callback()],(initial:unknown)=>({current:initial}),(effect:()=>void)=>effects.push(effect),()=>null,"original-control",()=>null,null);
  const component=compiled.exports.JobWorkspaceRetry as (props:{children:string})=>import("react").ReactElement;
  const tree=component({children:"HÃ¤mta medlemmar igen"});
  const children=tree.props as {children:import("react").ReactElement[]};
@@ -31,7 +31,7 @@ test("synchronous read failure releases immediate lock without claiming a succes
 
 test("same-job native query is exact and unrelated routes fall back to Next",()=>{
  const start=source.indexOf("export function sameJobWorkspaceQuery(");
- const end=source.indexOf("/** URL selection",start);
+ const end=source.indexOf("export function shellTabDuringRead",start);
  const compiledModule={exports:{} as Record<string,unknown>};
  const code=ts.transpileModule(source.slice(start,end),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  new Function("module","exports",code)(compiledModule,compiledModule.exports);
@@ -41,4 +41,19 @@ test("same-job native query is exact and unrelated routes fall back to Next",()=
  assert.equal(read("one","/jobs/two","?tab=work-orders"),null);
  assert.equal(read("one","/jobs/one/child","?tab=work-orders"),null);
  assert.equal(read("one","/customers/one","?tab=work-orders"),null);
+});
+
+test("native tab visibility is active only during shell retry including Back and Forward",()=>{
+ const start=source.indexOf("export function shellTabDuringRead(");
+ const end=source.indexOf("const ShellReadContext",start);
+ const compiledTab={exports:{} as Record<string,unknown>};
+ const code=ts.transpileModule(source.slice(start,end),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+ new Function("module","exports",code)(compiledTab,compiledTab.exports);
+ const tab=compiledTab.exports.shellTabDuringRead as (next:string|null,native:string|null,reads:number)=>string|null;
+ assert.equal(tab("overview","?tab=events&workOrder=A&returnTo=kept",0),"overview");
+ assert.equal(tab("overview","?tab=events&workOrder=A&returnTo=kept",1),"events");
+ assert.equal(tab("work-orders","?tab=overview&workOrder=A",1),"overview");
+ assert.equal(tab("overview","?tab=work-orders&workOrder=A",1),"work-orders");
+ assert.equal(tab("overview","?tab=events",0),"overview");
+ assert.equal(tab("overview",null,1),"overview");
 });
