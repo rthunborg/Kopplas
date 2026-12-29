@@ -111,21 +111,7 @@ jobs:
         working-directory: candidate
         id: stack
         timeout-minutes: 12
-        run: |
-          test ! -e supabase/.temp/project-ref
-          docker info >/dev/null
-          test -z "$(docker ps -aq --filter name=supabase_)"
-          test -z "$(docker volume ls -q --filter name=supabase_)"
-          network=$(docker network create --internal --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 "agent-compare-$GITHUB_RUN_ID")
-          echo "network=$network" >> "$GITHUB_OUTPUT"
-          supabase start --network-id "$network" > "$RUNNER_TEMP/stack.log" 2>&1
-          docker network inspect "$network" | jq -e '.[0].Containers | length > 0' >/dev/null
-          echo "Checking Supabase published ports"
-          docker inspect $(docker ps -q --filter name=supabase_) | jq -e '
-            [.[].NetworkSettings.Ports[][]? | .HostIp] |
-            length > 0 and all(. == "127.0.0.1" or . == "::1")'
-          echo "Checking exact ledger and seed"
-          node scripts/verify/check-local-supabase-reset.mjs
+        run: node ../packet/scripts/agent-compare/stack.cjs start
       - name: Render paired synthetic views once
         if: steps.recipe.outputs.visual == 'true'
         timeout-minutes: 14
@@ -156,19 +142,12 @@ jobs:
         working-directory: candidate
         run: node scripts/ci/browser-runtime.mjs stop
       - name: Stop isolated stack and verify cleanup
-        if: always() && steps.stack.outputs.network != ''
+        if: always() && steps.stack.outputs.owner != ''
         timeout-minutes: 3
         working-directory: candidate
-        env:
-          NET: ${{ steps.stack.outputs.network }}
         run: |
           rc=0
-          supabase stop --no-backup --network-id "$NET" > "$RUNNER_TEMP/stop.log" 2>&1 || rc=$?
-          rm -f "$RUNNER_TEMP/stack.log" "$RUNNER_TEMP/stop.log"
-          if docker network inspect "$NET" >/dev/null 2>&1; then docker network rm "$NET"; fi
-          test -z "$(docker ps -aq --filter name=supabase_)"
-          test -z "$(docker volume ls -q --filter name=supabase_)"
-          docker info >/dev/null
+          node ../packet/scripts/agent-compare/stack.cjs stop || rc=$?
           test ! -e tests/e2e/.auth/fixture.json
           test ! -e "$RUNNER_TEMP/compare-read-control.json"
           test ! -e "$RUNNER_TEMP/compare-read-hit.json"

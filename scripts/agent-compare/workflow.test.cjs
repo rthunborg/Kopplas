@@ -61,5 +61,6 @@ test('registry dispatch and nonvisual skip precede candidate code and expensive 
  assert.ok(workflow.lastIndexOf("if: steps.recipe.outputs.visual == 'true'",candidate)>workflow.indexOf('admit.cjs'));
  for(const name of ['Verify source and canonical reference before install','Install frozen dependencies and verify Playwright','Start pinned loopback browser','Provision empty synthetic stack','Render paired synthetic views once'])assert.ok(workflow.includes(name+"\n        if: steps.recipe.outputs.visual == 'true'"));
  assert.ok(workflow.indexOf('bind.cjs')<workflow.indexOf('pnpm install'));
- assert.ok(workflow.includes('docker network create --internal'));
+ assert.match(file('stack.cjs'), /'network',\s*'create',\s*'--internal'/);
+ assert.ok(workflow.includes('stack.cjs start'));assert.ok(workflow.includes('stack.cjs stop'));
 });
