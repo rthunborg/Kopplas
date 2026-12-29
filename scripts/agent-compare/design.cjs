@@ -80,6 +80,14 @@ module.exports = async function captureDesign(browser) {
         await page.getByText('PRJ-2026-0184',{exact:true}).waitFor({state:'visible'});
         await page.getByRole('button',{name:'Offert',exact:true}).click();
         await page.getByText('Offertinställningar',{exact:true}).waitFor({state:'visible'});
+      } else if (recipe.reference === 'nearest-document-upload') {
+        await page.getByRole('button',{name:'Jobb',exact:true}).click({timeout:45000});
+        await page.getByPlaceholder('Sök jobb, kund eller anläggning',{exact:true}).waitFor({state:'visible'});
+        await page.getByRole('row',{name:/Byte av alla armaturer Skanska Sverige AB/}).click();
+        await page.getByText('PRJ-2026-0184',{exact:true}).waitFor({state:'visible'});
+        await page.getByRole('button',{name:'Dokumentering',exact:true}).click();
+        await page.getByRole('button',{name:'Foton och dokumentation',exact:true}).click();
+        await page.getByText('Släpp filer här',{exact:true}).waitFor({state:'visible'});
       } else throw Error('Unsupported canonical recipe');
       await page.evaluate(async()=>{await document.fonts.ready;});
       if (!await page.evaluate(()=>document.fonts.check('14px Inter')) || errors.length || refused.length) throw Error('Nearest reference refused');
@@ -87,6 +95,7 @@ module.exports = async function captureDesign(browser) {
       for (const [view,size] of [['Desktop',registry.dimensions('Desktop')],['Mobile',registry.dimensions('Mobile')]]) {
         await page.setViewportSize(size);
         if (target === 'notifications') await page.getByText('P\u00e5minnelser',{exact:true}).first().scrollIntoViewIfNeeded();
+        else if(recipe.reference==='nearest-document-upload')await page.getByText('Släpp filer här',{exact:true}).scrollIntoViewIfNeeded();
         else if(recipe.reference==='nearest-offer-controls')await page.getByText('Offertinställningar',{exact:true}).scrollIntoViewIfNeeded();
         else await page.getByRole('dialog',{name:'Bjud in anv\u00e4ndare',exact:true}).scrollIntoViewIfNeeded();
         result['design'+view+'Nearest'] = await page.screenshot({type:'png',fullPage:false,animations:'disabled'});

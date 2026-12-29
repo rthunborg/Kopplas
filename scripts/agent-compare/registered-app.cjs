@@ -100,11 +100,116 @@ async function captureOffers(browser,target){
  }
  return {images,observations};
 }
+async function captureDocumentHours(browser,target){
+ if(!['document-owner-read','person-schedule-draft'].includes(target))throw Error('UNVERIFIED_DOCUMENT_HOURS_RECIPE');
+ const documentRead=target==='document-owner-read';
+ const fixture=JSON.parse(fs.readFileSync(path.join(process.cwd(),'tests/e2e/.auth/fixture.json'),'utf8'));
+ registry.uuid(fixture.adminA?.id);registry.uuid(fixture.tenantA?.id);
+ if(documentRead)registry.uuid(fixture.crm?.company?.id);
+ else{registry.uuid(fixture.adminUserManagement?.resourceProfileMembershipId);registry.uuid(fixture.workRole?.id);}
+ if(![fixture.adminA.email,fixture.adminA.password,fixture.tenantA.name].every(x=>typeof x==='string'&&x.length>0))throw Error('Document hours fixture unavailable');
+ const {expect}=require('@playwright/test');
+ const images={},observations=registry.observations();
+ for(const [view,viewport] of [['Desktop',registry.dimensions('Desktop')],['Mobile',registry.dimensions('Mobile')]]){
+  let context;let blocked=false,signedIn=false;
+  for(const key of ['emptyBellFreshness','emptyFocus','bellFreshness','bellFocus','lateReplies','lateCancellation','leaveHeldRead','filteredReset','emptyRetry'])observations[view+key]='NOT_APPLICABLE';
+  if(documentRead)observations[view+'unsentControls']='NOT_APPLICABLE';
+  try{
+   context=await browser.newContext({viewport,deviceScaleFactor:1,locale:'sv-SE',timezoneId:'Europe/Stockholm',reducedMotion:'reduce',serviceWorkers:'block',acceptDownloads:false});
+   context.setDefaultTimeout(20000);
+   await context.route('**/*',async route=>{
+    const request=route.request();
+    if(!offerRequestAllowed(request.url(),request.method(),signedIn)){blocked=true;await route.abort('blockedbyclient');}
+    else await route.continue();
+   });
+   await context.routeWebSocket('**/*',socket=>{blocked=true;socket.close();});
+   const page=await context.newPage();
+   mark('registered-login');await page.goto(origin+'/login',{waitUntil:'domcontentloaded'});
+   await page.waitForFunction(()=>Array.from(document.querySelectorAll('button')).some(el=>el.textContent.trim()==='Logga in'&&Object.keys(el).some(key=>key.startsWith('__react'))));
+   await page.getByLabel('E-post',{exact:true}).fill(fixture.adminA.email);
+   await page.getByLabel('Lösenord',{exact:true}).fill(fixture.adminA.password);
+   await page.getByRole('button',{name:'Logga in',exact:true}).click();
+   await page.waitForURL(u=>u.origin===origin&&u.pathname==='/dashboard');signedIn=true;
+   await page.goto(origin+registry.route(target,fixture),{waitUntil:'domcontentloaded'});
+   const tenant=page.getByTestId('tenant-context');await expect(tenant).toHaveText(fixture.tenantA.name);
+   observations[view+'tenantCue']=await tenant.isVisible()?'PASSED':'OBSERVED';
+   async function capture(state){
+    await page.evaluate(async()=>{await document.fonts.ready;});
+    if(blocked)throw Error('Document hours read boundary refused');
+    images['app'+view+state]=await page.screenshot({type:'png',animations:'disabled',fullPage:false});
+   }
+   if(documentRead){
+    mark('document-owner-read');
+    await expect(page.getByRole('heading',{name:'Dokument',exact:true,level:1})).toBeVisible();
+    await page.waitForFunction(()=>{const el=document.querySelector('[data-testid="upload-file-button"]');return el&&Object.keys(el).some(key=>key.startsWith('__react'));});
+    await page.getByTestId('upload-file-button').click();
+    const owner=page.getByTestId('file-index-upload-owner');
+    await expect(owner.locator('option[value="'+fixture.crm.company.id+'"]')).toHaveCount(1);
+    await expect(page.getByTestId('file-index-upload-submit')).toBeDisabled();
+    observations[view+'ordinaryState']='PASSED';await owner.scrollIntoViewIfNeeded();await capture('OwnerOptions');
+    // Natural validation failure from the exact already-covered malformed cursor.
+    // No fabricated backend reply or fault category; no file is picked or opened.
+    await page.goto(origin+'/files?cursor=malformed',{waitUntil:'domcontentloaded'});
+    await expect(page.getByTestId('file-index-error')).toBeVisible();
+    await page.waitForFunction(()=>{const el=document.querySelector('[data-testid="upload-file-button"]');return el&&Object.keys(el).some(key=>key.startsWith('__react'));});
+    await page.getByTestId('upload-file-button').click();
+    const retry=page.getByTestId('file-index-upload-options-retry');
+    await expect(retry).toHaveText('Läs in ägarlistorna igen');
+    await expect(page.getByRole('button',{name:'Försök igen',exact:true})).toHaveCount(1);
+    await expect(page.getByTestId('file-index-upload-options-error')).toBeVisible();
+    await expect(page.getByTestId('file-index-upload-submit')).toBeDisabled();
+    await expect(page.getByTestId('file-index-upload-empty-hint')).toHaveCount(0);
+    observations[view+'errorState']='PASSED';await retry.scrollIntoViewIfNeeded();await capture('ReadError');
+    const exactRead=request=>{
+     const u=new URL(request.url()),headers=request.headers();
+     return request.method()==='GET'&&u.origin===origin&&u.pathname==='/files'&&u.searchParams.get('cursor')==='malformed'&&headers.rsc==='1'&&!headers['next-router-prefetch'];
+    };
+    const completed=page.waitForResponse(response=>exactRead(response.request()));
+    // Keep an action/focus failure from leaving an unobserved rejection on close;
+    // the actual awaited promise still refuses if the GET does not settle.
+    void completed.catch(()=>{});
+    await retry.focus();await page.keyboard.press('Enter');
+    const response=await completed;if(!response.ok()||await response.finished())throw Error('Document owner read response unsettled');
+    await expect(retry).toHaveAttribute('aria-disabled','false');
+    await expect(page.getByTestId('file-index-upload-options-error')).toBeVisible();
+    await expect(page.getByTestId('file-index-upload-submit')).toBeDisabled();
+    observations[view+'focus']=await retry.evaluate(el=>el===document.activeElement)?'PASSED':'OBSERVED';
+    await capture('RepeatedFailure');
+    // Deliberately do not clear cursor: that changes the authority key/remounts.
+    // No recovery, pending, selected-File retention or owner success is claimed.
+   }else{
+    mark('schedule-local-draft');
+    const panel=page.locator('section[aria-labelledby="resource-schedule-heading"]');
+    await expect(panel.getByRole('heading',{name:'Arbetstid och kapacitet',exact:true})).toBeVisible();
+    await expect(panel.getByTestId('resource-profile-status')).toHaveText('Aktiv');
+    await expect(panel.locator('input[name="membershipId"]')).toHaveValue(fixture.adminUserManagement.resourceProfileMembershipId);
+    await expect(panel.locator('input[name="employmentPercentage"]')).toHaveValue('');
+    await expect(panel.getByTestId('resource-save-status')).toHaveCount(0);
+    await panel.scrollIntoViewIfNeeded();observations[view+'ordinaryState']='PASSED';await capture('Schedule');
+    const role=panel.getByTestId('resource-default-work-role');
+    await expect(role.locator('option[value="'+fixture.workRole.id+'"]')).toHaveCount(1);
+    await panel.locator('input[name="employmentPercentage"]').fill('90');
+    await role.selectOption(fixture.workRole.id);
+    await expect(panel.getByTestId('resource-unsaved-status')).toHaveText('Du har osparade ändringar.');
+    await expect(panel.getByTestId('resource-save-status')).toHaveCount(0);
+    await expect(panel.getByTestId('resource-save-error')).toHaveCount(0);
+    await expect(role).toHaveValue(fixture.workRole.id);
+    await expect(panel.locator('input[name="employmentPercentage"]')).toHaveValue('90');
+    observations[view+'unsentControls']='PASSED';await role.scrollIntoViewIfNeeded();await capture('UnsentDraft');
+    // No #240 retry selector and no submit, simulated pending, save or action.
+   }
+   observations[view+'mobileFit']=await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)?'PASSED':'OBSERVED';
+   if(blocked)throw Error('Document hours read boundary refused');
+  }finally{if(context)await context.close();}
+ }
+ return {images,observations};
+}
 module.exports = async function captureRegistered(browser) {
  const target = process.env.TARGET;
  const recipe = registry.get(target);
- if (!['personal-notifications','membership-resource','offerter-read','read-page'].includes(recipe.recipe)) throw Error('UNVERIFIED_UNSUPPORTED_READ_RECIPE');
+ if (!['personal-notifications','membership-resource','offerter-read','document-owner-read','person-schedule-draft','read-page'].includes(recipe.recipe)) throw Error('UNVERIFIED_UNSUPPORTED_READ_RECIPE');
  if(recipe.recipe==='offerter-read')return captureOffers(browser,target);
+ if(['document-owner-read','person-schedule-draft'].includes(recipe.recipe))return captureDocumentHours(browser,target);
  const notification=recipe.recipe==='personal-notifications';
  const fixture = JSON.parse(fs.readFileSync(path.join(process.cwd(),'tests/e2e/.auth/fixture.json'),'utf8'));
  registry.uuid(fixture.adminA?.id); registry.uuid(fixture.tenantA?.id);
