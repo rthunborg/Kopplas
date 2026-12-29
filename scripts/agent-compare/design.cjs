@@ -66,6 +66,7 @@ module.exports = async function captureDesign(browser) {
     if (!['legacy-crm','legacy-kalkyl'].includes(recipe.recipe)) {
       require('./phase.cjs')('design-nearest');
       const target = process.env.TARGET;
+      const photoUpload = () => page.getByText('Bilder, PDF och mätfiler · läggs på anläggningen',{exact:true}).locator('..').getByText('Släpp filer här',{exact:true});
       if (recipe.reference === 'nearest-only') {
         await page.getByRole('button', {name:'\u00d6versikt',exact:true}).click();
         await page.getByText('3 kr\u00e4ver \u00e5tg\u00e4rd idag',{exact:true}).waitFor({state:'visible'});
@@ -86,8 +87,8 @@ module.exports = async function captureDesign(browser) {
         await page.getByRole('row',{name:/Byte av alla armaturer Skanska Sverige AB/}).click();
         await page.getByText('PRJ-2026-0184',{exact:true}).waitFor({state:'visible'});
         await page.getByRole('button',{name:'Dokumentering',exact:true}).click();
-        await page.getByRole('button',{name:'Foton och dokumentation',exact:true}).click();
-        await page.getByText('Släpp filer här',{exact:true}).waitFor({state:'visible'});
+        await page.getByRole('tab',{name:'Foton och dokumentation 3',exact:true}).click();
+        await photoUpload().waitFor({state:'visible'});
       } else throw Error('Unsupported canonical recipe');
       await page.evaluate(async()=>{await document.fonts.ready;});
       if (!await page.evaluate(()=>document.fonts.check('14px Inter')) || errors.length || refused.length) throw Error('Nearest reference refused');
@@ -95,7 +96,7 @@ module.exports = async function captureDesign(browser) {
       for (const [view,size] of [['Desktop',registry.dimensions('Desktop')],['Mobile',registry.dimensions('Mobile')]]) {
         await page.setViewportSize(size);
         if (target === 'notifications') await page.getByText('P\u00e5minnelser',{exact:true}).first().scrollIntoViewIfNeeded();
-        else if(recipe.reference==='nearest-document-upload')await page.getByText('Släpp filer här',{exact:true}).scrollIntoViewIfNeeded();
+        else if(recipe.reference==='nearest-document-upload')await photoUpload().scrollIntoViewIfNeeded();
         else if(recipe.reference==='nearest-offer-controls')await page.getByText('Offertinställningar',{exact:true}).scrollIntoViewIfNeeded();
         else await page.getByRole('dialog',{name:'Bjud in anv\u00e4ndare',exact:true}).scrollIntoViewIfNeeded();
         result['design'+view+'Nearest'] = await page.screenshot({type:'png',fullPage:false,animations:'disabled'});
