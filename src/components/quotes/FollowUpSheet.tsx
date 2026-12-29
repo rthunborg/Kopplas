@@ -133,6 +133,7 @@ export function FollowUpSheet({
             <textarea
               name="outcome"
               data-testid="complete-follow-up-outcome"
+              readOnly={pending}
               rows={2}
               value={outcome}
               onChange={(e) => setOutcome(e.target.value)}

@@ -140,6 +140,7 @@ export function PlanFollowUpButton({
               type="date"
               name="due_date"
               data-testid="plan-follow-up-due-date"
+              readOnly={pending}
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
               min={minDate}
@@ -153,6 +154,7 @@ export function PlanFollowUpButton({
             <textarea
               name="note"
               data-testid="plan-follow-up-note"
+              readOnly={pending}
               rows={2}
               value={note}
               onChange={(e) => setNote(e.target.value)}

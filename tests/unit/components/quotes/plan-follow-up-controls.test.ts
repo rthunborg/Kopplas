@@ -26,7 +26,9 @@ test("planning draft note survives returned action errors and remains editable f
   assert.match(note, /name="note"/);
   assert.match(note, /value=\{note\}/);
   assert.match(note, /onChange=\{\(e\) => setNote\(e\.target\.value\)\}/);
-  assert.doesNotMatch(note, /\b(?:disabled|readOnly|defaultValue)\b/);
+  assert.doesNotMatch(note, /\b(?:disabled|defaultValue)\b/);
+  assert.match(note, /readOnly=\{pending\}/);
+  assert.equal((note.match(/readOnly/g) ?? []).length, 1);
   assert.doesNotMatch(note, /state\./);
   // Only edits and explicit close may change the note; no submit/effect/error reset.
   assert.equal((source.match(/setNote\(/g) ?? []).length, 2);
@@ -52,6 +54,24 @@ test("planning retains native action, due-date gating and server-derived success
   assert.match(due, /name="due_date"/);
   assert.match(due, /value=\{dueDate\}/);
   assert.match(due, /min=\{minDate\}/);
+  assert.match(due, /readOnly=\{pending\}/);
+  assert.equal((due.match(/readOnly/g) ?? []).length, 1);
+  assert.doesNotMatch(due, /\b(?:disabled|defaultValue)\b/);
   assert.match(source, /name="quote_id" value=\{quoteId\}/);
   assert.match(source, /name="quote_version_id" value=\{quoteVersionId\}/);
+});
+
+test("completion outcome freezes only during pending and retains controlled retry values", () => {
+  const completion = readFileSync(path.join(process.cwd(), "src/components/quotes/FollowUpSheet.tsx"), "utf8");
+  const outcome = completion.match(/<textarea\b[\s\S]*?data-testid="complete-follow-up-outcome"[\s\S]*?\/>/);
+  assert.ok(outcome);
+  assert.match(outcome[0], /name="outcome"/);
+  assert.match(outcome[0], /value=\{outcome\}/);
+  assert.match(outcome[0], /onChange=\{\(e\) => setOutcome\(e\.target\.value\)\}/);
+  assert.match(outcome[0], /readOnly=\{pending\}/);
+  assert.equal((outcome[0].match(/readOnly/g) ?? []).length, 1);
+  assert.doesNotMatch(outcome[0], /\b(?:disabled|defaultValue)\b|state\./);
+  assert.equal((completion.match(/setOutcome\(/g) ?? []).length, 2);
+  assert.match(completion, /action=\{formAction\}/);
+  assert.match(completion, /onClose=\{closeDialog\} busy=\{pending\}/);
 });
