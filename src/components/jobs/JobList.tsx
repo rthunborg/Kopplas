@@ -62,6 +62,17 @@ export function JobFiltersProvider({ children }: { readonly children: ReactNode 
   return <JobFilters.Provider value={{ filters, change }}>{children}</JobFilters.Provider>;
 }
 
+/** Hard departure is only safe when no in-memory selection or draft can be lost. */
+export function canEscapePendingJobRead(input: {
+  reading: boolean; selectedJobId?: string; filtered: boolean; touched: boolean;
+  showCreate: boolean; createMode: "simple" | "card"; mutationPending: boolean;
+  actionStatus: string; hasActionValues: boolean; formValues: readonly string[] | null;
+}): boolean {
+  return input.reading && !input.selectedJobId && !input.filtered && !input.touched
+    && !input.mutationPending && input.actionStatus === "idle" && !input.hasActionValues
+    && input.createMode === "simple" && (!input.showCreate || (input.formValues !== null && input.formValues.every(value => value === "")));
+}
+
 const actionClass = "inline-flex min-h-control-lg items-center rounded-full bg-ink px-4 py-1 text-ds-13 lg:min-h-control-md font-medium text-white hover:bg-n-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink";
 
 export function JobList({
@@ -95,12 +106,25 @@ export function JobList({
 }) {
   const router = useRouter();
   const [readRetryPending, startReadRetry] = useTransition();
+  const readRetryActive = useRef(false);
+  useEffect(() => { if (!readRetryPending) readRetryActive.current = false; }, [readRetryPending]);
+  function retryRead() {
+    if (readRetryPending || readRetryActive.current) return;
+    readRetryActive.current = true;
+    startReadRetry(() => router.refresh());
+  }
+  const optionsRecovery = <span className="inline-flex items-center align-middle">
+    <button type="button" className="min-h-control-lg px-2 underline" aria-disabled={readRetryPending} onClick={retryRead}>Försök läsa jobbval igen</button>
+    <PendingHint pending={readRetryPending} label="Läser jobbval…" />
+  </span>;
   const selection = useContext(JobFilters);
   if (!selection) throw new Error("Missing Jobs filter provider");
   const { filters, change } = selection;
   const { customer: customerFilter, status: statusFilter, date: plannedDateFilter, quote: sourceQuoteFilter, search } = filters;
   const [showCreate, setShowCreate] = useState(initialCreate);
   const tableRegion = useRef<HTMLDivElement>(null);
+  const simpleForm = useRef<HTMLFormElement>(null);
+  const createTouched = useRef(false);
   useEffect(() => {
     const table = tableRegion.current;
     const current = table?.querySelector('[aria-current="page"]')?.closest("tr");
@@ -210,21 +234,23 @@ export function JobList({
         <div className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">
           <span role="alert" data-testid="job-list-error">{loadError}</span>{" "}
           <span className="inline-flex items-center align-middle">
-            <button type="button" className="min-h-control-lg px-2 underline" aria-disabled={readRetryPending} onClick={() => { if (!readRetryPending) startReadRetry(() => router.refresh()); }}>Försök läsa jobb igen</button>
+            <button type="button" className="min-h-control-lg px-2 underline" aria-disabled={readRetryPending} onClick={retryRead}>Försök läsa jobb igen</button>
             <PendingHint pending={readRetryPending} label="Läser jobb…" />
           </span>
         </div>
       )}
 
-      {canCreate && showCreate && <div className="flex min-w-0 flex-col gap-4">
+      {canCreate && showCreate && <div className="flex min-w-0 flex-col gap-4" onInputCapture={() => { createTouched.current = true; }} onChangeCapture={() => { createTouched.current = true; }}>
         {cardOptions && <div role="group" aria-label="Välj jobbformulär" className="flex flex-wrap gap-2">
-          <button type="button" aria-pressed={createMode === "card"} onClick={() => setCreateMode("card")} className="min-h-11 rounded-md border border-zinc-300 px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink">Visa planeringskort</button>
+          <button type="button" aria-pressed={createMode === "card"} onClick={() => { createTouched.current = true; setCreateMode("card"); }} className="min-h-11 rounded-md border border-zinc-300 px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink">Visa planeringskort</button>
           <button type="button" aria-pressed={createMode === "simple"} onClick={() => setCreateMode("simple")} className="min-h-11 rounded-md border border-zinc-300 px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink">Skapa enkelt jobb</button>
         </div>}
-        {cardOptions && createMode === "card" && <JobCardForm options={cardOptions} />}
+        {cardOptions && createMode === "card" && <JobCardForm options={cardOptions} optionsRecovery={optionsRecovery} />}
         {createMode === "simple" && <div>
         <form
           action={formAction}
+          ref={simpleForm}
+          onSubmitCapture={() => { createTouched.current = true; }}
           data-testid="new-job-form"
           className="flex max-w-xl flex-col gap-4 rounded-lg border border-zinc-200 bg-white p-4"
           noValidate
@@ -241,7 +267,7 @@ export function JobList({
               data-testid="new-job-options-error"
               className="text-sm text-red-800"
             >
-              Kunderna kunde inte läsas — försök igen om en stund.
+              Kunderna kunde inte läsas.
             </p>
           ) : customerOptions.length === 0 ? (
             <p className="text-sm text-zinc-600">
@@ -259,6 +285,7 @@ export function JobList({
               ]}
             />
           )}
+          {optionsLoadError && optionsRecovery}
           <TextField name="title" label="Titel" defaultValue={v("title", "")} />
           <TextField
             name="planned_start_date"
@@ -382,6 +409,24 @@ export function JobList({
                   className={`relative hover:bg-active [&_td]:px-4 [&_td]:py-3 ${row.id === selectedJobId ? "bg-n-200" : ""}`}>
                   <td className="max-w-72 break-words text-text-primary">
                     <Link href={`/jobs/${row.id}${explicitMine ? "?view=mine" : ""}`} prefetch={false}
+                      onNavigate={(event) => {
+                        if (!readRetryPending && !readRetryActive.current) return;
+                        const formValues = simpleForm.current ? Array.from(simpleForm.current.elements).flatMap(element =>
+                          element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement
+                            ? element.name.startsWith("$ACTION_") ? [] : [element.value] : []) : null;
+                        if (!canEscapePendingJobRead({ reading: readRetryPending || readRetryActive.current, selectedJobId,
+                          filtered: Object.values(filters).some(Boolean), touched: createTouched.current, showCreate, createMode,
+                          mutationPending: pending, actionStatus: state.status, hasActionValues: Object.keys(state.values).length > 0, formValues })) return;
+                        const live = new URLSearchParams(window.location.search);
+                        if (window.location.pathname !== "/jobs" || [...live.keys()].some(key => key !== "view" && key !== "create")
+                          || (live.has("view") && live.get("view") !== "mine") || live.has("view") !== explicitMine
+                          || (live.has("create") && live.get("create") !== "1")
+                          || live.getAll("view").length > 1 || live.getAll("create").length > 1) return;
+                        // Next invokes onNavigate only after ordinary click cancellation/modifier checks.
+                        // Pristine only: edited forms/filters keep native SPA and its in-memory state.
+                        event.preventDefault();
+                        window.location.assign(`/jobs/${row.id}${explicitMine ? "?view=mine" : ""}`);
+                      }}
                       data-testid="job-row" aria-label={row.title ?? row.customerDisplayName ?? "Jobb"} aria-current={row.id === selectedJobId ? "page" : undefined}
                       className="after:absolute after:inset-0 aria-[current=page]:font-medium aria-[current=page]:after:border-l-2 aria-[current=page]:after:border-signal focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ink">
                       {row.title ?? row.customerDisplayName ?? "Jobb"}
