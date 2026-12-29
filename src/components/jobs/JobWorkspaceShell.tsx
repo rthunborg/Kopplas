@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { NavigationPendingHint } from "@/components/ui/NavigationPendingHint";
-import {useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode} from "react";
+import { NavigationPendingHint, PendingHint } from "@/components/ui/NavigationPendingHint";
+import {useCallback, useSyncExternalStore, useEffect, useTransition, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode} from "react";
 import {useRouter, useSearchParams} from "next/navigation";
 import {jobWorkspaceHref, selectJobWorkspaceTab, type JobWorkspaceTab, type JobWorkspaceTabDescriptor} from "@/features/jobs/job-workspace-domain";
 import {JOB_STATUS_LABELS, type JobStatus} from "@/features/jobs/types";
@@ -25,6 +25,11 @@ function assignmentText(value: AssignmentLabel): string {
   return value.state === "named" ? value.label! : value.state === "unassigned" ? "Ingen tilldelad"
     : value.state === "unavailable" ? "Uppgiften kunde inte hämtas" : "Tilldelad – namn inte tillgängligt";
 }
+/** Only this mounted job may use synchronous native query state. */
+export function sameJobWorkspaceQuery(jobId: string, pathname: string, query: string): string | null {
+  return pathname === `/jobs/${encodeURIComponent(jobId)}` ? query : null;
+}
+
 /** URL selection changes visibility only: authorized panel islands keep their unsent state. */
 export function JobWorkspaceShell({header, tabs, panels, actions, canBook, directory, calculation, calculationHelp, quoteHref, sourceUnavailable, fullWorkspace}: {
   fullWorkspace: boolean;
@@ -36,7 +41,18 @@ export function JobWorkspaceShell({header, tabs, panels, actions, canBook, direc
   header: JobWorkspaceHeader; tabs: readonly JobWorkspaceTabDescriptor[];
   panels: Partial<Record<JobWorkspaceTab, ReactNode>>; actions?: ReactNode; canBook: boolean;
 }) {
-  const search = useSearchParams();
+  const nextSearch = useSearchParams();
+  const queryListeners = useRef(new Set<() => void>());
+  const subscribeQuery = useCallback((listener: () => void) => {
+    const listeners = queryListeners.current;
+    listeners.add(listener);
+    window.addEventListener("popstate", listener);
+    return () => { listeners.delete(listener); window.removeEventListener("popstate", listener); };
+  }, []);
+  const querySnapshot = useCallback(() => sameJobWorkspaceQuery(header.id, window.location.pathname, window.location.search), [header.id]);
+  const nativeQuery = useSyncExternalStore(subscribeQuery, querySnapshot, () => null);
+  const search = nativeQuery === null ? nextSearch : new URLSearchParams(nativeQuery);
+  function notifyQuery() { for (const listener of queryListeners.current) listener(); }
   const calculationGuide = useRef<HTMLAnchorElement>(null);
   const showGuide = fullWorkspace && !calculation && !sourceUnavailable && calculationHelp !== null;
   const workspaceRef = useRef<HTMLElement>(null);
@@ -125,6 +141,7 @@ export function JobWorkspaceShell({header, tabs, panels, actions, canBook, direc
   const priority = tabs.slice(0, 3).map(tab => tab.id);
   function choose(id: JobWorkspaceTab) {
     window.history.pushState(null, "", jobWorkspaceHref({jobId: header.id, tab: id, query: new URLSearchParams(window.location.search)}));
+    notifyQuery();
   }
   function chooseStage(id: "overview" | "calculation") {
     setFeedback(null);
@@ -133,6 +150,7 @@ export function JobWorkspaceShell({header, tabs, panels, actions, canBook, direc
       const url = new URL(window.location.href);
       url.searchParams.set("tab", "calculation");
       window.history.pushState(null, "", url);
+      notifyQuery();
     }
     workspaceRef.current?.scrollIntoView({block: "start"});
   }
@@ -260,5 +278,19 @@ export function JobWorkspaceShell({header, tabs, panels, actions, canBook, direc
 /** Refresh the current URL without unloading another mounted panel's draft. */
 export function JobWorkspaceRetry({children}: {children: ReactNode}) {
   const router = useRouter();
-  return <button type="button" onClick={() => router.refresh()} className={`${control} text-text-secondary underline`}>{children}</button>;
+  const [pending, startRead] = useTransition();
+  const inFlight = useRef(false);
+  useEffect(() => { if (!pending) inFlight.current = false; }, [pending]);
+  function retry() {
+    if (pending || inFlight.current) return;
+    inFlight.current = true;
+    startRead(() => {
+      try { router.refresh(); }
+      catch { inFlight.current = false; /* The existing read error remains authoritative. */ }
+    });
+  }
+  return <span className="inline-flex items-center align-middle">
+    <button type="button" aria-disabled={pending} onClick={retry} className={`${control} text-text-secondary underline`}>{children}</button>
+    <span className="inline-flex h-4 w-5 shrink-0 items-center">{pending && <PendingHint pending label="Hämtar aktuella uppgifter…" />}</span>
+  </span>;
 }
