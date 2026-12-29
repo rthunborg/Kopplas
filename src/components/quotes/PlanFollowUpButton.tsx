@@ -134,7 +134,7 @@ export function PlanFollowUpButton({
             </p>
           )}
 
-          <label className="flex flex-col gap-1 text-sm">
+          <label className="flex min-w-0 flex-col gap-2 text-label">
             <span className="text-text-secondary">Förfallodatum</span>
             <input
               type="date"
@@ -145,11 +145,11 @@ export function PlanFollowUpButton({
               onChange={(e) => setDueDate(e.target.value)}
               min={minDate}
               aria-required="true"
-              className="rounded-control border border-border-strong bg-card px-3 py-2 text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              className="min-h-control-lg rounded-control border-0 bg-sunken px-3 py-2 text-text-primary focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink sm:pointer-fine:min-h-control-md"
             />
           </label>
 
-          <label className="flex flex-col gap-1 text-sm">
+          <label className="flex min-w-0 flex-col gap-2 text-label">
             <span className="text-text-secondary">Notering (valfritt)</span>
             <textarea
               name="note"
@@ -158,11 +158,11 @@ export function PlanFollowUpButton({
               rows={2}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              className="rounded-control border border-border-strong bg-card px-3 py-2 text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              className="min-h-control-lg rounded-control border-0 bg-sunken px-3 py-2 text-text-primary focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink sm:pointer-fine:min-h-control-md"
             />
           </label>
 
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-3 border-t border-border-subtle pt-4">
             <Button
               type="button"
               onClick={closeDialog}

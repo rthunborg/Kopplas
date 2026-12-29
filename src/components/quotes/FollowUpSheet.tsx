@@ -128,7 +128,7 @@ export function FollowUpSheet({
             </p>
           )}
 
-          <label className="flex flex-col gap-1 text-sm">
+          <label className="flex min-w-0 flex-col gap-2 text-label">
             <span className="text-text-secondary">Utfall</span>
             <textarea
               name="outcome"
@@ -139,11 +139,11 @@ export function FollowUpSheet({
               onChange={(e) => setOutcome(e.target.value)}
               maxLength={4000}
               aria-required="true"
-              className="rounded-control border border-border-strong bg-card px-3 py-2 text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              className="min-h-control-lg rounded-control border-0 bg-sunken px-3 py-2 text-text-primary focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ink sm:pointer-fine:min-h-control-md"
             />
           </label>
 
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-3 border-t border-border-subtle pt-4">
             <Button
               type="button"
               onClick={closeDialog}
