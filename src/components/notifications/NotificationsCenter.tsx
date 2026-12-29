@@ -1,10 +1,11 @@
 "use client";
 
+import { notificationReadRecovery } from "./notification-read-recovery";
 import Link from "next/link";
 import { PendingHint } from "@/components/ui/NavigationPendingHint";
 import { Button } from "@/components/ui/Button";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { NotificationItem, NotificationScanStatus } from "@/server/notifications/read-model";
 import { filterNotificationItems, formatNotificationScanStatus, sortLatestNotificationItems, type NotificationFilters } from "./notification-presentation";
 
@@ -29,9 +30,9 @@ export function NotificationFilterBar({ filters, onChange, total, visible }: {
   }
 
   return (
-    <fieldset className="mt-4 min-w-0 rounded-card bg-card p-4">
+    <fieldset className="mt-3 min-w-0 rounded-card bg-card p-3 sm:p-4">
       <legend className="sr-only">Filtrera notiser</legend>
-      <div className="grid gap-3 text-label font-medium text-text-secondary sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-2 text-label font-medium text-text-secondary sm:grid-cols-3">
         <label className="grid min-w-0 gap-1">
           Modul eller kategori
           <select ref={category} aria-label="Modul eller kategori" className={control} value={filters.moduleOrCategory}
@@ -50,7 +51,7 @@ export function NotificationFilterBar({ filters, onChange, total, visible }: {
             <option value="read">Lästa</option>
           </select>
         </label>
-        <label className="grid min-w-0 gap-1">
+        <label className="col-span-full grid min-w-0 gap-1 sm:col-span-1">
           Från datum
           <input aria-label="Från datum" className={control} type="date" value={filters.fromDate}
             onChange={(event) => onChange({ ...filters, fromDate: event.target.value })} />
@@ -58,7 +59,7 @@ export function NotificationFilterBar({ filters, onChange, total, visible }: {
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <p aria-live="polite" aria-atomic="true" className="text-sm text-text-secondary">{summary}</p>
-        <Button type="button" className="max-sm:min-h-control-lg pointer-coarse:min-h-control-lg" disabled={!filtered} onClick={reset}>
+        <Button size="lg" type="button" disabled={!filtered} onClick={reset}>
           Rensa filter
         </Button>
       </div>
@@ -104,9 +105,10 @@ export function parseNotificationRecovery(value: unknown): RecoveredNotification
 function UnavailableNotifications({ sourceItems, sourceScan }: { sourceItems: NotificationItem[]; sourceScan: NotificationScanStatus }) {
   const [pendingSource, setPendingSource] = useState({ active: false, sourceItems, sourceScan });
   const pending = pendingSource.active && pendingSource.sourceItems === sourceItems && pendingSource.sourceScan === sourceScan;
-  const [recovered, setRecovered] = useState<(RecoveredNotifications & { sourceItems: NotificationItem[]; sourceScan: NotificationScanStatus }) | null>(null);
+  const [recovered, setRecovered] = useState<(RecoveredNotifications & { sourceItems: NotificationItem[]; sourceScan: NotificationScanStatus; focusRecovery: boolean }) | null>(null);
   const active = useRef<AbortController | null>(null);
-  useEffect(() => {
+  const retryButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
     active.current?.abort();
     active.current = null;
     return () => { active.current?.abort(); active.current = null; };
@@ -115,31 +117,36 @@ function UnavailableNotifications({ sourceItems, sourceScan }: { sourceItems: No
     if (active.current) return;
     const request = new AbortController();
     active.current = request;
+    const token = notificationReadRecovery.beginRead();
     setPendingSource({ active: true, sourceItems, sourceScan });
     try {
       const response = await fetch("/api/notifications", { cache: "no-store", signal: request.signal });
       if (!response.ok) return;
       const model = parseNotificationRecovery(await response.json());
-      if (model && active.current === request && !request.signal.aborted) setRecovered({ ...model, sourceItems, sourceScan });
+      if (model && active.current === request && !request.signal.aborted && notificationReadRecovery.recover(token, model.items)) {
+        setRecovered({ ...model, sourceItems, sourceScan, focusRecovery: document.activeElement === retryButton.current });
+      }
     } catch { /* Keep the same truthful failure and focused retry control. */ }
     finally {
       if (active.current === request) { active.current = null; setPendingSource({ active: false, sourceItems, sourceScan }); }
     }
   }
   if (recovered?.sourceItems === sourceItems && recovered.sourceScan === sourceScan) {
-    return <AvailableNotifications initialItems={recovered.items} scanStatus={recovered.scanStatus} />;
+    return <AvailableNotifications initialItems={recovered.items} scanStatus={recovered.scanStatus} focusRecovery={recovered.focusRecovery} />;
   }
   return <div className="mt-4 space-y-3">
     <p role="alert">Notiser kunde inte hämtas. Försök igen.</p>
     <span className="inline-flex items-center gap-1">
-      <Button type="button" aria-disabled={pending} onClick={() => void retry()}>Försök hämta notiser igen</Button>
+      <Button ref={retryButton} size="lg" type="button" aria-disabled={pending} onClick={() => void retry()}>Försök hämta notiser igen</Button>
       <PendingHint pending={pending} label="Hämtar notiser…" />
     </span>
   </div>;
 }
 
 /** Remount after unavailability so fresh server props initialize a fresh list. */
-function AvailableNotifications({ initialItems, scanStatus }: { initialItems: NotificationItem[]; scanStatus: NotificationScanStatus }) {
+function AvailableNotifications({ initialItems, scanStatus, focusRecovery = false }: { initialItems: NotificationItem[]; scanStatus: NotificationScanStatus; focusRecovery?: boolean }) {
+  const recoveryHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { if (focusRecovery && document.activeElement === document.body) recoveryHeading.current?.focus(); }, [focusRecovery]);
   const [items, setItems] = useState(initialItems);
   const [filters, setFilters] = useState(allNotifications);
   const [error, setError] = useState<string | null>(null);
@@ -148,14 +155,16 @@ function AvailableNotifications({ initialItems, scanStatus }: { initialItems: No
   const rows = useMemo(() => filterNotificationItems(sortLatestNotificationItems(items), filters), [items, filters]);
   const statusCopy = formatNotificationScanStatus(scanStatus);
   const reload = useCallback(async () => {
+    const token = notificationReadRecovery.beginRead();
     const response = await fetch("/api/notifications", { cache: "no-store" });
     if (!response.ok) throw new Error("Could not load notifications");
     const model = await response.json();
-    setItems(model.items);
+    if (notificationReadRecovery.isCurrent(token)) setItems(model.items);
   }, []);
   const mark = async (id: string): Promise<boolean> => {
     if (acknowledgementInFlight.current) return false;
     acknowledgementInFlight.current = true;
+    const finishAcknowledgement = notificationReadRecovery.beginAcknowledgement();
     setError(null);
     setItems((current) => current.map((item) => (item.id === id ? { ...item, readAt: new Date().toISOString() } : item)));
     try {
@@ -168,15 +177,17 @@ function AvailableNotifications({ initialItems, scanStatus }: { initialItems: No
       return false;
     } finally {
       acknowledgementInFlight.current = false;
+      finishAcknowledgement();
     }
   };
   return (
     <>
+          <h2 ref={recoveryHeading} tabIndex={-1} className="sr-only">Notislista</h2>
           {statusCopy && <p role="status">{statusCopy}</p>}
           <NotificationFilterBar filters={filters} onChange={setFilters} total={items.length} visible={rows.length} />
           {error && <p role="alert">{error}</p>}
           {rows.length > 0 && <ul className="mt-4 space-y-3">
-            {rows.map((item) => <li key={item.id} aria-label={item.readAt ? "läst" : "oläst"} className="rounded border p-3"><Link href={item.route} onClick={async (event) => { event.preventDefault(); if (await mark(item.id)) router.push(item.route); }}>{item.title}</Link><p>{item.body}</p>{!item.readAt && <button type="button" onClick={() => void mark(item.id)}>Markera som läst</button>}</li>)}
+            {rows.map((item) => <li key={item.id} aria-label={item.readAt ? "läst" : "oläst"} className={`min-w-0 border-b border-border-subtle py-3 ${item.readAt ? "text-text-secondary" : "text-text-primary"}`}><Link className="inline-flex min-h-control-lg items-center font-medium underline underline-offset-4 [overflow-wrap:anywhere]" href={item.route} onClick={async (event) => { event.preventDefault(); if (await mark(item.id)) router.push(item.route); }}>{item.title}</Link><p className="text-body text-text-secondary [overflow-wrap:anywhere]">{item.body}</p>{!item.readAt && <button type="button" className="min-h-control-lg rounded-control px-2 text-label underline focus-visible:outline-2 focus-visible:outline-ink" onClick={() => void mark(item.id)}>Markera som läst</button>}</li>)}
           </ul>}
     </>
   );

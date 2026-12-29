@@ -1,3 +1,4 @@
+import { createNotificationReadRecovery } from "@/components/notifications/notification-read-recovery";
 import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -77,5 +78,77 @@ describe("Notification recovery response boundary", () => {
       {...good,items:[{...item,createdAt:"not-a-date"}]}, {...good,items:[item,item]}, {...good,unreadCount:0},
       {...good,scanStatus:null}, {...good,scanStatus:{kind:"unknown"}}, {...good,scanStatus:{kind:["hidden"]}}, {...good,scanStatus:{kind:"elapsed",elapsedMinutes:-1}},
     ]) expect(parseNotificationRecovery(candidate)).toBeNull();
+  });
+});
+
+describe("validated recovery ordering across list and bell", () => {
+  it("publishes a current empty list and invalidates older GET replies without retaining user data", () => {
+    const ordering = createNotificationReadRecovery();
+    const observed: NotificationItem[][] = [];
+    const unsubscribe = ordering.subscribe(items => observed.push(items));
+    const oldBell = ordering.beginRead("bell");
+    const recovery = ordering.beginRead();
+    expect(ordering.isCurrent(oldBell)).toBe(true);
+    expect(ordering.recover(recovery, [])).toBe(true);
+    expect(observed).toEqual([[]]);
+    expect(ordering.isCurrent(oldBell)).toBe(false);
+    expect(ordering.recover(recovery, [item])).toBe(false);
+    unsubscribe();
+    expect(ordering.recover(ordering.beginRead(), [item])).toBe(true);
+    expect(observed).toEqual([[]]);
+  });
+  it("rejects recovery across an acknowledgement begun or completed since retry start", () => {
+    for (const complete of [false, true]) {
+      const ordering = createNotificationReadRecovery();
+      const token = ordering.beginRead();
+      const finish = ordering.beginAcknowledgement();
+      if (complete) finish();
+      expect(ordering.recover(token, [item])).toBe(false);
+      finish();
+      expect(ordering.recover(ordering.beginRead(), [item])).toBe(true);
+    }
+  });
+  it("rejects recovery started during acknowledgement and a superseded list read", () => {
+    const ordering = createNotificationReadRecovery();
+    const finish = ordering.beginAcknowledgement();
+    const during = ordering.beginRead();
+    expect(ordering.recover(during, [])).toBe(false);
+    finish();
+    expect(ordering.recover(during, [])).toBe(false);
+    const oldList = ordering.beginRead();
+    const latest = ordering.beginRead();
+    expect(ordering.recover(oldList, [])).toBe(false);
+    expect(ordering.recover(latest, [item])).toBe(true);
+  });
+});
+
+describe("foreign attempts cannot suppress usable consumer reads", () => {
+  it("keeps delayed bell success eligible after failed or malformed uncommitted center retry", () => {
+    for (const reason of ["403", "503", "malformed"]) {
+      const ordering = createNotificationReadRecovery();
+      const bell = ordering.beginRead("bell");
+      ordering.beginRead("center"); // rejected HTTP/model: no recovery commit
+      expect(ordering.isCurrent(bell), reason).toBe(true);
+    }
+  });
+  it("keeps failed-ack fallback eligible despite center attempts during that acknowledgement", () => {
+    const ordering = createNotificationReadRecovery();
+    const finish = ordering.beginAcknowledgement();
+    const fallback = ordering.beginRead("bell");
+    const foreign = ordering.beginRead("center");
+    expect(ordering.recover(foreign, [item])).toBe(false);
+    expect(ordering.isCurrent(fallback)).toBe(true);
+    finish();
+    expect(ordering.isCurrent(fallback)).toBe(true);
+    expect(ordering.recover(foreign, [])).toBe(false);
+  });
+  it("still rejects own older replies and foreign reads after a validated recovery commit", () => {
+    const ordering = createNotificationReadRecovery();
+    const old = ordering.beginRead("bell");
+    const latest = ordering.beginRead("bell");
+    expect(ordering.isCurrent(old)).toBe(false);
+    expect(ordering.isCurrent(latest)).toBe(true);
+    expect(ordering.recover(ordering.beginRead("center"), [])).toBe(true);
+    expect(ordering.isCurrent(latest)).toBe(false);
   });
 });
