@@ -106,6 +106,8 @@ export function QuoteList({
   // Story 10.3 (AC2): the follow-up attribute filter. "" = all; "has" = quotes with an open follow-up;
   // "overdue" = quotes whose open follow-up is overdue (Europe/Stockholm boundary, computed server-side).
   const [followUpFilter, setFollowUpFilter] = useState<"" | "has" | "overdue">("");
+  const statusControl = useRef<HTMLSelectElement>(null);
+  function resetFilters() { setStatusFilter(""); setFollowUpFilter(""); statusControl.current?.focus(); }
   return (
     <section
       data-testid="quote-list"
@@ -137,6 +139,7 @@ export function QuoteList({
         <label className="flex min-w-0 w-fit max-w-full flex-col gap-1 text-ds-13">
           <span className="text-text-secondary">Status</span>
           <select
+            ref={statusControl}
             data-testid="quote-status-filter"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
@@ -194,12 +197,19 @@ export function QuoteList({
           return true;
         });
 
+        const recovery = !loadError && rows.length > 0 && filteredRows.length === 0 && (statusFilter || followUpFilter) ? (
+          <div className="min-w-0 space-y-2">
+            <p data-testid="quote-list-empty" role="status" className="text-ds-13 text-text-secondary">Inga offerter matchar de valda filtren.</p>
+            <Button type="button" size="lg" onClick={resetFilters}>Rensa filter</Button>
+          </div>
+        ) : null;
+
         // Story 10.2 (AC4): under the Förlorad/Avböjd filter, render the table view with the
         // Förlustorsak column (surfacing the joined reason). Rendered even when empty so the column
         // header is always available in this filter view.
         if (statusFilter === "lost") {
           return (
-            <div className="overflow-x-auto rounded-control border border-border-subtle">
+            <>{recovery}<div className="overflow-x-auto rounded-control border border-border-subtle">
               <table
                 data-testid="quote-list-lost-table"
                 className="w-full min-w-[32rem] text-ds-13"
@@ -213,7 +223,7 @@ export function QuoteList({
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredRows.length === 0 ? (loadError ? null : (
+                  {filteredRows.length === 0 ? (loadError || recovery ? null : (
                     <tr>
                       <td colSpan={4} className="px-3 py-3 text-text-secondary">
                         Inga förlorade/avböjda offerter.
@@ -256,12 +266,13 @@ export function QuoteList({
                   )}
                 </tbody>
               </table>
-            </div>
+            </div></>
           );
         }
 
         if (filteredRows.length === 0) {
           if (loadError) return null;
+          if (recovery) return recovery;
           return (
             <p data-testid="quote-list-empty" className="text-ds-13 text-text-secondary">
               {rows.length === 0
