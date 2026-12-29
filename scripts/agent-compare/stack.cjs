@@ -6,13 +6,15 @@ const cp = require('node:child_process');
 const net = require('node:net');
 const crypto = require('node:crypto');
 const policy = require('./stack-policy.cjs');
+const evidence = require('./stack-cli-evidence.cjs');
+const relayEvidence = require('./stack-relay-evidence.cjs');
 const need = x => {
   if (!x)
     throw Error('FIXED_STACK_REFUSAL');
 };
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const hash = raw => crypto.createHash('sha256').update(raw).digest('hex');
-const sourcePin = () => hash(Buffer.concat([fs.readFileSync(__filename), fs.readFileSync(path.join(__dirname, 'stack-policy.cjs'))]));
+const sourcePin = () => hash(Buffer.concat([fs.readFileSync(__filename), fs.readFileSync(path.join(__dirname, 'stack-policy.cjs')), fs.readFileSync(path.join(__dirname, 'stack-cli-evidence.cjs')), fs.readFileSync(path.join(__dirname, 'stack-relay-evidence.cjs'))]));
 const containerFormat = '{"Id":{{json .Id}},"Name":{{json .Name}},"Created":{{json .Created}},"ConfigImage":{{json .Config.Image}},"Image":{{json .Image}},"Labels":{{json .Config.Labels}},"Networks":{{json .NetworkSettings.Networks}},"Ports":{{json .NetworkSettings.Ports}},"Mounts":{{json .Mounts}},"Running":{{json .State.Running}},"Privileged":{{json .HostConfig.Privileged}},"PidMode":{{json .HostConfig.PidMode}},"IpcMode":{{json .HostConfig.IpcMode}}}';
 function hosted(env = process.env) {
   need(process.platform === 'linux' && env.CI === 'true' && env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted' && /^\d+$/.test(env.GITHUB_RUN_ID || '') && env.GITHUB_RUN_ATTEMPT === '1');
@@ -116,44 +118,90 @@ async function closeGroup(pid, exists = groupExists, signal = (id, value) => pro
   }
   return !exists(pid);
 }
-function cli(owner, args, timeout) {
-  verifyTools(owner.tools, owner.temp);
+function cli(owner, args, timeout, operation) {
+  const observed = evidence.begin(operation);
+  const emit = reason => {
+    const line = observed.finish(reason);
+    if (line !== null) console.log(line);
+  };
+  try {
+    verifyTools(owner.tools, owner.temp);
+  }
+  catch (error) {
+    emit('TOOL_PIN_REFUSED');
+    throw error;
+  }
   return new Promise((resolve, reject) => {
-    let failed = false, closed = false, termination;
-    const child = cp.spawn(owner.tools.cli, args, {
-      cwd: owner.cwd, env: clean(owner.root), detached: true, stdio: ['ignore', 'pipe', 'pipe'], shell: false
-    });
+    let failed = false, closed = false, termination, timerFired = false, childError = false;
+    let child;
+    try {
+      child = cp.spawn(owner.tools.cli, args, {
+        cwd: owner.cwd, env: clean(owner.root), detached: true, stdio: ['ignore', 'pipe', 'pipe'], shell: false
+      });
+    }
+    catch (error) {
+      observed.error(error?.code);
+      emit('SPAWN_THROW');
+      reject(error);
+      return;
+    }
+    child.once('spawn', () => observed.spawned());
+    const terminate = async () => {
+      try {
+        const result = await closeGroup(child.pid);
+        observed.group(result);
+        return result;
+      }
+      catch (error) {
+        observed.group(null);
+        throw error;
+      }
+    };
     const refuse = () => {
       failed = true;
+      timerFired = true;
+      observed.timer();
       if (!termination && Number.isSafeInteger(child.pid) && child.pid > 1)
-        termination = closeGroup(child.pid).catch(() => false);
+        termination = terminate().catch(() => false);
     };
     const timer = setTimeout(refuse, timeout);
     // Cold image pulls can be verbose. Drain without accumulating or publishing raw output.
-    for (const stream of [child.stdout, child.stderr])
-      stream.on('data', () => {
-      });
-    child.once('error', () => {
+    for (const [name, stream] of [['stdout', child.stdout], ['stderr', child.stderr]]) {
+      stream.on('data', () => observed.data(name));
+      stream.once('close', () => observed.pipeClosed(name));
+    }
+    child.once('error', error => {
       failed = true;
+      childError = true;
+      observed.error(error?.code);
       clearTimeout(timer);
-      if (!child.pid)
+      if (!child.pid) {
+        emit('SPAWN_ERROR');
         reject(Error('FIXED_CLI_SPAWN_REFUSED'));
+      }
     });
-    child.once('close', async (code) => {
+    child.once('close', async (code, signal) => {
       if (closed)
         return;
       closed = true;
+      observed.closed(code, signal);
       clearTimeout(timer);
+      let reason = 'GROUP_UNKNOWN';
       try {
-        need(Number.isSafeInteger(child.pid) && child.pid > 1 && (termination ? await termination : await closeGroup(child.pid)));
+        const groupClosed = Number.isSafeInteger(child.pid) && child.pid > 1 && (termination ? await termination : await terminate());
+        reason = 'GROUP_NOT_CLOSED';
+        need(groupClosed);
         if (failed || code !== 0) {
+          reason = timerFired ? 'DEADLINE' : childError ? 'CHILD_ERROR' : code === null ? 'NO_EXIT_CODE' : 'NONZERO_EXIT';
           const error = Error('FIXED_CLI_FAILED');
           error.category = failed ? 'DEADLINE' : 'FAILED';
           throw error;
         }
+        emit('PASSED');
         resolve('');
       }
       catch (error) {
+        emit(reason);
         reject(error);
       }
     });
@@ -212,6 +260,9 @@ async function serve(owner) {
   privateRoot(owner.root);
   need(owner.source === sourcePin() && /^[a-f0-9]{64}$/.test(owner.network) && /^[a-f0-9]{32}$/.test(owner.token));
   const servers = [], sockets = new Set(), pins = {};
+  const progress = relayEvidence.emitter(value => {
+    if (process.connected) process.send?.(value, () => {});
+  });
   let control;
   let stopping = false;
   let persistent = false;
@@ -268,6 +319,7 @@ async function serve(owner) {
         incoming.destroy();
         return;
       }
+      progress.seen(role, 'CONNECTION_SEEN');
       try {
         let target;
         const limit = Math.min(Date.now() + 10000, end);
@@ -291,10 +343,12 @@ async function serve(owner) {
         }
         else if (!pins[role])
           pins[role] = target;
+        progress.seen(role, 'TARGET_VALIDATED');
         const outgoing = net.createConnection({ host: target.address, port: target.port, family: 4 });
         track(outgoing);
         outgoing.setTimeout(15000, () => outgoing.destroy());
         outgoing.once('connect', () => {
+          progress.seen(role, 'SOCKET_CONNECTED');
           incoming.setTimeout(0);
           outgoing.setTimeout(0);
           incoming.pipe(outgoing);
@@ -386,6 +440,11 @@ async function main(mode) {
   let stage = 'CONTEXT';
   let owner;
   let child;
+  const progress = relayEvidence.collector();
+  const relaySnapshot = () => {
+    const line = progress.finish();
+    if (line !== null) console.log(line);
+  };
   const mark = (next, category = 'STARTED') => {
     stage = next;
     console.log(policy.signal(stage, category));
@@ -420,7 +479,7 @@ async function main(mode) {
         try {
           if (fs.existsSync(path.join(root, 'cli-intent.json'))) {
             await allMembers(owner, true);
-            await cli(owner, ['stop', '--no-backup', '--network-id', owner.network], 90000);
+            await cli(owner, ['stop', '--no-backup', '--network-id', owner.network], 90000, 'STOP');
           }
           const nw = await network(owner);
           need(Object.keys(nw.Containers || {}).length === 0);
@@ -462,6 +521,9 @@ async function main(mode) {
     mark('RELAY');
     writeOnce(root, 'relay-intent.json', { source: owner.source, token: owner.token });
     child = cp.fork(__filename, ['relay'], { cwd: owner.cwd, env: clean(root), stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+    child.on('message', value => {
+      if (value?.kind === relayEvidence.KIND) progress.observe(value);
+    });
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(Error('FIXED_RELAY_START_TIMEOUT')), 10000);
       child.once('error', () => {
@@ -485,7 +547,8 @@ async function main(mode) {
     mark('RELAY', 'PASSED');
     mark('CLI_START');
     writeOnce(root, 'cli-intent.json', { source: owner.source, token: owner.token });
-    await cli(owner, ['start', '--network-id', owner.network, '--exclude', 'logflare,vector'], 600000);
+    await cli(owner, ['start', '--network-id', owner.network, '--exclude', 'logflare,vector'], 600000, 'START');
+    relaySnapshot();
     mark('CLI_START', 'PASSED');
     mark('NETWORK_PREFLIGHT');
     await allMembers(owner);
@@ -500,6 +563,7 @@ async function main(mode) {
     child.unref();
   }
   catch (error) {
+    if (stage === 'CLI_START') relaySnapshot();
     let category = error?.category === 'DEADLINE' ? 'DEADLINE' : 'FAILED';
     if (owner && fs.existsSync(path.join(root, 'relay-closed.json'))) {
       try {
