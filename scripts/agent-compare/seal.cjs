@@ -10,10 +10,8 @@ const publicKey = crypto.createPublicKey({
 });
 const DESIGN = '0ae91050880d2adefa921f09eced6d0fc0e23733';
 const MAX_PACKET = 22000000;
-const fields = Object.freeze({
-  crm: Object.freeze(['appSummary', 'designSummary', 'appDetail', 'designInlineCard']),
-  kalkyl: Object.freeze(['app', 'design']),
-});
+const registry = require('./scenarios.cjs');
+const fields = Object.freeze(Object.fromEntries(Object.entries(registry.targets).map(([name,value])=>[name,value.fields])));
 const refuse = () => { throw Error('Invalid comparison envelope'); };
 
 function identity(env) {
@@ -24,7 +22,7 @@ function identity(env) {
       !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? '') ||
       !/^[1-9][0-9]{0,19}$/.test(env.GITHUB_RUN_ID ?? '')) refuse();
   return { target: env.TARGET, candidate: env.CANDIDATE, packet: env.GITHUB_SHA,
-    run: env.GITHUB_RUN_ID, designBlob: DESIGN };
+    run: env.GITHUB_RUN_ID, designBlob: DESIGN, ...(registry.isLegacy(env.TARGET)?{}:registry.receipt(env.TARGET)) };
 }
 
 function exactKeys(value, expected) {
@@ -33,11 +31,11 @@ function exactKeys(value, expected) {
       expected.some(key => !Object.hasOwn(value, key))) refuse();
 }
 
-function image(png) {
+function image(png, dimensions = {width:1440,height:960}) {
   if (!Buffer.isBuffer(png) || png.length < 45 || png.length > 8000000 ||
       png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' ||
       png.readUInt32BE(8) !== 13 || png.toString('ascii', 12, 16) !== 'IHDR' ||
-      png.readUInt32BE(16) !== 1440 || png.readUInt32BE(20) !== 960) refuse();
+      png.readUInt32BE(16) !== dimensions.width || png.readUInt32BE(20) !== dimensions.height) refuse();
   // Validate bounded chunk framing and forbid trailing bytes, not PNG pixels.
   let offset = 8, data = false;
   while (offset + 12 <= png.length) {
@@ -62,9 +60,17 @@ function seal(app, design, output) {
   if (bound.target === 'crm') {
     exactKeys(app, ['summary', 'detail']); exactKeys(design, ['summary', 'inlineCard']);
     images = [app.summary, design.summary, app.detail, design.inlineCard];
-  } else images = [app, design];
+  } else if (bound.target === 'kalkyl') images = [app, design];
+  else {
+    const names=fields[bound.target];
+    exactKeys(app,['images','observations']);
+    exactKeys(app.images,names.filter(x=>x.startsWith('app')));exactKeys(design,names.filter(x=>x.startsWith('design')));
+    registry.validateObservations(app.observations);
+    images=names.map(name=>name.startsWith('app')?app.images[name]:design[name]);
+  }
   const payload = { ...bound };
-  images.forEach((png, index) => { payload[fields[bound.target][index]] = image(png).toString('base64'); });
+  if(!registry.isLegacy(bound.target)) payload.observations=app.observations;
+  images.forEach((png, index) => { payload[fields[bound.target][index]] = image(png, registry.dimensions(fields[bound.target][index])).toString('base64'); });
   const key = crypto.randomBytes(32), nonce = crypto.randomBytes(12);
   try {
     const cipher = crypto.createCipheriv('aes-256-gcm', key, nonce);

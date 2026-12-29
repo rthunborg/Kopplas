@@ -26,15 +26,17 @@ function decode(packet, encodedKey, expected) {
     const plain = Buffer.concat([cipher.update(packet.subarray(396, -16)), cipher.final()]);
     const json = new TextDecoder('utf-8', { fatal: true }).decode(plain);
     const data = JSON.parse(json);
-    envelope.exactKeys(data, [...Object.keys(bound), ...envelope.fields[bound.target]]);
+    const registry=require('./scenarios.cjs');
+    envelope.exactKeys(data, [...Object.keys(bound), ...envelope.fields[bound.target],...(registry.isLegacy(bound.target)?[]:['observations'])]);
     if (JSON.stringify(data) !== json || Object.entries(bound).some(([name, value]) => data[name] !== value)) refuse();
     const images = {};
     for (const name of envelope.fields[bound.target]) {
       if (typeof data[name] !== 'string' || data[name].length > 10666668) refuse();
       const png = Buffer.from(data[name], 'base64');
       if (png.toString('base64') !== data[name]) refuse();
-      images[name] = envelope.image(png);
+      images[name] = envelope.image(png, require('./scenarios.cjs').dimensions(name));
     }
+    if(!registry.isLegacy(bound.target)) Object.defineProperty(images,'comparison',{value:{...bound,observations:registry.validateObservations(data.observations),runtimeAuthorizationProof:false,canonicalStateParity:false}});
     return images;
   } finally { der.fill(0); key?.fill(0); }
 }
@@ -49,6 +51,7 @@ function open(input, encodedKey, expected, output) {
   for (const [name, png] of Object.entries(images)) {
     fs.writeFileSync(path.join(output, name + '.png'), png, { flag: 'wx', mode: 0o600 });
   }
+  if(images.comparison) fs.writeFileSync(path.join(output,'comparison.json'),JSON.stringify(images.comparison,null,2)+'\n',{flag:'wx',mode:0o600});
   return Object.keys(images);
 }
 

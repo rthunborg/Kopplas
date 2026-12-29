@@ -3,10 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        type: choice
-        description: Synthetic comparison scenario
+        type: string
+        description: Protected-main registered comparison recipe key
         required: true
-        options: [crm, kalkyl]
       reviewed_main:
         type: string
         description: Full reviewed protected main SHA
@@ -46,6 +45,7 @@ jobs:
           sparse-checkout: scripts/agent-compare
           path: packet
       - name: Bind reviewed revisions before candidate checkout
+        id: recipe
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ inputs.pr }}
@@ -54,24 +54,30 @@ jobs:
           test "$(git -C packet rev-parse HEAD)" = "$GITHUB_SHA"
           node packet/scripts/agent-compare/admit.cjs
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: steps.recipe.outputs.visual == 'true'
         with:
           ref: ${{ env.CANDIDATE }}
           persist-credentials: false
           path: candidate
       - name: Verify source and canonical reference before install
+        if: steps.recipe.outputs.visual == 'true'
         working-directory: candidate
         run: |
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
           test -z "$(git status --porcelain)"
           test "$(git rev-parse HEAD:docs/design/claude-design/v1/handoff)" = 2b4f52d6917578682f625ee37ea733b2d5a78744
-          echo "Verifying $TARGET $CANDIDATE on $ImageOS"
+          node ../packet/scripts/agent-compare/bind.cjs
+          echo "Verifying registered scenario $TARGET on $ImageOS"
       - uses: pnpm/action-setup@v4
+        if: steps.recipe.outputs.visual == 'true'
         with:
           version: 10.24.0
       - uses: actions/setup-node@v4
+        if: steps.recipe.outputs.visual == 'true'
         with:
           node-version-file: candidate/.nvmrc
       - name: Install frozen dependencies and verify Playwright
+        if: steps.recipe.outputs.visual == 'true'
         timeout-minutes: 5
         working-directory: candidate
         run: |
@@ -91,14 +97,17 @@ jobs:
             rm "$tarball"
           done
       - uses: supabase/setup-cli@v1
+        if: steps.recipe.outputs.visual == 'true'
         with:
           version: 2.115.0
       - name: Start pinned loopback browser
+        if: steps.recipe.outputs.visual == 'true'
         id: browser
         working-directory: candidate
         timeout-minutes: 5
         run: node scripts/ci/browser-runtime.mjs start
       - name: Provision empty synthetic stack
+        if: steps.recipe.outputs.visual == 'true'
         working-directory: candidate
         id: stack
         timeout-minutes: 12
@@ -107,7 +116,7 @@ jobs:
           docker info >/dev/null
           test -z "$(docker ps -aq --filter name=supabase_)"
           test -z "$(docker volume ls -q --filter name=supabase_)"
-          network=$(docker network create --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 "agent-compare-$GITHUB_RUN_ID")
+          network=$(docker network create --internal --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 "agent-compare-$GITHUB_RUN_ID")
           echo "network=$network" >> "$GITHUB_OUTPUT"
           supabase start --network-id "$network" > "$RUNNER_TEMP/stack.log" 2>&1
           docker network inspect "$network" | jq -e '.[0].Containers | length > 0' >/dev/null
@@ -118,6 +127,7 @@ jobs:
           echo "Checking exact ledger and seed"
           node scripts/verify/check-local-supabase-reset.mjs
       - name: Render paired synthetic views once
+        if: steps.recipe.outputs.visual == 'true'
         timeout-minutes: 14
         working-directory: candidate
         env:
@@ -127,12 +137,12 @@ jobs:
           BOOKING_CONFLICT_ATTESTATION_HMAC_SECRET: local-test-only-booking-conflict-attestation-secret-v1
         run: |
           packet=../packet/scripts/agent-compare
-          for file in pilot.config.ts tests/e2e/{pair.e2e.spec.ts,app.cjs,design.cjs,seal.cjs,phase.cjs,before-fixture.cjs}; do
+          for file in pilot.config.ts tests/e2e/{pair.e2e.spec.ts,app.cjs,design.cjs,seal.cjs,phase.cjs,before-fixture.cjs,scenarios.cjs,registered-app.cjs,empty-notifications.cjs,read-fault.cjs}; do
             test ! -e "$file" && test ! -L "$file" || exit 1
           done
           cp "$packet/pilot.config.ts.in" pilot.config.ts
           cp "$packet/pair.e2e.spec.ts.in" tests/e2e/pair.e2e.spec.ts
-          cp "$packet"/{app.cjs,design.cjs,seal.cjs,phase.cjs,before-fixture.cjs} tests/e2e/
+          cp "$packet"/{app.cjs,design.cjs,seal.cjs,phase.cjs,before-fixture.cjs,scenarios.cjs,registered-app.cjs,empty-notifications.cjs,read-fault.cjs} tests/e2e/
           trap 'rm -f "$RUNNER_TEMP/pair.log" "$RUNNER_TEMP/compare-phase"' EXIT
           rc=0
           pnpm exec playwright test --config pilot.config.ts 'tests/e2e/pair\.e2e\.spec\.ts$' --project chromium --workers 1 --retries 0 --reporter=list --trace off > "$RUNNER_TEMP/pair.log" 2>&1 || rc=$?
@@ -160,9 +170,11 @@ jobs:
           test -z "$(docker volume ls -q --filter name=supabase_)"
           docker info >/dev/null
           test ! -e tests/e2e/.auth/fixture.json
+          test ! -e "$RUNNER_TEMP/compare-read-control.json"
+          test ! -e "$RUNNER_TEMP/compare-read-hit.json"
           test "$rc" = 0
       - name: Upload encrypted pair only after cleanup
-        if: success()
+        if: success() && steps.recipe.outputs.visual == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: agent-compare-${{ github.run_id }}

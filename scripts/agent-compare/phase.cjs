@@ -11,6 +11,8 @@ const phases = [
   'design-job', 'design-grid', 'kalkyl-navigation', 'kalkyl-tenant', 'kalkyl-select',
   'kalkyl-render', 'kalkyl-linkage', 'kalkyl-rows', 'kalkyl-section', 'kalkyl-totals',
   'kalkyl-viewport', 'kalkyl-picker', 'kalkyl-capture',
+  'registered-login', 'registered-ordinary', 'registered-empty', 'registered-error', 'registered-retry',
+  'design-nearest', 'design-none',
 ];
 const file = path.join(process.env.RUNNER_TEMP, 'compare-phase');
 function mark(phase) {

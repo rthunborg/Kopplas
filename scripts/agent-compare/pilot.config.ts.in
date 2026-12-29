@@ -10,5 +10,8 @@ if (!server || Array.isArray(server) || !server.command.startsWith(build) ||
 const marker = 'node tests/e2e/phase.cjs';
 server.command = marker + ' build && ' + build + marker + ' server-start && ' +
   server.command.slice(build.length);
+if (!server.command.includes('node --require ./tests/support/job-events-fetch-fault.cjs ')) throw Error('Unsupported server preload shape');
+server.command = server.command.replace('node --require ./tests/support/job-events-fetch-fault.cjs ', 'node --require ./tests/support/job-events-fetch-fault.cjs --require ./tests/e2e/read-fault.cjs ') + ' --hostname 127.0.0.1';
+server.env = {...server.env, AGENT_COMPARE_SERVER_PRELOAD: '1'};
 config.globalSetup.splice(1, 0, './tests/e2e/before-fixture.cjs');
 export default config;

@@ -11,6 +11,7 @@ const { deflateSync } = require('node:zlib');
 const { spawnSync } = require('node:child_process');
 const seal = require('./seal.cjs');
 const { decode, open, argumentsFor } = require('./open.cjs');
+const registry = require('./scenarios.cjs');
 
 // Test-only loader substitution. Production seal has no injectable recipient.
 const pair = crypto.generateKeyPairSync('rsa', { modulusLength: 3072 });
@@ -39,13 +40,16 @@ const header = Buffer.alloc(13);
 header.writeUInt32BE(1440); header.writeUInt32BE(960, 4); header[8] = 8; header[9] = 6;
 const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', header),
   chunk('IDAT', deflateSync(Buffer.alloc(960 * (1 + 1440 * 4)))), chunk('IEND', Buffer.alloc(0))]);
+const phoneHeader=Buffer.from(header);phoneHeader.writeUInt32BE(360);phoneHeader.writeUInt32BE(640,4);
+const phonePng=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',phoneHeader),chunk('IDAT',deflateSync(Buffer.alloc(640*(1+360*4)))),chunk('IEND',Buffer.alloc(0))]);
 function fixture(target) {
   const env = { TARGET: target, CANDIDATE: 'a'.repeat(40), GITHUB_SHA: 'b'.repeat(40), GITHUB_RUN_ID: '12345' };
   const expected = { target, candidate: env.CANDIDATE, packet: env.GITHUB_SHA, run: env.GITHUB_RUN_ID };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'compare-envelope-'));
   const file = path.join(dir, 'pair.bin');
-  const app = target === 'crm' ? { summary: png, detail: png } : png;
-  const design = target === 'crm' ? { summary: png, inlineCard: png } : png;
+  const picture=name=>name.includes('Mobile')?phonePng:png;
+  const app = target === 'crm' ? { summary: png, detail: png } : target==='kalkyl'?png:{images:Object.fromEntries(seal.fields[target].filter(x=>x.startsWith('app')).map(x=>[x,picture(x)])),observations:registry.observations()};
+  const design = target === 'crm' ? { summary: png, inlineCard: png } : target==='kalkyl'?png:Object.fromEntries(seal.fields[target].filter(x=>x.startsWith('design')).map(x=>[x,picture(x)]));
   return { env, expected, dir, file, app, design, seal: testSealer(env) };
 }
 function withFixture(target, callback) {
@@ -60,16 +64,21 @@ function rawPacket(data, key = pair.publicKey) {
     cipher.update(typeof data === 'string' ? data : JSON.stringify(data)), cipher.final(), cipher.getAuthTag()]);
 }
 
-for (const target of ['crm', 'kalkyl']) {
+for (const target of Object.keys(registry.targets)) {
   test(target + ' ephemeral-key round trip writes only new bound images', () => withFixture(target, f => {
     f.seal(f.app, f.design, f.file);
     const bytes = fs.readFileSync(f.file);
     const images = decode(bytes, privateInput, f.expected);
     assert.deepEqual(Object.keys(images), [...seal.fields[target]]);
-    for (const value of Object.values(images)) assert.deepEqual(value, png);
+    for (const [name,value] of Object.entries(images)) assert.deepEqual(value, name.includes('Mobile')?phonePng:png);
     const output = path.join(f.dir, 'new-private');
     assert.deepEqual(open(f.file, privateInput + '\n', f.expected, output), [...seal.fields[target]]);
-    for (const name of seal.fields[target]) assert.deepEqual(fs.readFileSync(path.join(output, name + '.png')), png);
+    for (const name of seal.fields[target]) assert.deepEqual(fs.readFileSync(path.join(output, name + '.png')), name.includes('Mobile')?phonePng:png);
+    if(!registry.isLegacy(target)){
+      const report=JSON.parse(fs.readFileSync(path.join(output,'comparison.json'),'utf8'));
+      assert.equal(report.exactReference,'absent');assert.equal(report.canonicalStateParity,false);
+      assert.deepEqual(report.observations,registry.observations());
+    }
     if (process.platform !== 'win32') {
       assert.equal(fs.statSync(output).mode & 0o777, 0o700);
       assert.equal(fs.statSync(path.join(output, seal.fields[target][0] + '.png')).mode & 0o777, 0o600);
@@ -134,4 +143,20 @@ test('reader CLI round trip uses stdin only and prints no private input', () => 
   const bad = spawnSync(process.execPath, argv, { input: 'invalid-private-input', encoding: 'utf8' });
   assert.equal(bad.status, 1); assert.equal(bad.stdout, '');
   assert.equal(bad.stderr, 'Comparison envelope refused\n');
+}));
+test('third read recipe with no reference seals and reads using only the shared registry',()=>withFixture('kalkyl',f=>{
+ const added=registry.create({...registry.targets,'third-feature':{version:1,recipe:'read-page',route:'/work-orders',heading:'Arbetsorder',fields:['appDesktopOrdinary','appMobileOrdinary'],reference:'none',referenceReason:'UNVERIFIED: no matching canonical state.',coverage:'Ordinary read only.'}});
+ const env={...f.env,TARGET:'third-feature'};
+ let customSeal;
+ const requireFor=name=>name==='./scenarios.cjs'?added:name==='./seal.cjs'?customSeal:name==='node:crypto'?{...crypto,createPublicKey:()=>pair.publicKey}:require(name);
+ const sc={module:{exports:{}},Buffer,TextDecoder,process:{env},require:requireFor};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'seal.cjs'),'utf8'),sc);customSeal=sc.module.exports;
+ const rc={module:{exports:{}},Buffer,TextDecoder,process:{env},require:requireFor};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'open.cjs'),'utf8'),rc);
+ const file=path.join(f.dir,'third.bin');
+ customSeal({images:{appDesktopOrdinary:png,appMobileOrdinary:phonePng},observations:added.observations()},{},file);
+ const images=rc.module.exports.decode(fs.readFileSync(file),privateInput,{...f.expected,target:'third-feature'});
+ assert.deepEqual(Object.keys(images),['appDesktopOrdinary','appMobileOrdinary']);
+ assert.equal(images.comparison.referenceCoverage,'none');assert.equal(images.comparison.exactReference,'absent');
+ assert.equal(images.comparison.observations.MobilelateReplies,'UNVERIFIED');
 }));
