@@ -112,6 +112,7 @@ async function captureDocumentHours(browser,target){
  const images={},observations=registry.observations();
  for(const [view,viewport] of [['Desktop',registry.dimensions('Desktop')],['Mobile',registry.dimensions('Mobile')]]){
   let context;let blocked=false,signedIn=false;
+  const documentStep=step=>mark('document-'+(view==='Desktop'?'desktop':'mobile')+'-'+step);
   for(const key of ['emptyBellFreshness','emptyFocus','bellFreshness','bellFocus','lateReplies','lateCancellation','leaveHeldRead','filteredReset','emptyRetry'])observations[view+key]='NOT_APPLICABLE';
   if(documentRead)observations[view+'unsentControls']='NOT_APPLICABLE';
   try{
@@ -134,47 +135,75 @@ async function captureDocumentHours(browser,target){
    const tenant=page.getByTestId('tenant-context');await expect(tenant).toHaveText(fixture.tenantA.name);
    observations[view+'tenantCue']=await tenant.isVisible()?'PASSED':'OBSERVED';
    async function capture(state){
+    const documentCapture={OwnerOptions:'owner-options',ReadError:'read-error',RepeatedFailure:'repeated-failure'}[state];
+    if(documentRead)documentStep(documentCapture+'-fonts');
     await page.evaluate(async()=>{await document.fonts.ready;});
+    if(documentRead)documentStep(documentCapture+'-boundary');
     if(blocked)throw Error('Document hours read boundary refused');
+    if(documentRead)documentStep(documentCapture+'-image');
     images['app'+view+state]=await page.screenshot({type:'png',animations:'disabled',fullPage:false});
    }
    if(documentRead){
     mark('document-owner-read');
+    documentStep('heading');
     await expect(page.getByRole('heading',{name:'Dokument',exact:true,level:1})).toBeVisible();
+    documentStep('ordinary-hydration');
     await page.waitForFunction(()=>{const el=document.querySelector('[data-testid="upload-file-button"]');return el&&Object.keys(el).some(key=>key.startsWith('__react'));});
+    documentStep('ordinary-open');
     await page.getByTestId('upload-file-button').click();
     const owner=page.getByTestId('file-index-upload-owner');
+    documentStep('owner-option');
     await expect(owner.locator('option[value="'+fixture.crm.company.id+'"]')).toHaveCount(1);
     // Loaded owners enable submit; no file is selected or submitted in this read recipe.
+    documentStep('submit-enabled');
     await expect(page.getByTestId('file-index-upload-submit')).toBeEnabled();
+    documentStep('input-empty');
     await expect(page.getByTestId('file-index-upload-input')).toHaveValue('');
+    documentStep('owner-scroll');
     observations[view+'ordinaryState']='PASSED';await owner.scrollIntoViewIfNeeded();await capture('OwnerOptions');
     // Natural validation failure from the exact already-covered malformed cursor.
     // No fabricated backend reply or fault category; no file is picked or opened.
+    documentStep('malformed-navigation');
     await page.goto(origin+'/files?cursor=malformed',{waitUntil:'domcontentloaded'});
+    documentStep('malformed-error');
     await expect(page.getByTestId('file-index-error')).toBeVisible();
+    documentStep('malformed-hydration');
     await page.waitForFunction(()=>{const el=document.querySelector('[data-testid="upload-file-button"]');return el&&Object.keys(el).some(key=>key.startsWith('__react'));});
+    documentStep('malformed-open');
     await page.getByTestId('upload-file-button').click();
     const retry=page.getByTestId('file-index-upload-options-retry');
+    documentStep('retry-label');
     await expect(retry).toHaveText('Läs in ägarlistorna igen');
+    documentStep('page-retry-unique');
     await expect(page.getByRole('button',{name:'Försök igen',exact:true})).toHaveCount(1);
+    documentStep('options-error');
     await expect(page.getByTestId('file-index-upload-options-error')).toBeVisible();
+    documentStep('submit-disabled');
     await expect(page.getByTestId('file-index-upload-submit')).toBeDisabled();
+    documentStep('empty-hint-absent');
     await expect(page.getByTestId('file-index-upload-empty-hint')).toHaveCount(0);
+    documentStep('retry-scroll');
     observations[view+'errorState']='PASSED';await retry.scrollIntoViewIfNeeded();await capture('ReadError');
     const exactRead=request=>{
      const u=new URL(request.url()),headers=request.headers();
      return request.method()==='GET'&&u.origin===origin&&u.pathname==='/files'&&u.searchParams.get('cursor')==='malformed'&&headers.rsc==='1'&&!headers['next-router-prefetch'];
     };
+    documentStep('retry-observer');
     const completed=page.waitForResponse(response=>exactRead(response.request()));
     // Keep an action/focus failure from leaving an unobserved rejection on close;
     // the actual awaited promise still refuses if the GET does not settle.
     void completed.catch(()=>{});
+    documentStep('retry-action');
     await retry.focus();await page.keyboard.press('Enter');
+    documentStep('retry-get');
     const response=await completed;if(!response.ok()||await response.finished())throw Error('Document owner read response unsettled');
+    documentStep('retry-ui-enabled');
     await expect(retry).toHaveAttribute('aria-disabled','false');
+    documentStep('retry-ui-error');
     await expect(page.getByTestId('file-index-upload-options-error')).toBeVisible();
+    documentStep('retry-ui-disabled');
     await expect(page.getByTestId('file-index-upload-submit')).toBeDisabled();
+    documentStep('retry-focus');
     observations[view+'focus']=await retry.evaluate(el=>el===document.activeElement)?'PASSED':'OBSERVED';
     await capture('RepeatedFailure');
     // Deliberately do not clear cursor: that changes the authority key/remounts.
