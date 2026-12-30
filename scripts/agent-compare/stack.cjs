@@ -39,7 +39,7 @@ function writeOnce(root, name, value) {
 }
 function clean(root) {
   return {
-    PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', HOME: path.join(root, 'home'), DOCKER_HOST: 'unix:///var/run/docker.sock', SUPABASE_NO_UPDATE_NOTIFIER: '1', SUPABASE_TELEMETRY_DISABLED: '1', DO_NOT_TRACK: '1', SUPABASE_SERVICES_HOSTNAME: '127.0.0.1'
+    PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', HOME: path.join(root, 'home'), DOCKER_HOST: 'unix:///var/run/docker.sock', SUPABASE_NO_UPDATE_NOTIFIER: '1', SUPABASE_TELEMETRY_DISABLED: '1', DO_NOT_TRACK: '1', SUPABASE_SERVICES_HOSTNAME: '127.0.0.1', SUPABASE_INTERNAL_IMAGE_REGISTRY: 'public.ecr.aws'
   };
 }
 function regularTool(file, temp) {
