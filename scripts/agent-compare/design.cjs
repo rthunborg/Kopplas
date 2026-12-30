@@ -74,6 +74,23 @@ module.exports = async function captureDesign(browser) {
         await page.getByRole('button',{name:'Inst\u00e4llningar',exact:true}).click();
         await page.getByRole('button',{name:'Bjud in anv\u00e4ndare',exact:true}).click();
         await page.getByRole('dialog',{name:'Bjud in anv\u00e4ndare',exact:true}).waitFor({state:'visible'});
+      } else if (recipe.reference === 'nearest-jobs-workspace') {
+        await page.getByRole('button',{name:'Jobb',exact:true}).click({timeout:45000});
+        await page.getByPlaceholder('Sök jobb, kund eller anläggning',{exact:true}).waitFor({state:'visible'});
+        await page.getByRole('row',{name:/Byte av alla armaturer Skanska Sverige AB/}).click();
+        await page.getByText('PRJ-2026-0184',{exact:true}).waitFor({state:'visible'});
+      } else if (recipe.reference === 'nearest-job-conversion-controls') {
+        // Existing inquiry form only. Never add, create, save or inject state.
+        const nav=page.getByRole('button').filter({has:page.getByText('Förfrågningar',{exact:true})});
+        if(await nav.count()!==1 || !/^Förfrågningar(?:\s*[0-9]{1,3})?$/.test((await nav.innerText()).trim()))throw Error('Nearest inquiry navigation refused');
+        await nav.click();
+        const form=page.locator('[data-fr-form="1"]');
+        await form.waitFor({state:'visible'});
+        await form.getByText('Kund',{exact:true}).waitFor({state:'visible'});
+        await form.getByText('Ärende',{exact:true}).waitFor({state:'visible'});
+        await form.getByText('Önskad start',{exact:true}).waitFor({state:'visible'});
+        await form.getByText('Önskat slut',{exact:true}).waitFor({state:'visible'});
+        await form.getByRole('button',{name:'Skapa jobb',exact:true}).waitFor({state:'visible'});
       } else if (recipe.reference === 'nearest-offer-controls') {
         await page.getByRole('button',{name:'Jobb',exact:true}).click({timeout:45000});
         await page.getByPlaceholder('Sök jobb, kund eller anläggning',{exact:true}).waitFor({state:'visible'});
@@ -96,6 +113,14 @@ module.exports = async function captureDesign(browser) {
       for (const [view,size] of [['Desktop',registry.dimensions('Desktop')],['Mobile',registry.dimensions('Mobile')]]) {
         await page.setViewportSize(size);
         if (target === 'notifications') await page.getByText('P\u00e5minnelser',{exact:true}).first().scrollIntoViewIfNeeded();
+        else if(recipe.reference==='nearest-jobs-workspace')await page.getByText('PRJ-2026-0184',{exact:true}).scrollIntoViewIfNeeded();
+        else if(recipe.reference==='nearest-job-conversion-controls'){
+          const form=page.locator('[data-fr-form="1"]');
+          const customer=form.getByText('Kund',{exact:true});await customer.scrollIntoViewIfNeeded();
+          const {expect}=require('@playwright/test');await expect(customer).toBeInViewport();
+          // Source order: Källa select first, existing-customer select second.
+          await expect(form.locator('select').nth(1)).toBeInViewport();
+        }
         else if(recipe.reference==='nearest-document-upload')await photoUpload().scrollIntoViewIfNeeded();
         else if(recipe.reference==='nearest-offer-controls')await page.getByText('Offertinställningar',{exact:true}).scrollIntoViewIfNeeded();
         else await page.getByRole('dialog',{name:'Bjud in anv\u00e4ndare',exact:true}).scrollIntoViewIfNeeded();

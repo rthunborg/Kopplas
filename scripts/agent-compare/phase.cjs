@@ -78,6 +78,8 @@ const phases = [
   'document-mobile-retry-focus',
   'document-mobile-retry-ui-error',
   'document-mobile-retry-ui-disabled',
+  'job-options-ordinary', 'job-options-error', 'job-options-native-retry', 'job-options-recovered',
+  'jobs-ordinary', 'jobs-source-error', 'jobs-native-retry', 'jobs-held-get', 'jobs-pending-tab', 'jobs-settled-tab',
   'design-nearest', 'design-none', 'offers-filter-reset', 'offers-unsent-dialog', 'document-owner-read', 'schedule-local-draft',
 ];
 const file = path.join(process.env.RUNNER_TEMP, 'compare-phase');
