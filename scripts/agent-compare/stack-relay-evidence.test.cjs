@@ -68,12 +68,55 @@ test('wiring observes existing events only and preserves existing token/control 
   const source = fs.readFileSync(path.join(__dirname, 'stack.cjs'), 'utf8');
   assert.match(source, /fs\.readFileSync\(path\.join\(__dirname, 'stack-relay-evidence\.cjs'\)\)/);
   assert.match(source, /progress\.seen\(role, 'CONNECTION_SEEN'\);\n      try/);
-  assert.match(source, /pins\[role\] = target;\n        progress\.seen\(role, 'TARGET_VALIDATED'\);\n        const outgoing = net\.createConnection/);
+  assert.match(source, /pins\[role\] = target;\n        progress\.seen\(role, 'TARGET_VALIDATED'\);\n        firstDbOutcome\('TARGET_VALIDATED'\);\n        const outgoing = net\.createConnection/);
   assert.match(source, /outgoing\.once\('connect', \(\) => \{\n          progress\.seen\(role, 'SOCKET_CONNECTED'\);/);
-  assert.match(source, /if \(value\?\.kind === relayEvidence\.KIND\) progress\.observe\(value\)/);
+  assert.match(source, /if \(value\?\.kind === relayEvidence\.KIND \|\| value\?\.kind === relayEvidence\.DB_KIND\) progress\.observe\(value\)/);
   assert.match(source, /if \(stage === 'CLI_START'\) relaySnapshot\(\)/);
   assert.match(source, /child\.send\(\{ kind: 'PERSIST', token: owner\.token \}\)/);
   assert.match(source, /child\.send\(\{ kind: 'STOP', token: owner\.token \}\)/);
   assert.match(source, /stdio: \['ignore', 'ignore', 'ignore', 'ipc'\]/);
   assert.match(source, /while \(!stopping && !incoming\.destroyed && Date\.now\(\) < limit\)/);
+});
+
+
+test('only the first DB connection can emit one closed nonsecret terminal category',()=>{
+ const messages=[], c=p.collector(), e=p.emitter(v=>{messages.push(v);c.observe(v);});
+ const first=e.beginDb(), second=e.beginDb();e.seen('db','CONNECTION_SEEN');
+ second('CLIENT_CLOSED');first('PRIVATE_ERROR');first('LOOKUP_WINDOW_ENDED');first('STOPPING');
+ assert.equal(messages.length,2);
+ assert.deepEqual(messages[1],{kind:p.DB_KIND,outcome:'LOOKUP_WINDOW_ENDED'});
+ const row=JSON.parse(c.finish());assert.equal(row.firstDbPreconnect,'LOOKUP_WINDOW_ENDED');
+ assert.equal(row.completeness,'NOT_ASSERTED');assert.equal(row.db.targetValidated,false);
+});
+test('all enumerated outcomes are bounded; dropped or late delivery is unobserved, never absence',()=>{
+ for(const outcome of p.outcomes){const c=p.collector(),e=p.emitter(v=>c.observe(v)),finish=e.beginDb();
+  e.seen('db','CONNECTION_SEEN');if(outcome==='TARGET_VALIDATED')e.seen('db','TARGET_VALIDATED');
+  finish(outcome);assert.equal(JSON.parse(c.finish()).firstDbPreconnect,outcome);}
+ const c=p.collector(),e=p.emitter(()=>{throw Error('PRIVATE_ERROR');});
+ assert.doesNotThrow(()=>e.beginDb()('UNCLASSIFIED'));assert.equal(JSON.parse(c.finish()).firstDbPreconnect,'UNOBSERVED');
+ c.observe({kind:p.DB_KIND,outcome:'STOPPING'});assert.equal(c.finish(),null);
+});
+test('malformed, extra fields, duplicate and out-of-order outcome never gain diagnostic certainty',()=>{
+ for(const message of [{kind:p.DB_KIND,outcome:'PRIVATE_ERROR'},{kind:p.DB_KIND,outcome:'STOPPING',address:'PRIVATE_ADDRESS'},{kind:p.DB_KIND,outcome:'TARGET_VALIDATED'}]){
+  const c=p.collector();c.observe(message);const row=JSON.parse(c.finish());
+  assert.equal(row.protocol,'INVALID_EVENT_OBSERVED');assert.equal(row.firstDbPreconnect,'UNOBSERVED');}
+ const c=p.collector();c.observe({kind:p.KIND,role:'db',phase:'CONNECTION_SEEN'});
+ c.observe({kind:p.DB_KIND,outcome:'CLIENT_CLOSED'});c.observe({kind:p.DB_KIND,outcome:'STOPPING'});
+ const row=JSON.parse(c.finish());assert.equal(row.protocol,'INVALID_EVENT_OBSERVED');assert.equal(row.firstDbPreconnect,'CLIENT_CLOSED');
+});
+
+test('actual failure-only expression classifies state without changing the existing guard',()=>{
+ const source=fs.readFileSync(path.join(__dirname,'stack.cjs'),'utf8');
+ const expression=/catch \{\n        firstDbOutcome\(([\s\S]*?)\);\n        incoming.destroy/.exec(source)[1];
+ const classify=new Function('fatalPreconnect','stopping','incoming','Date','performance','end','monoEnd','lookupLimit','return ('+expression+');');
+ const run=(fatal=null,stop=false,closed=false,wall=5,mono=5,limit=9)=>classify(fatal,stop,{destroyed:closed},{now:()=>wall},{now:()=>mono},10,10,limit);
+ assert.equal(run('IDENTITY_REFUSED',true),'IDENTITY_REFUSED');
+ assert.equal(run('UNEXPECTED_PUBLISHING',true),'UNEXPECTED_PUBLISHING');
+ assert.equal(run(null,true),'STOPPING');assert.equal(run(null,false,true),'CLIENT_CLOSED');
+ assert.equal(run(null,false,false,10),'OWNER_WINDOW_ENDED');
+ assert.equal(run(null,false,false,5,10),'OWNER_WINDOW_ENDED');
+ assert.equal(run(null,false,false,9),'LOOKUP_WINDOW_ENDED');
+ assert.equal(run(),'UNCLASSIFIED');assert.equal(run(null,false,false,5,5,null),'UNCLASSIFIED');
+ assert.match(source,/const limit = Math.min\(Date.now\(\) \+ 10000, end\);/);
+ assert.match(source,/need\(target && !stopping && !incoming.destroyed && Date.now\(\) < end && performance.now\(\) < monoEnd\)/);
 });
