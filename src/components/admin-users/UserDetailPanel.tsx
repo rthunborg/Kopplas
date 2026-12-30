@@ -16,11 +16,64 @@ export function UserDetailPanel({ detail, resource, resourceSaveFailureOnce = fa
   const router = useRouter();
   const [reading, startRead] = useTransition();
   const readInFlight = useRef(false);
+  const retryArea = useRef<HTMLSpanElement>(null);
+  const recoveredArea = useRef<HTMLDivElement>(null);
+  const retryFocus = useRef<{ membershipId: string; area: HTMLSpanElement; release: () => void } | null>(null);
+  useEffect(() => () => {
+    const owned = retryFocus.current;
+    retryFocus.current = null;
+    owned?.release();
+  }, []);
+  useEffect(() => {
+    const owned = retryFocus.current;
+    if (!owned || (reading && !pending && owned.membershipId === detail.id)) return;
+    retryFocus.current = null;
+    owned.release();
+    const target = recoveredArea.current;
+    const doc = owned.area.ownerDocument;
+    if (pending || resource.error || owned.membershipId !== detail.id || !target?.isConnected ||
+      target.ownerDocument !== doc || !doc.hasFocus() || doc.activeElement !== doc.body) return;
+    target.focus({ preventScroll: true });
+  }, [detail.id, pending, reading, resource.error]);
   useEffect(() => { if (!reading) readInFlight.current = false; }, [reading]);
   function retryResource() {
     if (!resource.error || pending || reading || readInFlight.current) return;
     readInFlight.current = true;
-    startRead(() => router.refresh());
+    const previousFocus = retryFocus.current;
+    retryFocus.current = null;
+    previousFocus?.release();
+    const area = retryArea.current;
+    if (area && area.ownerDocument.activeElement && area.contains(area.ownerDocument.activeElement)) {
+      const doc = area.ownerDocument;
+      const cancel = () => {
+        if (retryFocus.current !== owned) return;
+        retryFocus.current = null;
+        release();
+      };
+      const outsideFocus = (event: FocusEvent) => {
+        // Removing the owned button can naturally focus body during commit.
+        if (event.target === doc.body && !area.isConnected) return;
+        if (!area.contains(event.target as Node | null)) cancel();
+      };
+      const outsidePointer = (event: PointerEvent) => {
+        if (!area.contains(event.target as Node | null)) cancel();
+      };
+      const release = () => {
+        doc.removeEventListener("focusin", outsideFocus, true);
+        doc.removeEventListener("pointerdown", outsidePointer, true);
+      };
+      const owned = { membershipId: detail.id, area, release };
+      retryFocus.current = owned;
+      doc.addEventListener("focusin", outsideFocus, true);
+      doc.addEventListener("pointerdown", outsidePointer, true);
+    }
+    try { startRead(() => router.refresh()); }
+    catch (error) {
+      const owned = retryFocus.current;
+      retryFocus.current = null;
+      owned?.release();
+      throw error;
+    }
   }
   const [showPermissions, setShowPermissions] = useState(false);
   const lifecycleOperation = useRef<HTMLInputElement>(null);
@@ -44,11 +97,11 @@ export function UserDetailPanel({ detail, resource, resourceSaveFailureOnce = fa
     {state.status !== "idle" && <p role={state.status === "error" ? "alert" : "status"}>{state.message}</p>}
     {resource.error ? <div className="mt-6 space-y-3">
       <p role="alert">{resource.error}</p>
-      <span className="inline-flex items-center gap-1">
+      <span ref={retryArea} className="inline-flex items-center gap-1">
         <Button type="button" aria-disabled={pending || reading} onClick={retryResource}>Försök läsa arbetstid igen</Button>
         <PendingHint pending={reading} label="Läser arbetstid…" />
       </span>
-    </div> : <PersonSchedulePanel membershipId={detail.id} inactive={detail.status === "disabled"} profile={resource.profile} defaultSchedule={resource.defaultSchedule} workRoles={resource.workRoles} resourceSaveFailureOnce={resourceSaveFailureOnce}/>}
+    </div> : <div ref={recoveredArea} role="group" aria-labelledby="resource-schedule-heading" tabIndex={-1}><PersonSchedulePanel membershipId={detail.id} inactive={detail.status === "disabled"} profile={resource.profile} defaultSchedule={resource.defaultSchedule} workRoles={resource.workRoles} resourceSaveFailureOnce={resourceSaveFailureOnce}/></div>}
     <ul className="mt-6 divide-y">{detail.events.map((event) => <li key={event.id} className="py-2">{event.eventType} · {event.createdAt}</li>)}</ul></section><Link className="px-6" href="/admin/users" onNavigate={(event) => {
       if (pending || (!reading && !readInFlight.current)) return;
       // Next admits only ordinary navigation after native modifier/cancellation checks.
