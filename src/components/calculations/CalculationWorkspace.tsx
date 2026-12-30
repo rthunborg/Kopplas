@@ -61,7 +61,7 @@ export async function CalculationWorkspace({
             Kalkylen kunde inte läsas in.
           </p>
           <p className="mt-1 text-label text-risk-text">{error}</p>
-          {inJob && <JobWorkspaceRetry>Försök läsa kalkylen igen</JobWorkspaceRetry>}
+          <JobWorkspaceRetry>Försök läsa kalkylen igen</JobWorkspaceRetry>
           <Link
             href="/calculations"
             className="mt-4 inline-flex min-h-control-lg min-w-control-lg items-center rounded-control border border-risk-text bg-card px-3 py-1.5 text-label font-medium text-risk-text hover:bg-risk-surface"
