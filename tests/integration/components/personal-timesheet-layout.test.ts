@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import { Children, createElement, isValidElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 import { PersonalTimesheet } from "@/components/time-reports/PersonalTimesheet";
@@ -63,4 +63,44 @@ describe("personal week display-only report matrix",()=>{
     expect(html).not.toContain("time-report-week-total");
     expect(html).not.toContain("Inga tidrapporter den här veckan.");
   });
+  test.each(["ACCESS_DENIED", "INVALID_INPUT"])("known pre-read refusal %s uses fixed safe copy and preserves alert and retry", code => {
+    const result: TimeReportReadResult = {
+      ok: false, status: "error", code,
+      message: "PRIVATE_REASON_DO_NOT_RENDER tenant=foreign <script>untrusted()</script>",
+    };
+    const onRetry = () => {};
+    const failure = PersonalTimesheet({ result, weekStart, onRetry });
+    const html = render(result);
+    expect(html).toContain("Tidrapporterna kan inte visas.");
+    expect(html).not.toContain("Anslutning krävs");
+    expect(html).not.toContain("PRIVATE_REASON_DO_NOT_RENDER");
+    expect(html).not.toContain("tenant=foreign");
+    expect(html).not.toContain("untrusted()");
+    expect(html).toContain('role="alert"');
+    expect(html).toContain("Försök igen");
+    expect(html).not.toContain("time-report-week-total");
+    expect(html).not.toContain("time-report-week-day-total");
+    expect(html).not.toContain("time-report-row-");
+    expect(html).not.toContain("Inga tidrapporter");
+    const retry = Children.toArray(failure.props.children).find((child): child is ReactElement<{ type: string; onClick: () => void }> =>
+      isValidElement(child) && child.type === "button");
+    expect(retry).toBeDefined();
+    expect(retry?.props.type).toBe("button");
+    expect(retry?.props.onClick).toBe(onRetry);
+  });
+
+  test.each(["READ_FAILED", "UNRECOGNIZED_READ_STATE"])("read failure or unknown code %s keeps connection guidance without server details", code => {
+    const html = render({ ok: false, status: "error", code, message: "PRIVATE_REASON_DO_NOT_RENDER <img src=untrusted>" });
+    expect(html).toContain("Anslutning krävs. Veckan kunde inte läsas.");
+    expect(html).not.toContain("Tidrapporterna kan inte visas.");
+    expect(html).not.toContain("PRIVATE_REASON_DO_NOT_RENDER");
+    expect(html).not.toContain("untrusted");
+    expect(html).toContain('role="alert"');
+    expect(html).toContain("Försök igen");
+    expect(html).not.toContain("time-report-week-total");
+    expect(html).not.toContain("time-report-week-day-total");
+    expect(html).not.toContain("time-report-row-");
+    expect(html).not.toContain("Inga tidrapporter");
+  });
+
 });
