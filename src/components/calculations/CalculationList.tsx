@@ -42,10 +42,12 @@ export function CalculationList({
   rows,
   loadError,
   customerOptions,
+  customerOptionsUnavailable = false,
 }: {
   readonly rows: readonly CalculationListRow[];
   readonly loadError: string | null;
   readonly customerOptions: readonly CustomerOption[];
+  readonly customerOptionsUnavailable?: boolean;
 }) {
   const router = useRouter();
   const [showCreate, setShowCreate] = useState(false);
@@ -162,7 +164,12 @@ export function CalculationList({
             defaultValue={v("title", "")}
             error={err("title")}
           />
-          {customerOptions.length === 0 ? (
+          {customerOptionsUnavailable ? (
+            <p role="alert" data-testid="calculation-customer-options-error"
+              className="text-label text-risk-text">
+              Det gick inte att läsa in kunder. Försök igen senare.
+            </p>
+          ) : customerOptions.length === 0 ? (
             <p className="text-label text-text-secondary">
               Lägg till en kund först under Kunder för att skapa en kalkyl.
             </p>
