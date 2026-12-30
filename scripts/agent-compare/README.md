@@ -102,3 +102,87 @@ Both preserve absolute post-login GET/HEAD-only network policy and existing tena
 `users-directory` attempts the real seeded `/admin/users` directory and Roles tab at 1440x960/360x640. Current membership email/status/role and role-card labels/counts remain product-rendered; no generated visual or modified app data. An exact actor+tenant-bound first-page membership-list GET is denied by the existing isolated preload only, then its verified owned fault is removed before the actual keyboard read-retry. All post-login POSTs remain blocked.
 
 The canonical reference is the existing pinned Settings/invite dialog: nearest shared controls only, no directory/retry/count parity. Genuine empty dataset, invitation/unsent preservation, pending timing, duplicate retry and late replies remain UNVERIFIED. The recipe never opens/submits an invite, edits a role or lifecycle, navigates to another member, acknowledges a notification or saves. This is source-only preparation; real capture still needs reviewed protected-main registration and exact-candidate isolated workflow qualification.
+
+
+### Jobs options read recovery (private proposal)
+
+`jobs-options-read` uses existing adminA/tenantA, crm.company.id and
+acceptedJob.jobId on `/jobs?create=1`. The list must remain healthy and contain
+the exact seeded job. The simple form (not the planning card) must show its
+actual options error and disabled create button, retain a typed unsent title,
+then recover through its real keyboard-activated native GET retry to the real
+seeded customer option and unchanged title. No create/save is attempted.
+
+The separate closed fault denies only the already-issued authenticated server
+POST to the exact local `read_job_card_options` endpoint, with Content-Type
+exactly `application/json`, Content-Profile exactly `public`, no Accept-Profile
+or method override, exact own actor/audience/role and the canonical
+string body `JSON.stringify({p_tenant_id: ownTenant})`. Extra/duplicate keys,
+whitespace/escaped variants, GET/HEAD, query strings, other bodies or Request
+streams do not match. Raw bodies are never cloned, decoded, retained or logged.
+No new POST is made or authorized; no successful payload is substituted. All
+unmatched requests retain the exact original path and the browser remains
+GET/HEAD-only after login. Owned nonce/run/expiry/hit/disarm evidence is required.
+
+The normal PostgREST builder is expected to call fetch with a string body in
+init; the Coordinator's separate pinned PostgREST 2.108.2 / Next 16.4.5
+patched-fetch witness corroborates this shape with zero network, not a hosted hit. A Request-only or changed shape earns no fault
+hit and fails the recipe rather than widening interception. Pure offline tests
+do not establish the hosted fetch shape, hydration, layout or title retention.
+Master Förfrågningar existing conversion form is nearest Kund/Ärende/date/create
+control styling only, not the simple create workflow or error state. Navigation
+only opens its existing view; add/create/save are never clicked and state is
+never injected. The customer field is the viewport anchor; whole-form mobile
+fit is not claimed. Desktop and
+mobile facts are emitted only after actual assertions; offscreen healthy-list
+DOM checks are not a claim that the entire list fits the form screenshot.
+No planning-card, mutation, persistence, pending/late-response or empty-state
+coverage is claimed. Both Jobs recipes are composed on the same main tooling
+base.
+
+
+### Jobs workspace linked-read recipe (proposed)
+
+`jobs-workspace-read` uses existing `adminA`/`tenantA` and
+`fixture.acceptedJob.{jobId,quoteId,sentVersionId}` only. It never accepts a
+dispatch route, selector, fault URL or injected fixture identity. At both fixed
+viewports it requires the exact source quote-version link on the selected job,
+denies only the own authenticated `quote_versions` GET selecting
+`id,calculation_id` with exact tenant/version/quote and `archived_at=is.null`,
+then uses the real retry button and keyboard Enter. The fault has separate
+closed V1 kind, exclusive private custody and an exact hit receipt. No cost
+payload is selected or reported. The job ID is bound to the fixture/page and
+the existing source reader's job-row check, not an imaginary REST job filter.
+
+A second genuine successful same-job RSC GET is held in RAM with redirects
+disabled. The user selects Arbetsorder while the native refresh is pending;
+the actual response is then released, drained and the URL/tab/source recovery
+rechecked. Unmatched page requests fall back through the unchanged context
+guard. Missing hit, response, pending state, fulfillment or settled tab fails
+the recipe; cancelled/unknown responses never earn late-reply credit. No body
+is decoded, logged or fabricated. Post-login writes and websockets stay denied.
+All fault controls and response handlers are closed on failure too.
+
+Pinned master Jobb PRJ-2026-0184 is nearest initial workspace styling only,
+not the synthetic job or error/retry/tab-state reference. No quote acceptance,
+file, scheduling, job write, empty dataset, route-leave/cancellation, draft,
+persistence or visual parity claim follows from this recipe. Source/unit
+qualification is not hosted execution; later exact candidate admission and
+runtime evidence remain required.
+
+
+### Combined Jobs comparison coverage
+
+Both Jobs recipes use the same tooling base at 9c032255. Each product revision
+requires a separate comparison. The options test is unchanged. The workspace
+test now stops its source check at the next function and retains every original
+assertion.
+
+The options control can suppress only the existing RPC request with the exact
+tenant body and profile. The workspace control matches the accepted quote and
+version on a GET selecting exactly `id,calculation_id`. It leaves an `id`-only
+read untouched. The controls use separate validators and arming functions.
+Existing GET checks, browser write restrictions and network rules still apply.
+
+Offline checks verify the request shapes and scenario registration. Each
+candidate still needs an isolated hosted run and a review of its own captures.

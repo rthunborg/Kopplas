@@ -16,6 +16,225 @@ const registry = require('./scenarios.cjs');
 const fault = require('./read-fault.cjs');
 const mark = require('./phase.cjs');
 const origin = 'http://127.0.0.1:3000';
+function jobsRefreshRequestAllowed(url,method,headers,jobId){
+ try{
+  registry.uuid(jobId);
+  const u=new URL(url),keys=[...u.searchParams.keys()].sort().join();
+  return method==='GET' && u.origin===origin && !u.username && !u.password && !u.hash &&
+   u.pathname==='/jobs/'+jobId && headers?.rsc==='1' && headers['next-router-prefetch']===undefined &&
+   ['tab','_rsc,tab'].includes(keys) && u.searchParams.get('tab')==='overview' &&
+   (!u.searchParams.has('_rsc') || /^[A-Za-z0-9_-]{1,128}$/.test(u.searchParams.get('_rsc')));
+ }catch{return false;}
+}
+async function jobsBound(promise,ms){
+ let timer;
+ try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Jobs read evidence unavailable')),ms);})]);}
+ finally{clearTimeout(timer);}
+}
+async function captureJobsWorkspace(browser){
+ const fixture=JSON.parse(fs.readFileSync(path.join(process.cwd(),'tests/e2e/.auth/fixture.json'),'utf8'));
+ registry.uuid(fixture.adminA?.id);registry.uuid(fixture.tenantA?.id);
+ for(const key of ['jobId','quoteId','sentVersionId'])registry.uuid(fixture.acceptedJob?.[key]);
+ if(![fixture.adminA.email,fixture.adminA.password,fixture.tenantA.name].every(x=>typeof x==='string'&&x.length>0))throw Error('Jobs fixture unavailable');
+ const {expect}=require('@playwright/test');
+ const jobId=fixture.acceptedJob.jobId,route=registry.route('jobs-workspace-read',fixture);
+ const quoteHref='/quotes/'+fixture.acceptedJob.quoteId+'/versions/'+fixture.acceptedJob.sentVersionId;
+ const images={},observations=registry.observations();
+ for(const [view,viewport] of [['Desktop',registry.dimensions('Desktop')],['Mobile',registry.dimensions('Mobile')]]){
+  let context,release;let blocked=false,signedIn=false;
+  for(const key of ['emptyState','filteredReset','emptyRetry','emptyBellFreshness','emptyFocus','bellFreshness','bellFocus','unsentControls','leaveHeldRead'])observations[view+key]='NOT_APPLICABLE';
+  try{
+   context=await browser.newContext({viewport,deviceScaleFactor:1,locale:'sv-SE',timezoneId:'Europe/Stockholm',reducedMotion:'reduce',serviceWorkers:'block',acceptDownloads:false});
+   context.setDefaultTimeout(20000);
+   await context.route('**/*',async r=>{
+    const request=r.request();
+    if(!offerRequestAllowed(request.url(),request.method(),signedIn)){blocked=true;await r.abort('blockedbyclient');}
+    else await r.continue();
+   });
+   await context.routeWebSocket('**/*',socket=>{blocked=true;socket.close();});
+   const page=await context.newPage();
+   mark('registered-login');await page.goto(origin+'/login',{waitUntil:'domcontentloaded'});
+   await page.waitForFunction(()=>Array.from(document.querySelectorAll('button')).some(el=>el.textContent.trim()==='Logga in'&&Object.keys(el).some(key=>key.startsWith('__react'))));
+   await page.getByLabel('E-post',{exact:true}).fill(fixture.adminA.email);
+   await page.getByLabel('Lösenord',{exact:true}).fill(fixture.adminA.password);
+   await page.getByRole('button',{name:'Logga in',exact:true}).click();
+   await page.waitForURL(u=>u.origin===origin&&u.pathname==='/dashboard');signedIn=true;
+   const tenant=page.getByTestId('tenant-context'),source=page.getByTestId('job-stage-quote');
+   const error=page.getByRole('alert').filter({hasText:'Alla kopplingar kunde inte läsas.'});
+   const retry=error.getByRole('button',{name:'Försök igen',exact:true});
+   const tab=page.getByRole('tab',{name:'Arbetsorder',exact:true});
+   async function boundary(expectedTab){
+    const u=new URL(page.url());
+    if(blocked||u.origin!==origin||u.pathname!=='/jobs/'+jobId||u.searchParams.get('tab')!==expectedTab)throw Error('Jobs read boundary refused');
+    await expect(page.getByTestId('job-workspace')).toHaveCount(1);
+    await expect(page.getByTestId('job-workspace-header').getByRole('heading',{level:1})).toBeVisible();
+    await expect(tenant).toHaveText(fixture.tenantA.name);
+   }
+   async function recovered(expectedTab){
+    await expect(error).toHaveCount(0);await expect(source).toHaveAttribute('href',quoteHref);
+    await boundary(expectedTab);
+   }
+   async function capture(state,expectedTab){
+    await page.evaluate(async()=>{await document.fonts.ready;});
+    await page.getByTestId('job-workspace').evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));
+    await boundary(expectedTab);await expect(page.getByTestId('job-workspace-header')).toBeInViewport();
+    images['app'+view+state]=await page.screenshot({type:'png',animations:'disabled',fullPage:false});
+   }
+   async function failedRead(){
+    release=fault.armJobs(fixture);
+    await page.goto(origin+route,{waitUntil:'domcontentloaded'});
+    await expect(error).toHaveCount(1);await expect(retry).toBeVisible();
+    await expect(source).toHaveAttribute('aria-disabled','true');await boundary('overview');
+    // Must authenticate an actual exact hit before disarming, never an inferred error.
+    const disarm=release;release=null;disarm();
+   }
+   mark('jobs-ordinary');await page.goto(origin+route,{waitUntil:'domcontentloaded'});
+   await recovered('overview');observations[view+'ordinaryState']='PASSED';
+   observations[view+'tenantCue']=await tenant.isVisible()?'PASSED':'OBSERVED';await capture('Ordinary','overview');
+   mark('jobs-source-error');await failedRead();observations[view+'errorState']='PASSED';await capture('Error','overview');
+   mark('jobs-native-retry');
+   const responsePromise=page.waitForResponse(r=>jobsRefreshRequestAllowed(r.request().url(),r.request().method(),r.request().headers(),jobId),{timeout:10000});
+   // Attach a rejection handler before the keyboard action; retain the same promise.
+   responsePromise.catch(()=>{});
+   await retry.focus();await expect(retry).toBeFocused();observations[view+'focus']='PASSED';
+   await page.keyboard.press('Enter');
+   const response=await responsePromise;
+   if(response.status()!==200||await response.finished()!==null)throw Error('Jobs native retry unavailable');
+   await recovered('overview');observations[view+'recoveredState']='PASSED';await capture('Recovered','overview');
+   await failedRead();
+   let allowResponse,witness,terminal;
+   const ready=new Promise(resolve=>{allowResponse=resolve;});
+   const held=new Promise(resolve=>{witness=resolve;});
+   const settled=new Promise(resolve=>{terminal=resolve;});
+   let holdOpen=true,started=false;
+   const handler=async r=>{
+    const request=r.request();
+    if(!holdOpen||!jobsRefreshRequestAllowed(request.url(),request.method(),request.headers(),jobId))return r.fallback();
+    holdOpen=false;started=true;let actual;
+    try{
+     actual=await r.fetch({maxRedirects:0,timeout:10000});
+     const reply=new URL(actual.url()),sent=new URL(request.url());
+     if(actual.status()!==200||reply.href!==sent.href)throw Error('Jobs held response unavailable');
+     witness(true);await ready;
+     await r.fulfill({response:actual});await actual.dispose();actual=null;terminal('fulfilled');
+    }catch{
+     witness(false);try{await r.abort('blockedbyclient');}catch{/* Unknown delivery is never passed. */}
+     try{if(actual)await actual.dispose();}catch{/* No closure credit on a failed disposal. */}finally{terminal('unknown');}
+    }
+   };
+   await page.route('**/*',handler);
+   try{
+    mark('jobs-held-get');await retry.focus();await expect(retry).toBeFocused();await page.keyboard.press('Enter');
+    if(await jobsBound(held,10000)!==true)throw Error('Jobs held read not observed');
+    await expect(retry).toHaveAttribute('aria-disabled','true');
+    mark('jobs-pending-tab');await tab.click();await expect(tab).toHaveAttribute('aria-selected','true');
+    await boundary('work-orders');await capture('PendingTab','work-orders');
+    allowResponse();
+    if(await jobsBound(settled,12000)!=='fulfilled')throw Error('Jobs held read not settled');
+    await recovered('work-orders');await expect(tab).toHaveAttribute('aria-selected','true');
+    observations[view+'lateReplies']='PASSED';
+    mark('jobs-settled-tab');await capture('SettledTab','work-orders');
+   }finally{
+    holdOpen=false;allowResponse();
+    // Do not unroute or close the context while our selected handler is pending.
+    try{if(started&&await jobsBound(settled,12000)!=='fulfilled')throw Error('Jobs held read closure unknown');}
+    finally{await page.unroute('**/*',handler);}
+   }
+   observations[view+'mobileFit']=await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)?'PASSED':'OBSERVED';
+   if(blocked)throw Error('Jobs read boundary refused');
+  }catch{throw Error('Jobs comparison capture failed');}
+  finally{try{if(release)release();}finally{if(context)await context.close();}}
+ }
+ return {images,observations};
+}
+
+function jobOptionsRefreshAllowed(url,method,headers){
+ try{
+  const u=new URL(url),keys=[...u.searchParams.keys()].sort().join();
+  return method==='GET' && u.origin===origin && !u.username && !u.password && !u.hash && u.pathname==='/jobs' &&
+   headers?.rsc==='1' && headers['next-router-prefetch']===undefined && ['create','_rsc,create'].includes(keys) &&
+   u.searchParams.get('create')==='1' && (!u.searchParams.has('_rsc') || /^[A-Za-z0-9_-]{1,128}$/.test(u.searchParams.get('_rsc')));
+ }catch{return false;}
+}
+async function captureJobOptions(browser){
+ const fixture=JSON.parse(fs.readFileSync(path.join(process.cwd(),'tests/e2e/.auth/fixture.json'),'utf8'));
+ registry.uuid(fixture.adminA?.id);registry.uuid(fixture.tenantA?.id);
+ registry.uuid(fixture.crm?.company?.id);registry.uuid(fixture.acceptedJob?.jobId);
+ if(![fixture.adminA.email,fixture.adminA.password,fixture.tenantA.name].every(x=>typeof x==='string'&&x.length>0))throw Error('Jobs options fixture unavailable');
+ const {expect}=require('@playwright/test');
+ const images={},observations=registry.observations(),readRoute=registry.route('jobs-options-read',fixture);
+ for(const [view,viewport] of [['Desktop',registry.dimensions('Desktop')],['Mobile',registry.dimensions('Mobile')]]){
+  let context,release;let blocked=false,signedIn=false;
+  for(const key of ['emptyState','filteredReset','emptyRetry','emptyBellFreshness','emptyFocus','bellFreshness','bellFocus','lateReplies','lateCancellation','leaveHeldRead'])observations[view+key]='NOT_APPLICABLE';
+  try{
+   context=await browser.newContext({viewport,deviceScaleFactor:1,locale:'sv-SE',timezoneId:'Europe/Stockholm',reducedMotion:'reduce',serviceWorkers:'block',acceptDownloads:false});
+   context.setDefaultTimeout(20000);
+   await context.route('**/*',async r=>{
+    const request=r.request();
+    if(!offerRequestAllowed(request.url(),request.method(),signedIn)){blocked=true;await r.abort('blockedbyclient');}
+    else await r.continue();
+   });
+   await context.routeWebSocket('**/*',socket=>{blocked=true;socket.close();});
+   const page=await context.newPage();
+   mark('registered-login');await page.goto(origin+'/login',{waitUntil:'domcontentloaded'});
+   await page.waitForFunction(()=>Array.from(document.querySelectorAll('button')).some(el=>el.textContent.trim()==='Logga in'&&Object.keys(el).some(key=>key.startsWith('__react'))));
+   await page.getByLabel('E-post',{exact:true}).fill(fixture.adminA.email);
+   await page.getByLabel('Lösenord',{exact:true}).fill(fixture.adminA.password);
+   await page.getByRole('button',{name:'Logga in',exact:true}).click();
+   await page.waitForURL(u=>u.origin===origin&&u.pathname==='/dashboard');signedIn=true;
+   const form=page.getByTestId('new-job-form'),tenant=page.getByTestId('tenant-context');
+   const error=form.getByTestId('new-job-options-error');
+   const title=form.getByLabel('Titel',{exact:true}),customer=form.locator('select[name="customer_id"]');
+   const save=form.getByRole('button',{name:'Skapa jobb',exact:true});
+   const retry=form.getByRole('button',{name:'Försök läsa jobbval igen',exact:true});
+   async function boundary(){
+    const u=new URL(page.url());
+    if(blocked||u.origin!==origin||u.pathname!=='/jobs'||u.searchParams.toString()!=='create=1')throw Error('Jobs options read boundary refused');
+    await expect(tenant).toHaveText(fixture.tenantA.name);
+    await expect(page.getByTestId('job-list-error')).toHaveCount(0);
+    await expect(page.getByTestId('job-list').locator('a[data-testid="job-row"][href="/jobs/'+fixture.acceptedJob.jobId+'"]')).toBeVisible();
+    await expect(form).toHaveCount(1);
+   }
+   async function capture(state){
+    await page.evaluate(async()=>{await document.fonts.ready;});await boundary();
+    await form.scrollIntoViewIfNeeded();
+    images['app'+view+state]=await page.screenshot({type:'png',animations:'disabled',fullPage:false});
+   }
+   mark('job-options-ordinary');await page.goto(origin+readRoute,{waitUntil:'domcontentloaded'});
+   await boundary();await expect(error).toHaveCount(0);
+   await expect(customer.locator('option[value="'+fixture.crm.company.id+'"]')).toHaveCount(1);
+   observations[view+'ordinaryState']='PASSED';observations[view+'tenantCue']=await tenant.isVisible()?'PASSED':'OBSERVED';await capture('Ordinary');
+   mark('job-options-error');release=fault.armJobOptions(fixture);
+   await page.goto(origin+readRoute,{waitUntil:'domcontentloaded'});await boundary();
+   await expect(error).toHaveText('Kunderna kunde inte läsas.');await expect(customer).toHaveCount(0);
+   await expect(save).toBeDisabled();await expect(retry).toBeVisible();
+   observations[view+'errorState']='PASSED';await capture('Error');
+   // This is the simple create form: its title remains editable while options
+   // are unknown. No card fieldset, save action or browser POST is exercised.
+   await title.fill('COMPARE UNSENT JOB TITLE');await expect(title).toHaveValue('COMPARE UNSENT JOB TITLE');
+   await expect(save).toBeDisabled();await capture('UnsentDraft');
+   const disarm=release;release=null;disarm();
+   mark('job-options-native-retry');
+   const responsePromise=page.waitForResponse(r=>jobOptionsRefreshAllowed(r.request().url(),r.request().method(),r.request().headers()),{timeout:10000});
+   responsePromise.catch(()=>{});
+   await retry.focus();await expect(retry).toBeFocused();observations[view+'focus']='PASSED';
+   await page.keyboard.press('Enter');
+   const response=await responsePromise;
+   if(response.status()!==200||await response.finished()!==null)throw Error('Jobs options native retry unavailable');
+   await expect(error).toHaveCount(0);await expect(retry).toHaveCount(0);
+   await expect(customer.locator('option[value="'+fixture.crm.company.id+'"]')).toHaveCount(1);
+   await expect(customer).toBeEnabled();await customer.selectOption(fixture.crm.company.id);
+   await expect(customer).toHaveValue(fixture.crm.company.id);await expect(title).toHaveValue('COMPARE UNSENT JOB TITLE');
+   await boundary();observations[view+'recoveredState']='PASSED';observations[view+'unsentControls']='PASSED';
+   mark('job-options-recovered');await capture('Recovered');
+   observations[view+'mobileFit']=await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)?'PASSED':'OBSERVED';
+   if(blocked)throw Error('Jobs options read boundary refused');
+  }catch{throw Error('Jobs options comparison capture failed');}
+  finally{try{if(release)release();}finally{if(context)await context.close();}}
+ }
+ return {images,observations};
+}
+
 async function captureOffers(browser,target){
  if(!['offers','offer-follow-up'].includes(target))throw Error('UNVERIFIED_OFFER_RECIPE');
  const fixture=JSON.parse(fs.readFileSync(path.join(process.cwd(),'tests/e2e/.auth/fixture.json'),'utf8'));
@@ -312,7 +531,9 @@ async function captureUsersDirectory(browser) {
 module.exports = async function captureRegistered(browser) {
  const target = process.env.TARGET;
  const recipe = registry.get(target);
- if (!['personal-notifications','membership-resource','offerter-read','document-owner-read','person-schedule-draft','users-directory','read-page'].includes(recipe.recipe)) throw Error('UNVERIFIED_UNSUPPORTED_READ_RECIPE');
+ if (!['personal-notifications','membership-resource','offerter-read','document-owner-read','person-schedule-draft','users-directory','jobs-options-read','jobs-workspace-read','read-page'].includes(recipe.recipe)) throw Error('UNVERIFIED_UNSUPPORTED_READ_RECIPE');
+ if(recipe.recipe==='jobs-options-read')return captureJobOptions(browser);
+ if(recipe.recipe==='jobs-workspace-read')return captureJobsWorkspace(browser);
  if(recipe.recipe==='users-directory')return captureUsersDirectory(browser);
  if(recipe.recipe==='offerter-read')return captureOffers(browser,target);
  if(['document-owner-read','person-schedule-draft'].includes(recipe.recipe))return captureDocumentHours(browser,target);
@@ -481,3 +702,7 @@ module.exports = async function captureRegistered(browser) {
  return {images,observations};
 };
 module.exports.offerRequestAllowed=offerRequestAllowed;
+
+module.exports.jobOptionsRefreshAllowed=jobOptionsRefreshAllowed;
+
+module.exports.jobsRefreshRequestAllowed=jobsRefreshRequestAllowed;
