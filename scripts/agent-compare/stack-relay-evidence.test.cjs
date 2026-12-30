@@ -83,8 +83,9 @@ test('only the first DB connection can emit one closed nonsecret terminal catego
  const messages=[], c=p.collector(), e=p.emitter(v=>{messages.push(v);c.observe(v);});
  const first=e.beginDb(), second=e.beginDb();e.seen('db','CONNECTION_SEEN');
  second('CLIENT_CLOSED');first('PRIVATE_ERROR');first('LOOKUP_WINDOW_ENDED');first('STOPPING');
- assert.equal(messages.length,2);
- assert.deepEqual(messages[1],{kind:p.DB_KIND,outcome:'LOOKUP_WINDOW_ENDED'});
+ assert.equal(messages.length,3);
+ assert.deepEqual(messages[1],{kind:p.ENDPOINT_KIND,operation:'UNOBSERVED',classification:'UNOBSERVED',settlement:'UNOBSERVED',round:'UNOBSERVED'});
+ assert.deepEqual(messages[2],{kind:p.DB_KIND,outcome:'LOOKUP_WINDOW_ENDED'});
  const row=JSON.parse(c.finish());assert.equal(row.firstDbPreconnect,'LOOKUP_WINDOW_ENDED');
  assert.equal(row.completeness,'NOT_ASSERTED');assert.equal(row.db.targetValidated,false);
 });

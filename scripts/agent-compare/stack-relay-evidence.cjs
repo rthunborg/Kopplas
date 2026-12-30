@@ -2,25 +2,59 @@
 
 const KIND = 'AGENT_COMPARE_RELAY_EVENT_V1';
 const DB_KIND = 'AGENT_COMPARE_FIRST_DB_PRECONNECT_V1';
+const ENDPOINT_KIND = 'AGENT_COMPARE_FIRST_DB_ENDPOINT_V1';
+const operations = Object.freeze(['CONTAINER_METADATA','IMAGE_METADATA','NETWORK_METADATA','TARGET_VALIDATION','UNOBSERVED']);
+const classes = Object.freeze(['COMMAND_NONZERO','COMMAND_DEADLINE','COMMAND_OUTPUT_CAP','JSON_INVALID','IDENTITY_REFUSED','UNEXPECTED_PUBLISHING','UNOBSERVED']);
+const settlements = Object.freeze(['ALL_METADATA_SETTLED','METADATA_PENDING','UNOBSERVED']);
+const rounds = Object.freeze(['FIRST','LATER','UNOBSERVED']);
+const unknownEndpoint = () => ({operation:'UNOBSERVED',classification:'UNOBSERVED',settlement:'UNOBSERVED',round:'UNOBSERVED'});
+function failureClass(error) {
+  try {
+    const commandClass = error?.fixedDiagnostic;
+    if (['COMMAND_NONZERO','COMMAND_DEADLINE','COMMAND_OUTPUT_CAP'].includes(commandClass)) return commandClass;
+    if (error instanceof SyntaxError) return 'JSON_INVALID';
+    if (error?.message === 'FIXED_STACK_IDENTITY_REFUSED') return 'IDENTITY_REFUSED';
+    if (error?.message === 'FIXED_UNEXPECTED_PUBLISHING') return 'UNEXPECTED_PUBLISHING';
+  } catch { /* No diagnostic may change the original failure path. */ }
+  return 'UNOBSERVED';
+}
 const outcomes = Object.freeze(['TARGET_VALIDATED','IDENTITY_REFUSED','UNEXPECTED_PUBLISHING','STOPPING','CLIENT_CLOSED','OWNER_WINDOW_ENDED','LOOKUP_WINDOW_ENDED','UNCLASSIFIED']);
 const phases = ['CONNECTION_SEEN', 'TARGET_VALIDATED', 'SOCKET_CONNECTED'];
 const empty = () => ({ db: [false, false, false], api: [false, false, false] });
 const roleKnown = role => role === 'db' || role === 'api';
 
 // Monotonic first-event observations only. Never captures a connection, address,
-// payload, identity, token or error text. At most six progress messages plus one first-DB outcome per relay.
+// payload, identity, token or error text. At most six progress messages, one first-DB endpoint summary and one outcome per relay.
 function emitter(send) {
   const rows = empty();
   let firstDbClaimed = false;
   return Object.freeze({
     beginDb() {
       const claimed = !firstDbClaimed; firstDbClaimed = true;
-      let finished = false;
-      return outcome => {
+      let finished = false, current = null, began = false;
+      const finish = outcome => {
         if (!claimed || finished || !outcomes.includes(outcome)) return;
         finished = true;
+        const endpoint = current ? {
+          operation:current.operation, classification:current.classification,
+          settlement:current.settled === 3 ? 'ALL_METADATA_SETTLED' : 'METADATA_PENDING', round:current.round
+        } : unknownEndpoint();
+        try { send({kind:ENDPOINT_KIND, ...endpoint}); } catch { /* Unobserved. */ }
         try { send({kind: DB_KIND, outcome}); } catch { /* Unobserved, never absence proof. */ }
       };
+      finish.endpointRound = () => {
+        if (!claimed || finished) return undefined;
+        const row = {operation:'UNOBSERVED',classification:'UNOBSERVED',settled:0,round:began ? 'LATER' : 'FIRST',failed:false};
+        began = true; current = row;
+        return Object.freeze({
+          failure(operation, error) {
+            if (row.failed || !operations.includes(operation) || operation === 'UNOBSERVED') return;
+            row.failed = true; row.operation = operation; row.classification = failureClass(error);
+          },
+          settled() { if (row.settled < 3) row.settled++; }
+        });
+      };
+      return finish;
     },
     seen(role, phase) {
       const index = phases.indexOf(phase);
@@ -35,10 +69,21 @@ function emitter(send) {
 
 function collector() {
   const rows = empty();
-  let invalid = false, finished = false, firstDbOutcome = null;
+  let invalid = false, finished = false, firstDbOutcome = null, firstDbEndpoint = null;
   return Object.freeze({
     observe(value) {
       if (finished) return;
+      if (value?.kind === ENDPOINT_KIND) {
+        if (typeof value !== 'object' || Array.isArray(value) ||
+            Object.keys(value).sort().join(',') !== 'classification,kind,operation,round,settlement' ||
+            !operations.includes(value.operation) || !classes.includes(value.classification) ||
+            !settlements.includes(value.settlement) || !rounds.includes(value.round) ||
+            !rows.db[0] || firstDbEndpoint !== null || firstDbOutcome !== null ||
+            (value.round === 'UNOBSERVED' && (value.operation !== 'UNOBSERVED' || value.classification !== 'UNOBSERVED' || value.settlement !== 'UNOBSERVED')) ||
+            (value.operation === 'UNOBSERVED' && value.classification !== 'UNOBSERVED')) invalid = true;
+        else firstDbEndpoint = {operation:value.operation,classification:value.classification,settlement:value.settlement,round:value.round};
+        return;
+      }
       if (value?.kind === DB_KIND) {
         if (typeof value !== 'object' || Array.isArray(value) ||
             Object.keys(value).sort().join(',') !== 'kind,outcome' ||
@@ -67,10 +112,10 @@ function collector() {
       return JSON.stringify({
         kind: 'AGENT_COMPARE_RELAY_OBSERVED_V1', window: 'BEFORE_CLI_START_SNAPSHOT',
         protocol: invalid ? 'INVALID_EVENT_OBSERVED' : 'FIXED_EVENTS_ONLY',
-        db: view(rows.db), gateway: view(rows.api), firstDbPreconnect: firstDbOutcome ?? 'UNOBSERVED', completeness: 'NOT_ASSERTED'
+        db: view(rows.db), gateway: view(rows.api), firstDbPreconnect: firstDbOutcome ?? 'UNOBSERVED', firstDbEndpoint: firstDbEndpoint ?? unknownEndpoint(), completeness: 'NOT_ASSERTED'
       });
     }
   });
 }
 
-module.exports = { KIND, DB_KIND, outcomes, emitter, collector };
+module.exports = { KIND, DB_KIND, ENDPOINT_KIND, outcomes, emitter, collector, failureClass };

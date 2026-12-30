@@ -80,6 +80,7 @@ function command(owner, program, args, timeout = 5000) {
       if (error) {
         const e = Error('FIXED_COMMAND_FAILED');
         e.category = error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'FAILED' : error.killed ? 'DEADLINE' : 'FAILED';
+        e.fixedDiagnostic = error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'COMMAND_OUTPUT_CAP' : error.killed ? 'COMMAND_DEADLINE' : Number.isInteger(error.code) ? 'COMMAND_NONZERO' : 'UNOBSERVED';
         reject(e);
       }
       else
@@ -208,21 +209,40 @@ function cli(owner, args, timeout, operation) {
   });
 }
 const docker = (owner, args, timeout) => command(owner, 'docker', args, timeout);
-async function inspected(owner, name) {
-  return JSON.parse(await docker(owner, ['inspect', '--format', containerFormat, name]));
+async function inspected(owner, name, observation) {
+  try {
+    return JSON.parse(await docker(owner, ['inspect', '--format', containerFormat, name]));
+  } catch (error) {
+    observation?.failure('CONTAINER_METADATA', error);
+    throw error;
+  } finally { observation?.settled(); }
 }
-async function network(owner) {
-  const rows = JSON.parse(await docker(owner, ['network', 'inspect', owner.network]));
-  need(Array.isArray(rows) && rows.length === 1);
-  policy.network(rows[0], owner);
-  return rows[0];
+async function network(owner, observation) {
+  try {
+    const rows = JSON.parse(await docker(owner, ['network', 'inspect', owner.network]));
+    need(Array.isArray(rows) && rows.length === 1);
+    policy.network(rows[0], owner);
+    return rows[0];
+  } catch (error) {
+    observation?.failure('NETWORK_METADATA', error);
+    throw error;
+  } finally { observation?.settled(); }
 }
-async function image(owner, role) {
-  return JSON.parse(await docker(owner, ['image', 'inspect', '--format', '{"Id":{{json .Id}},"RepoDigests":{{json .RepoDigests}}}', policy.ROUTES[role].image]));
+async function image(owner, role, observation) {
+  try {
+    return JSON.parse(await docker(owner, ['image', 'inspect', '--format', '{"Id":{{json .Id}},"RepoDigests":{{json .RepoDigests}}}', policy.ROUTES[role].image]));
+  } catch (error) {
+    observation?.failure('IMAGE_METADATA', error);
+    throw error;
+  } finally { observation?.settled(); }
 }
-async function endpoint(owner, role) {
-  const [value, img, nw] = await Promise.all([inspected(owner, policy.ROUTES[role].name.slice(1)), image(owner, role), network(owner)]);
-  return policy.target(value, img, nw, owner, role);
+async function endpoint(owner, role, observation) {
+  const [value, img, nw] = await Promise.all([inspected(owner, policy.ROUTES[role].name.slice(1), observation), image(owner, role, observation), network(owner, observation)]);
+  try { return policy.target(value, img, nw, owner, role); }
+  catch (error) {
+    observation?.failure('TARGET_VALIDATION', error);
+    throw error;
+  }
 }
 async function allMembers(owner, stopping = false) {
   const ids = (await docker(owner, ['ps', '-aq', '--filter', 'name=supabase_'])).split(/\s+/).filter(Boolean);
@@ -328,7 +348,7 @@ async function serve(owner) {
         lookupLimit = limit;
         while (!stopping && !incoming.destroyed && Date.now() < limit) {
           try {
-            target = await endpoint(owner, role);
+            target = await endpoint(owner, role, firstDbOutcome.endpointRound?.());
             break;
           }
           catch (error) {
@@ -531,7 +551,8 @@ async function main(mode) {
     writeOnce(root, 'relay-intent.json', { source: owner.source, token: owner.token });
     child = cp.fork(__filename, ['relay'], { cwd: owner.cwd, env: clean(root), stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
     child.on('message', value => {
-      if (value?.kind === relayEvidence.KIND || value?.kind === relayEvidence.DB_KIND) progress.observe(value);
+      if (value?.kind === relayEvidence.ENDPOINT_KIND) progress.observe(value);
+      else if (value?.kind === relayEvidence.KIND || value?.kind === relayEvidence.DB_KIND) progress.observe(value);
     });
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(Error('FIXED_RELAY_START_TIMEOUT')), 10000);
