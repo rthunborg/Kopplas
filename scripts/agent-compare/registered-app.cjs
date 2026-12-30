@@ -145,7 +145,9 @@ async function captureDocumentHours(browser,target){
     await page.getByTestId('upload-file-button').click();
     const owner=page.getByTestId('file-index-upload-owner');
     await expect(owner.locator('option[value="'+fixture.crm.company.id+'"]')).toHaveCount(1);
-    await expect(page.getByTestId('file-index-upload-submit')).toBeDisabled();
+    // Loaded owners enable submit; no file is selected or submitted in this read recipe.
+    await expect(page.getByTestId('file-index-upload-submit')).toBeEnabled();
+    await expect(page.getByTestId('file-index-upload-input')).toHaveValue('');
     observations[view+'ordinaryState']='PASSED';await owner.scrollIntoViewIfNeeded();await capture('OwnerOptions');
     // Natural validation failure from the exact already-covered malformed cursor.
     // No fabricated backend reply or fault category; no file is picked or opened.
@@ -204,10 +206,85 @@ async function captureDocumentHours(browser,target){
  }
  return {images,observations};
 }
+
+async function captureUsersDirectory(browser) {
+ const fixture=JSON.parse(fs.readFileSync(path.join(process.cwd(),'tests/e2e/.auth/fixture.json'),'utf8'));
+ registry.uuid(fixture.adminA?.id);registry.uuid(fixture.tenantA?.id);
+ const membership=registry.uuid(fixture.adminUserManagement?.resourceProfileMembershipId);
+ if(![fixture.adminA.email,fixture.adminA.password,fixture.tenantA.name].every(x=>typeof x==='string'&&x.length>0))throw Error('Users fixture unavailable');
+ const {expect}=require('@playwright/test');
+ const images={},observations=registry.observations();
+ for(const [view,viewport] of [['Desktop',registry.dimensions('Desktop')],['Mobile',registry.dimensions('Mobile')]]) {
+  let context,release;let blocked=false,signedIn=false;
+  for(const key of ['filteredReset','emptyBellFreshness','emptyFocus','bellFreshness','bellFocus'])observations[view+key]='NOT_APPLICABLE';
+  try {
+   context=await browser.newContext({viewport,deviceScaleFactor:1,locale:'sv-SE',timezoneId:'Europe/Stockholm',reducedMotion:'reduce',serviceWorkers:'block',acceptDownloads:false});
+   context.setDefaultTimeout(20000);
+   await context.route('**/*',async route=>{
+    const request=route.request();
+    if(!offerRequestAllowed(request.url(),request.method(),signedIn)){blocked=true;await route.abort('blockedbyclient');}
+    else await route.continue();
+   });
+   await context.routeWebSocket('**/*',socket=>{blocked=true;socket.close();});
+   const page=await context.newPage();
+   mark('registered-login');await page.goto(origin+'/login',{waitUntil:'domcontentloaded'});
+   await page.waitForFunction(()=>Array.from(document.querySelectorAll('button')).some(el=>el.textContent.trim()==='Logga in'&&Object.keys(el).some(key=>key.startsWith('__react'))));
+   await page.getByLabel('E-post',{exact:true}).fill(fixture.adminA.email);
+   await page.getByLabel('L\u00f6senord',{exact:true}).fill(fixture.adminA.password);
+   await page.getByRole('button',{name:'Logga in',exact:true}).click();
+   await page.waitForURL(u=>u.origin===origin&&u.pathname==='/dashboard');signedIn=true;
+   const route=registry.route('users-directory',fixture);
+   async function load(){
+    await page.goto(origin+route,{waitUntil:'domcontentloaded'});
+    const tenant=page.getByTestId('tenant-context');await expect(tenant).toHaveText(fixture.tenantA.name);
+    await expect(section).toHaveCount(1);await expect(section).toBeVisible();
+    await expect(section.getByRole('heading',{name:'Anv\u00e4ndare & roller',exact:true,level:1})).toBeVisible();
+    observations[view+'tenantCue']=await tenant.isVisible()?'PASSED':'OBSERVED';
+   }
+   const section=page.locator('section[aria-labelledby="users-heading"]');
+   const row=section.locator('li').filter({has:page.locator('a[href="/admin/users/'+membership+'"]')});
+   const roles=section.getByRole('tab',{name:'Roller',exact:true});
+   const users=section.getByRole('tab',{name:'Anv\u00e4ndare',exact:true});
+   const error=section.getByRole('alert');
+   async function ordinary(){
+    await expect(users).toHaveAttribute('aria-selected','true');await expect(row).toHaveCount(1);
+    await expect(row.locator(':scope > span')).toHaveText(/^active \u00b7 [a-z_]+(?:, [a-z_]+)*$/);
+    await expect(error).toHaveCount(0);await row.scrollIntoViewIfNeeded();
+   }
+   async function capture(state){
+    await page.evaluate(async()=>{await document.fonts.ready;});
+    if(blocked||new URL(page.url()).origin!==origin||new URL(page.url()).pathname!==route)throw Error('Users read boundary refused');
+    observations[view+'mobileFit']=await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)?'PASSED':'OBSERVED';
+    images['app'+view+state]=await page.screenshot({type:'png',animations:'disabled',fullPage:false});
+   }
+   mark('registered-ordinary');await load();await ordinary();observations[view+'ordinaryState']='PASSED';await capture('Ordinary');
+   await roles.click();await expect(roles).toHaveAttribute('aria-selected','true');
+   const admin=section.getByRole('heading',{name:'F\u00f6retagsadmin',exact:true}).locator('..');
+   await expect(admin.getByText(/^Aktiva medlemmar: [0-9]+$/)).toBeVisible();await admin.scrollIntoViewIfNeeded();await capture('Roles');
+   await users.click();await ordinary();
+   release=fault.arm('users-directory',fixture,null);
+   mark('registered-error');await load();
+   await expect(error).toHaveText('Anv\u00e4ndarna kunde inte l\u00e4sas. F\u00f6rs\u00f6k igen om en stund.');
+   const retry=section.getByRole('button',{name:'F\u00f6rs\u00f6k igen',exact:true});
+   await expect(retry).toBeEnabled();await retry.scrollIntoViewIfNeeded();observations[view+'errorState']='PASSED';await capture('Error');
+   release();release=null; // Requires exact owned hit before any real recovery.
+   await retry.focus();
+   const response=page.waitForResponse(r=>r.request().method()==='GET'&&new URL(r.url()).origin===origin&&new URL(r.url()).pathname===route&&r.ok());
+   mark('registered-retry');await retry.press('Enter');if(await (await response).finished())throw Error('Users recovery unsettled');
+   await ordinary();await expect(page.getByTestId('tenant-context')).toHaveText(fixture.tenantA.name);
+   observations[view+'recoveredState']='PASSED';
+   observations[view+'focus']=await page.evaluate(()=>document.activeElement!==document.body)?'PASSED':'OBSERVED';
+   await capture('Recovered');
+  } finally {try{if(release)release();}finally{if(context)await context.close();}}
+ }
+ return {images,observations};
+}
+
 module.exports = async function captureRegistered(browser) {
  const target = process.env.TARGET;
  const recipe = registry.get(target);
- if (!['personal-notifications','membership-resource','offerter-read','document-owner-read','person-schedule-draft','read-page'].includes(recipe.recipe)) throw Error('UNVERIFIED_UNSUPPORTED_READ_RECIPE');
+ if (!['personal-notifications','membership-resource','offerter-read','document-owner-read','person-schedule-draft','users-directory','read-page'].includes(recipe.recipe)) throw Error('UNVERIFIED_UNSUPPORTED_READ_RECIPE');
+ if(recipe.recipe==='users-directory')return captureUsersDirectory(browser);
  if(recipe.recipe==='offerter-read')return captureOffers(browser,target);
  if(['document-owner-read','person-schedule-draft'].includes(recipe.recipe))return captureDocumentHours(browser,target);
  const notification=recipe.recipe==='personal-notifications';
@@ -356,7 +433,7 @@ module.exports = async function captureRegistered(browser) {
        if(notification)await page.goto(origin+'/customers',{waitUntil:'domcontentloaded'});
        else await page.getByRole('link',{name:'Tillbaka till användare',exact:true}).click();
        await page.waitForURL(origin+(notification?'/customers':'/admin/users'),{timeout:5000});
-       await expect(page.getByRole('heading',{name:notification?'Kunder':'Användare',exact:true,level:1})).toBeVisible({timeout:5000});
+       await expect(page.getByRole('heading',{name:notification?'Kunder':'Användare & roller',exact:true,level:1})).toBeVisible({timeout:5000});
        await expect(page.getByTestId('tenant-context')).toHaveText(fixture.tenantA.name);
       }catch{left=false;}
       observed('leaveHeldRead',left);releaseResponse();

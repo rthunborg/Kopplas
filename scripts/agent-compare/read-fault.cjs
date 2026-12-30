@@ -6,6 +6,7 @@ const net = require('node:net');
 const { randomUUID } = require('node:crypto');
 const registry = require('./scenarios.cjs');
 const projections = Object.freeze({
+ 'users-directory': 'id,invited_email,status,role,created_at,invitation_expires_at',
  notifications: 'id,category,title,body,route,read_at,created_at',
  'work-hours': 'id,default_work_role_id,employment_percentage,person_work_hours(weekday,starts_at,ends_at,entry_kind,local_date,exception_kind)',
 });
@@ -19,14 +20,18 @@ function owned(file, cap = 2048) {
 function validate(value, now, run = process.env.GITHUB_RUN_ID) {
  if (!value || Array.isArray(value) || Object.keys(value).sort().join() !== 'actorId,expiresAt,kind,membershipId,nonce,run,scenario,tenantId' ||
    value.kind !== 'COMPARE_DENY_OWN_READ_V1' || value.run !== run || !/^[1-9][0-9]{0,19}$/.test(run || '') ||
-   !['notifications','work-hours'].includes(value.scenario) || !Number.isSafeInteger(value.expiresAt) || value.expiresAt <= now || value.expiresAt > now + 30000) throw Error('Read control refused');
+   !['notifications','work-hours','users-directory'].includes(value.scenario) || !Number.isSafeInteger(value.expiresAt) || value.expiresAt <= now || value.expiresAt > now + 30000) throw Error('Read control refused');
  for (const key of ['actorId','tenantId','nonce']) registry.uuid(value[key]);
- if(value.scenario==='notifications'){if(value.membershipId!==null)throw Error('Read control refused');}else registry.uuid(value.membershipId);
+ if(['notifications','users-directory'].includes(value.scenario)){if(value.membershipId!==null)throw Error('Read control refused');}else registry.uuid(value.membershipId);
  return value;
 }
 function matches(url, method, claims, control) {
  if (method !== 'GET' || url.origin !== 'http://127.0.0.1:54321' || url.username || url.password || url.hash || claims?.sub !== control.actorId || claims?.aud !== 'authenticated') return false;
  if (url.searchParams.get('tenant_id') !== 'eq.' + control.tenantId) return false;
+ if(control.scenario==='users-directory'){
+  const keys=['limit','offset','order','select','tenant_id'];
+  return [...url.searchParams.keys()].sort().join()===keys.join() && url.pathname==='/rest/v1/tenant_memberships' && url.searchParams.get('select')===projections['users-directory'] && url.searchParams.get('offset')==='0' && url.searchParams.get('limit')==='500' && url.searchParams.get('order')==='created_at.desc,id.desc';
+ }
  const keys=control.scenario==='notifications'?['limit','order','recipient_user_id','select','tenant_id']:['membership_id','select','tenant_id'];
  if([...url.searchParams.keys()].sort().join()!==keys.join())return false;
  if (control.scenario === 'notifications') return url.pathname === '/rest/v1/notifications' && url.searchParams.get('recipient_user_id') === 'eq.' + control.actorId && url.searchParams.get('select') === projections.notifications && url.searchParams.get('limit')==='100' && url.searchParams.get('order')==='created_at.desc';
@@ -69,7 +74,7 @@ function install() {
 }
 function arm(target, fixture, membershipId) {
  registry.get(target);
- const control = validate({kind:'COMPARE_DENY_OWN_READ_V1',run:process.env.GITHUB_RUN_ID,scenario:target,nonce:randomUUID(),actorId:fixture.adminA.id,tenantId:fixture.tenantA.id,membershipId:target==='notifications'?null:membershipId,expiresAt:Date.now()+30000},Date.now());
+ const control = validate({kind:'COMPARE_DENY_OWN_READ_V1',run:process.env.GITHUB_RUN_ID,scenario:target,nonce:randomUUID(),actorId:fixture.adminA.id,tenantId:fixture.tenantA.id,membershipId:['notifications','users-directory'].includes(target)?null:membershipId,expiresAt:Date.now()+30000},Date.now());
  fs.writeFileSync(controlPath(),JSON.stringify(control),{flag:'wx',mode:0o600});
  const identity = owned(controlPath());
  return () => {

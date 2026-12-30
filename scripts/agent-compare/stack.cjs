@@ -319,10 +319,13 @@ async function serve(owner) {
         incoming.destroy();
         return;
       }
+      const firstDbOutcome = role === 'db' ? progress.beginDb() : () => {};
+      let lookupLimit = null, fatalPreconnect = null;
       progress.seen(role, 'CONNECTION_SEEN');
       try {
         let target;
         const limit = Math.min(Date.now() + 10000, end);
+        lookupLimit = limit;
         while (!stopping && !incoming.destroyed && Date.now() < limit) {
           try {
             target = await endpoint(owner, role);
@@ -330,6 +333,7 @@ async function serve(owner) {
           }
           catch (error) {
             if (['FIXED_STACK_IDENTITY_REFUSED', 'FIXED_UNEXPECTED_PUBLISHING'].includes(error.message)) {
+            fatalPreconnect = error.message === 'FIXED_UNEXPECTED_PUBLISHING' ? 'UNEXPECTED_PUBLISHING' : 'IDENTITY_REFUSED';
               void stop(error.message === 'FIXED_UNEXPECTED_PUBLISHING' ? 'UNEXPECTED_PUBLISHING' : 'IDENTITY_REFUSED');
               throw error;
             }
@@ -344,6 +348,7 @@ async function serve(owner) {
         else if (!pins[role])
           pins[role] = target;
         progress.seen(role, 'TARGET_VALIDATED');
+        firstDbOutcome('TARGET_VALIDATED');
         const outgoing = net.createConnection({ host: target.address, port: target.port, family: 4 });
         track(outgoing);
         outgoing.setTimeout(15000, () => outgoing.destroy());
@@ -359,6 +364,10 @@ async function serve(owner) {
         incoming.on('close', () => outgoing.destroy());
       }
       catch {
+        firstDbOutcome(fatalPreconnect ?? (stopping ? 'STOPPING' :
+          incoming.destroyed ? 'CLIENT_CLOSED' :
+          (Date.now() >= end || performance.now() >= monoEnd) ? 'OWNER_WINDOW_ENDED' :
+          (lookupLimit !== null && Date.now() >= lookupLimit) ? 'LOOKUP_WINDOW_ENDED' : 'UNCLASSIFIED'));
         incoming.destroy();
       }
     });
@@ -522,7 +531,7 @@ async function main(mode) {
     writeOnce(root, 'relay-intent.json', { source: owner.source, token: owner.token });
     child = cp.fork(__filename, ['relay'], { cwd: owner.cwd, env: clean(root), stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
     child.on('message', value => {
-      if (value?.kind === relayEvidence.KIND) progress.observe(value);
+      if (value?.kind === relayEvidence.KIND || value?.kind === relayEvidence.DB_KIND) progress.observe(value);
     });
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(Error('FIXED_RELAY_START_TIMEOUT')), 10000);
