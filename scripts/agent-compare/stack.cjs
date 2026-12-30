@@ -39,7 +39,7 @@ function writeOnce(root, name, value) {
 }
 function clean(root) {
   return {
-    PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', HOME: path.join(root, 'home'), DOCKER_HOST: 'unix:///var/run/docker.sock', SUPABASE_NO_UPDATE_NOTIFIER: '1', SUPABASE_TELEMETRY_DISABLED: '1', DO_NOT_TRACK: '1', SUPABASE_SERVICES_HOSTNAME: '127.0.0.1'
+    PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', HOME: path.join(root, 'home'), DOCKER_HOST: 'unix:///var/run/docker.sock', SUPABASE_NO_UPDATE_NOTIFIER: '1', SUPABASE_TELEMETRY_DISABLED: '1', DO_NOT_TRACK: '1', SUPABASE_SERVICES_HOSTNAME: '127.0.0.1', SUPABASE_INTERNAL_IMAGE_REGISTRY: 'public.ecr.aws'
   };
 }
 function regularTool(file, temp) {
@@ -339,7 +339,7 @@ async function serve(owner) {
         incoming.destroy();
         return;
       }
-      const firstDbOutcome = role === 'db' ? progress.beginDb() : () => {};
+      const firstDbOutcome = role === 'db' ? progress.beginDb() : progress.beginGateway();
       let lookupLimit = null, fatalPreconnect = null;
       progress.seen(role, 'CONNECTION_SEEN');
       try {
@@ -551,7 +551,8 @@ async function main(mode) {
     writeOnce(root, 'relay-intent.json', { source: owner.source, token: owner.token });
     child = cp.fork(__filename, ['relay'], { cwd: owner.cwd, env: clean(root), stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
     child.on('message', value => {
-      if (value?.kind === relayEvidence.ENDPOINT_KIND) progress.observe(value);
+      if (value?.kind === relayEvidence.GATEWAY_KIND) progress.observe(value);
+      else if (value?.kind === relayEvidence.ENDPOINT_KIND) progress.observe(value);
       else if (value?.kind === relayEvidence.KIND || value?.kind === relayEvidence.DB_KIND) progress.observe(value);
     });
     await new Promise((resolve, reject) => {
