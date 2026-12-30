@@ -17,6 +17,6 @@ export function OnboardingChecklist({ items, termsApprovalWarning }: { readonly 
       <Link className="text-sm text-blue-700 underline" href={item.href}>{item.complete ? "Granska" : "Öppna"}</Link>
     </li>)}</ol>
     {termsApprovalWarning && <p role="status" className="mt-4 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">Offertvillkoren är sparade men saknar fortfarande juridiskt godkännande.</p>}
-    {state.status !== "idle" && <p className="mt-3 text-sm" role={state.status === "error" ? "alert" : "status"}>{state.message}</p>}
+    {pending ? <p role="status" className="mt-3 text-sm">Döljer checklistan…</p> : state.status !== "idle" && <p className="mt-3 text-sm" role={state.status === "error" ? "alert" : "status"}>{state.message}</p>}
   </section>;
 }
