@@ -265,7 +265,19 @@ async function uploadFromPicker(page: Page, seed: Seed, form: Locator, chosen: S
       id: object.name.split("/")[1], linkId: "", name, objectPath: object.name, body });
   }
 }
-async function expectContextUploadReset(page: Page, ref: Source, previousSignedHref?: string): Promise<void> {
+/** Capture the resolved DOM href, but refuse absent/blank attributes before navigation. */
+async function captureSignedHref(page: Page): Promise<string> {
+  const href = await download(page).evaluate(element => {
+    if (!(element instanceof HTMLAnchorElement)) return null;
+    const attribute = element.getAttribute("href");
+    return attribute !== null && attribute.trim().length > 0 ? element.href : null;
+  });
+  if (typeof href !== "string" || href.trim().length === 0) {
+    throw new Error("Signed download href missing before context reset");
+  }
+  return href;
+}
+async function expectContextUploadReset(page: Page, ref: Source, previousSignedHref: string): Promise<void> {
   await expect(page).toHaveURL(url => tupleMatches(url, ref) && url.searchParams.get("mode") === "active"
     && [...url.searchParams.keys()].sort().join(",") === "mode,module,ownerId,ownerType");
   await expect(contextHeading(page)).toHaveText(ref.label);
@@ -276,7 +288,7 @@ async function expectContextUploadReset(page: Page, ref: Source, previousSignedH
   await expect(page.getByLabel("Till", { exact: true })).toHaveValue("");
   await expect(page.getByRole("button", { name: "Aktiva", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(download(page)).toHaveCount(0);
-  if (previousSignedHref) expect(await page.locator("#main-content").evaluate((element, href) =>
+  expect(await page.locator("#main-content").evaluate((element, href) =>
     [...element.querySelectorAll("a")].some(anchor => anchor.href === href), previousSignedHref)).toBe(false);
 }
 async function lifecycleState(fileId: string): Promise<string> {
@@ -598,7 +610,7 @@ test.describe("Story 20.3 upload owner continuity — context navigation", () =>
         await page.goto(href(ref, { q: initial.name, purpose: ref.purpose, from: "2020-01-01", to: "2099-12-31", mode: "active" }));
         await expect(documentRow(page, initial.name)).toHaveCount(1);
         expect((await select(page, initial)).ok()).toBe(true); await expect(download(page)).toBeVisible();
-        const previousSignedHref = (await download(page).getAttribute("href"))!;
+        const previousSignedHref = await captureSignedHref(page);
         await preview(page).getByTestId("documents-preview-back").click();
         const form = await openPicker(page);
         await expect(form.getByTestId("file-index-upload-owner")).toHaveValue("");
@@ -627,7 +639,7 @@ test.describe("Story 20.3 upload owner continuity — context navigation", () =>
       await signIn(page, seed.base.adminA);
       await page.goto(href(original, { q: initial.name, purpose: original.purpose, from: "2020-01-01", to: "2099-12-31", mode: "active" }));
       expect((await select(page, initial)).ok()).toBe(true); await expect(download(page)).toBeVisible();
-      const previousSignedHref = (await download(page).getAttribute("href"))!;
+      const previousSignedHref = await captureSignedHref(page);
       await preview(page).getByTestId("documents-preview-back").click();
       await page.getByRole("button", { name: "Arkiverade", exact: true }).click();
       await expect(page).toHaveURL(url => tupleMatches(url, original) && url.searchParams.get("mode") === "archived" && url.searchParams.get("q") === initial.name);
@@ -663,7 +675,7 @@ test.describe("Story 20.3 upload owner continuity — context navigation", () =>
       const selected = await selectedIdentity(page.getByTestId("file-index-row"));
       const initial = seed.files.find(file => file.id === selected.fileId)!;
       expect((await select(page, initial)).ok()).toBe(true); await expect(download(page)).toBeVisible();
-      const previousSignedHref = (await download(page).getAttribute("href"))!;
+      const previousSignedHref = await captureSignedHref(page);
       await preview(page).getByTestId("documents-preview-back").click();
       const uploaded = await uploadFromPicker(page, seed, await openPicker(page), ref);
       await expectContextUploadReset(page, ref, previousSignedHref);
