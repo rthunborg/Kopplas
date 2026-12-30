@@ -140,12 +140,12 @@ export function MarkLostButton({ quoteId, quoteVersionId, followUpId }: MarkLost
            * "clear message" would be invisible exactly when it matters. Rendering it here (inside the
            * `z-10` panel) keeps it above the overlay, mirroring the 10.3 FollowUpSheet/PlanFollowUpButton fix.
            */}
-          {!bannerDismissed && state.status === "error" && state.formError && (
+          {!pending && !bannerDismissed && state.status === "error" && state.formError && (
             <p role="alert" data-testid="mark-lost-error" className="text-sm text-red-800">
               {state.formError}
             </p>
           )}
-          {!bannerDismissed && retryable && (
+          {!pending && !bannerDismissed && retryable && (
             <p role="status" className="text-sm text-amber-800">
               Försök igen.
             </p>
@@ -157,6 +157,7 @@ export function MarkLostButton({ quoteId, quoteVersionId, followUpId }: MarkLost
             <label className="flex items-center gap-2 text-sm text-zinc-900">
               <input
                 type="radio"
+                disabled={pending}
                 name="outcome"
                 value="forlorad"
                 checked={outcome === "forlorad"}
@@ -168,6 +169,7 @@ export function MarkLostButton({ quoteId, quoteVersionId, followUpId }: MarkLost
             <label className="flex items-center gap-2 text-sm text-zinc-900">
               <input
                 type="radio"
+                disabled={pending}
                 name="outcome"
                 value="avbojd"
                 checked={outcome === "avbojd"}
@@ -183,6 +185,7 @@ export function MarkLostButton({ quoteId, quoteVersionId, followUpId }: MarkLost
             <span className="text-zinc-700">Orsak</span>
             <select
               name="category"
+              disabled={pending}
               data-testid="mark-lost-category"
               value={category}
               onChange={(e) => setCategory(e.target.value)}
@@ -204,6 +207,7 @@ export function MarkLostButton({ quoteId, quoteVersionId, followUpId }: MarkLost
             </span>
             <textarea
               name="note"
+              disabled={pending}
               data-testid="mark-lost-note"
               rows={2}
               value={note}
