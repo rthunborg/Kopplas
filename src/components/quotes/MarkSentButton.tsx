@@ -16,12 +16,30 @@
  * control has an accessible name + a visible focus ring; the sent state is conveyed as TEXT (the
  * existing text-not-color status badge → "Skickad"), never by color alone.
  */
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { markQuoteVersionSentAction } from "@/features/quotes/actions";
 import {
   MARK_SENT_ACTION_INITIAL,
   isRetryableMarkSentError,
 } from "@/features/quotes/mark-sent-action-state";
+
+type RecipientCandidate = { sourceType: "customer" | "contact"; sourceId: string; label: string; email: string };
+type RecipientRead = {
+  quoteId: string;
+  quoteVersionId: string;
+  status: "loading" | "ready" | "failed" | "unavailable";
+  candidates: RecipientCandidate[];
+};
+function recipientCandidates(data: unknown): RecipientCandidate[] | null {
+  if (!data || typeof data !== "object" || !Array.isArray((data as { candidates?: unknown }).candidates)) return null;
+  const candidates: unknown[] = (data as { candidates: unknown[] }).candidates;
+  if (!candidates.every((candidate) => candidate !== null && typeof candidate === "object"
+    && ((candidate as RecipientCandidate).sourceType === "customer" || (candidate as RecipientCandidate).sourceType === "contact")
+    && typeof (candidate as RecipientCandidate).sourceId === "string"
+    && typeof (candidate as RecipientCandidate).label === "string"
+    && typeof (candidate as RecipientCandidate).email === "string")) return null;
+  return candidates as RecipientCandidate[];
+}
 
 export interface MarkSentButtonProps {
   readonly quoteId: string;
@@ -34,11 +52,6 @@ export function MarkSentButton({ quoteId, quoteVersionId }: MarkSentButtonProps)
     MARK_SENT_ACTION_INITIAL,
   );
   const retryable = isRetryableMarkSentError(state);
-  const [candidates, setCandidates] = useState<Array<{ sourceType: "customer" | "contact"; sourceId: string; label: string; email: string }>>([]);
-  const [recipient, setRecipient] = useState("");
-  useEffect(() => { void fetch(`/api/quotes/${quoteVersionId}/delivery-recipients`).then((r) => r.ok ? r.json() : { candidates: [] }).then((data) => setCandidates(data.candidates ?? [])).catch(() => setCandidates([])); }, [quoteVersionId]);
-  const selected = candidates.find((candidate) => `${candidate.sourceType}:${candidate.sourceId}` === recipient);
-
   return (
     <form
       action={formAction}
@@ -78,15 +91,77 @@ export function MarkSentButton({ quoteId, quoteVersionId }: MarkSentButtonProps)
 
       <input type="hidden" name="quote_id" value={quoteId} />
       <input type="hidden" name="quote_version_id" value={quoteVersionId} />
+      <RecipientChooser key={JSON.stringify([quoteId, quoteVersionId])} quoteId={quoteId} quoteVersionId={quoteVersionId} pending={pending} />
+    </form>
+  );
+}
+
+/** A new quote/version clears only recipient state, never the outer send attempt. */
+function RecipientChooser({ quoteId, quoteVersionId, pending }: MarkSentButtonProps & { readonly pending: boolean }) {
+  const [read, setRead] = useState<RecipientRead>({ quoteId, quoteVersionId, status: "loading", candidates: [] });
+  const [selection, setRecipient] = useState({ quoteId, quoteVersionId, value: "" });
+  const [readAttempt, setReadAttempt] = useState(0);
+  const readBusy = useRef(true);
+  const current = read.quoteId === quoteId && read.quoteVersionId === quoteVersionId;
+  const readStatus = current ? read.status : "loading";
+  const candidates = current && read.status === "ready" ? read.candidates : [];
+  const recipient = selection.quoteId === quoteId && selection.quoteVersionId === quoteVersionId ? selection.value : "";
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    const result = (status: RecipientRead["status"], candidates: RecipientCandidate[] = []) => {
+      if (active) {
+        setRead({ quoteId, quoteVersionId, status, candidates });
+        setRecipient({ quoteId, quoteVersionId, value: "" });
+      }
+    };
+    readBusy.current = true;
+    void (async () => {
+      try {
+        const response = await fetch(`/api/quotes/${quoteVersionId}/delivery-recipients`, { signal: controller.signal });
+        if (!active) return;
+        if (!response.ok) {
+          result(response.status >= 500 || response.status === 408 || response.status === 429 ? "failed" : "unavailable");
+          return;
+        }
+        const data: unknown = await response.json();
+        if (!active) return;
+        const next = recipientCandidates(data);
+        if (next === null) result("failed");
+        else result("ready", next);
+      } catch {
+        result("failed");
+      } finally {
+        if (active) readBusy.current = false;
+      }
+    })();
+    return () => { active = false; controller.abort(); };
+  }, [quoteId, quoteVersionId, readAttempt]);
+  function retryRecipients() {
+    if (pending || readStatus !== "failed" || readBusy.current) return;
+    readBusy.current = true;
+    setRead({ quoteId, quoteVersionId, status: "loading", candidates: [] });
+    setReadAttempt((value) => value + 1);
+  }
+  const selected = candidates.find((candidate) => `${candidate.sourceType}:${candidate.sourceId}` === recipient);
+
+  return (
+    <>
       <input type="hidden" name="recipient_source_type" value={selected?.sourceType ?? ""} />
       <input type="hidden" name="recipient_source_id" value={selected?.sourceId ?? ""} />
       <label className="text-sm text-zinc-900">Mottagare
-        <select required value={recipient} onChange={(event) => setRecipient(event.target.value)} className="ml-2 rounded border p-1" aria-label="E-postmottagare">
+        <select required value={recipient} onChange={(event) => setRecipient({ quoteId, quoteVersionId, value: event.target.value })} className="ml-2 rounded border p-1" aria-label="E-postmottagare">
           <option value="">Välj kund eller kontakt</option>
           {candidates.map((candidate) => <option key={`${candidate.sourceType}:${candidate.sourceId}`} value={`${candidate.sourceType}:${candidate.sourceId}`}>{candidate.label} — {candidate.email}</option>)}
         </select>
       </label>
-      {candidates.length === 0 && <p role="alert" className="text-sm text-red-800">Ingen giltig e-postadress finns på kunden eller kontakten.</p>}
+      {readStatus === "loading" && <p role="status" aria-live="polite" className="text-sm text-zinc-700">Hämtar mottagare…</p>}
+      {readStatus === "failed" && <div>
+        <p role="alert" className="text-sm text-red-800">Mottagarna kunde inte läsas in. Försök igen.</p>
+        <button type="button" disabled={pending} onClick={retryRecipients} className="inline-flex min-h-11 items-center text-sm text-blue-800 underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">Hämta mottagare igen</button>
+      </div>}
+      {readStatus === "unavailable" && <p role="status" className="text-sm text-zinc-700">Mottagare är inte tillgängliga.</p>}
+      {readStatus === "ready" && candidates.length === 0 && <p role="status" className="text-sm text-zinc-700">Inga mottagare att visa.</p>}
 
       <div className="flex justify-end">
         <button
@@ -98,6 +173,6 @@ export function MarkSentButton({ quoteId, quoteVersionId }: MarkSentButtonProps)
           {pending ? "Skickar…" : "Skicka offert"}
         </button>
       </div>
-    </form>
+    </>
   );
 }
