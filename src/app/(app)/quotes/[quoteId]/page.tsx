@@ -12,6 +12,7 @@
  * boundary (this page adds no auth mechanism). Every displayed value is read from the frozen
  * snapshot — no recompute (R-616).
  */
+import { QuoteReadRetry } from "@/components/quotes/QuoteReadRetry";
 import Link from "next/link";
 import { NavigationPendingHint } from "@/components/ui/NavigationPendingHint";
 import { QuoteDetailView } from "@/components/quotes/QuoteDetailView";
@@ -48,6 +49,7 @@ export default async function QuoteDetailPage({
             Tillbaka till offerter
           </Link>
         </div>
+        <QuoteReadRetry />
       </section>
     );
   }

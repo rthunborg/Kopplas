@@ -8,6 +8,8 @@ const { createElement } = require("react") as typeof import("react");
 const { renderToStaticMarkup } = require("react-dom/server") as typeof import("react-dom/server");
 const root = new URL("../../../../src/", import.meta.url);
 let state: "absent" | "failed" | "success" = "absent", pending = false;
+let retryPending = false, refreshes = 0;
+let retryHandler: (() => void) | undefined;
 const calls: unknown[][] = [];
 const syntheticDetail = { synthetic: true };
 const cache = new Map<string, Record<string, unknown>>();
@@ -20,6 +22,17 @@ function load(path: string): Record<string, unknown> {
     if (name === "@/components/quotes/QuoteDetailView") return { QuoteDetailView: ({ detail, acceptanceFilesPanel }: { detail: unknown; acceptanceFilesPanel: unknown }) => { assert.equal(detail, syntheticDetail); assert.equal(acceptanceFilesPanel, null); return createElement("p", { "data-testid": "synthetic-detail" }, "Befintlig detalj"); } };
     if (name === "@/features/files/acceptance-panel") return { renderAcceptanceFilesPanel: async (detail: unknown, id: string) => { assert.equal(detail, syntheticDetail); assert.equal(id, "synthetic-quote"); return null; } };
     if (name === "@/features/files/quote-files-panel") return { renderSentQuoteFilesPanel: async (detail: unknown, id: string) => { assert.equal(detail, syntheticDetail); assert.equal(id, "synthetic-quote"); return null; } };
+    if (name === "@/components/quotes/QuoteReadRetry") return load("components/quotes/QuoteReadRetry.tsx");
+    if (name === "@/components/ui/Button") return load("components/ui/Button.tsx");
+    if (name === "next/navigation" && path === "components/quotes/QuoteReadRetry.tsx") return { useRouter: () => ({ refresh: () => { refreshes++; } }) };
+    if (name === "react" && path === "components/quotes/QuoteReadRetry.tsx") return { ...require(name), useTransition: () => [retryPending, (callback: () => void) => callback()] };
+    if (name === "react/jsx-runtime" && path === "components/quotes/QuoteReadRetry.tsx") {
+      const runtime = require(name);
+      return { ...runtime, jsx: (type: unknown, props: Record<string, unknown>, key: unknown) => {
+        if (props.children === "Försök läsa offerten igen") retryHandler = props.onClick as () => void;
+        return runtime.jsx(type, props, key);
+      } };
+    }
     if (name === "@/components/ui/NavigationPendingHint") return load("components/ui/NavigationPendingHint.tsx");
     if (name === "./NavigationPendingHint.module.css") return { slot: "slot", pending: "pending" };
     if (name === "next/link" && path === "components/ui/NavigationPendingHint.tsx") return { ...require(name), useLinkStatus: () => pending ? { pending: true } : require(name).useLinkStatus() };
@@ -41,8 +54,25 @@ test("generic absence keeps its original destination/name with local pending mar
     assert.equal(html.includes("Läser offerter…"), value); assert.doesNotMatch(html, /aria-busy|aria-disabled/);
   } finally { pending = false; } }
 });
-test("read failure and successful detail keep their existing separate branches without hint", async () => {
+test("read failure offers local retry while successful detail remains unchanged", async () => {
   state = "failed"; const failed = await render(); assert.match(failed, /role="alert"/); assert.match(failed, /Syntetiskt läsfel/);
-  assert.match(failed, /href="\/quotes"/); assert.doesNotMatch(failed, /navigation-pending-hint|aria-label/);
+  assert.match(failed, /href="\/quotes"/); assert.match(failed, /Försök läsa offerten igen/); assert.match(failed, /navigation-pending-hint/);
   state = "success"; const success = await render(); assert.match(success, /synthetic-detail/); assert.doesNotMatch(success, /navigation-pending-hint|quote-not-found/);
+});
+
+test("shared retry refreshes only current route, prevents duplicates and retains a stable enabled focus target", async () => {
+  state = "failed"; refreshes = 0; retryPending = false;
+  const idle = await render();
+  assert.ok(retryHandler); retryHandler(); retryHandler();
+  assert.equal(refreshes, 1);
+  assert.match(idle, /aria-disabled="false"/);
+  assert.doesNotMatch(idle, /<button[^>]* disabled=/);
+  retryPending = true;
+  try {
+    const busy = await render();
+    assert.match(busy, /aria-disabled="true"/);
+    assert.match(busy, /Läser offerten igen…/);
+    assert.match(busy, /href="\/quotes"/);
+    assert.ok(retryHandler); retryHandler(); assert.equal(refreshes, 1);
+  } finally { retryPending = false; }
 });

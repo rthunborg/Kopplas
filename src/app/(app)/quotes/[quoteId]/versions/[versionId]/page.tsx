@@ -8,6 +8,7 @@
  *
  * `force-dynamic`; the `(app)` layout is the auth boundary (no auth mechanism added here).
  */
+import { QuoteReadRetry } from "@/components/quotes/QuoteReadRetry";
 import Link from "next/link";
 import { NavigationPendingHint } from "@/components/ui/NavigationPendingHint";
 import { QuoteDetailView } from "@/components/quotes/QuoteDetailView";
@@ -43,6 +44,7 @@ export default async function QuoteVersionPage({
             Tillbaka till offerter
           </Link>
         </div>
+        <QuoteReadRetry />
       </section>
     );
   }
