@@ -15,12 +15,9 @@ function parseStoredShift(value: unknown): WorkShift | null {
 
 function renderedTime(value: string): string { return value.slice(0, 5); }
 
-function matchesRenderedFirstShift(submitted: WorkShift, stored: WorkShift): boolean {
-  if (renderedTime(submitted.start) !== renderedTime(stored.start) || renderedTime(submitted.end) !== renderedTime(stored.end)) return false;
-  if (stored.breaks.length === 0) return submitted.breaks.length === 0;
-  return submitted.breaks.length === 1
-    && renderedTime(submitted.breaks[0]!.start) === renderedTime(stored.breaks[0]!.start)
-    && renderedTime(submitted.breaks[0]!.end) === renderedTime(stored.breaks[0]!.end);
+/** Restore precision only for an exact, unchanged compact field; never truncate submitted input. */
+function preserveRenderedTime(submitted: string, stored: string): string {
+  return submitted === renderedTime(stored) ? stored : submitted;
 }
 
 /**
@@ -39,10 +36,15 @@ export function mergeRenderedSchedule(submitted: readonly WorkShift[], rawStored
     const sameDay = stored.filter((candidate) => candidate.weekday === shift.weekday);
     const first = sameDay[0];
     if (!first) return [shift];
-    if (matchesRenderedFirstShift(shift, first)) return [first, ...sameDay.slice(1)];
     const retainedBreaks = first.breaks.slice(1);
-    const breaks = shift.breaks.length === 0 ? retainedBreaks : [shift.breaks[0]!, ...retainedBreaks];
-    return [{ ...shift, breaks }, ...sameDay.slice(1)];
+    const submittedBreak = shift.breaks[0];
+    const storedBreak = first.breaks[0];
+    const visibleBreak = submittedBreak && storedBreak ? {
+      start: preserveRenderedTime(submittedBreak.start, storedBreak.start),
+      end: preserveRenderedTime(submittedBreak.end, storedBreak.end),
+    } : submittedBreak;
+    const breaks = visibleBreak ? [visibleBreak, ...retainedBreaks] : retainedBreaks;
+    return [{ ...shift, start: preserveRenderedTime(shift.start, first.start), end: preserveRenderedTime(shift.end, first.end), breaks }, ...sameDay.slice(1)];
   });
   const submittedDays = new Set(submitted.map((shift) => shift.weekday));
   const firstStoredDay = new Set<number>();
