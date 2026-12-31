@@ -32,7 +32,28 @@ function formatDate(iso: string | null): string {
   if (!iso) return "—";
   const t = Date.parse(iso);
   if (!Number.isFinite(t)) return "—";
-  return new Date(t).toLocaleDateString("sv-SE");
+  return new Date(t).toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
+}
+
+
+const accessTime = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Europe/Stockholm", hourCycle: "h23",
+  year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "longOffset",
+});
+
+/** An offset at each endpoint distinguishes Stockholm's repeated hour. */
+function formatAccessInstant(iso: string): string {
+  try {
+    const instant = new Date(iso);
+    if (!Number.isFinite(instant.getTime())) return "—";
+    // Date displays whole seconds; keep the validated source's microseconds separately.
+    const fraction = /\.(\d{1,6})(?:Z|[+-]\d{2}:\d{2})$/.exec(iso)?.[1]?.replace(/0+$/, "") ?? "";
+    return accessTime.formatToParts(instant).map(({ type, value }) =>
+      type === "second" && fraction ? `${value},${fraction}`
+        : type === "timeZoneName" ? value.replace(/^GMT/, "UTC") : value,
+    ).join("");
+  } catch { return "—"; }
 }
 
 export function JobDetailView({
@@ -86,7 +107,7 @@ export function JobDetailView({
             "Adress": detail.location ? [detail.location.street,detail.location.postalCode,detail.location.city,detail.location.countryCode].filter(Boolean).join(", ") : "Okänd",
           }).map(([label,value]) => <div key={label} className="min-w-0"><dt className="text-zinc-600">{label}</dt><dd className="break-words text-zinc-900">{value ?? "Okänt"}</dd></div>)}
         </dl>
-        {detail.card.accessWindows && detail.card.accessWindows.length > 0 && <ul className="mt-3 flex flex-col gap-1">{detail.card.accessWindows.map((window,i) => <li key={i}>{new Date(window.startsAt).toLocaleString("sv-SE",{timeZone:"Europe/Stockholm"})} – {new Date(window.endsAt).toLocaleString("sv-SE",{timeZone:"Europe/Stockholm"})} (Stockholm)</li>)}</ul>}
+        {detail.card.accessWindows && detail.card.accessWindows.length > 0 && <ul className="mt-3 flex min-w-0 flex-col gap-1">{detail.card.accessWindows.map((window,i) => <li key={i} className="min-w-0 break-words"><time dateTime={window.startsAt}>{formatAccessInstant(window.startsAt)}</time> – <time dateTime={window.endsAt}>{formatAccessInstant(window.endsAt)}</time> (Stockholm)</li>)}</ul>}
       </section>}
       {detail.dependencyWarnings?.map((warning) => warning.status === "clear" ? null : <p key={warning.prerequisiteJobId} role="note" data-testid={warning.status === "warning" ? "job-dependency-warning" : "job-dependency-unknown"} className="rounded-md border border-zinc-300 p-3 text-sm">{warning.status === "warning" ? "Ett föregående jobb slutar efter det här jobbets planerade start." : "Datum saknas för att bedöma ett föregående jobb."} <Link href={`/jobs/${warning.prerequisiteJobId}`} aria-label="Öppna föregående jobb" className="underline">Öppna föregående jobb<span className="inline-flex align-middle"><NavigationPendingHint label="Läser föregående jobb…" /></span></Link></p>)}
 
