@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { TenantContextUnavailable } from "./_components/TenantContextUnavailable";
 import { NoTenantAccess } from "@/components/app-shell/NoTenantAccess";
 import { resolveTenantContext } from "@/server/auth/resolve-tenant-context";
 import { TENANT_CONTEXT_MESSAGES } from "@/server/auth/tenant-context";
@@ -15,6 +16,9 @@ export default async function Home() {
   const context = await resolveTenantContext();
   if (!context.ok) {
     if (context.code === "UNAUTHENTICATED") redirect("/login");
+    if (context.code === "SERVER_ERROR") {
+      return <TenantContextUnavailable message={TENANT_CONTEXT_MESSAGES.SERVER_ERROR} />;
+    }
     return (
       <NoTenantAccess
         message={TENANT_CONTEXT_MESSAGES.TENANT_MEMBERSHIP_REQUIRED}
