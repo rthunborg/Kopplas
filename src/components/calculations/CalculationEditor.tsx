@@ -144,11 +144,11 @@ export function CalculationEditor({
       if (destination.origin !== location.origin || destination.pathname === location.pathname) return;
       if (!confirmDeparture()) { event.preventDefault(); event.stopImmediatePropagation(); }
     };
-    if (inJob) document.addEventListener("click", leaveJob, true);
+    document.addEventListener("click", leaveJob, true);
     window.addEventListener("beforeunload", beforeUnload);
     navigation?.addEventListener("navigate", traverse);
     return () => {
-      if (inJob) document.removeEventListener("click", leaveJob, true);
+      document.removeEventListener("click", leaveJob, true);
       window.removeEventListener("beforeunload", beforeUnload);
       navigation?.removeEventListener("navigate", traverse);
     };
