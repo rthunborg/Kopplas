@@ -26,6 +26,24 @@ export default async function OperatorTenantPage({ params }: { readonly params: 
   const row = result.ok ? result.data[0] : null;
   if (!row) return <p>Åtkomst saknas.</p>;
   const resume = await readOperatorConsoleResumeState(identifier);
+  if (resume === null && (
+    row.provisioningState === "pending_first_admin_invite" ||
+    row.provisioningState === "first_admin_invite_unknown" ||
+    row.provisioningState === "first_admin_invite_failed" ||
+    row.provisioningState === "first_admin_invite_requested"
+  )) {
+    return (
+      <section role="alert" className="grid gap-3">
+        <h1 className="text-lg font-semibold">Status kunde inte läsas in</h1>
+        <p>Försök läsa in sidan igen.</p>
+        <form method="get">
+          <button type="submit" className="min-h-11 rounded-md border border-zinc-300 px-3 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600">
+            Läs in status igen
+          </button>
+        </form>
+      </section>
+    );
+  }
   const state = deriveWizardState({ lifecycle: row.provisioningState, firstAdminState: row.firstAdminState, attempt: resume?.attempt, invitationExpired: resume?.invitationExpired });
   return <section aria-labelledby="operator-tenant-heading"><h1 id="operator-tenant-heading">{row.tenantName}</h1><p>{row.canonicalOrganisationIdentity}</p><p role="status">{firstAdminLabel(row.firstAdminState)}</p>{resume && <p>Försök: {resume.attempt}</p>}{state.requiresReconciliation && <p>Inbjudan är okänd och måste kontrolleras innan ett nytt försök.</p>}{state.requiresFreshApprovalForAttempt === 4 && <p>En ny förhandsgranskning och ett nytt godkännande krävs före försök 4. Äldre länkar är ogiltiga.</p>}{resume && <HandoffRecovery tenantId={resume.tenantId} requiresReconciliation={Boolean(state.requiresReconciliation)} canRetry={Boolean(state.canRetry && !state.requiresFreshApprovalForAttempt)} requiresFreshApproval={Boolean(state.requiresFreshApproval || state.requiresFreshApprovalForAttempt)} />}</section>;
 }
