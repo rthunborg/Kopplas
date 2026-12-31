@@ -169,3 +169,69 @@ describe("Story 15.4 timesheet/review read-model acceptance", () => {
   });
 
 });
+
+describe("Story 15.4 Stockholm DST Sunday/Monday read boundaries", () => {
+  const boundaries = [
+    {
+      season: "spring",
+      startsAt: "2026-03-29T21:30:00Z",
+      endsAt: "2026-03-29T22:30:00Z",
+      exactMidnight: "2026-03-29T22:00:00Z",
+      sunday: { weekStart: "2026-03-23", bookedDates: ["2026-03-29"], missingDates: [] },
+      monday: { weekStart: "2026-03-30", bookedDates: ["2026-03-30"], missingDates: ["2026-03-30"] },
+      midnightControlMonday: { weekStart: "2026-03-30", bookedDates: [], missingDates: [] },
+    },
+    {
+      season: "fall",
+      startsAt: "2026-10-25T22:30:00Z",
+      endsAt: "2026-10-25T23:30:00Z",
+      exactMidnight: "2026-10-25T23:00:00Z",
+      sunday: { weekStart: "2026-10-19", bookedDates: ["2026-10-25"], missingDates: [] },
+      monday: { weekStart: "2026-10-26", bookedDates: ["2026-10-26"], missingDates: ["2026-10-26"] },
+      midnightControlMonday: { weekStart: "2026-10-26", bookedDates: [], missingDates: [] },
+    },
+  ];
+
+  test.each(boundaries)("[P1] 15.4-READ-001 AC3 AC8 $season DST crossing belongs to both adjacent Stockholm weeks", async boundary => {
+    await withTimeReportFixture(async fx => {
+      const bookingId = await seedReportBooking(fx, { startsAt: boundary.startsAt, endsAt: boundary.endsAt });
+      // No reports are filed: booking dates and missing weekdays must come from
+      // the checked own context clipped to each actual Stockholm week.
+      const sunday = await readReports(fx.montorClient, { mode: "own", week: boundary.sunday.weekStart });
+      const monday = await readReports(fx.montorClient, { mode: "own", week: boundary.monday.weekStart });
+      assertReadSuccess(sunday);
+      assertReadSuccess(monday);
+      for (const [result, expected] of [[sunday, boundary.sunday], [monday, boundary.monday]] as const) {
+        expect(result.status).toBe("success");
+        expect(result.data.weekStart).toBe(expected.weekStart);
+        expect(result.data.bookedDates).toEqual(expected.bookedDates);
+        expect(result.data.missingDates).toEqual(expected.missingDates);
+        expect(result.data.totalMinutes).toBe(0);
+        expect(result.data.reports).toEqual([]);
+        expect(result.data.bookings.map(booking => booking.bookingId)).toEqual([bookingId]);
+      }
+    });
+  });
+
+  test.each(boundaries)("[P1] 15.4-READ-001 AC3 AC8 $season DST exact-midnight end is exclusive of the following Monday", async boundary => {
+    // A separate ordinary fixture keeps the crossing and end-exclusive control
+    // from contributing to the same actor/week projection.
+    await withTimeReportFixture(async fx => {
+      const bookingId = await seedReportBooking(fx, { startsAt: boundary.startsAt, endsAt: boundary.exactMidnight });
+      const sunday = await readReports(fx.montorClient, { mode: "own", week: boundary.sunday.weekStart });
+      const monday = await readReports(fx.montorClient, { mode: "own", week: boundary.midnightControlMonday.weekStart });
+      assertReadSuccess(sunday);
+      assertReadSuccess(monday);
+      for (const [result, expected] of [[sunday, boundary.sunday], [monday, boundary.midnightControlMonday]] as const) {
+        expect(result.status).toBe("success");
+        expect(result.data.weekStart).toBe(expected.weekStart);
+        expect(result.data.bookedDates).toEqual(expected.bookedDates);
+        expect(result.data.missingDates).toEqual(expected.missingDates);
+        expect(result.data.totalMinutes).toBe(0);
+        expect(result.data.reports).toEqual([]);
+      }
+      expect(sunday.data.bookings.map(booking => booking.bookingId)).toEqual([bookingId]);
+      expect(monday.data.bookings).toEqual([]);
+    });
+  });
+});
