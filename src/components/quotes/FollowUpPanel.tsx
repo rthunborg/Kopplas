@@ -41,7 +41,39 @@ export interface FollowUpPanelProps {
   readonly onJumpsActiveChange?: (active: boolean) => void;
 }
 
-export function FollowUpPanel({
+/** Keep one action/draft lifetime per displayed intent, including its completion revalidation. */
+export function FollowUpPanel(props: FollowUpPanelProps) {
+  const [previousScope, setPreviousScope] = useState(() => ({
+    quoteId: props.quoteId,
+    quoteVersionId: props.quoteVersionId,
+    followUpId: props.openFollowUp?.id ?? null,
+  }));
+  let scope = previousScope;
+  if (
+    previousScope.quoteId !== props.quoteId ||
+    previousScope.quoteVersionId !== props.quoteVersionId ||
+    (props.openFollowUp !== null && previousScope.followUpId !== props.openFollowUp.id)
+  ) {
+    scope = {
+      quoteId: props.quoteId,
+      quoteVersionId: props.quoteVersionId,
+      followUpId: props.openFollowUp?.id ?? null,
+    };
+    setPreviousScope(scope);
+  }
+
+  // A -> null is the normal completion refresh: retain A's action result and next-step choices.
+  // A -> B is a different intent: remount the sheet AND its action/jump/plan state before showing B.
+  // Compare IDs only so ordinary same-target refreshes preserve the draft, pending lock and retry.
+  return (
+    <FollowUpTarget
+      key={JSON.stringify([scope.quoteId, scope.quoteVersionId, scope.followUpId])}
+      {...props}
+    />
+  );
+}
+
+function FollowUpTarget({
   quoteId,
   quoteVersionId,
   openFollowUp,
