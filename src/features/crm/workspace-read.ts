@@ -34,16 +34,42 @@ const failed: CustomerDirectory = {
 };
 
 // Keep PostgREST ID filters bounded without issuing a separate query per row.
-async function readBatches<T>(ids: string[], load: (batch: string[]) => PromiseLike<{
+async function readBatches<T extends { id: string }>(ids: string[], load: (batch: string[], range?: { from: number; to: number }) => PromiseLike<{
   data: T[] | null; error: unknown; count: number | null;
 }>) {
   const rows: T[] = [];
+  const seen = new Set<string>();
+  let continuationPages = 0;
+  const append = (data: T[]) => {
+    for (const row of data) {
+      if (!row || typeof row.id !== "string" || !row.id || seen.has(row.id)) throw new Error("Incomplete CRM directory");
+      seen.add(row.id);
+    }
+    rows.push(...data);
+  };
   for (let offset = 0; offset < ids.length; offset += 80) {
-    const result = await load(ids.slice(offset, offset + 80));
-    if (result.error || !result.data || result.count !== result.data.length) {
+    const batch = ids.slice(offset, offset + 80);
+    const result = await load(batch);
+    if (result.error || !Array.isArray(result.data) || typeof result.count !== "number"
+      || !Number.isSafeInteger(result.count) || result.count < result.data.length) {
       throw new Error("Incomplete CRM directory");
     }
-    rows.push(...result.data);
+    const count = result.count;
+    let received = result.data.length;
+    if (received === 0 && count !== 0) throw new Error("Incomplete CRM directory");
+    if (count - received > (200 - continuationPages) * 500) throw new Error("Incomplete CRM directory");
+    append(result.data);
+    while (received < count) {
+      if (continuationPages >= 200) throw new Error("Incomplete CRM directory");
+      const to = Math.min(received + 499, count - 1);
+      const page = await load(batch, { from: received, to });
+      continuationPages += 1;
+      if (page.error || !Array.isArray(page.data) || page.count !== count || page.data.length !== to - received + 1) {
+        throw new Error("Incomplete CRM directory");
+      }
+      append(page.data);
+      received += page.data.length;
+    }
   }
   return rows;
 }
@@ -75,11 +101,13 @@ async function readDirectoryJobs(
     const personal = access.viewAll ? null : await readMyJobs(countedClient);
     if (personal?.error) return { state: "failed" };
     const allowed = personal && new Map(personal.rows.map(job => [job.id, job.customerId]));
-    const records = await readBatches(allowed ? [...allowed.keys()] : [...owners.keys()], ids =>
-      client.from("jobs")
+    const records = await readBatches(allowed ? [...allowed.keys()] : [...owners.keys()], (ids, range) => {
+      const query = client.from("jobs")
         .select("id,customer_id,facility_id,title,status", { count: "exact" })
         .eq("tenant_id", tenantId).is("archived_at", null)
-        .in(allowed ? "id" : "facility_id", ids).order("updated_at", { ascending: false }));
+        .in(allowed ? "id" : "facility_id", ids).order("updated_at", { ascending: false }).order("id", { ascending: false });
+      return range ? query.range(range.from, range.to) : query;
+    });
     const rows: DirectoryJob[] = [];
     for (const job of records) {
       if (!job.facility_id || !job.customer_id || owners.get(job.facility_id) !== job.customer_id) continue;
@@ -116,10 +144,12 @@ export async function readCustomerWorkspace(
     if (rows.length !== customerIds.size) return { tenantId, directory: failed };
     let facilities: DirectoryFacility[];
     try {
-      const records = await readBatches([...customerIds], ids =>
-        client.from("facilities")
+      const records = await readBatches([...customerIds], (ids, range) => {
+        const query = client.from("facilities")
           .select("id,customer_id,name,address_line1,address_line2,postal_code,city", { count: "exact" })
-          .eq("tenant_id", tenantId).is("archived_at", null).in("customer_id", ids).order("name"));
+          .eq("tenant_id", tenantId).is("archived_at", null).in("customer_id", ids).order("name").order("id");
+        return range ? query.range(range.from, range.to) : query;
+      });
       facilities = records.filter(f => customerIds.has(f.customer_id)).map(f => ({
         id: f.id, customerId: f.customer_id, name: f.name,
         address: [f.address_line1, f.address_line2, [f.postal_code, f.city].filter(Boolean).join(" ")]
