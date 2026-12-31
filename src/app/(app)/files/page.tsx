@@ -47,8 +47,12 @@ export default async function FilesPage({ searchParams }: { readonly searchParam
 }
 async function DocumentsContent({ filters }: { readonly filters: DocumentFilters }) {
   const client = await createSupabaseServerClient();
-  const documents = await readDocuments({ client, filters });
+  let documents = await readDocuments({ client, filters });
   const context = documents.ok ? await resolveTenantContext({ client }) : null;
+  if (context && !context.ok) {
+    documents = { ok: false, code: context.code, message: context.code === "SERVER_ERROR"
+      ? "Dokumenten kunde inte läsas in. Försök igen." : "Dokumenten är inte tillgängliga." };
+  }
   const [customers, calculations, jobs] = documents.ok ? await Promise.all([readCustomerList(), readCalculationList(), readJobList()]) : [{ rows: [], error: null }, { rows: [], error: null }, { rows: [], error: null }];
   const data = documents.ok ? documents.data.descriptor.data : null;
   // A bounded, fresh archived projection may offer undo only for checked ordinary restore hints.
