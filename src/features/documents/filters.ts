@@ -36,7 +36,8 @@ interface FilterRow { readonly displayName?: string; readonly mimeType?: string 
 export function filterDocumentRows<T extends FilterRow>(rows: readonly T[], filters: DocumentFilters): T[] {
   const bounds = documentDateBounds(filters); if (!bounds.ok) return [];
   const q = filters.q?.trim().toLowerCase() ?? "";
-  return rows.filter(r => (!q || r.displayName?.toLowerCase().includes(q) || r.mimeType?.toLowerCase().includes(q)) &&
+  const nameQuery = q.normalize("NFC");
+  return rows.filter(r => (!q || r.displayName?.toLowerCase().normalize("NFC").includes(nameQuery) || r.mimeType?.toLowerCase().includes(q)) &&
     (!filters.module || filters.module === r.module) && (!filters.ownerType || filters.ownerType === r.ownerType) && (!filters.ownerId || filters.ownerId === r.ownerId) && (!filters.purpose || filters.purpose === r.purpose) &&
     (!bounds.data.fromUtc || !!r.createdAt && Date.parse(r.createdAt) >= Date.parse(bounds.data.fromUtc)) &&
     (!bounds.data.toUtc || !!r.createdAt && Date.parse(r.createdAt) < Date.parse(bounds.data.toUtc)) &&
