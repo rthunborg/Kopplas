@@ -46,7 +46,25 @@ export function unreadByNavigation(
 }
 
 export function sortLatestNotificationItems<T extends NotificationPresentationItem>(items: readonly T[]): T[] {
-  return [...items].sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+  // Parse the zoned whole second separately so Date's millisecond precision
+  // cannot discard PostgreSQL microseconds. Unknown timestamps never outrank valid ones.
+  const instant = (value: string): bigint | null => {
+    const match = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}(?::?\d{2})?)$/.exec(value);
+    if (!match || Number(match[2].slice(0, 2)) > 23) return null;
+    const day = Date.parse(`${match[1]}T00:00:00Z`);
+    if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== match[1]) return null;
+    const zone = match[4].length === 3 ? `${match[4]}:00` : match[4];
+    const seconds = Date.parse(`${match[1]}T${match[2]}${zone}`);
+    if (!Number.isFinite(seconds)) return null;
+    return BigInt(seconds) * BigInt(1000) + BigInt((match[3] ?? "").padEnd(6, "0"));
+  };
+  return items.map((item, index) => ({ item, index, instant: instant(item.createdAt) }))
+    .sort((left, right) => {
+      if (left.instant === right.instant) return left.index - right.index;
+      if (left.instant === null) return 1;
+      if (right.instant === null) return -1;
+      return left.instant > right.instant ? -1 : 1;
+    }).map(({ item }) => item);
 }
 
 export function filterNotificationItems<T extends NotificationPresentationItem>(
