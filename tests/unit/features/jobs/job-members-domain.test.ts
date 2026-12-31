@@ -174,3 +174,83 @@ test("[P0] 16.2-UNIT-006 confirming an older assignment retains newer visible se
   const complete = confirmJobMemberField(consented, "person-B", "", "after-B");
   assert.deepEqual(complete, {value: "", baseline: "", expectedState: "after-B"});
 });
+
+test("[P0] 16.2-UNIT-007 an older lead confirmation preserves a deliberate return to the original lead", () => {
+  const original = createJobMemberField("lead-A", "state-A");
+  const submitted = editJobMemberField(original, "lead-B");
+  const reverted = editJobMemberField(submitted, "lead-A");
+  const confirmed = confirmJobMemberField(reverted, "lead-B", "lead-B", "committed-B");
+  assert.deepEqual(confirmed, {value: "lead-A", baseline: "lead-B", expectedState: "state-A"});
+  assert.deepEqual(original, {value: "lead-A", baseline: "lead-A", expectedState: "state-A"});
+  assert.deepEqual(reverted, {value: "lead-A", baseline: "lead-A", expectedState: "state-A"});
+  assert.equal(receiveJobMemberField(confirmed, "lead-C", "unrelated-refresh"), confirmed);
+  const consented = consentJobMemberField(confirmed, "lead-C", "refetched-C");
+  assert.deepEqual(consented, {value: "lead-A", baseline: "lead-C", expectedState: "refetched-C"});
+  const savedRevert = confirmJobMemberField(consented, "lead-A", "lead-A", "committed-A");
+  assert.deepEqual(savedRevert, {value: "lead-A", baseline: "lead-A", expectedState: "committed-A"});
+});
+
+test("[P0] 16.2-UNIT-008 an older date confirmation retains original dates or an explicit return to empty dates", () => {
+  for (const original of [
+    {start: "2026-10-19", end: "2026-10-20"},
+    {start: "", end: ""},
+  ]) {
+    const submitted = {start: "2026-10-21", end: "2026-10-22"};
+    const initial = createJobMemberField(original, "state-A");
+    const changed = editJobMemberField(initial, submitted);
+    const reverted = editJobMemberField(changed, {...original});
+    const confirmed = confirmJobMemberField(reverted, submitted, {...submitted}, "committed-B");
+    assert.deepEqual(confirmed, {value: original, baseline: submitted, expectedState: "state-A"});
+    assert.deepEqual(reverted, {value: original, baseline: original, expectedState: "state-A"});
+    const current = {start: "2026-10-23", end: "2026-10-24"};
+    assert.equal(receiveJobMemberField(confirmed, current, "unrelated-refresh"), confirmed);
+    const consented = consentJobMemberField(confirmed, current, "refetched-C");
+    assert.deepEqual(consented, {value: original, baseline: current, expectedState: "refetched-C"});
+    const savedRevert = confirmJobMemberField(consented, {...original}, {...original}, "committed-A");
+    assert.deepEqual(savedRevert, {value: original, baseline: original, expectedState: "committed-A"});
+  }
+});
+
+test("[P0] 16.2-UNIT-009 confirmations preserve unrelated newer edits but matching submissions still become pristine", () => {
+  const newer = editJobMemberField(createJobMemberField("lead-A", "state-A"), "lead-C");
+  assert.equal(confirmJobMemberField(newer, "lead-B", "lead-B", "committed-B"), newer);
+  assert.equal(receiveJobMemberField(newer, "lead-D", "unrelated-refresh"), newer);
+  const matching = editJobMemberField(createJobMemberField("lead-A", "state-A"), "lead-B");
+  const confirmed = confirmJobMemberField(matching, "lead-B", "lead-B", "committed-B");
+  assert.deepEqual(confirmed, {value: "lead-B", baseline: "lead-B", expectedState: "committed-B"});
+  assert.deepEqual(receiveJobMemberField(confirmed, "lead-C", "fresh-C"), {
+    value: "lead-C", baseline: "lead-C", expectedState: "fresh-C",
+  });
+});
+
+test("[P0] 16.2-UNIT-010 an unchanged confirmed value does not manufacture a dirty draft", () => {
+  const original = createJobMemberField("lead-A", "state-A");
+  const confirmed = confirmJobMemberField(original, "lead-B", "lead-A", "committed-A");
+  assert.deepEqual(confirmed, {value: "lead-A", baseline: "lead-A", expectedState: "committed-A"});
+  assert.deepEqual(original, {value: "lead-A", baseline: "lead-A", expectedState: "state-A"});
+  assert.deepEqual(receiveJobMemberField(confirmed, "lead-C", "fresh-C"), {
+    value: "lead-C", baseline: "lead-C", expectedState: "fresh-C",
+  });
+  const dates = {start: "", end: ""};
+  const unchangedDates = createJobMemberField(dates, "state-A");
+  const confirmedDates = confirmJobMemberField(unchangedDates, {start: "2026-10-21", end: "2026-10-22"}, {...dates}, "committed-A");
+  assert.deepEqual(confirmedDates, {value: dates, baseline: dates, expectedState: "committed-A"});
+  assert.deepEqual(unchangedDates, {value: dates, baseline: dates, expectedState: "state-A"});
+  assert.deepEqual(receiveJobMemberField(confirmedDates, {start: "2026-10-23", end: "2026-10-24"}, "fresh-C"), {
+    value: {start: "2026-10-23", end: "2026-10-24"},
+    baseline: {start: "2026-10-23", end: "2026-10-24"},
+    expectedState: "fresh-C",
+  });
+});
+
+test("[P0] 16.2-UNIT-011 confirming an older assignment adopts the current token when its selector is already reset", () => {
+  const initial = createJobMemberField("", "state-A");
+  const selected = editJobMemberField(initial, "person-B");
+  const cleared = editJobMemberField(selected, "");
+  const confirmed = confirmJobMemberField(cleared, "person-B", "", "committed-B");
+  assert.deepEqual(confirmed, {value: "", baseline: "", expectedState: "committed-B"});
+  assert.deepEqual(cleared, {value: "", baseline: "", expectedState: "state-A"});
+  const nextSelection = editJobMemberField(confirmed, "person-C");
+  assert.deepEqual(nextSelection, {value: "person-C", baseline: "", expectedState: "committed-B"});
+  assert.equal(receiveJobMemberField(nextSelection, "", "unrelated-refresh"), nextSelection);
+});
