@@ -20,6 +20,7 @@
  * the FROZEN row columns, NEVER a live re-read of the mutable work_role/article source.
  */
 import { createSupabaseServerClient } from "@/server/db/supabase-server-client";
+import { readAllPages } from "@/server/read-models/pagination";
 import type {
   DeductionClassification,
   TaxInputSnapshotV2,
@@ -57,11 +58,13 @@ export interface CalculationListReadResult {
 export async function readCalculationList(): Promise<CalculationListReadResult> {
   try {
     const client = await createSupabaseServerClient();
-    const { data, error } = await client
+    const { data, error } = await readAllPages((from, to) => client
       .from("calculations")
       .select("id, title, status, updated_at, customers(display_name)")
       .is("archived_at", null)
-      .order("updated_at", { ascending: false });
+      .order("updated_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, to));
     if (error) return { rows: [], error: GENERIC_READ_ERROR };
     const rows: CalculationListRow[] = (data ?? []).map((r) => {
       const rec = r as unknown as {
