@@ -76,5 +76,7 @@ export function consentJobMemberField<T>(field: JobMemberField<T>, current: T, e
 }
 /** A confirmed older submission never consumes or reauthorizes newer unsent field edits. */
 export function confirmJobMemberField<T>(field: JobMemberField<T>, submitted: T, current: T, expectedState: string): JobMemberField<T> {
-  return sameFieldValue(field.value, submitted) ? createJobMemberField(current, expectedState) : receiveJobMemberField(field, current, expectedState);
+  if (sameFieldValue(field.value, submitted)) return createJobMemberField(current, expectedState);
+  if (!sameFieldValue(field.value, field.baseline)) return field;
+  return sameFieldValue(field.value, current) ? createJobMemberField(current, expectedState) : {...field, baseline: current};
 }
