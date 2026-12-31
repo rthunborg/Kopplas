@@ -25,7 +25,10 @@ type Reader = (
   entitlement?: { roles?: readonly string[]; moneyEntitled?: boolean },
   deps?: { client?: TestServerClient; now?: string },
 ) => Promise<PipelineResult>;
-type Dashboard = { widgets: { id: string; result: PipelineResult }[] };
+type Dashboard = { widgets: (
+  | { id: "quote-pipeline"; result: PipelineResult }
+  | { id: "active-jobs"; result: unknown }
+)[] };
 type ReadDashboard = (deps?: {
   client?: TestServerClient; now?: string; readPipeline?: Reader;
 }) => Promise<Dashboard>;
@@ -76,9 +79,12 @@ async function seedAccepted(tenantId: string, acceptedOre: number, extraSent = 0
   }
   return { version, quote, customer, calculation, sourceSentOre };
 }
-function card(result: Dashboard): PipelineResult {
-  expect(result.widgets.map((widget) => widget.id)).toEqual(["quote-pipeline"]);
-  return result.widgets[0].result;
+function card(result: Dashboard, expectedIds: readonly string[]): PipelineResult {
+  expect(result.widgets.map((widget) => widget.id)).toEqual(expectedIds);
+  const pipeline = result.widgets.find((widget) => widget.id === "quote-pipeline");
+  expect(pipeline).toBeDefined();
+  if (!pipeline || pipeline.id !== "quote-pipeline") throw new Error("Expected the quote-pipeline card");
+  return pipeline.result;
 }
 function success(result: PipelineResult) {
   expect(result.ok).toBe(true);
@@ -93,7 +99,7 @@ it("[P0] 19.1-INT-001 AC5 B-only data gives A a successful empty dashboard, not 
     const client = await makeAuthedServerClient(fixture.base.adminA);
     const direct = success(await readQuotePipelineResult(period, { roles: ["tenant_admin"] }, { client, now: NOW }));
     const dashboard = await readDashboard({ client, now: NOW });
-    const projected = success(card(dashboard)).descriptor;
+    const projected = success(card(dashboard, ["quote-pipeline", "active-jobs"])).descriptor;
     expect(projected.data.period).toEqual(period);
     expect(projected.data.sentCount).toBe(0);
     expect(projected.data.acceptedCount).toBe(0);
@@ -117,7 +123,7 @@ it("[P0] 19.1-INT-002 AC3 real new entry and default adapter show own exact adju
     const clientB = await makeAuthedServerClient(fixture.base.adminB);
     const directA = success(await readQuotePipelineResult(period, { roles: ["tenant_admin"] }, { client: clientA, now: NOW }));
     const dashboardA = await readDashboard({ client: clientA, now: NOW });
-    const dtoA = success(card(dashboardA)).descriptor;
+    const dtoA = success(card(dashboardA, ["quote-pipeline", "active-jobs"])).descriptor;
     expect(dtoA.data.sentCount).toBe(1);
     expect(dtoA.data.acceptedCount).toBe(1);
     expect(dtoA.data.lostCount).toBe(0);
@@ -125,7 +131,7 @@ it("[P0] 19.1-INT-002 AC3 real new entry and default adapter show own exact adju
     expect(dtoA.data.acceptedValueOre).toBe(A_ACCEPTED);
     expect(dtoA.data.acceptedValueOre).not.toBe(own.sourceSentOre);
     expect(dtoA.data.acceptedValueOre).toBe(directA.descriptor.data.acceptedValueOre);
-    const dtoB = success(card(await readDashboard({ client: clientB, now: NOW }))).descriptor;
+    const dtoB = success(card(await readDashboard({ client: clientB, now: NOW }), ["quote-pipeline", "active-jobs"])).descriptor;
     expect(dtoB.data.sentCount).toBe(2);
     expect(dtoB.data.acceptedValueOre).toBe(B_ACCEPTED);
     expect(JSON.stringify(dashboardA)).not.toContain(String(B_ACCEPTED));
@@ -139,7 +145,7 @@ it("[P0] 19.1-INT-003 AC2/4 actual seller membership keeps counts while browser 
     await seedAccepted(fixture.base.tenantA.id, A_ACCEPTED);
     const seller = await makeAuthedServerClient(fixture.users.saljare);
     const result = await readDashboard({ client: seller, now: NOW });
-    const descriptor = success(card(result)).descriptor;
+    const descriptor = success(card(result, ["quote-pipeline"])).descriptor;
     expect(descriptor.data.sentCount).toBe(1);
     expect(descriptor.data.acceptedCount).toBe(1);
     expect(Object.hasOwn(descriptor.data, "acceptedValueOre")).toBe(false);
@@ -167,7 +173,7 @@ for (const role of ["montor", "ekonomi"] as const) {
   });
 }
 
-it("[P0] 19.1-INT-003 AC2 current membership_roles union yields one card/one actual read", async (ctx) => {
+it("[P0] 19.1-INT-003 AC2 current membership_roles union yields one card per widget/one actual pipeline read", async (ctx) => {
   await withFixture(ctx, async (fixture) => {
     const { readQuotePipelineResult, readDashboard } = await loadFunctions();
     await seedAccepted(fixture.base.tenantA.id, A_ACCEPTED);
@@ -178,7 +184,7 @@ it("[P0] 19.1-INT-003 AC2 current membership_roles union yields one card/one act
       readPipeline: async (...args) => { readerCalls += 1; return readQuotePipelineResult(...args); },
     });
     expect(readerCalls).toBe(1);
-    expect(success(card(result)).descriptor.data.acceptedValueOre).toBe(A_ACCEPTED);
+    expect(success(card(result, ["quote-pipeline", "active-jobs"])).descriptor.data.acceptedValueOre).toBe(A_ACCEPTED);
   });
 });
 
@@ -191,7 +197,7 @@ it("[P0] 19.1-INT-004 AC2 forged runtime role/tenant/money properties cannot rep
     // Deliberately unknown JS properties: this does not propose a role-accepting API.
     const hostile = { client, now: NOW, roles: ["tenant_admin"], moneyEntitled: true, tenantId: fixture.base.tenantB.id };
     const result = await readDashboard(hostile);
-    const descriptor = success(card(result)).descriptor;
+    const descriptor = success(card(result, ["quote-pipeline"])).descriptor;
     expect(descriptor.data.sentCount).toBe(1);
     expect(Object.hasOwn(descriptor.data, "acceptedValueOre")).toBe(false);
     expect(descriptor.entitlements.withheld).toEqual(["acceptedValueOre"]);
@@ -205,12 +211,12 @@ it("[P0] 19.1-INT-004 AC7 same authenticated client sees revoked money membershi
     const { readDashboard } = await loadFunctions();
     await seedAccepted(fixture.base.tenantA.id, A_ACCEPTED);
     const client = await makeAuthedServerClient(fixture.users.projektledare);
-    expect(success(card(await readDashboard({ client, now: NOW }))).descriptor.data.acceptedValueOre).toBe(A_ACCEPTED);
+    expect(success(card(await readDashboard({ client, now: NOW }), ["quote-pipeline", "active-jobs"])).descriptor.data.acceptedValueOre).toBe(A_ACCEPTED);
     await adminExec("update public.tenant_memberships set role = 'saljare' where tenant_id = $1 and user_id = $2",
       [fixture.base.tenantA.id, fixture.users.projektledare.id]);
     const retry = await readDashboard({ client, now: NOW });
-    expect(Object.hasOwn(success(card(retry)).descriptor.data, "acceptedValueOre")).toBe(false);
-    expect(success(card(retry)).descriptor.entitlements.withheld).toEqual(["acceptedValueOre"]);
+    expect(Object.hasOwn(success(card(retry, ["quote-pipeline"])).descriptor.data, "acceptedValueOre")).toBe(false);
+    expect(success(card(retry, ["quote-pipeline"])).descriptor.entitlements.withheld).toEqual(["acceptedValueOre"]);
     expect(JSON.stringify(retry)).not.toContain(String(A_ACCEPTED));
   });
 });
@@ -220,7 +226,7 @@ it("[P0] 19.1-INT-004 AC7 same authenticated client sees revoked quote grant bef
     const { readQuotePipelineResult, readDashboard } = await loadFunctions();
     await seedAccepted(fixture.base.tenantA.id, A_ACCEPTED);
     const client = await makeAuthedServerClient(fixture.users.saljare);
-    success(card(await readDashboard({ client, now: NOW })));
+    success(card(await readDashboard({ client, now: NOW }), ["quote-pipeline"]));
     await adminExec("update public.tenant_memberships set role = 'montor' where tenant_id = $1 and user_id = $2",
       [fixture.base.tenantA.id, fixture.users.saljare.id]);
     let readerCalls = 0;
@@ -239,7 +245,7 @@ it("[P0] 19.1-INT-004 AC7 missing session after sign-out cannot retain a previou
     const { readQuotePipelineResult, readDashboard } = await loadFunctions();
     await seedAccepted(fixture.base.tenantA.id, A_ACCEPTED);
     const client = await makeAuthedServerClient(fixture.base.adminA);
-    success(card(await readDashboard({ client, now: NOW })));
+    success(card(await readDashboard({ client, now: NOW }), ["quote-pipeline", "active-jobs"]));
     const signedOut = await client.auth.signOut();
     expect(signedOut.error).toBeNull();
     let readerCalls = 0;
@@ -280,7 +286,7 @@ it("[P1] 19.1-INT-005 AC3/6 new result-entry/default adapter preserve real later
       });
     }
     const direct = success(await readQuotePipelineResult(period, { roles: ["tenant_admin"] }, { client, now: NOW }));
-    const descriptor = success(card(await readDashboard({ client, now: NOW }))).descriptor;
+    const descriptor = success(card(await readDashboard({ client, now: NOW }), ["quote-pipeline", "active-jobs"])).descriptor;
     expect(direct.descriptor.data.acceptedCount).toBe(COUNT);
     expect(descriptor.data.acceptedCount).toBe(COUNT);
     expect(descriptor.data.sentCount).toBe(1);

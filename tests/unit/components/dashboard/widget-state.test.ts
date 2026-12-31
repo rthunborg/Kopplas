@@ -50,6 +50,7 @@ function registerTsx(): void {
   const loader = [
     'import { readFile } from "node:fs/promises";',
     'import ts from ' + JSON.stringify(compilerUrl) + ';',
+    'export async function resolve(s, c, n) { return n(s === "next/navigation" && c.parentURL?.endsWith("/ActiveJobsWidget.tsx") ? "next/navigation.js" : s, c); }',
     'export async function load(url, context, nextLoad) {',
     ' if (!url.endsWith(".tsx")) return nextLoad(url, context);',
     ' const source = await readFile(new URL(url), "utf8");',
@@ -174,3 +175,55 @@ describe("19.1-UNIT-014 card isolation in the real grid", () => {
 // Onboarding branch matrix stays in the actual dashboard/server tests and
 // existing onboarding regression; manually reproducing its ternaries here
 // would test this scaffold rather than DashboardPage.
+
+
+type ActiveJobsProps = Parameters<typeof import("@/components/dashboard/ActiveJobsWidget").ActiveJobsWidget>[0];
+
+async function activeJobsWidget(props: ActiveJobsProps): Promise<string> {
+  registerTsx();
+  const modulePath = "@/components/dashboard/ActiveJobsWidget";
+  const { ActiveJobsWidget } = await import(modulePath) as { ActiveJobsWidget: ComponentType<ActiveJobsProps> };
+  return renderToStaticMarkup(createElement(ActiveJobsWidget, props));
+}
+
+test("Aktiva jobb loading, successful empty and failure are distinct and retain the /jobs link", async () => {
+  const loading = await activeJobsWidget({ state: "loading" });
+  const empty = await activeJobsWidget({ state: "ready", rows: [], hasMore: false });
+  const failure = await activeJobsWidget({ state: "error", onRetry: () => {} });
+  for (const html of [loading, empty, failure]) {
+    assert.match(html, /aria-label="Aktiva jobb"/);
+    assert.match(html, /href="\/jobs"/);
+    assert.doesNotMatch(html, /Visa offerter|<time\b/);
+  }
+  assert.match(loading, /aria-busy="true"/);
+  assert.match(plain(loading), /Läser aktiva jobb/);
+  assert.match(plain(empty), /Inga aktiva jobb/);
+  assert.match(failure, /role="alert"/);
+  assert.match(plain(failure), /Kunde inte läsa aktiva jobb.*Försök igen/);
+  assert.doesNotMatch(plain(failure), /Inga aktiva jobb|Läser aktiva jobb/);
+});
+
+test("Aktiva jobb lists accessible job links, shared Swedish labels, actual times and explicit date gaps", async () => {
+  const updatedAt = "2026-12-11T12:00:00.123456+00:00";
+  const day = "2026-12-12";
+  const rows = [[null, null], [day, null], [null, day], [day, day], [day, day]].map(([plannedStartDate, plannedEndDate], n) => ({
+    id: `10000000-0000-0000-0000-${String(n + 1).padStart(12, "0")}`,
+    title: n === 0 ? null : "Syntetiskt jobb " + n,
+    status: n === 1 ? "in_progress" as const : "created" as const,
+    plannedStartDate, plannedEndDate, updatedAt,
+  }));
+  const html = await activeJobsWidget({ state: "ready", rows, hasMore: true });
+  const text = plain(html);
+  assert.match(text, /Senast uppdaterade aktiva jobb/);
+  assert.match(text, /Visar de 5 senast uppdaterade/);
+  assert.match(text, /Skapad/);
+  assert.match(text, /Pågår/);
+  assert.match(text, /Planerad start och planerat slut saknas/);
+  assert.match(text, /Planerad start saknas/);
+  assert.match(text, /Planerat slut saknas/);
+  assert.equal((html.match(/<time\b/g) ?? []).length, 5);
+  assert.ok(html.includes(updatedAt));
+  assert.equal((html.match(/href="\/jobs\/[^"]+"/g) ?? []).length, 5);
+  assert.match(text, /Uppdaterad/);
+  assert.doesNotMatch(text, /Inga aktiva jobb|Kunde inte läsa|Visa offerter/);
+});
