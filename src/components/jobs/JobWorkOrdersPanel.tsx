@@ -173,7 +173,11 @@ export function JobWorkOrdersPanel({jobId, initial, initialWorkOrderId, filesPan
     {selected && <>
       <Button type="button" size="sm" className="max-sm:min-h-control-lg pointer-coarse:min-h-control-lg" onClick={() => select(null)}>Stäng arbetsorder</Button>
       {missing ? <p role="alert" className="text-sm text-red-800">Arbetsordern kunde inte öppnas. Välj en aktuell arbetsorder.</p>
-        : <WorkOrderPane key={selected.key} jobId={jobId} workOrderId={selected.id} projection={projection} filesPanel={selected.id ? filesPanels[selected.id] : undefined} onReceive={(next, createdId) => receive(next, createdId, selected.key)} onDirtyChange={rememberDirty} />}
+        : <WorkOrderPane key={selected.key} jobId={jobId} workOrderId={selected.id} projection={projection} filesPanel={selected.id ? filesPanels[selected.id] : undefined} onReceive={(next, createdId) => {
+            // Row IDs repeat across visits; only this still-selected visit may deliver a result.
+            if (currentSelection.current !== selected) return;
+            receive(next, createdId, selected.key);
+          }} onDirtyChange={rememberDirty} />}
     </>}
     {hasJobDependencyPane && <WorkOrderPane jobId={jobId} workOrderId={null} projection={projection} onReceive={receive} jobDependenciesOnly />}
     </fieldset>
