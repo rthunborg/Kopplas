@@ -70,8 +70,8 @@ function reconcile(fields: Fields, projection: JobWorkOrdersProjection, jobId: s
 }
 
 /** Refreshing the server projection does not submit or confirm a draft. */
-export function WorkOrderFeedback({prefix, pending, feedbackSource, error, reference}:
-  Pick<Lane, "pending" | "feedbackSource" | "error"> & {prefix: string; reference?: string}) {
+export function WorkOrderFeedback({prefix, pending, feedbackSource, error, reference, offline = false}:
+  Pick<Lane, "pending" | "feedbackSource" | "error"> & {prefix: string; reference?: string; offline?: boolean}) {
   const reading = feedbackSource === "refresh";
   const command = reference && <p className="mt-2 break-words">Referens: {reference}</p>;
   if (pending) {
@@ -85,6 +85,7 @@ export function WorkOrderFeedback({prefix, pending, feedbackSource, error, refer
       {command}
     </div>;
   }
+  if (offline) return command || null;
   if (!reading) return null;
   return <div className="rounded-control bg-sunken p-3 text-sm text-text-primary">
     <p role="status">Aktuella uppgifter är hämtade. Kontrollera ändringen innan du försöker spara igen.</p>
@@ -101,6 +102,8 @@ export function WorkOrderPane({jobId, workOrderId, projection, filesPanel, onRec
   const [received, setReceived] = useState(projection);
   const [fields, setFields] = useState(() => initialFields(projection, jobId, workOrderId));
   const [lane, setLane] = useState<Lane>(emptyLane);
+  const [offlineRead, setOfflineRead] = useState<{projection: JobWorkOrdersProjection; lane: Lane} | null>(null);
+  const readOffline = offlineRead?.projection === projection && offlineRead.lane === lane;
   const lock = useRef(false);
   const titleInput = useRef<HTMLInputElement>(null);
   useEffect(() => { if (!jobDependenciesOnly) titleInput.current?.focus(); }, [jobDependenciesOnly]);
@@ -173,6 +176,11 @@ export function WorkOrderPane({jobId, workOrderId, projection, filesPanel, onRec
   }
   async function refetch() {
     if (lock.current || !lane.attempt || lane.attempt.createOutcomeUnresolved) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setOfflineRead({projection, lane});
+      return;
+    }
+    setOfflineRead(null);
     lock.current = true;
     setLane((current) => ({...current, feedbackSource: "refresh", pending: true, saved: false, error: null}));
     try {
@@ -208,7 +216,9 @@ export function WorkOrderPane({jobId, workOrderId, projection, filesPanel, onRec
       feedbackSource={lane.feedbackSource}
       error={lane.error}
       reference={lane.attempt?.input.commandId}
+      offline={readOffline}
     />
+    {readOffline && <p role="status" className="text-sm text-text-secondary">Du verkar vara offline. Kontrollera anslutningen och välj Hämta aktuella uppgifter igen.</p>}
     {lane.recovery && <div className="flex flex-col gap-2">
       {!lane.attempt?.createOutcomeUnresolved && (lane.recovery === "stale" || lane.recovery === "ready") && <Button type="button" data-testid={`${prefix}-refetch`} className={action} disabled={lane.pending} onClick={() => void refetch()}>Hämta aktuella uppgifter</Button>}
       <Button type="button" data-testid={`${prefix}-retry`} className={action} disabled={lane.pending || lane.recovery === "stale" || !editable} onClick={retry}>Försök spara igen</Button>
