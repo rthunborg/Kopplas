@@ -28,6 +28,7 @@
 import { resolveTenantContext } from "@/server/auth/resolve-tenant-context";
 import { createSupabaseServerClient } from "@/server/db/supabase-server-client";
 import { evaluateJobDependency } from "./dependency-warnings";
+import { readAllJobListPages, type JobListPageClient } from "./job-list-pages";
 import type {
   JobDetail,
   JobDetailReadResult,
@@ -96,8 +97,8 @@ function str(v: unknown): string | null {
  * Read the ACTIVE job list (`archived_at is null`), ordered by `updated_at` desc. RLS scopes to the
  * trusted resolved tenant as well as membership RLS. Projects the thin index columns + the joined CURRENT
  * customer display name (own-tenant `customers` embed) + the source quote number (via the version
- * embed). Optional filters are applied in-memory over the tenant-scoped rows (the index is thin —
- * the tenant's job count is small in Phase A). On a query error returns a GENERIC message.
+ * embed). Optional filters are applied in-memory only after the complete tenant-scoped index
+ * is read. Incomplete pages or a query error return a GENERIC message and no partial rows.
  */
 export async function readJobList(
   filters?: JobListFilters,
@@ -109,15 +110,21 @@ export async function readJobList(
       ((await createSupabaseServerClient()) as unknown as JobReadClient);
     const context = await resolveTenantContext({client:client as never});
     if (!context.ok) return {rows: [], error: GENERIC_READ_ERROR};
-    const { data, error } = await client
-      .from("jobs")
-      .select(
-        "id, type, title, status, planned_start_date, planned_end_date, customer_id, updated_at, quote_version_id, customers(display_name), quote_versions(quote_number, quote_id)",
-      )
-      .eq("tenant_id", context.data.tenantId)
-      .is("archived_at", null)
-      .order("updated_at", { ascending: false });
-    if (error) return { rows: [], error: GENERIC_READ_ERROR };
+    const complete = await readAllJobListPages((from, to) =>
+      (client as unknown as JobListPageClient)
+        .from("jobs")
+        .select(
+          "id, type, title, status, planned_start_date, planned_end_date, customer_id, updated_at, quote_version_id, customers(display_name), quote_versions(quote_number, quote_id)",
+          { count: "exact" },
+        )
+        .eq("tenant_id", context.data.tenantId)
+        .is("archived_at", null)
+        .order("updated_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, to),
+    );
+    if (!complete.ok) return { rows: [], error: GENERIC_READ_ERROR };
+    const data = complete.data;
     let rows: JobListRow[] = ((data ?? []) as Record<string, unknown>[]).map(
       (r) => {
         const customer = Array.isArray(r.customers)
