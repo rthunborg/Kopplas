@@ -13,6 +13,7 @@
  * DB-XOR CHECK is the stronger option and is ledger-deferred).
  */
 import { useActionState } from "react";
+import { useSignedLinkExpiry } from "@/features/files/use-signed-link-expiry";
 import { previewJobEvidenceAction } from "@/features/jobs/actions";
 import {
   JOB_EVIDENCE_PREVIEW_INITIAL,
@@ -58,17 +59,10 @@ export function JobEvidenceLink({
               {pending ? "Öppnar…" : "Öppna bevis"}
             </button>
           </form>
-          {state.status === "success" && state.signedUrl && (
-            <a
-              href={state.signedUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-ink underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
-            >
-              Visa bevisfil (tidsbegränsad länk)
-            </a>
+          {!pending && state.status === "success" && state.signedUrl && (
+            <JobEvidenceResult key={state.expiresAt} state={state} />
           )}
-          {state.status === "error" && state.formError && (
+          {!pending && state.status === "error" && state.formError && (
             <p role="alert" className="text-sm text-red-800">
               {state.formError}
             </p>
@@ -82,5 +76,27 @@ export function JobEvidenceLink({
         <span className="text-zinc-500">Inget bevis registrerat.</span>
       )}
     </div>
+  );
+}
+
+/** Each result expiry starts with a current clock; pending removes the old result entirely. */
+function JobEvidenceResult({ state }: { readonly state: JobEvidencePreviewState }) {
+  const { hasFreshLink, linkExpired } = useSignedLinkExpiry(state);
+  if (!hasFreshLink) {
+    return linkExpired ? (
+      <p role="status" className="text-sm text-zinc-600">
+        Länken har gått ut. Öppna bevis igen.
+      </p>
+    ) : null;
+  }
+  return (
+    <a
+      href={state.signedUrl ?? undefined}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-ink underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+    >
+      Visa bevisfil (tidsbegränsad länk)
+    </a>
   );
 }
