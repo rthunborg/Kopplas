@@ -38,6 +38,8 @@ export function NotificationFilterBar({ filters, onChange, total, visible }: {
             <option value="all">Alla</option>
             <option value="quotes">Offerter</option>
             <option value="quote.follow_up_due">Förfallen uppföljning</option>
+            <option value="booking.changed">Ändringar i planeringen</option>
+            <option value="time_report.nudge">Påminnelse om tidrapport</option>
           </select>
         </label>
         <label className="grid min-w-0 gap-1">
