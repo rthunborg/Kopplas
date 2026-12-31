@@ -38,12 +38,17 @@ export default function CompleteAuthEmailCallbackPage() {
           : "Länken kunde inte bekräftas. Begär en ny länk och försök igen.");
         return;
       }
-      const auth = createSupabaseBrowserClient();
-      const { data, error } = await auth.auth.setSession({ access_token: accessToken, refresh_token: refreshToken });
-      const verified = !error && data.session ? await auth.auth.getUser() : { data: { user: null }, error };
-      if (!active) return;
-      if (error || !data.session || verified.error || !verified.data.user) {
-        setMessage("Länken kunde inte bekräftas. Begär en ny länk och försök igen.");
+      try {
+        const auth = createSupabaseBrowserClient();
+        const { data, error } = await auth.auth.setSession({ access_token: accessToken, refresh_token: refreshToken });
+        const verified = !error && data.session ? await auth.auth.getUser() : { data: { user: null }, error };
+        if (!active) return;
+        if (error || !data.session || verified.error || !verified.data.user) {
+          setMessage("Länken kunde inte bekräftas. Begär en ny länk och försök igen.");
+          return;
+        }
+      } catch {
+        if (active) setMessage("Länken kunde inte bekräftas. Begär en ny länk och försök igen.");
         return;
       }
       // Refresh first so the cookie persisted by the browser client is visible
