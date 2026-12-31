@@ -33,6 +33,7 @@ export function ReorderGrip({ kind, ids, index, revision, pending }: {
   const dialog = useRef<HTMLDialogElement>(null);
   const [choice, setChoice] = useState<{position: number; revision: string} | null>(null);
   const [warning, setWarning] = useState("");
+  const staleChoice = choice !== null && choice.revision !== revision;
   const label = kind === "row" ? "rad" : "sektion";
   const attribute = kind === "row" ? "data-order-row" : "data-order-section";
 
@@ -136,9 +137,10 @@ export function ReorderGrip({ kind, ids, index, revision, pending }: {
     {warning && <p role="alert" className="text-caption text-risk-text">{warning}</p>}
     {choice && <dialog ref={dialog} aria-label={`Flytta ${label} ${index + 1}`} onClose={() => { setChoice(null); grip.current?.focus(); }}
       className="m-auto w-72 rounded-card border border-border-default bg-card p-5 text-label text-text-primary backdrop:bg-scrim">
+      {staleChoice && <p role="alert" className="mb-3 text-caption text-risk-text">Kalkylen har ändrats. Stäng dialogen och öppna den igen för att välja en aktuell plats.</p>}
       <label className="grid gap-2 font-medium">
         Flytta {label} {index + 1} till plats
-        <select data-testid={`${kind}-position`} value={choice.position + 1}
+        <select data-testid={`${kind}-position`} value={choice.position + 1} disabled={staleChoice}
           className={`min-h-control-lg rounded-control border border-border-default bg-page px-2 ${focus}`}
           onChange={event => {
             event.stopPropagation();
@@ -150,7 +152,7 @@ export function ReorderGrip({ kind, ids, index, revision, pending }: {
       <div className="mt-4 flex justify-end gap-3">
         <button type="button" data-testid={`${kind}-move-cancel`} className={`min-h-control-lg px-3 ${focus}`}
           onClick={() => dialog.current?.close()}>Avbryt</button>
-        <button type="button" data-testid={`${kind}-move-confirm`} disabled={pending || choice.position === index}
+        <button type="button" data-testid={`${kind}-move-confirm`} disabled={pending || staleChoice || choice.position === index}
           className={`min-h-control-lg rounded-control bg-ink px-4 text-white disabled:bg-n-600 ${focus}`}
           onClick={() => { dialog.current?.close(); submit(choice.position, choice.revision); }}>Flytta</button>
       </div>
