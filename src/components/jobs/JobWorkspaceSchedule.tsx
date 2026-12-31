@@ -8,7 +8,7 @@ export function JobWorkspaceSchedule({schedule, jobId, customerId, reportAction}
   reportAction?: TimeReportActionDescriptor;
   schedule: NonNullable<JobWorkspace["schedule"]>; jobId: string; customerId: string | null;
 }) {
-  return <div className="space-y-4 rounded-lg border border-zinc-200 bg-white p-4">
+  return <div className="min-w-0 space-y-4 rounded-lg border border-zinc-200 bg-white p-4 [overflow-wrap:anywhere]">
     <h2 className="text-lg font-semibold text-zinc-900">Schema</h2>
     <BookingEntry reportAction={reportAction} {...schedule} options={schedule.options} jobId={jobId} customerId={customerId ?? undefined} host="job" />
     {!schedule.error && schedule.canView && schedule.bookings.length > 0 && <section data-testid="booking-mini-timeline" aria-label="Bokningarnas tidslinje" className="space-y-2 text-sm">
