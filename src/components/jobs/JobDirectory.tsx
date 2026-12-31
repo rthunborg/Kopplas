@@ -16,6 +16,15 @@ export async function JobDirectory({selectedJobId, mine, create}: {
   readonly create?: boolean;
 }) {
   const context = await resolveTenantContext();
+  if (!context.ok) {
+    return <>
+      {/* Preserve the list's fragment position and requested create state for recovery. */}
+      {null}
+      <JobList selectedJobId={selectedJobId} explicitMine={mine} initialCreate={create}
+        rows={[]} loadError="Jobben kunde inte läsas in."
+        customerOptions={[]} canCreate={false} personal={mine} />
+    </>;
+  }
   const roles = context.ok ? context.data.roles ?? [context.data.role] : [];
   const capability = (name: string) => resolveCapability({ roles, module: "jobs", capability: name }).granted;
   const canViewAll = capability("Jobs.ViewAll");
