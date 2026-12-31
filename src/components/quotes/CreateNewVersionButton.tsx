@@ -63,6 +63,7 @@ export function CreateNewVersionButton({
   return (
     <form
       action={formAction}
+      ref={preserveAttachmentChoices}
       data-testid="create-new-version-form"
       className="flex flex-col gap-3"
       noValidate
@@ -98,7 +99,7 @@ export function CreateNewVersionButton({
       )}
 
       {predecessorAttachments.length > 0 && (
-        <fieldset className="rounded-md border border-zinc-200 p-3 text-sm">
+        <fieldset key={JSON.stringify([quoteId, quoteVersionId])} className="rounded-md border border-zinc-200 p-3 text-sm">
           <legend className="px-1 font-medium text-zinc-800">Bilagor till den nya versionen</legend>
           <p className="mb-2 text-zinc-600">
             Bilagor som fortfarande kan följa med är förvalda.
@@ -110,6 +111,7 @@ export function CreateNewVersionButton({
                 name="attachment_file_ids"
                 value={attachment.fileId}
                 defaultChecked
+                disabled={pending}
               />
               {attachment.displayName ?? "Bilaga"}
             </label>
@@ -138,4 +140,12 @@ export function CreateNewVersionButton({
       </div>
     </form>
   );
+}
+
+/** React commit resets bypass delegated events; retain choices with this form's native event. */
+function preserveAttachmentChoices(form: HTMLFormElement | null) {
+  if (!form) return;
+  const preventReset = (event: Event) => event.preventDefault();
+  form.addEventListener("reset", preventReset);
+  return () => form.removeEventListener("reset", preventReset);
 }
