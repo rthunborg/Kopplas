@@ -12,6 +12,7 @@ export interface QuotePipelineWidgetProps {
   readonly descriptor?: DashboardDescriptor;
   readonly completedAt?: string;
   readonly onRetry?: () => void;
+  readonly offlineRetry?: boolean;
 }
 function MaskedValue() {
   const id = useId();
@@ -45,7 +46,7 @@ function MaskedValue() {
 }
 
 /** Presentation consumes projected data and never role names or entitlement overrides. */
-export function QuotePipelineWidget({ state, descriptor, completedAt, onRetry }: QuotePipelineWidgetProps) {
+export function QuotePipelineWidget({ state, descriptor, completedAt, onRetry, offlineRetry = false }: QuotePipelineWidgetProps) {
   if (state === "loading") return <WidgetCard title="Offertpipeline" href="/quotes" busy>
     <div role="status" aria-live="polite" aria-busy="true" className="min-h-ds-15">
       <span className="sr-only">Läser offertpipeline</span>
@@ -56,7 +57,7 @@ export function QuotePipelineWidget({ state, descriptor, completedAt, onRetry }:
     </div>
   </WidgetCard>;
   if (state === "error" || !descriptor || !completedAt) return <WidgetCard title="Offertpipeline" href="/quotes">
-    <div role="alert" className="rounded-card bg-sunken p-ds-6 text-body text-text-secondary" style={{ fontSize: "0.9375rem" }}><p>Kunde inte läsa offertpipeline</p><p className="mt-ds-4">Kontrollera anslutningen och försök igen.</p></div>
+    <div role="alert" className="rounded-card bg-sunken p-ds-6 text-body text-text-secondary" style={{ fontSize: "0.9375rem" }}><p>Kunde inte läsa offertpipeline</p><p className="mt-ds-4">{offlineRetry ? "Webbläsaren anger att du är offline. Anslut och försök igen." : "Kontrollera anslutningen och försök igen."}</p></div>
     <button type="button" onClick={onRetry} className="mt-ds-6 min-h-control-lg min-w-control-lg rounded-control border border-border-strong bg-card px-ds-6 text-label font-medium text-text-primary hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink" style={{ fontSize: "0.8125rem" }}>Försök igen</button>
   </WidgetCard>;
   const { data, entitlements } = descriptor;
