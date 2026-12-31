@@ -1925,7 +1925,7 @@ def main() -> int:
         print(json.dumps({"status": "error", "message": f"config unreadable: {cfg_path}: {exc}"}))
         return 2
 
-    from model_policy import catalog, codex_executable
+    from model_policy import catalog, codex_executable, speed_args
     lines = config_text.splitlines()
     layer_tool = args.tool if args.tool is not None else parse_block_scalars(lines, "code_review").get("cross_model_layer", "")
     route_tool = _normalize_tool(layer_tool if args.layer_argv else parse_cli_phases(lines).get(args.phase, ""))
@@ -1960,7 +1960,8 @@ def main() -> int:
         if route_tool == "codex" and layer.get("ok"):
             executor = codex_executable()
             quoted = '"' + executor + '"' if os.name == "nt" else shlex.quote(executor)
-            layer["command"] = layer["command"].replace("codex exec", quoted + " exec", 1)
+            prefix = " ".join([quoted, "exec", *speed_args(layer["model"], entries)])
+            layer["command"] = layer["command"].replace("codex exec", prefix, 1)
             layer["executor"] = executor
         print(json.dumps(layer, indent=2))
         return 0 if layer["ok"] else 2
@@ -1975,6 +1976,7 @@ def main() -> int:
 
     if route_tool == "codex":
         plan["argv"][0] = codex_executable()
+        plan["argv"][2:2] = speed_args(plan["model"], entries)
         plan["executor"] = plan["argv"][0]
         plan["launch_cmd"] = _build_launch_cmd(plan["argv"], plan["cwd"], plan["capture_log"],
                                                plan["exit_file"], plan["prompt_file"], plan["prompt_via"])

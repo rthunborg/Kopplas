@@ -23,7 +23,7 @@ def entry(model, **kwargs):
 
 CURRENT = "opaque-executor"
 DECOY = "unrelated-executor"
-CATALOG = [entry(CURRENT), entry(DECOY), entry(CURRENT + "-preview")]
+CATALOG = [entry(CURRENT, service_tiers=[{"id": "priority"}]), entry(DECOY), entry(CURRENT + "-preview")]
 
 
 class ModelPolicyTests(unittest.TestCase):
@@ -189,6 +189,12 @@ class ModelPolicyTests(unittest.TestCase):
             policy.resolve(entries, phase="build", nested=True, cwd=self.candidate)
         self.assertEqual(CURRENT, policy.resolve(entries, phase="build", nested=False, cwd=self.candidate))
 
+    def test_speed_requires_exact_visible_priority_offer(self):
+        for tiers in (None, "priority", [None], [{"id": "default"}]):
+            self.assertEqual([], policy.speed_args(CURRENT, [entry(CURRENT, service_tiers=tiers)]))
+        for override in ({"visibility": "hide"}, {"supported_in_api": False}):
+            self.assertEqual([], policy.speed_args(CURRENT, [dict(CATALOG[0], **override)]))
+
     def test_phase_and_review_dispatch_preserve_identity_and_assessed_risk(self):
         for phase, flags in (("build", ["--phase", "build"]), ("cross_model_layer", ["--layer-argv"])):
             with self.subTest(phase=phase), patch.object(policy, "catalog", return_value=CATALOG):
@@ -208,6 +214,8 @@ class ModelPolicyTests(unittest.TestCase):
                     rc, plan = self.run_cli(*flags)
                     self.assertEqual(0, rc, plan)
                     self.assertEqual(expected, plan["model"])
+                    launch = plan["launch_cmd"] if phase == "build" else plan["command"]
+                    self.assertEqual(int(expected == CURRENT), launch.count("service_tier=fast"))
                     self.assertEqual("/qualified/codex", plan["executor"])
                     self.assertEqual("high", plan["effort"])
                     if phase == "build":
@@ -232,6 +240,7 @@ class ModelPolicyTests(unittest.TestCase):
         def launch(command, **kwargs):
             self.assertTrue(result.exists())
             self.assertEqual("/qualified/codex", command[0])
+            self.assertEqual(["-c", "service_tier=fast"], command[2:4])
             self.assertEqual(CURRENT, command[command.index("-m") + 1])
             for flag in ("model_reasoning_effort=high", "read-only", "--ephemeral", "approval_policy=never"):
                 self.assertIn(flag, command)

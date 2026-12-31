@@ -87,6 +87,18 @@ def resolve(entries=None, *, cwd=None, phase=None, nested=False) -> str:
     return model
 
 
+def speed_args(model, entries):
+    """Only request Fast for the exact eligible executor in this launch's catalog."""
+    for entry in entries:
+        if (isinstance(entry, dict) and entry.get("slug") == model
+                and entry.get("visibility") == "list" and entry.get("supported_in_api") is True):
+            tiers = entry.get("service_tiers")
+            if isinstance(tiers, list) and any(
+                    isinstance(t, dict) and t.get("id") == "priority" for t in tiers):
+                return ["-c", "service_tier=fast"]
+    return []
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-catalog", help="Fresh actual native-host catalog JSON; not for CLI execution")
@@ -113,7 +125,7 @@ def main():
             except FileExistsError as exc:
                 raise ValueError("review result already reserved; use a fresh diff path") from exc
             prompt = CROSS_MODEL_REVIEW_PROMPT.replace("<DIFF_FILE>", str(diff))
-            argv = [codex_executable(), "exec", "-m", model, "-c", "model_reasoning_effort=" + args.effort,
+            argv = [codex_executable(), "exec", *speed_args(model, entries), "-m", model, "-c", "model_reasoning_effort=" + args.effort,
                     "-c", "approval_policy=never", "-s", "read-only", "-C", args.root,
                     "--ephemeral", "-o", review, prompt]
             result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1200)
