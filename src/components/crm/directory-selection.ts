@@ -35,7 +35,10 @@ export function selectDirectory(directory: CustomerDirectory, selection: Selecti
     : filtered.find(item => item.id === selection.checkedId) ?? filtered[0];
   const facilities = current ? byCustomer.get(current.id) ?? [] : [];
   const chosen = facilities.find(f => f.id === selection.facilityId);
-  const facility = chosen ?? facilities[0];
+  const matching = current && query.length > 0 && !matchesQuery(current, query)
+    ? facilities.find(f => `${f.name} ${f.address}`.toLowerCase().includes(query))
+    : undefined;
+  const facility = chosen ?? matching ?? facilities[0];
   if (current && directory.jobs.state === "ready") {
     for (const job of directory.jobs.rows) {
       if (job.customerId !== current.id) continue;
