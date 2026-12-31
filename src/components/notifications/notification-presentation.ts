@@ -14,7 +14,7 @@ export type NotificationScanPresentationStatus =
   | { readonly kind: "hidden" }
   | { readonly kind: "never" }
   | { readonly kind: "failed" }
-  | { readonly kind: "elapsed"; readonly elapsedMinutes: number };
+  | { readonly kind: "elapsed"; readonly elapsedMinutes: number; readonly partial?: true };
 
 export type NotificationFilters = {
   readonly moduleOrCategory: string;
@@ -73,6 +73,7 @@ export function formatNotificationScanStatus(status: NotificationScanPresentatio
   if (status.kind === "hidden") return null;
   if (status.kind === "never") return "Ingen tidigare skanning.";
   if (status.kind === "failed") return "Senaste skanning misslyckades. Försök igen senare.";
+  if (status.partial === true) return "Den senaste skanningen är inte slutförd.";
   if (status.elapsedMinutes < 60) return "Senaste skanning: mindre än en timme sedan.";
   const hours = Math.floor(status.elapsedMinutes / 60);
   return `Senaste skanning: Skannad för ${hours} tim sedan.`;
