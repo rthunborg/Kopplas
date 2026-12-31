@@ -11,6 +11,8 @@
  *   - TENANT_MEMBERSHIP_REQUIRED → render a user-safe no-access state with ZERO tenant
  *                                  data loaded (AC2). The generic message never reveals
  *                                  whether a specific tenant/user exists (UX §11).
+ *   - SERVER_ERROR               → render a safe temporary failure with manual retry.
+ *                                  No app shell or tenant-owned data.
  *   - Ok(context)               → mount `AppShell`, passing the resolved tenant/user
  *                                  context DOWN for presentational display (AC1, Task 4).
  *
@@ -20,6 +22,7 @@
  * not render it.
  */
 import { redirect } from "next/navigation";
+import { TenantContextUnavailable } from "../_components/TenantContextUnavailable";
 import { AppShell } from "@/components/app-shell/AppShell";
 import { NoTenantAccess } from "@/components/app-shell/NoTenantAccess";
 import { resolveTenantContext } from "@/server/auth/resolve-tenant-context";
@@ -60,6 +63,9 @@ export default async function AppGroupLayout({
     if (result.code === "UNAUTHENTICATED") {
       // AC3: no re-validated user → redirect to the auth entry. No tenant data loaded.
       redirect("/login");
+    }
+    if (result.code === "SERVER_ERROR") {
+      return <TenantContextUnavailable message={TENANT_CONTEXT_MESSAGES.SERVER_ERROR} />;
     }
     // AC2: authenticated but no ACTIVE tenant_admin membership → user-safe no-access state.
     // No app shell, no tenant-owned data. The message is the generic, server-mapped one.
