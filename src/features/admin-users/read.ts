@@ -1,4 +1,5 @@
 import { createSupabaseServerClient } from "@/server/db/supabase-server-client";
+import { readMembershipHistory } from "./membership-history";
 import { resolveTenantContext } from "@/server/auth/resolve-tenant-context";
 import { buildRoleCatalogue, effectivePermissionsForMembership, resolveMembershipRoles, type EffectivePermissionGrant, type RoleCatalogue } from "@/server/authz/role-catalogue";
 import { isTenantRole, type TenantRole } from "@/server/authz/roles";
@@ -51,9 +52,12 @@ export async function readAdminUserDetail(membershipId: string): Promise<{ detai
     const { data: membership, error: membershipError } = await client.from("tenant_memberships")
       .select("id, invited_email, status, role, created_at, invitation_expires_at").eq("tenant_id", context.data.tenantId).eq("id", membershipId).maybeSingle();
     if (membershipError || !membership) return { detail: null, error: ERROR };
-    const { data: events, error: eventError } = await client.from("audit_events")
-      .select("id, event_type, created_at").eq("tenant_id", context.data.tenantId).eq("target_id", membershipId).order("created_at", { ascending: false });
-    if (eventError) return { detail: null, error: ERROR };
+    const history = await readMembershipHistory((from, to) => client.from("audit_events")
+      .select("id, event_type, created_at", { count: "exact" })
+      .eq("tenant_id", context.data.tenantId).eq("target_id", membershipId)
+      .order("created_at", { ascending: false }).order("id", { ascending: false }).range(from, to));
+    if (!history.ok) return { detail: null, error: ERROR };
+    const events = history.data;
     const { data: roleRows, error: roleError } = await client.from("membership_roles").select("role").eq("tenant_id", context.data.tenantId).eq("membership_id", membershipId); if (roleError) return { detail: null, error: ERROR };
     const row = membership as MembershipReadRow & { invitation_expires_at?: unknown }; const expires = typeof row.invitation_expires_at === "string" ? Date.parse(row.invitation_expires_at) : NaN; const status = String(row.status) === "invited" && Number.isFinite(expires) && expires <= Date.now() ? "expired" : String(row.status);
     const roles = resolveMembershipRoles(row.role, (roleRows ?? []).map((entry) => entry.role));
