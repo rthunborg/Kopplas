@@ -54,8 +54,10 @@ function createObserver(
         const value = Reflect.get(target, property, target);
         return typeof value === "function" ? value.bind(target) : value;
       }
-      return (name: string, args: Record<string, unknown>) => {
-        const query = target.rpc(name, args);
+      return (...rpcArgs: Parameters<TestServerClient["rpc"]>) => {
+        const name = rpcArgs[0];
+        const args = rpcArgs[1] as Record<string, unknown>;
+        const query = target.rpc(...rpcArgs);
         // Keep the actual lazy Postgrest builder and every fluent method. Only
         // these four send RPCs are observed; unrelated queries are untouched.
         if (!SEND_RPCS.has(name)) return query;
