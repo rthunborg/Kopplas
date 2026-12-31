@@ -19,6 +19,7 @@
  * real name (the epic-7 iter-2 label-degradation note, avoided here by construction).
  */
 import { createSupabaseServerClient } from "@/server/db/supabase-server-client";
+import { readEntityFilePages } from "./entity-file-pages";
 import {
   ACTIVE_OWNER_TYPES,
   type OwnerType,
@@ -92,18 +93,21 @@ export async function readEntityFiles(opts: {
 }): Promise<EntityFilesReadResult> {
   try {
     const client = await createSupabaseServerClient();
-    const { data, error } = await client
+    const complete = await readEntityFilePages((from, to) => client
       .from("file_links")
-      // Embed ONLY display-safe file columns — NEVER object_path / bucket_id (R-810). `is_locked` is
-      // the LINK-side applied lock (8.4) — display-safe, needed for the panel lock notice (Task 2.1).
+      // Same display-safe embed and caller-bound RLS predicates on every page.
       .select(
         "id, file_id, is_locked, created_at, files!inner(id, display_name, mime_type, size_bytes, lifecycle_state)",
+        { count: "exact" },
       )
       .eq("owner_type", opts.ownerType)
       .eq("owner_id", opts.ownerId)
       .is("archived_at", null)
-      .order("created_at", { ascending: false });
-    if (error) return { files: [], error: GENERIC_READ_ERROR };
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, to));
+    if (!complete.ok) return { files: [], error: GENERIC_READ_ERROR };
+    const data: RawLinkRow[] = complete.data;
 
     const rows = ((data ?? []) as unknown as RawLinkRow[])
       // Drop archived/deleted files from the panel list (the link may still exist).
