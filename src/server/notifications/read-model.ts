@@ -3,7 +3,7 @@ import { resolveTenantContext } from "@/server/auth/resolve-tenant-context";
 import { resolveCapability } from "@/server/authz/permission-matrix";
 
 export type NotificationItem = { id: string; category: string; title: string; body: string; route: string; readAt: string | null; createdAt: string };
-export type NotificationScanStatus = { kind: "hidden" } | { kind: "never" } | { kind: "failed" } | { kind: "elapsed"; elapsedMinutes: number };
+export type NotificationScanStatus = { kind: "hidden" } | { kind: "never" } | { kind: "failed" } | { kind: "elapsed"; elapsedMinutes: number; partial?: true };
 
 export async function readPersonalNotifications() {
   const context = await resolveTenantContext();
@@ -18,6 +18,10 @@ export async function readPersonalNotifications() {
   if (runError) return { items, unreadCount: items.filter((item) => !item.readAt).length, unavailable: false, scanStatus: { kind: "hidden" } as NotificationScanStatus };
   const scanStatus: NotificationScanStatus = run?.outcome === "failed"
     ? { kind: "failed" }
-    : run?.finished_at ? { kind: "elapsed", elapsedMinutes: Math.max(0, Math.floor((Date.now() - new Date(run.finished_at).getTime()) / 60_000)) } : { kind: "never" };
+    : run?.finished_at ? {
+      kind: "elapsed",
+      elapsedMinutes: Math.max(0, Math.floor((Date.now() - new Date(run.finished_at).getTime()) / 60_000)),
+      ...(run.outcome === "partial" ? { partial: true as const } : {}),
+    } : { kind: "never" };
   return { items, unreadCount: items.filter((item) => !item.readAt).length, unavailable: false, scanStatus };
 }
