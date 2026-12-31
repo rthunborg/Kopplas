@@ -162,6 +162,14 @@ Independent High latest-fix review, narrow native-test addendum and ten-prior-ca
 
 ## Design Notes
 
+### PR #194 · Booking editor on /scheduling · 2026-12-17
+
+Use [Claude Design v1, Verksamhetssystem.dc.html, lines 2259–2280](../../docs/design/claude-design/v1/handoff/Verksamhetssystem.dc.html#L2259) as the visual reference. In the owner view, follow Planering → Personer → a free person slot → Nytt pass. Compare the person and interval heading, empty and selected job, disabled and enabled actions and cancel. In Kopplas, use Schema → Dag → a free 14:30 slot, Resurser, Välj intervall and Ny bokning in the phone agenda.
+
+Match the centered white card, 420 px maximum width, 24 px side gutters, Inter, 17 px heading, 13 px labels, 34 px desktop controls and ink actions. Use the exported [Button](../../docs/design/claude-design/v1/handoff/design-system-source/components/core/Button.jsx), [Field](../../docs/design/claude-design/v1/handoff/design-system-source/components/forms/Field.jsx) and [Select](../../docs/design/claude-design/v1/handoff/design-system-source/components/forms/Select.jsx) for controls and focus. Follow the page overrides at lines 14–17 and 112–114 for 999 px pill controls and #f5f5f6 dialog fields, with gentler corners on multiline text. Maintain accessible touch targets and visible keyboard focus.
+
+The export shows a shorter job and moment form and rounds a click to an hour. Keep the product’s selected 14:30–15:00 interval and all real assignments, connections, recurrence, conflict, confirmation and retry controls. Allow the longer form to scroll within the viewport with reachable actions. The export has no equivalent empty picker or failed request state. Give distinct Swedish feedback for no eligible person, no filter match and load failure, keep refresh available and preserve server validation and prior assignments.
+
 ### Exact lifecycle RPC contract
 
 Signature: `public.booking_reassignment_flags(p_tenant_id uuid, p_booking_ids uuid[]) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = ''`. Authority derives only from `auth.uid()`, no actor/correlation/proof. Static SQL, fully schema-qualified application/auth references, no locks/writes/audit/events/outcomes/detector facts/clock filtering.
@@ -261,12 +269,25 @@ Final narrow independent High receipt: `/root/story15_1_corrected_plan/validate_
 
 ## Suggested Review Order
 
+### PR #194 · Booking controls and assignment feedback
+
+Start with the scheduling action and the compact dialog. An empty roster must explain why saving is unavailable while a failed read must retain its own error and retry.
+
+- `src/components/scheduling/SchedulingToolbar.tsx:20` — `scheduling-new-booking` opens the same editor for authorized planners.
+- `src/components/resources/BookingEditor.tsx:74` — `hasAssignment` gates preview and save while retaining existing assignments.
+- `src/components/resources/BookingEditor.tsx:242` — `setRoleFilter` clears only filters removed during a successful refresh.
+- `tests/unit/features/resources/booking-series-editor.test.ts:100` — `An empty roster` exercises recovery and preserves the selected half hour.
+
+Local verification on the correction to 544caa0d passed 123 focused tests, changed-file ESLint, TypeScript and the production build. The build issued a Next.js 16.4.1 security warning. The generated CSS contains the expected control colors, sizes and focus rules. Browser geometry, keyboard use and a real save and reopen still need verification on this revision.
+
+### Earlier scheduling review
+
 Current fix author: `/root/review15_1_followup_high`, explicit Sol 6.1 High, continuing only the Round2 repair trail. The original trail author is `p5_implementation_author`; its rationale and original-source evidence below are retained and qualified as history. Baseline `ddd188f63e7b84c59e8f921933140ca2a2613551` and approved kernel remain unchanged. Current status is done (development complete); broad rounds2/3 complete, loop index0, current patch1medium/followup false/score3. Latest source/unit repair, native-test addendum and ten-case reuse have independent High review. Current exact-head CI and native recovery smoke passed; final independent High frozen-artifact provenance and Root delivery_gate passed on the unchanged delivery fingerprint. This terminal metadata reconciliation records development completion only; no release approval is inferred from older receipts.
 
 Round2 author rationale: preference identity and displayed authority serve separate purposes. Clearing failed toolbar data remains mandatory, while retaining only the last-confirmed identity prevents a successful same-user response from falsely restoring an older date. Actual actor or tenant changes still restore their own scoped defaults/preferences. The existing component harness now retains real storage entries, and the three new cases exercise same-user recovery, changed actor and changed tenant through actual workspace handlers. The essential native case explicitly observes and aborts the date-navigation read before actual Retry; no sleeps or implicit retry are added.
 
-- `src/components/scheduling/SchedulingWorkspace.tsx:42` - `Preference identity`: separates preference scoping/comparison from cleared displayed authority.
-- `tests/unit/features/scheduling/calendar-components.test.ts:146` - `actual workspace preserves navigation`: covers scoped storage and selected date after recovery.
+- `src/components/scheduling/SchedulingWorkspace.tsx:43` - `Preference identity`: separates preference scoping/comparison from cleared displayed authority.
+- `tests/unit/features/scheduling/calendar-components.test.ts:163` - `actual workspace preserves navigation`: covers scoped storage and selected date after recovery.
 
 Prior author record (before Round2 source repair):
 
@@ -277,9 +298,9 @@ Author: `p5_implementation_author`, explicit Sol 6.1 High, original fix author c
 The dynamic entry retains cookie-bound server reads and the existing exact Bookings.View/Manage grants. Initial route selection now chooses personal input only after current own-only authority is resolved, avoiding a false pre-hydration denial; personal desktop week passes through actual entitlement instead of stripping manager controls. Montor receives no new grant, roster or gesture authority.
 
 - `src/app/(app)/scheduling/page.tsx:6` — `SchedulingPage`: requests server-authorized initial view selection.
-- `src/server/read-models/scheduling.ts:77` — `options.initial`: selects personal input after current capability resolution.
-- `src/components/scheduling/PersonalCalendarView.tsx:8` — `SchemaView`: preserves the actual entitlement in desktop week.
-- `src/server/read-models/scheduling.ts:111` — `if (!canManage)`: returns only the RLS-visible own association slice.
+- `src/server/read-models/scheduling.ts:80` — `options.initial`: selects personal input after current capability resolution.
+- `src/components/scheduling/PersonalCalendarView.tsx:10` — `SchemaView`: preserves the actual entitlement in desktop week.
+- `src/server/read-models/scheduling.ts:120` — `if (!canManage)`: returns only the RLS-visible own association slice.
 
 ### Minimal lifecycle authority and qualified toolbar recovery
 
@@ -287,17 +308,17 @@ The original approved boolean seam checks current stored role unions before raw-
 
 - `supabase/migrations/20261013201515_story_15_1_booking_reassignment_flags.sql:11` — `auth.uid()`: derives authority before validation and target reads.
 - `supabase/migrations/20261013201515_story_15_1_booking_reassignment_flags.sql:19` — `pg_catalog.cardinality`: bounds raw elements before unnest or deduplication.
-- `src/server/read-models/scheduling.ts:45` — `readBookingReassignmentFlags`: requires ordered exact two-key boolean completeness.
+- `src/server/read-models/scheduling.ts:48` — `readBookingReassignmentFlags`: requires ordered exact two-key boolean completeness.
 - `src/features/scheduling/view-model.ts:76` — `schedulingToolbarData`: retains only qualified same-identity toolbar metadata.
 
 ### Complete facts, labels and truthful capacity
 
 Complete 500-row pages and 50-ID association/flag batches precede publication. The recorded conflict repair collects both bounded predicate arms before UUID deduplication and unchanged logical counting; capacity still consumes actual schedules and full authorized planned demand independently of restrictive block filters. Historical work-role labels remain separate from the active editor picker, and unavailable schedule facts remain unavailable.
 
-- `src/server/read-models/scheduling.ts:32` — `rows`: collects complete explicit projections or fails the whole read.
-- `src/server/read-models/scheduling.ts:130` — `workRoles`: retains historical labels without widening editor options.
+- `src/server/read-models/scheduling.ts:35` — `rows`: collects complete explicit projections or fails the whole read.
+- `src/server/read-models/scheduling.ts:139` — `workRoles`: retains historical labels without widening editor options.
 - `src/features/scheduling/view-capacity.ts:12` — `schedulingCapacityCells`: uses actual schedules and additive clipped demand.
-- `tests/integration/scheduling/scheduling-read.atdd.int.test.ts:179` — `501 ancillary`: checks final-page facts and independently expected demand.
+- `tests/integration/scheduling/scheduling-read.atdd.int.test.ts:205` — `501 ancillary`: checks final-page facts and independently expected demand.
 
 ### Valid proposals, fragments and bounded calendar state
 
@@ -307,8 +328,8 @@ Period arithmetic uses setUTCFullYear instead of Date.UTC's 0-99 remapping, vali
 
 - `src/features/scheduling/view-model.ts:26` — `schedulingPeriod`: validates and bounds dates before expansion.
 - `src/features/scheduling/view-model.ts:57` — `calendarDropTimes`: preserves civil-day all-day and exact timed proposals.
-- `src/components/scheduling/BookingBlock.tsx:9` — `displayInterval`: clips displayed times without changing edit facts.
-- `src/components/scheduling/SchedulingWorkspace.tsx:126` — `restoreWorkspaceFocus`: retains bounded restoration after refreshed hosts settle.
+- `src/components/scheduling/BookingBlock.tsx:15` — `displayInterval`: clips displayed times without changing edit facts.
+- `src/components/scheduling/SchedulingWorkspace.tsx:127` — `restoreWorkspaceFocus`: retains bounded restoration after refreshed hosts settle.
 
 ### Round2 current executed evidence and reuse - 2026-10-19
 
@@ -332,10 +353,10 @@ Final CI **39273703334**, attempt1, exact `95d5e6bce35fe67adc178b1f3da762ea3b75e
 
 Four PASS-bearing reports retain11PASS/3FAIL/7serialSKIP. The **fifth** command `e15-alert-working-native-handoff.json`/`e15-alert-working-one.json` retains0PASS/1FAIL/0SKIP/native1, test18655ms at70abd, report SHA256 `f88a93acb9a26e845da95285f507ad725bde913b0c07c3102d95fc2e1a182fdb`. All five current commands retain **11PASS/4FAIL/7serialSKIP**. No fresh all-pass eleven run or whole failed-command success is claimed. Original status-leaf selector collision, preferences fixture-week mismatch, route-announcer collision and incorrect retained-Job expectation after unqualified abort remain failures in their original reports, with serial skips preserved. Original author54/0/0 and final affected7/0/0, initial52/1/0 and initial lint failure remain historical; final current CI is distinct.
 
-- `tests/unit/features/scheduling/calendar-components.test.ts:124` — `actual workspace keeps latest loading`: checks returned-IO/overlap/exception wiring.
+- `tests/unit/features/scheduling/calendar-components.test.ts:143` — `actual workspace keeps latest loading`: checks returned-IO/overlap/exception wiring.
 - `tests/unit/features/scheduling/workspace-read.test.ts:33` — `reconciled second read`: rejects stale success/error/loading publication.
-- `tests/e2e/scheduling-views.atdd.e2e.spec.ts:279` — `AC4 actual`: proves real gestures, SQL persistence and reload.
-- `tests/e2e/scheduling-views.atdd.e2e.spec.ts:795` — `observed real read transport failure`: proves unqualified abort and actual retry.
+- `tests/e2e/scheduling-views.atdd.e2e.spec.ts:273` — `AC4 actual`: proves real gestures, SQL persistence and reload.
+- `tests/e2e/scheduling-views.atdd.e2e.spec.ts:806` — `observed real read transport failure`: proves unqualified abort and actual retry.
 
 The kernel has **eight** I/O rows. Required functional/security/integrity invariants remain development obligations; extra browser cells have the explicit limits below.
 

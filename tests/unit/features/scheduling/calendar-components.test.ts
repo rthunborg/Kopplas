@@ -49,6 +49,7 @@ function components(savedPreferences = new Map<string, string>(), summaryDraft:(
     runInNewContext(output,{module:compiledModule,exports:compiledModule.exports,require:(name:string)=>modules[name]??require(name),window,queueMicrotask,document:{activeElement:null}});
     return compiledModule.exports;
   };
+  modules["@/components/resources/booking-controls"]=load("resources/booking-controls.ts");
   modules["../resources/BookingConflictPanel"]=load("resources/BookingConflictPanel.tsx");
   modules["@/features/scheduling/conflict-resolver"]=resolver;
   modules["../resources/BookingConflictChip"]=load("resources/BookingConflictChip.tsx");
@@ -61,14 +62,75 @@ function components(savedPreferences = new Map<string, string>(), summaryDraft:(
   for(const name of ["ResourcesView","TeamView","CapacityView","PersonalCalendarView","IntervalSelectionDialog"])modules[`./${name}`]={[name]:marker};
   modules["../resources/BookingEditor"]={BookingEditor:marker};
   modules["../resources/BookingEntry"]={bookingSummaryDraft:summaryDraft};
+  const grid=load("scheduling/PeopleDayGrid.tsx"),timeline=load("scheduling/JobTimeline.tsx");
+  modules["./PeopleDayGrid"]=grid;
+  modules["./JobTimeline"]=timeline;
   const workspace=load("scheduling/SchedulingWorkspace.tsx");
   type Component=(props:Record<string,unknown>)=>ElementNode;
-  return {block:block.BookingBlock as Component,slots:schema.CalendarSlots as Component,personal:personal.PersonalCalendarView as Component,
+  return {people:grid.PeopleDayGrid as Component,jobs:timeline.JobTimeline as Component,block:block.BookingBlock as Component,slots:schema.CalendarSlots as Component,personal:personal.PersonalCalendarView as Component,
     toolbar:toolbar.SchedulingToolbar as Component,workspace:workspace.SchedulingWorkspace as Component,marker,reportEntry,listeners,effects,
     render:(fn:()=>ElementNode)=>{cursor=0;return fn();},writes:()=>writes};
 }
 function slot(nodes:ElementNode[],start="2026-10-12T12:30:00.000000Z"){return nodes.find(node=>node.props["data-testid"]==="schema-slot"&&node.props["data-start"]===start)!;}
 function invoke(node:ElementNode,name:string,event:unknown={}){(node.props[name] as Handler)(event);}
+
+test("Personer keeps both Stockholm fold instants selectable and omits the spring gap", () => {
+  for (const [date, count] of [["2026-03-29", 46], ["2026-10-25", 50]] as const) {
+    const c = components(), actual: { startsAt: string; endsAt: string; personId?: string }[] = [];
+    const tree = c.people({ input: { ...input, date }, data: data([]), bookings: [],
+      onSelect: (selection: typeof actual[number]) => actual.push(selection) });
+    const slots = children(tree).filter(node => node.props["data-testid"] === "people-slot" && node.props["data-person"] === "person");
+    assert.equal(slots.length, count);
+    assert.equal(slots.filter(node => node.props.tabIndex === 0).length, 1);
+    const repeated = slots.filter(node => String(node.props["aria-label"]).includes(" 02:00 "));
+    assert.equal(repeated.length, count === 50 ? 2 : 0);
+    for (const target of repeated) invoke(target, "onClick", { detail: 0, currentTarget: { focus() {} } });
+    if (count === 50) {
+      assert.deepEqual(actual.map(s => s.startsAt), ["2026-10-25T00:00:00.000000Z", "2026-10-25T01:00:00.000000Z"]);
+      for (const s of actual) {
+        assert.equal(s.personId, "person");
+        assert.equal(times.parseUtcInstant(s.endsAt) - times.parseUtcInstant(s.startsAt), BigInt(1800000000));
+      }
+    }
+  }
+});
+
+test("Personer disables occupied times, clips only display and forwards the original edit", () => {
+  const b = booking({ startsAt: "2026-10-11T21:00:00Z" });
+  const unrelated = booking({ id: "another-day", startsAt: "2026-10-13T04:00:00Z", endsAt: "2026-10-13T06:00:00Z" });
+  const proposals: { booking: SchedulingBookingSummary }[] = [];
+  const c = components(), nodes = children(c.people({ input, data: data([b, unrelated]), bookings: [b, unrelated],
+    onEdit: (proposal: typeof proposals[number]) => proposals.push(proposal) }));
+  assert.ok(!nodes.some(node => node.props["data-testid"] === "people-booking-another-day"));
+  const actual = nodes.find(node => node.props["data-testid"] === "people-booking-booking")!;
+  assert.equal(actual.props["data-clipped-start"], "2026-10-11T22:00:00.000000Z");
+  assert.equal(nodes.find(node => node.props["data-start"] === "2026-10-12T06:00:00.000000Z" && node.props["data-person"] === "person")!.props.disabled, true);
+  invoke(actual, "onClick", { currentTarget: { focus() {} } });
+  assert.equal(proposals.length, 1);
+  assert.equal(proposals[0].booking, b);
+});
+
+test("week and month presentations stay on the schema reader with the original date and filters", () => {
+  const c = components(), reads: SchedulingReadInput[] = [];
+  const initialInput = { ...input, mode: "week", filters: { ...input.filters, personIds: ["person"] } };
+  const initial = { data: data([]), entitlements: { withheld: [] } };
+  const props = { initial, initialInput, readAction: async (request: SchedulingReadInput) => { reads.push(request); return initial; } };
+  const tree = c.render(() => c.workspace(props));
+  assert.ok(children(tree).some(node => node.type === c.people));
+  const controls = children(tree).find(node => typeof node.props.onLayout === "function")!;
+  invoke(controls, "onLayout", "jobs");
+  assert.equal(reads.length, 1);
+  assert.deepEqual({ ...reads[0] }, { ...initialInput, mode: "month" });
+});
+
+test("personal-only read never exposes the person grid or job timeline", () => {
+  const c = components();
+  const tree = c.render(() => c.workspace({ initialInput: { ...input, view: "personal", mode: "week" },
+    initial: { data: data([], false), entitlements: { withheld: [] } } }));
+  assert.ok(!children(tree).some(node => node.type === c.people || node.type === c.jobs));
+  const controls = children(tree).find(node => typeof node.props.onLayout === "function")!;
+  assert.equal(controls.props.layout, "calendar");
+});
 
 test("personal week preserves manager controls and own-only entitlement without granting gestures",()=>{
   for(const manager of [true,false]){
@@ -206,4 +268,76 @@ test("Round1 actual Workspace carries only explicit gesture proposal separately 
   assert.equal(editor.props.seriesId,b.seriesId);
   assert.deepEqual({...editor.props.proposal as Record<string,unknown>},{startsAt:proposal.startsAt,endsAt:proposal.endsAt,assigneeIds:proposal.assigneeIds});
   assert.equal((editor.props.draft as Record<string,unknown>).description,b.description);
+});
+
+
+test("selected interval caller carries exact Schema Resources and dialog endpoints through the existing editor prefill",()=>{
+  for(const entry of ["schema","resources","dialog"] as const){
+    const c=components();
+    const selected={startsAt:"2026-10-12T12:30:00.000000Z",endsAt:"2026-10-12T13:00:00.000000Z",personId:"person"};
+    const props={initial:{data:{...data([]),options:{canManage:true,people:[],workRoles:[],jobs:[],customers:[],facilities:[],contacts:[],error:null}},entitlements:{withheld:[]}},
+      initialInput:{...input,view:entry==="resources"?"resources":"schema"},readAction:async()=>{throw new Error("not used by selection handlers");}};
+    const tree=c.render(()=>c.workspace(props));
+    if(entry==="dialog"){
+      const toolbar=children(tree).find(node=>typeof node.props.onInterval==="function")!;
+      invoke(toolbar,"onInterval");
+      const dialog=children(c.render(()=>c.workspace(props))).find(node=>node.props.initial&&typeof node.props.onSelect==="function")!;
+      invoke(dialog,"onSelect",selected);
+    }else{
+      const view=children(tree).find(node=>node.props.input&&typeof node.props.onSelect==="function")!;
+      invoke(view,"onSelect",selected);
+    }
+    const editor=children(c.render(()=>c.workspace(props))).find(node=>node.props.open===true&&node.props.draft)!;
+    assert.deepEqual({...editor.props.prefill as Record<string,unknown>},{startsAt:selected.startsAt,endsAt:selected.endsAt});
+    const draft=editor.props.draft as {startsAt:string;endsAt:string;assigneeIds:string[]};
+    assert.equal(draft.startsAt,selected.startsAt);assert.equal(draft.endsAt,selected.endsAt);
+    assert.deepEqual([...draft.assigneeIds],[selected.personId]);
+    assert.equal(editor.props.bookingId,undefined);
+  }
+});
+
+test("selected interval caller keeps generic toolbar create derived and existing edit proposals free of create prefill",()=>{
+  const c=components();
+  const props={initial:{data:{...data([]),options:{canManage:true,people:[],workRoles:[],jobs:[],customers:[],facilities:[],contacts:[],error:null}},entitlements:{withheld:[]}},
+    initialInput:input,readAction:async()=>{throw new Error("not used by create handler");}};
+  const toolbar=children(c.render(()=>c.workspace(props))).find(node=>typeof node.props.onCreate==="function")!;
+  invoke(toolbar,"onCreate");
+  const created=children(c.render(()=>c.workspace(props))).find(node=>node.props.open===true&&node.props.draft)!;
+  assert.equal(created.props.prefill,undefined);assert.equal(created.props.bookingId,undefined);
+  const b=booking({seriesId:"series",description:"Existing booking"});
+  const editing=components(new Map(),value=>({...value,seriesId:null,occurrenceIndex:null,isException:false}));
+  const editProps={...props,initial:{...props.initial,data:{...props.initial.data,bookings:[b]}}};
+  const view=children(editing.render(()=>editing.workspace(editProps))).find(node=>typeof node.props.onEdit==="function")!;
+  const proposal={booking:b,startsAt:"2026-10-13T09:00:00Z",endsAt:"2026-10-13T11:00:00Z",assigneeIds:["destination"]};
+  invoke(view,"onEdit",proposal);
+  const editor=children(editing.render(()=>editing.workspace(editProps))).find(node=>node.props.bookingId===b.id)!;
+  assert.equal(editor.props.prefill,undefined);assert.equal(editor.props.seriesId,b.seriesId);
+  assert.deepEqual({...editor.props.proposal as Record<string,unknown>},{startsAt:proposal.startsAt,endsAt:proposal.endsAt,assigneeIds:proposal.assigneeIds});
+  assert.equal((editor.props.draft as Record<string,unknown>).description,b.description);
+});
+
+
+test("empty scheduling defaults retain a visible empty notice without hiding the person grid or leaking busy/error states",async()=>{
+  const notice="Inga bokningar matchar perioden och filtren.";
+  const initialInput={...input,mode:"week"};
+  const make=(overrides:Partial<SchedulingReadData>={})=>({initial:{data:{...data([]),...overrides},entitlements:{withheld:[]}},initialInput,readAction:async()=>({data:{...data([]),...overrides},entitlements:{withheld:[]}})});
+  const notices=(tree:ElementNode)=>children(tree).filter(node=>node.type==="p"&&node.props.children===notice);
+  const c=components(),props=make();
+  let tree=c.render(()=>c.workspace(props));
+  assert.equal(notices(tree).length,1,"default Personer must explain an empty successful result");
+  assert(children(tree).some(node=>node.type===c.people),"keep the empty person grid available");
+  assert(children(tree).indexOf(notices(tree)[0]!)<children(tree).findIndex(node=>node.type===c.people),"show the notice before the tall grid");
+  const toolbar=children(tree).find(node=>typeof node.props.onLayout==="function")!;
+  invoke(toolbar,"onLayout","jobs");
+  await Promise.resolve();await Promise.resolve();
+  tree=c.render(()=>c.workspace(props));
+  assert.equal(notices(tree).length,0,"Jobb retains its own monthly empty message");
+  assert(children(tree).some(node=>node.type===c.jobs));
+  for(const state of [{error:"Read unavailable"},{canView:false}]){const gated=components();assert.equal(notices(gated.render(()=>gated.workspace(make(state)))).length,0);}
+  const capacityView=components();assert.equal(notices(capacityView.render(()=>capacityView.workspace({...make(),initialInput:{...initialInput,view:"capacity"}}))).length,0);
+  for(const item of [booking(),booking({startsAt:"2026-10-13T06:00:00Z",endsAt:"2026-10-13T07:00:00Z"})]){const populated=components();assert.equal(notices(populated.render(()=>populated.workspace(make({bookings:[item]})))).length,0,"do not call the whole period empty when another day contains a booking");}
+  const busy=components(),busyProps=make();const busyTree=busy.render(()=>busy.workspace(busyProps));
+  const busyToolbar=children(busyTree).find(node=>typeof node.props.onChange==="function")!;
+  invoke(busyToolbar,"onChange",{...initialInput,date:"2026-10-13"});
+  assert.equal(notices(busy.render(()=>busy.workspace(busyProps))).length,0,"do not claim empty while the next read is pending");
 });

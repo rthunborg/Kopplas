@@ -63,7 +63,7 @@ export function CalendarSlots({ date, personId, host, onSelect, onEdit, bookings
         <button type="button" disabled={data?.canManage===false} aria-disabled={occupied}
           data-testid={`${host}-slot`} data-start={start} data-person={personId ?? ""}
           aria-label={`${date} ${timeLabel}${personId ? " för resurs" : ""}`}
-          className={`min-h-11 w-full rounded border px-2 text-left text-sm focus-visible:ring-2 focus-visible:ring-blue-600 ${occupied ? "border-blue-200 bg-blue-50" : "border-zinc-200 bg-white"}`}
+          className={`min-h-11 sm:pointer-fine:min-h-7 w-full border-t px-2 text-left text-ds-12 text-text-secondary tabular-nums hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink ${occupied ? "border-n-200 bg-inset" : "border-n-150 bg-white"}`}
           onPointerDown={event => {
             if (event.button !== 0 || occupied) return;
             selection.current = start; moved.current = false; suppressPointerClick.current = false; event.currentTarget.focus();
@@ -95,7 +95,7 @@ export function CalendarSlots({ date, personId, host, onSelect, onEdit, bookings
               onEdit({ booking, ...times,
                 ...(personId && fromPerson ? { assigneeIds: resourceMoveAssignees(booking.assigneeIds, fromPerson, personId) } : {}) });
             }
-          }}>{timeLabel}{occupied ? " · bokat" : ""}</button>
+          }}>{day.end - day.start > BigInt(86400000000) && timeLabel.startsWith("02:") ? timeLabel : timeLabel.slice(0, 5)}{occupied ? " · bokat" : ""}</button>
         {data && beginning.map(b => {
           const clipped = intersectRanges(bookingRange(b), localDayRange(date))!;
           return <div key={b.id} data-clipped-start={formatUtcInstant(clipped.start)} data-clipped-end={formatUtcInstant(clipped.end)}>
@@ -114,10 +114,10 @@ export function SchemaView(props: CalendarViewProps) {
       {props.bookings.map(b => <BookingBlock key={b.id} booking={b} data={props.data} onEdit={props.onEdit} />)}
     </div>
     <div className={props.input.mode === "month" ? "overflow-x-auto" : "hidden overflow-x-auto sm:block"}>
-      <div className={`grid gap-3 ${props.input.mode === "day" ? "grid-cols-1" : "grid-cols-7"}`}>
+      <div className={`grid gap-2 ${props.input.mode === "day" ? "grid-cols-1" : "min-w-[67rem] grid-cols-7"}`}>
         {dates.map(date => {
           const bookings = props.bookings.filter(b => intersectRanges(bookingRange(b), localDayRange(date)));
-          return <section key={date} className="min-w-40 rounded-md border border-zinc-200 p-2">
+          return <section key={date} className="min-w-0 rounded-control border border-n-150 bg-card p-2">
             <h2 className="mb-2 font-medium">{date}</h2>
             {props.input.mode === "month" ?
               <button type="button" data-testid="schema-density-day" data-date={date} className="min-h-11 px-2 underline" onClick={() => props.onDay?.(date)}>{bookings.length} bokningar · öppna dag</button> :

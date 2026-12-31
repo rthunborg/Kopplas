@@ -27,6 +27,8 @@ export function Dialog({
   initialFocusRef,
   busy = false,
   variant = "dialog",
+  subtitle,
+  contextHeading,
 }: {
   readonly open: boolean;
   readonly onClose: () => void;
@@ -41,7 +43,9 @@ export function Dialog({
    * cancel button must be disabled independently (this only owns the Dialog's chrome close paths).
    */
   readonly busy?: boolean;
-  readonly variant?: "dialog" | "sheet";
+  readonly variant?: "dialog" | "sheet" | "compact";
+  readonly subtitle?: string;
+  readonly contextHeading?: React.ReactNode;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -133,16 +137,17 @@ export function Dialog({
   );
 
   if (!open) return null;
+  const compact = variant === "compact";
 
   return (
-    <div className={variant === "sheet" ? "fixed inset-0 z-50 flex justify-end" : "fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 sm:items-center"}>
+    <div className={compact ? "fixed inset-0 z-50 flex items-center justify-center p-6" : variant === "sheet" ? "fixed inset-0 z-50 flex justify-end" : "fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 sm:items-center"}>
       <button
         type="button"
         aria-label="Stäng dialogruta"
         tabIndex={-1}
         onClick={guardedClose}
         disabled={busy}
-        className="fixed inset-0 bg-black/40"
+        className={compact ? "fixed inset-0 bg-scrim" : "fixed inset-0 bg-black/40"}
       />
       <div
         ref={panelRef}
@@ -151,19 +156,28 @@ export function Dialog({
         aria-modal="true"
         aria-labelledby={titleId}
         onKeyDown={onKeyDown}
-        className={variant === "sheet" ? "relative z-10 flex h-dvh w-full flex-col bg-white shadow-xl sm:max-w-xl" : "relative z-10 w-full max-w-lg rounded-lg bg-white shadow-xl"}
+        className={compact ? "relative z-10 flex max-h-[calc(100dvh-48px)] w-full min-w-0 max-w-[420px] flex-col overflow-y-auto rounded-sheet bg-card font-sans text-ds-13 text-ink shadow-sheet [overflow-wrap:anywhere]" : variant === "sheet" ? "relative z-10 flex h-dvh w-full flex-col bg-white shadow-xl sm:max-w-xl" : "relative z-10 w-full max-w-lg rounded-lg bg-white shadow-xl"}
       >
-        <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-4">
-          <h2 id={titleId} className="text-lg font-semibold text-zinc-900">
-            {title}
-          </h2>
+        <div className={compact ? "flex shrink-0 items-start justify-between gap-2 px-6 pt-[22px] pb-[18px]" : "flex items-center justify-between border-b border-zinc-200 px-5 py-4"}>
+          {compact ? (
+            <div className="grid min-w-0 gap-[3px]">
+              <h2 className="text-ds-17 leading-snug font-medium tracking-[-0.018em]">
+                {contextHeading ?? <span id={titleId}>{title}</span>}
+              </h2>
+              {contextHeading && <p className="text-ds-13 text-n-600 tabular-nums">
+                <span id={titleId}>{title}</span>{subtitle && <> · {subtitle}</>}
+              </p>}
+            </div>
+          ) : <h2 id={titleId} className="text-lg font-semibold text-zinc-900">{title}</h2>}
           <button
             ref={closeButtonRef}
             type="button"
             onClick={guardedClose}
             disabled={busy}
             aria-label="Stäng"
-            className="flex min-h-11 min-w-11 items-center justify-center rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60"
+            className={compact
+              ? "-mt-1 -mr-2 flex size-11 shrink-0 items-center justify-center rounded-[999px] text-n-600 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-60 sm:pointer-fine:size-[34px]"
+              : "flex min-h-11 min-w-11 items-center justify-center rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60"}
           >
             <svg
               viewBox="0 0 24 24"
@@ -179,7 +193,7 @@ export function Dialog({
             </svg>
           </button>
         </div>
-        <div ref={contentRef} className={variant === "sheet" ? "min-h-0 flex-1 overflow-y-auto px-5 py-4" : "px-5 py-4"}>
+        <div ref={contentRef} className={compact ? "flex min-h-0 flex-col overflow-y-auto overscroll-contain px-6 pb-[22px] pt-1 -mt-1" : variant === "sheet" ? "min-h-0 flex-1 overflow-y-auto px-5 py-4" : "px-5 py-4"}>
           {children}
         </div>
       </div>

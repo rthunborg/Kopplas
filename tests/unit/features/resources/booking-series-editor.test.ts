@@ -14,7 +14,7 @@ import * as timeZone from "@/features/scheduling/time-zone";
 type Node = {type:unknown;props:Record<string,unknown>};
 function nodes(value:unknown):Node[]{if(Array.isArray(value))return value.flatMap(nodes);if(!value||typeof value!=="object"||!("props" in value))return [];const n=value as Node;return[n,...nodes(n.props.children)];}
 const base={startsAt:"2026-11-02T08:00:00.000000Z",endsAt:"2026-11-02T09:00:00.000000Z",allDay:false,workRoleId:null,jobId:null,customerId:null,facilityId:null,contactId:null,description:"Original",status:"planned",assigneeIds:["person"],seriesId:null,occurrenceIndex:null,isException:false};
-function harness(patch:Record<string,unknown>={}){
+function harness(patch:Record<string,unknown>={}, reloadBookingEditorOptionsAction?: () => Promise<unknown>){
   const require=createRequire(import.meta.url),cells:unknown[]=[],effectCells:{deps:unknown[];cleanup?:()=>void}[]=[];
   let cursor=0,effectCursor=0,tree:Node,changed=true;const effects:(()=>void)[]=[],timers=new Map<number,()=>Promise<void>>();let timerId=0;
   const rule={preset:"daily",startDate:"2026-11-02",startTime:"09:00:00",endTime:"10:00:00",endDayOffset:0,allDay:false,timeZone:"Europe/Stockholm",count:3};
@@ -23,9 +23,10 @@ function harness(patch:Record<string,unknown>={}){
   const series={readBookingSeriesAction:async()=>{reads++;return metadataFails?{status:"error",message:"Metadata unavailable"}:{status:"success",series:structuredClone(current)};},
     previewBookingSeriesAction:async(input:Record<string,unknown>)=>{previews.push(input);if(input.expectedVersion!==current.version||input.sourceSeriesId!==current.id)return{status:"error",code:staleCode,message:"stale"};return{status:"success",preview:{receipt:"unit-port-receipt",total:3,occurrences:[],warnings:[{logicalId:"warning",rule:"outside_work_hours",personId:"person",bookingIds:[],startsAt:base.startsAt,endsAt:base.endsAt}]}};},
     saveBookingSeriesAction:async(input:Record<string,unknown>)=>{saves.push(input);return{status:"error",code:"PREVIEW_STALE",message:"stale"};}};
-  const modules:Record<string,unknown>={"@/features/jobs/job-scheduling-consumers":jobScheduling,"@/features/scheduling/time-zone":timeZone,react:hooks,"@/components/crm/Dialog":{Dialog:"Dialog"},"@/features/resources/booking-actions":{},"@/features/resources/booking-editor-input":inputs,"@/features/resources/booking-transport":transport,"@/features/resources/booking-series-actions":series,"@/features/resources/booking-series-state":state,"./BookingRecurrenceFields":{BookingRecurrenceFields:"Fields"},"./RecurrencePreview":{RecurrencePreview:"Preview"}};
+  const modules:Record<string,unknown>={"@/features/jobs/job-scheduling-consumers":jobScheduling,"@/features/scheduling/time-zone":timeZone,react:hooks,"@/components/crm/Dialog":{Dialog:"Dialog"},"@/features/resources/booking-actions":{reloadBookingEditorOptionsAction},"@/features/resources/booking-editor-input":inputs,"@/features/resources/booking-transport":transport,"@/features/resources/booking-series-actions":series,"@/features/resources/booking-series-state":state,"./BookingRecurrenceFields":{BookingRecurrenceFields:"Fields"},"./RecurrencePreview":{RecurrencePreview:"Preview"}};
   const window={setTimeout:(fn:()=>Promise<void>)=>{timers.set(++timerId,fn);return timerId;},clearTimeout:(id:number)=>timers.delete(id),addEventListener:()=>{},removeEventListener:()=>{}};
   function load(path:string){const m={exports:{}};const output=ts.transpileModule(readFileSync(path,"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;runInNewContext(output,{module:m,exports:m.exports,require:(name:string)=>modules[name]??require(name),window,history:{state:{},pushState:()=>{},back:()=>{}},document:{activeElement:null},crypto,Intl,Buffer});return m.exports as Record<string,unknown>;}
+  modules["@/components/resources/booking-controls"]=load("src/components/resources/booking-controls.ts");
   modules["./BookingConflictPanel"]={...load("src/components/resources/BookingConflictPanel.tsx"),BookingConflictPanel:"Panel"};
   const Editor=load("src/components/resources/BookingEditor.tsx").BookingEditor as (props:Record<string,unknown>)=>Node;
   const props={open:true,onClose:()=>{},draft:{...base},bookingId:"pivot",seriesId:"source",options:{canManage:true,error:null,people:[{id:"person",label:"Person",workRoleIds:[]}],workRoles:[],jobs:[],customers:[],facilities:[],contacts:[]},...patch};
@@ -84,4 +85,137 @@ test("Round2 explicit following preview retry reloads ownership after a split de
   assert.equal(h.reads(),2);assert.equal(h.latest().sourceSeriesId,"new-owner");assert.equal(h.latest().expectedVersion,2);
   assert.equal((h.latest().template as Record<string,unknown>).description,"Retained race draft");
   assert.equal(h.all().find(node=>node.type==="Preview")!.props.status,"ready");assert.equal(h.saves.length,0);
+});
+
+const emptyOptions = {canManage:true, error:null, people:[], workRoles:[], jobs:[], customers:[], facilities:[], contacts:[]};
+const populatedOptions = {
+  ...emptyOptions,
+  people:[{id:"person", label:"Person", workRoleIds:[], defaultWorkRoleId:null}],
+  workRoles:[{id:"other", label:"En annan roll"}],
+};
+const newBooking = {
+  bookingId:undefined, seriesId:undefined, draft:{...base,assigneeIds:[]},
+  prefill:{startsAt:"2026-11-02T13:30:00.000Z", endsAt:"2026-11-02T14:00:00.000Z"},
+};
+test("An empty roster, a failed reload and no role matches give distinct feedback before a half-hour preview", async () => {
+  const calls:Record<string,unknown>[]=[];
+  const resolverAdapter = {
+    preview:async (input:Record<string,unknown>) => {
+      calls.push(input);
+      return {status:"success",preview:{receipt:"fresh",availability:[],warnings:[]}};
+    },
+  };
+  let fail = true;
+  const h=harness({...newBooking,options:emptyOptions,resolverAdapter},async () => {
+    if (fail) throw new Error("transport");
+    return populatedOptions;
+  });
+  const status=()=>h.find("booking-assignee-status").props;
+  await h.settle();
+  assert.equal(status().role,"status");
+  assert.match(String(status().children),/inga personer att tilldela/i);
+  assert.equal(h.all().some(n=>n.type==="Panel" || n.props.role==="alert"),false);
+  assert.equal(h.find("booking-save").props.disabled,true);
+  assert.equal(h.find("booking-options-retry").props.disabled,false);
+  await h.invoke(h.find("booking-options-retry"),"onClick");
+  await h.settle();
+  assert.equal(h.find("booking-options-error").props.role,"alert");
+  assert.equal(h.all().some(n=>n.props["data-testid"]==="booking-assignee-status"),false);
+  fail=false;
+  await h.invoke(h.find("booking-options-retry"),"onClick");
+  await h.settle();
+  assert.match(String(status().children),/Välj minst en person/);
+  assert.equal(h.all().some(n=>n.props.role==="alert"),false);
+  h.invoke(h.find("booking-work-role-filter"),"onChange",{target:{value:"other"}});
+  await h.settle();
+  assert.match(String(status().children),/Ingen person matchar arbetsrollen/);
+  assert.equal(calls.length,0);
+  h.invoke(h.find("booking-work-role-filter"),"onChange",{target:{value:""}});
+  await h.settle();
+  h.invoke(h.find("booking-assignee-option-person"),"onChange",{target:{checked:true}});
+  await h.settle();
+  assert.equal(calls.length,1);
+  assert.equal(calls[0]!.startsAt,newBooking.prefill.startsAt);
+  assert.equal(calls[0]!.endsAt,newBooking.prefill.endsAt);
+  assert.equal(h.find("booking-save").props.disabled,false);
+});
+
+test("A roster refresh keeps a valid role filter and clears it when the role disappears", async () => {
+  let roles = populatedOptions.workRoles;
+  const h = harness({...newBooking, options:populatedOptions}, async () => ({...populatedOptions, workRoles:roles}));
+  await h.settle();
+  const filter = () => h.find("booking-work-role-filter");
+  h.invoke(filter(), "onChange", {target:{value:"other"}});
+  await h.settle();
+  await h.invoke(h.find("booking-options-retry"), "onClick");
+  await h.settle();
+  assert.equal(filter().props.value, "other");
+  assert.match(String(h.find("booking-assignee-status").props.children), /Ingen person matchar/);
+  roles = [];
+  await h.invoke(h.find("booking-options-retry"), "onClick");
+  await h.settle();
+  assert.equal(filter().props.value, "");
+  assert.equal(h.find("booking-assignee-option-person").props.checked, false);
+  assert.equal(h.find("booking-save").props.disabled, true);
+});
+
+test("An assigned draft retains real preview errors and blocks even form submission during a roster refresh", async () => {
+  let complete!: (options:typeof populatedOptions) => void;
+  const reload = new Promise<typeof populatedOptions>(resolve=>{complete=resolve;});
+  let saves=0, previews=0;
+  const resolverAdapter = {
+    preview:async () => ++previews === 1
+      ? {status:"error",message:"Kunde inte läsa konflikterna."}
+      : {status:"success",preview:{receipt:"fresh",availability:[],warnings:[]}},
+    save:async () => {saves++; return {status:"success"};},
+  };
+  const h=harness({bookingId:"existing",seriesId:undefined,options:emptyOptions,resolverAdapter},()=>reload);
+  await h.settle();
+  assert.equal(h.find("booking-assignee-option-person").props.checked,true);
+  const panel=h.all().find(n=>n.type==="Panel")!;
+  assert.equal((panel.props.preview as {errorMessage:string}).errorMessage,"Kunde inte läsa konflikterna.");
+  h.invoke(panel,"onRetry");
+  await h.settle();
+  assert.equal(h.find("booking-save").props.disabled,false);
+  const pending=h.invoke(h.find("booking-options-retry"),"onClick");
+  await h.settle();
+  assert.match(String(h.find("booking-assignee-status").props.children),/Läser bokningsval/);
+  assert.equal(h.find("booking-save").props.disabled,true);
+  await h.invoke(h.find("booking-editor"),"onSubmit",{preventDefault:()=>{}});
+  assert.equal(saves,0);
+  complete(populatedOptions);
+  await pending;
+  await h.settle();
+  assert.equal(previews,3);
+  assert.equal(h.find("booking-save").props.disabled,false);
+  h.invoke(h.find("booking-assignee-option-person"),"onChange",{target:{checked:false}});
+  await h.settle();
+  assert.equal(previews,3);
+  assert.equal(h.find("booking-save").props.disabled,true);
+  await h.invoke(h.find("booking-editor"),"onSubmit",{preventDefault:()=>{}});
+  assert.equal(saves,0);
+});
+
+test("Refreshing a new draft keeps a missing selection removable and prevents a hidden assignment", async () => {
+  let previews=0;
+  const resolverAdapter = {
+    preview:async () => {
+      previews++;
+      return {status:"success",preview:{receipt:"fresh",availability:[],warnings:[]}};
+    },
+  };
+  const h=harness({...newBooking,draft:base,options:populatedOptions,resolverAdapter},async () => emptyOptions);
+  await h.settle();
+  assert.equal(h.find("booking-save").props.disabled,false);
+  await h.invoke(h.find("booking-options-retry"),"onClick");
+  await h.settle();
+  assert.equal(previews,1);
+  assert.equal(h.find("booking-save").props.disabled,true);
+  assert.match(String(h.find("booking-assignee-status").props.children),/Avmarkera/);
+  const stale=h.find("booking-assignee-option-person");
+  assert.equal(stale.props.checked,true);
+  h.invoke(stale,"onChange",{target:{checked:false}});
+  await h.settle();
+  assert.match(String(h.find("booking-assignee-status").props.children),/inga personer att tilldela/i);
+  assert.equal(previews,1);
 });
