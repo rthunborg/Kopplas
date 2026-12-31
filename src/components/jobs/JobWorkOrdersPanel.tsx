@@ -49,6 +49,10 @@ export function JobWorkOrdersPanel({jobId, initial, initialWorkOrderId, filesPan
   const [navigating, startNavigation] = useTransition();
   const [emptyReadOrigin, setEmptyReadOrigin] = useState<{jobId: string; query: string} | null>(null);
   const [pendingCardId, setPendingCardId] = useState<string | null>(null);
+  const [offlineCard, setOfflineCard] = useState<{projection: JobWorkOrdersProjection; selectionKey: string | null; query: string} | null>(null);
+  const cardOffline = offlineCard?.projection === projection && offlineCard.selectionKey === (selected?.key ?? null)
+    && offlineCard.query === search.toString();
+  if (offlineCard && !cardOffline) setOfflineCard(null);
   const approvedNavigation = useRef<{fromKey: string | null; fromId: string | null; id: string} | null>(null);
   const rememberDirty = useCallback((value: boolean) => { dirty.current = value; }, []);
   if (received !== initial) { setReceived(initial); setProjection(initial); }
@@ -106,6 +110,11 @@ export function JobWorkOrdersPanel({jobId, initial, initialWorkOrderId, filesPan
     }
     if (id) {
       if (id === currentSelection.current?.id) return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setOfflineCard({projection, selectionKey: selected?.key ?? null, query: search.toString()});
+        return;
+      }
+      setOfflineCard(null);
       // Consent precedes the RSC request: its child-specific file props may otherwise
       // unmount this pane's unsent file input before the committed-query effect runs.
       if (dirty.current && !window.confirm("Det finns osparade eller pågående ändringar. Vill du lämna utkastet?")) return;
@@ -169,6 +178,7 @@ export function JobWorkOrdersPanel({jobId, initial, initialWorkOrderId, filesPan
         <p className="mt-1 break-words text-label tabular-nums text-text-secondary">{row.plannedStartDate ?? "Okänd start"} – {row.plannedEndDate ?? "Okänt slut"}</p>
       </li>)}
     </ul>}
+    {cardOffline && <p role="status" className="text-sm text-text-secondary">Du verkar vara offline. Kontrollera anslutningen och välj arbetsordern igen.</p>}
     <fieldset disabled={navigating} aria-busy={navigating} className="flex min-w-0 flex-col gap-4 border-0 p-0 empty:hidden">
     {selected && <>
       <Button type="button" size="sm" className="max-sm:min-h-control-lg pointer-coarse:min-h-control-lg" onClick={() => select(null)}>Stäng arbetsorder</Button>
