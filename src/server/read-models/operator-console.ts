@@ -16,6 +16,31 @@ export async function readOperatorConsole(identifier?: string): Promise<Operator
   if (!(await resolvePlatformOperator()).ok) return denied();
   try {
     const client = await createSupabaseServerClient();
+    if (identifier === undefined) {
+      const rows: OperatorConsoleRow[] = [];
+      const identities = new Set<string>();
+      const pageSize = 500;
+      // Fail closed above 100,000 rows; a one-row probe accepts a complete bound.
+      const maximumRows = 100_000;
+      for (let from = 0; from <= maximumRows; from += pageSize) {
+        const probe = from === maximumRows;
+        const size = probe ? 1 : pageSize;
+        const { data, error } = await client.rpc("operator_console_projection", { p_tenant_id: null })
+          .order("created_at", { ascending: false })
+          .order("canonical_organisation_identity", { ascending: true })
+          .range(from, from + size - 1);
+        if (error || !Array.isArray(data) || data.length > size) return denied();
+        if (probe) return data.length === 0 ? { ok: true, data: rows } : denied();
+        for (const value of data) {
+          const row = projectConsoleRow(value as Record<string, unknown>);
+          if (!row || identities.has(row.canonicalOrganisationIdentity)) return denied();
+          identities.add(row.canonicalOrganisationIdentity);
+          rows.push(row);
+        }
+        if (data.length < pageSize) return { ok: true, data: rows };
+      }
+      return denied();
+    }
     const byIdentity = typeof identifier === "string" && !uuid.test(identifier);
     const { data, error } = byIdentity
       ? await client.rpc("operator_console_projection_by_identity", { p_identity: identifier })
