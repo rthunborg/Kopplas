@@ -9,10 +9,10 @@
  * matching archive server action, and on success calls `onArchived` so the caller can
  * refresh/navigate (the row then leaves the active list).
  *
- * Customer transport/server errors remain unconfirmed and block replay. Inherited
- * facility/contact errors retain their existing action contract. Authority stays server-side.
+ * Customer transport/server errors remain unconfirmed and block replay. Resolved facility/contact errors retain their existing action contract;
+ * a missing reply blocks the same mounted related action as unconfirmed. Authority stays server-side.
  */
-import { useActionState,useEffect,useRef,useState } from "react";
+import { useActionState,useEffect,useMemo,useRef,useState } from "react";
 import { flushSync } from "react-dom";
 import {
   archiveContactAction,
@@ -60,6 +60,17 @@ export function ArchiveButton({
   const flight=useRef(false);
   const alive=useRef(true);
   useEffect(() => { alive.current=true; owner.current={ kind,id }; return () => { alive.current=false; }; },[kind,id]);
+  // Only an unconfirmed related attempt is tied to this mounted record lifetime.
+  // Ordinary re-renders retain it; leaving and returning to a record creates a new scope.
+  const relatedScope=useMemo(() => kind==="customer"? null:{ kind,id,customerId },[kind,id,customerId]);
+  const liveRelatedScope=useRef(relatedScope);
+  useEffect(() => {
+    liveRelatedScope.current=relatedScope;
+    return () => { liveRelatedScope.current=null; };
+  },[relatedScope]);
+  const unconfirmedRelated=useRef<typeof relatedScope>(null);
+  const [unconfirmed,setUnconfirmed]=useState<{ scope: typeof relatedScope; result: CrmActionState }|null>(null);
+  const relatedUnknown=relatedScope!==null&&unconfirmed?.scope===relatedScope;
   const [blocked,setBlocked]=useState(kind==="customer");
   const [unknown,setUnknown]=useState(false);
   useEffect(() => {
@@ -71,7 +82,7 @@ export function ArchiveButton({
     });
   },[kind]);
   const [state,formAction,pending]=useActionState(async (previous: CrmActionState,data: FormData): Promise<CrmActionState> => {
-    if(flight.current||unknown||kind==="customer"&&["UNAUTHENTICATED","TENANT_MEMBERSHIP_REQUIRED","TENANT_ACCESS_DENIED","PERMISSION_DENIED"].includes(previous.code??"")) return previous;
+    if(flight.current||unknown||relatedScope!==null&&unconfirmedRelated.current===relatedScope||kind==="customer"&&["UNAUTHENTICATED","TENANT_MEMBERSHIP_REQUIRED","TENANT_ACCESS_DENIED","PERMISSION_DENIED"].includes(previous.code??"")) return previous;
     let ownsHint=false;
     if(kind==="customer") {
       // A known-unsent attempt must not acquire the unresolved-dispatch hint.
@@ -99,6 +110,15 @@ export function ArchiveButton({
       if(ownsHint) { try { cleared=finishCustomerSubmission(window.sessionStorage); } catch { /* Retain block. */ } }
       setBlocked(!cleared);
     }
+    if(kind!=="customer"&&!result) {
+      // A transport loss proves neither success nor failure. Do not replay this action.
+      // Never attach an old missing reply to a replacement record (including A→B→A).
+      if(relatedScope===null||liveRelatedScope.current!==relatedScope) return previous;
+      unconfirmedRelated.current=relatedScope;
+      const result: CrmActionState={ ...CRM_ACTION_INITIAL,status: "error",code: "SERVER_ERROR",formError: "Arkiveringens resultat är obekräftat. Försök inte igen innan utfallet har bekräftats." };
+      setUnconfirmed({ scope: relatedScope,result });
+      return result;
+    }
     if(kind==="customer"&&result?.status==="success"&&result.targetId===id&&continueNavigation) onArchived();
     return result??{ ...CRM_ACTION_INITIAL,status: "error",code: "SERVER_ERROR",formError: "Åtgärden kunde inte bekräftas." };
   },CRM_ACTION_INITIAL);
@@ -113,6 +133,7 @@ export function ArchiveButton({
 
   if(!confirming) {
     return (
+      <>
       <button
         type="button"
         onClick={() => setConfirming(true)}
@@ -125,6 +146,8 @@ export function ArchiveButton({
       >
         Arkivera
       </button>
+      {relatedUnknown&&<p role="alert" className="rounded-control bg-warn-surface px-3 py-2 text-label text-warn-text">Arkiveringens resultat är obekräftat. Försök inte igen innan utfallet har bekräftats.</p>}
+      </>
     );
   }
 
@@ -136,7 +159,7 @@ export function ArchiveButton({
       <p role="status" className="text-label text-text-secondary">
         {confirmMessage}
       </p>
-      {state.status==="error"&&(
+      {state.status==="error"&&(state!==unconfirmed?.result||relatedUnknown)&&(
         <p role="alert" className="rounded-control bg-risk-surface px-3 py-2 text-label text-risk-text">
           {state.formError}
         </p>
@@ -152,7 +175,7 @@ export function ArchiveButton({
         </button>
         <button
           type="submit"
-          disabled={pending||blocked||kind==="customer"&&["UNAUTHENTICATED","TENANT_MEMBERSHIP_REQUIRED","TENANT_ACCESS_DENIED","PERMISSION_DENIED"].includes(state.code??"")}
+          disabled={pending||blocked||relatedUnknown||kind==="customer"&&["UNAUTHENTICATED","TENANT_MEMBERSHIP_REQUIRED","TENANT_ACCESS_DENIED","PERMISSION_DENIED"].includes(state.code??"")}
           aria-label={label}
           className="min-h-control-lg rounded-control bg-risk-text px-3 py-2 text-label text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:bg-sunken disabled:text-text-disabled"
         >
