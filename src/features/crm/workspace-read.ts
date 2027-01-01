@@ -110,9 +110,48 @@ export async function readCustomerWorkspace(
     if (list.error) return { tenantId, directory: failed };
     const active = await client.from("customers").select("id", { count: "exact" })
       .eq("tenant_id", tenantId).is("archived_at", null);
-    if (active.error || !active.data || active.count !== active.data.length) return { tenantId, directory: failed };
-    const customerIds = new Set(active.data.map(row => row.id));
+    const maxActiveCustomers = 100_000;
+    const activeIds = (records: readonly unknown[]): Set<string> | null => {
+      const ids = new Set<string>();
+      for (const record of records) {
+        if (typeof record !== "object" || record === null || !("id" in record)
+          || typeof record.id !== "string" || record.id.trim().length === 0 || ids.has(record.id)) return null;
+        ids.add(record.id);
+      }
+      return ids;
+    };
+    if (active.error || !Array.isArray(active.data) || typeof active.count !== "number"
+      || !Number.isSafeInteger(active.count) || active.count < 0 || active.count > maxActiveCustomers
+      || active.data.length > active.count) return { tenantId, directory: failed };
+    const activeCount = active.count;
+    const initialIds = activeIds(active.data);
+    if (!initialIds) return { tenantId, directory: failed };
+    let customerIds = initialIds;
+    if (active.data.length !== activeCount) {
+      if (active.data.length === 0) return { tenantId, directory: failed };
+      // Discard the capped prefix; only a complete, stable ID read may admit rows.
+      customerIds = new Set<string>();
+      let previousId: string | null = null;
+      for (let from = 0; from < activeCount; from += 500) {
+        const page = await client.from("customers").select("id", { count: "exact" })
+          .eq("tenant_id", tenantId).is("archived_at", null)
+          .order("id", { ascending: true }).range(from, from + 499);
+        if (page.error || !Array.isArray(page.data) || page.count !== activeCount
+          || page.data.length !== Math.min(500, activeCount - from)) return { tenantId, directory: failed };
+        const pageIds = activeIds(page.data);
+        if (!pageIds) return { tenantId, directory: failed };
+        for (const id of pageIds) {
+          if (customerIds.has(id) || (previousId !== null && id <= previousId)) return { tenantId, directory: failed };
+          customerIds.add(id);
+          previousId = id;
+        }
+      }
+      if (customerIds.size !== activeCount || [...initialIds].some(id => !customerIds.has(id))) {
+        return { tenantId, directory: failed };
+      }
+    }
     const rows = list.rows.filter(row => customerIds.has(row.id) && row.archived_at === null);
+    if (new Set(rows.map(row => row.id)).size !== rows.length) return { tenantId, directory: failed };
     if (rows.length !== customerIds.size) return { tenantId, directory: failed };
     let facilities: DirectoryFacility[];
     try {
