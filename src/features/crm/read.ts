@@ -38,13 +38,49 @@ const GENERIC_READ_ERROR =
 export async function readCustomerList(): Promise<CustomerListReadResult> {
   try {
     const client = await createSupabaseServerClient();
-    const { data, error } = await client
+    const pageSize = 500;
+    const maxPages = 200;
+    const fail = (): CustomerListReadResult => ({ rows: [], error: GENERIC_READ_ERROR });
+    const uniqueIds = (rows: readonly unknown[], seen: Set<string>): boolean => {
+      for (const row of rows) {
+        if (typeof row !== "object" || row === null || !("id" in row)
+          || typeof row.id !== "string" || row.id.trim().length === 0 || seen.has(row.id)) return false;
+        seen.add(row.id);
+      }
+      return true;
+    };
+    // Preserve the fault-controlled first URL. Exact count is a Prefer header,
+    // not an added query parameter or an authorization/absence inference.
+    const { data, error, count } = await client
       .from("customers")
-      .select(LIST_COLUMNS)
+      .select(LIST_COLUMNS, { count: "exact" })
       .is("archived_at", null)
       .order("display_name", { ascending: true });
-    if (error) return { rows: [], error: GENERIC_READ_ERROR };
-    return { rows: (data ?? []) as unknown as CustomerListRow[], error: null };
+    if (error || !Array.isArray(data) || typeof count !== "number"
+      || !Number.isSafeInteger(count) || count < 0 || count > pageSize * maxPages
+      || data.length > count || !uniqueIds(data, new Set<string>())) return fail();
+    if (data.length === count) return { rows: data as unknown as CustomerListRow[], error: null };
+    if (data.length === 0) return fail();
+
+    // A positive capped prefix proves incompleteness, not an empty directory.
+    // Discard it: all returned rows come from a fresh deterministic full read.
+    // Counts/order detect some drift; these requests are not an atomic snapshot.
+    const rows: CustomerListRow[] = [];
+    const seen = new Set<string>();
+    for (let from = 0, page = 0; from < count && page < maxPages; from += pageSize, page += 1) {
+      const result = await client
+        .from("customers")
+        .select(LIST_COLUMNS, { count: "exact" })
+        .is("archived_at", null)
+        .order("display_name", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, from + pageSize - 1);
+      if (result.error || !Array.isArray(result.data) || result.count !== count
+        || result.data.length !== Math.min(pageSize, count - from)
+        || !uniqueIds(result.data, seen)) return fail();
+      rows.push(...(result.data as unknown as CustomerListRow[]));
+    }
+    return rows.length === count ? { rows, error: null } : fail();
   } catch {
     return { rows: [], error: GENERIC_READ_ERROR };
   }
