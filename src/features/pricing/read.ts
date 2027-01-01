@@ -19,6 +19,44 @@
  */
 import { createSupabaseServerClient } from "@/server/db/supabase-server-client";
 const GENERIC_READ_ERROR = "Ett tillfälligt fel inträffade. Försök igen om en stund.";
+
+/** Collect one bounded catalogue without publishing a capped or failed prefix.
+ * These separate count-checked reads do not promise an atomic snapshot. */
+async function readCatalogueRows<T extends { readonly id: string }>(
+    load: (from: number | null) => PromiseLike<{ data: unknown; error: unknown; count: number | null }>,
+): Promise<T[] | null> {
+    const pageSize = 500;
+    const maxRows = 100_000;
+    const addIds = (data: readonly unknown[], seen: Set<string>): boolean => {
+        for (const row of data) {
+            if (typeof row !== "object" || row === null || !("id" in row)
+                || typeof row.id !== "string" || row.id.trim().length === 0 || seen.has(row.id)) return false;
+            seen.add(row.id);
+        }
+        return true;
+    };
+    const initial = await load(null);
+    if (initial.error || !Array.isArray(initial.data) || typeof initial.count !== "number"
+        || !Number.isSafeInteger(initial.count) || initial.count < 0 || initial.count > maxRows
+        || initial.data.length > initial.count) return null;
+    const count = initial.count;
+    const initialIds = new Set<string>();
+    if (!addIds(initial.data, initialIds)) return null;
+    if (initial.data.length === count) return initial.data as T[];
+    if (initial.data.length === 0) return null;
+
+    const rows: T[] = [];
+    const seen = new Set<string>();
+    for (let from = 0; from < count; from += pageSize) {
+        const page = await load(from);
+        if (page.error || !Array.isArray(page.data) || page.count !== count
+            || page.data.length !== Math.min(pageSize, count - from)
+            || !addIds(page.data, seen)) return null;
+        rows.push(...(page.data as T[]));
+    }
+    if (rows.length !== count || [...initialIds].some(id => !seen.has(id))) return null;
+    return rows;
+}
 /** A work_roles row as the UI needs it (money in INTEGER ÖRE). */
 export interface WorkRoleRow {
     readonly id: string;
@@ -43,14 +81,17 @@ export interface WorkRolesReadResult {
 export async function readWorkRoles(): Promise<WorkRolesReadResult> {
     try {
         const client = await createSupabaseServerClient();
-        const { data, error } = await client
-            .from("work_roles")
-            .select(WORK_ROLE_COLUMNS)
-            .eq("is_active", true)
-            .order("display_name", { ascending: true });
-        if (error)
+        const workRoles = await readCatalogueRows<RevisionedWorkRoleRow>(from => {
+            const query = client
+                .from("work_roles")
+                .select(WORK_ROLE_COLUMNS, { count: "exact" })
+                .eq("is_active", true)
+                .order("display_name", { ascending: true })
+                .order("id", { ascending: true });
+            return from === null ? query : query.range(from, from + 499);
+        });
+        if (workRoles === null)
             return { workRoles: [], error: GENERIC_READ_ERROR };
-        const workRoles = (data ?? []) as RevisionedWorkRoleRow[];
         return { workRoles, error: null };
     }
     catch {
@@ -66,14 +107,17 @@ export async function readWorkRoles(): Promise<WorkRolesReadResult> {
 export async function readArchivedWorkRoles(): Promise<WorkRolesReadResult> {
     try {
         const client = await createSupabaseServerClient();
-        const { data, error } = await client
-            .from("work_roles")
-            .select(WORK_ROLE_COLUMNS)
-            .eq("is_active", false)
-            .order("display_name", { ascending: true });
-        if (error)
+        const workRoles = await readCatalogueRows<RevisionedWorkRoleRow>(from => {
+            const query = client
+                .from("work_roles")
+                .select(WORK_ROLE_COLUMNS, { count: "exact" })
+                .eq("is_active", false)
+                .order("display_name", { ascending: true })
+                .order("id", { ascending: true });
+            return from === null ? query : query.range(from, from + 499);
+        });
+        if (workRoles === null)
             return { workRoles: [], error: GENERIC_READ_ERROR };
-        const workRoles = (data ?? []) as RevisionedWorkRoleRow[];
         return { workRoles, error: null };
     }
     catch {
@@ -105,14 +149,17 @@ export interface ArticlesReadResult {
 export async function readArticles(): Promise<ArticlesReadResult> {
     try {
         const client = await createSupabaseServerClient();
-        const { data, error } = await client
-            .from("articles")
-            .select(ARTICLE_COLUMNS)
-            .eq("is_active", true)
-            .order("name", { ascending: true });
-        if (error)
+        const articles = await readCatalogueRows<RevisionedArticleRow>(from => {
+            const query = client
+                .from("articles")
+                .select(ARTICLE_COLUMNS, { count: "exact" })
+                .eq("is_active", true)
+                .order("name", { ascending: true })
+                .order("id", { ascending: true });
+            return from === null ? query : query.range(from, from + 499);
+        });
+        if (articles === null)
             return { articles: [], error: GENERIC_READ_ERROR };
-        const articles = (data ?? []) as RevisionedArticleRow[];
         return { articles, error: null };
     }
     catch {
@@ -127,14 +174,17 @@ export async function readArticles(): Promise<ArticlesReadResult> {
 export async function readArchivedArticles(): Promise<ArticlesReadResult> {
     try {
         const client = await createSupabaseServerClient();
-        const { data, error } = await client
-            .from("articles")
-            .select(ARTICLE_COLUMNS)
-            .eq("is_active", false)
-            .order("name", { ascending: true });
-        if (error)
+        const articles = await readCatalogueRows<RevisionedArticleRow>(from => {
+            const query = client
+                .from("articles")
+                .select(ARTICLE_COLUMNS, { count: "exact" })
+                .eq("is_active", false)
+                .order("name", { ascending: true })
+                .order("id", { ascending: true });
+            return from === null ? query : query.range(from, from + 499);
+        });
+        if (articles === null)
             return { articles: [], error: GENERIC_READ_ERROR };
-        const articles = (data ?? []) as RevisionedArticleRow[];
         return { articles, error: null };
     }
     catch {
