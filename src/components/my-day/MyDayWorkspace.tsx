@@ -28,7 +28,7 @@ export function MyDayWorkspace({ initial, initialDate }: { readonly initial: MyD
 function MyDaySession({ initial, initialDate, contextKey, onContextChange }: { readonly initial: MyDayReadResult; readonly initialDate: string; readonly contextKey: string; readonly onContextChange: (result: MyDayReadResult) => void }) {
   const [date, setDate] = useState(initialDate);
   const [mode, setMode] = useState<"day" | "week">(initial.ok ? initial.data.mode : "day");
-  const [read, setRead] = useState<{ source: MyDayReadResult; result: MyDayReadResult | null }>(() => ({ source: initial, result: initial }));
+  const [read, setRead] = useState<{ source: MyDayReadResult; result: MyDayReadResult | null; noticePage: number }>(() => ({ source: initial, result: initial, noticePage: initial.ok ? initial.data.noticePage : 1 }));
   const [loading, setLoading] = useState(false);
   const [dateError, setDateError] = useState<string | null>(null);
   const [report, setReport] = useState<{ prefill: TimeReportBookingPrefill; serial: number } | null>(null);
@@ -72,15 +72,15 @@ function MyDaySession({ initial, initialDate, contextKey, onContextChange }: { r
     setDateError(null);
     const current = ++request.current;
     selection.current = { date: nextDate, mode: nextMode };
-    setDate(nextDate); setMode(nextMode); setLoading(true); setRead({ source: initial, result: null });
+    setDate(nextDate); setMode(nextMode); setLoading(true); setRead({ source: initial, result: null, noticePage });
     try {
       const fresh = await readMyDayAction({ date: nextDate, mode: nextMode, noticePage });
       if (isCurrentMyDayRequest(request.current, current, selection.current, { date: nextDate, mode: nextMode })) {
         if (fresh.renderContextKey && fresh.renderContextKey !== contextKey) onContextChange(fresh);
-        else setRead({ source: initial, result: fresh });
+        else setRead({ source: initial, result: fresh, noticePage });
       }
     } catch {
-      if (isCurrentMyDayRequest(request.current, current, selection.current, { date: nextDate, mode: nextMode })) setRead({ source: initial, result: { ok: false, code: "UNAVAILABLE", message: "Anslutning krävs" } });
+      if (isCurrentMyDayRequest(request.current, current, selection.current, { date: nextDate, mode: nextMode })) setRead({ source: initial, result: { ok: false, code: "UNAVAILABLE", message: "Anslutning krävs" }, noticePage });
     } finally {
       if (isCurrentMyDayRequest(request.current, current, selection.current, { date: nextDate, mode: nextMode })) setLoading(false);
     }
@@ -121,7 +121,7 @@ function MyDaySession({ initial, initialDate, contextKey, onContextChange }: { r
       <button type="button" aria-pressed={mode === "week"} className={myDayControlClass} onClick={() => void refresh(date, mode === "week" ? "day" : "week")}>{mode === "week" ? "Visa vald dag" : "Visa hela veckan"}</button>
     </header>
     {loading ? <p role="status">Hämtar planeringen…</p> : null}
-    {result && !result.ok ? <div role="alert" className="space-y-3 rounded-lg border border-zinc-400 p-4"><p>{result.message}</p><button type="button" className={myDayControlClass} onClick={() => void refresh()}>Försök igen</button></div> : null}
+    {result && !result.ok ? <div role="alert" className="space-y-3 rounded-lg border border-zinc-400 p-4"><p>{result.message}</p><button type="button" className={myDayControlClass} onClick={() => void refresh(selection.current.date, selection.current.mode, result === read.result ? read.noticePage : 1)}>Försök igen</button></div> : null}
     {data?.noticesUnavailable ? <p role="alert">Planeringsändringar kunde inte hämtas. Försök uppdatera.</p> : null}
     {data && (data.notices.length > 0 || data.noticePage > 1) ? <section aria-label="Ändringar i planeringen" className="space-y-3 rounded-lg border border-zinc-400 bg-zinc-100 p-4"><h2 className="text-xl font-medium">Ändringar i planeringen</h2>{data.notices.map(notice => <div key={notice.id} className="space-y-1"><p className="font-medium">{notice.title}</p><p>{notice.body}</p><Link href={notice.route} className="inline-flex min-h-11 items-center underline underline-offset-4 focus-visible:outline-2">Öppna planeringen</Link></div>)}<p className="text-sm">Ändringar, sida {data.noticePage}</p>{data.noticePage > 1 ? <button type="button" className={myDayControlClass} onClick={() => void refresh(date, mode, data.noticePage - 1)}>Föregående ändringar</button> : null}{data.noticesHasMore ? <button type="button" className={myDayControlClass} onClick={() => void refresh(date, mode, data.noticePage + 1)}>Visa fler ändringar</button> : null}</section> : null}
     <section aria-label="Agenda" aria-busy={loading} className="space-y-4"><h2 className="text-xl font-medium">{mode === "week" ? "Veckans bokningar" : "Dagens bokningar"}</h2>{data ? data.bookings.length ? data.bookings.map(booking => <MyDayBookingCard key={booking.id} booking={booking} canReportOwn={data.canReportOwn} onReport={prefill => setReport(previous => ({ prefill, serial: (previous?.serial ?? 0) + 1 }))} />) : <p>inga bokningar ännu</p> : null}</section>
