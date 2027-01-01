@@ -84,7 +84,13 @@ export function CustomerDetail({
 }) {
   const router = useRouter();
   const [editOpen, setEditOpen] = useState(false);
-  const [revealPnr, setRevealPnr] = useState(false);
+  // A changed identity/value gets a fresh opaque lifetime, even on return to A.
+  // Only its explicit reveal enters state; identifiers never become keys or state.
+  const pnrScope = useMemo(() => (
+    customer.id && customer.customer_type === "private" && customer.personnummer ? {} : null
+  ), [customer.id, customer.customer_type, customer.personnummer]);
+  const [revealedPnrScope, setRevealedPnrScope] = useState<object | null>(null);
+  const revealPnr = pnrScope !== null && revealedPnrScope === pnrScope;
   const [archivePending,setArchivePending]=useState(false);
   const liveArchiveGeneration=useRef<symbol|null>(null);
   const departureIntent=useRef(0);
@@ -199,7 +205,7 @@ export function CustomerDetail({
               {customer.personnummer && (
                 <button
                   type="button"
-                  onClick={() => setRevealPnr((r) => !r)}
+                  onClick={() => setRevealedPnrScope((current) => current === pnrScope ? null : pnrScope)}
                   className="inline-flex min-h-control-lg min-w-control-lg items-center justify-center rounded-control text-label font-medium text-text-primary underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
                 >
                   {revealPnr ? "Dölj" : "Visa"}
