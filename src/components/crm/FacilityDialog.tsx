@@ -94,7 +94,7 @@ function FacilityDialogBody({
         <input type="hidden" name="id" value={defaults.id} />
       )}
 
-      <fieldset className="min-w-0 space-y-4">
+      <fieldset disabled={pending} className="min-w-0 space-y-4">
         <legend className="mb-3 text-section font-medium text-text-primary">Anläggningsuppgifter</legend>
         <TextField
           name="name"
@@ -104,7 +104,7 @@ function FacilityDialogBody({
           error={state.fieldErrors.name}
         />
       </fieldset>
-      <fieldset className="min-w-0 space-y-4 border-t border-border-subtle pt-4">
+      <fieldset disabled={pending} className="min-w-0 space-y-4 border-t border-border-subtle pt-4">
         <legend className="text-section font-medium text-text-primary">Adress</legend>
         <TextField
           name="address_line1"
