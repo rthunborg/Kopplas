@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { JobWorkspaceRetry } from "@/components/jobs/JobWorkspaceShell";
 import { readJobLeadAdmission } from "@/server/read-models/job-members";
 import { resolveJobRouteAdmission } from "@/server/authz/job-access";
 import { NoTenantAccess } from "@/components/app-shell/NoTenantAccess";
@@ -24,7 +25,8 @@ export async function RouteAccessBoundary({
     const decision = resolveJobRouteAdmission(context.data.roles, admission);
     if (decision === "unavailable") return <section role="alert" data-testid="job-access-failed" className="rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-800">
       <p>Behörigheten till jobb kunde inte kontrolleras. Försök igen.</p>
-      <form action="/jobs" method="get"><button type="submit" className="mt-3 min-h-11 underline">Försök läsa jobb igen</button></form>
+      <JobWorkspaceRetry>Försök läsa jobb igen</JobWorkspaceRetry>
+      <noscript><form action="/jobs" method="get"><button type="submit" className="mt-3 min-h-11 underline">Gå till jobblistan</button></form></noscript>
     </section>;
     if (decision === "denied") notFound();
     return children;
