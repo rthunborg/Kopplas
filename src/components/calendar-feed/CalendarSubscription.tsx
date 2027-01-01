@@ -11,6 +11,8 @@ export function CalendarSubscription({ initial, initialState = null }: { readonl
   const [status, setStatus] = useState(initial), [state, setState] = useState<CalendarFeedActionState | null>(initialState);
   const [confirm, setConfirm] = useState<CalendarFeedAction | null>(null), [busy, setBusy] = useState(false), [message, setMessage] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  // Local attempt ownership only; every action still rechecks server authority.
+  const attemptMembership = useRef(initial?.membershipId ?? null);
   const uncertain = state?.status === "unknown", blocked = busy || uncertain;
   async function refresh(attemptId?: string) {
     const read = await readCalendarFeedSettingsAction(attemptId);
@@ -20,6 +22,8 @@ export function CalendarSubscription({ initial, initialState = null }: { readonl
   async function mutate(action: CalendarFeedAction, retry = false) {
     if (!status || busy || (!retry && uncertain)) return;
     const request = retry && state ? state.request : { action, revision: status.revision, attemptId: crypto.randomUUID() };
+    if (retry && status.membershipId !== attemptMembership.current) return;
+    if (!retry) attemptMembership.current = status.membershipId;
     const pending = pendingCalendarFeed(request); setState(pending); setBusy(true); setMessage("");
     try {
       const result = await manageCalendarFeedAction(request);
@@ -28,11 +32,22 @@ export function CalendarSubscription({ initial, initialState = null }: { readonl
         // Only a confirmed first issuance can expose the in-memory URL.
         setState(result.issuedPath ? transitionCalendarFeed(pending, "confirmed-fresh", { attemptId: request.attemptId, revision: result.revision, rawUrl: new URL(result.issuedPath, window.location.origin).href }) : transitionCalendarFeed(pending, "revoked"));
         setMessage(action === "revoke" ? "Prenumerationen är återkallad." : "Länken är skapad. Kopiera den nu; den visas bara den här gången.");
-      } else if (result.outcome === "replayed") { setState(transitionCalendarFeed(pending, "reconciled-committed")); setMessage("Ändringen är sparad. Länken kan inte återhämtas. Rotera för att få en ny länk."); }
+      } else if (result.outcome === "replayed") { setState(transitionCalendarFeed(pending, "reconciled-committed")); setMessage("Ändringen är sparad. Kontrollera aktuell status."); }
       else { setState(transitionCalendarFeed(pending, retry ? "unknown" : "denied")); setMessage("Ändringen kunde inte bekräftas. Kontrollera status och försök igen."); }
       try {
         const current = await refresh();
-        if (result.outcome === "committed" && (!current.active && action !== "revoke" || current.revision !== result.revision)) {
+        if (current.membershipId !== attemptMembership.current) {
+          setState(previous => previous ? transitionCalendarFeed(previous, "superseded-response") : previous);
+          setMessage("Statusen har ändrats. Välj en ny ändring utifrån aktuell status.");
+        } else if (result.outcome === "replayed") {
+          // Replay revision is the latest status, not the historical attempt's result.
+          if (result.revision !== request.revision + 1 || current.revision !== request.revision + 1 || current.active !== (request.action !== "revoke")) {
+            setState(previous => previous ? transitionCalendarFeed(previous, "superseded-response") : previous);
+            setMessage("Statusen har ändrats. Välj en ny ändring utifrån aktuell status.");
+          } else {
+            setMessage(request.action === "revoke" ? "Prenumerationen är återkallad." : "Ändringen är sparad. Länken kan inte återhämtas. Rotera för att få en ny länk.");
+          }
+        } else if (result.outcome === "committed" && (!current.active && action !== "revoke" || current.revision !== result.revision)) {
           setState(previous => previous ? reconcileCalendarFeedIssuance(previous, current) : previous);
           setMessage("Statusen har ändrats. Välj en ny ändring utifrån aktuell status.");
         }
@@ -44,10 +59,23 @@ export function CalendarSubscription({ initial, initialState = null }: { readonl
     setBusy(true); setMessage("");
     try {
       const current = await refresh(state?.request.attemptId);
-      if (state?.status === "unknown") {
-        if (current.attemptOutcome === "committed") { setState(transitionCalendarFeed(state, "reconciled-committed")); setMessage("Ändringen är sparad. Den utfärdade länken kan inte återhämtas. Rotera uttryckligen för en ny länk."); }
-        else if (current.revision === state.request.revision) { setState(transitionCalendarFeed(state, "reconciled-not-found")); setMessage("Inget sparat resultat hittades. Försök igen med samma ändring."); }
-        else { setState(transitionCalendarFeed(state, "superseded-response")); setMessage("Statusen har ändrats. Välj en ny ändring utifrån aktuell status."); }
+      if (state && current.membershipId !== attemptMembership.current) {
+        setState(transitionCalendarFeed(state, "superseded-response"));
+        setMessage("Statusen har ändrats. Välj en ny ändring utifrån aktuell status.");
+      } else if (state && (state.status === "unknown" || state.status === "retry")) {
+        if (current.attemptOutcome === "committed" && current.attemptAction === state.request.action && current.attemptRevision === state.request.revision && current.revision === state.request.revision + 1 && current.active === (state.request.action !== "revoke")) {
+          setState(transitionCalendarFeed(state, "reconciled-committed"));
+          setMessage(state.request.action === "revoke" ? "Prenumerationen är återkallad." : "Ändringen är sparad. Den utfärdade länken kan inte återhämtas. Rotera uttryckligen för en ny länk.");
+        } else if (current.attemptOutcome === "not-found" && current.revision === state.request.revision) {
+          setState(transitionCalendarFeed(state, "reconciled-not-found"));
+          setMessage("Inget sparat resultat hittades. Försök igen med samma ändring.");
+        } else if (current.revision > state.request.revision) {
+          setState(transitionCalendarFeed(state, "superseded-response"));
+          setMessage("Statusen har ändrats. Välj en ny ändring utifrån aktuell status.");
+        } else {
+          setState(transitionCalendarFeed(state, "unknown"));
+          setMessage("Resultatet är osäkert. Kontrollera resultatet.");
+        }
       } else {
         if (state) setState(reconcileCalendarFeedIssuance(state, current));
         setMessage("Statusen är uppdaterad.");
