@@ -195,7 +195,7 @@ test.describe("Entity file preview/download UX (Story 8.3 E2E)", () => {
     await expect(reopen).toBeVisible();
     // Cross an actual server issuance second so the new expiry schedules its timer.
     await expect.poll(() => Date.now()).toBeGreaterThan(firstIssuanceObservedAt + 1_100);
-    // Fixed Date time lets timers advance without replaying a day-old cached tick.
+    // Restore the browser clock to real issuance time before re-authorizing.
     // Both issuance calls remain real; no signer response or expiry is substituted.
     await page.clock.setFixedTime(new Date());
     const refreshed = page.waitForResponse(response =>
@@ -204,12 +204,11 @@ test.describe("Entity file preview/download UX (Story 8.3 E2E)", () => {
       && !!response.request().headers()["next-action"]);
     await reopen.click();
     expect((await refreshed).ok()).toBe(true);
-    await expect(reopen).toBeEnabled();
-    // Settle the new bounded timer with Date still at real issuance time, resetting
-    // the hook's cached tick after the earlier deliberate browser-only time jump.
-    await page.clock.fastForward(86_401_000);
+    // The new result must become usable without advancing the browser clock again.
     // Fresh full authorization issues a usable link; stale URLs stayed hidden.
-    await expect(page.getByTestId("file-preview-link").first()).toBeVisible();
+    await expect(link).toBeVisible();
+    await expect(row.getByTestId("file-preview-expired")).toHaveCount(0);
+    await expect(reopen).toHaveCount(0);
     await expect(row.getByTestId("file-preview-error")).toHaveCount(0);
     const refreshedHref = await row.getByTestId("file-preview-link").getAttribute("href");
     expect(refreshedHref).toMatch(/^https?:\/\//);
