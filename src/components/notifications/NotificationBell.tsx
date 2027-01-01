@@ -1,5 +1,6 @@
 "use client";
 
+import { notificationReadRecovery } from "./notification-read-recovery";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -10,15 +11,19 @@ export function usePersonalNotifications() {
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const acknowledgementInFlight = useRef(false);
-  const reload = useCallback(async (): Promise<boolean> => {
+  const reload = useCallback(async (): Promise<boolean | null> => {
+    const token = notificationReadRecovery.beginRead("bell");
     try {
       const response = await fetch("/api/notifications", { cache: "no-store" });
       if (!response.ok) throw new Error("Could not load notifications");
       const model = await response.json();
       if (model.unavailable || !Array.isArray(model.items)) throw new Error("Notifications unavailable");
+      if (!notificationReadRecovery.isCurrent(token)) return null;
       setItems(model.items);
+      setError(null);
       return true;
     } catch {
+      if (!notificationReadRecovery.isCurrent(token)) return null;
       setError("Notiser kunde inte hämtas. Försök igen.");
       return false;
     }
@@ -28,9 +33,12 @@ export function usePersonalNotifications() {
     queueMicrotask(() => { void reload(); });
   }, [reload]);
 
+  useEffect(() => notificationReadRecovery.subscribe((next) => { setItems(next); setError(null); }), []);
+
   const markAll = async () => {
     if (acknowledgementInFlight.current) return;
     acknowledgementInFlight.current = true;
+    const finishAcknowledgement = notificationReadRecovery.beginAcknowledgement();
     setError(null);
     const previousItems = items;
     setItems((current) => current.map((item) => (item.readAt ? item : { ...item, readAt: new Date().toISOString() })));
@@ -38,15 +46,17 @@ export function usePersonalNotifications() {
       const response = await fetch("/api/notifications/read-all", { method: "POST" });
       if (!response.ok) throw new Error("Could not acknowledge notifications");
     } catch {
-      if (!await reload()) setItems(previousItems);
+      if (await reload() === false) setItems(previousItems);
       setError("Kunde inte markera notiser som lästa. Försök igen.");
     } finally {
       acknowledgementInFlight.current = false;
+      finishAcknowledgement();
     }
   };
   const markRead = async (id: string): Promise<boolean> => {
     if (acknowledgementInFlight.current) return false;
     acknowledgementInFlight.current = true;
+    const finishAcknowledgement = notificationReadRecovery.beginAcknowledgement();
     setError(null);
     const previousItems = items;
     setItems((current) => current.map((item) => (item.id === id && !item.readAt ? { ...item, readAt: new Date().toISOString() } : item)));
@@ -55,11 +65,12 @@ export function usePersonalNotifications() {
       if (!response.ok) throw new Error("Could not acknowledge notification");
       return true;
     } catch {
-      if (!await reload()) setItems(previousItems);
+      if (await reload() === false) setItems(previousItems);
       setError("Kunde inte markera notisen som läst. Försök igen.");
       return false;
     } finally {
       acknowledgementInFlight.current = false;
+      finishAcknowledgement();
     }
   };
 
