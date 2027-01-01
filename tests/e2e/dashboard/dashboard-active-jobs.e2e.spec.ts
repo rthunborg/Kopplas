@@ -70,6 +70,12 @@ async function observeDeniedDashboard(page: Page, forbidden: readonly string[]) 
   });
   const pending: Promise<void>[] = [];
   let failed = false;
+  type FailureCategory = "RESPONSE_ADMISSION" | "REQUEST_OR_STATUS" | "CONTENT_TYPE" |
+    "BODY_SHAPE" | "BODY_BOUNDS" | "DASHBOARD_MARKER" | "SURFACE_MARKER" |
+    "EXCLUDED_DATA" | "INSPECTION_EXCEPTION" | "CONTINUE_RESPONSE" |
+    "DISABLE_OBSERVATION" | "DETACH_SESSION" | "RESPONSE_LIMIT" | "HTML_MISSING" | "RSC_MISSING";
+  const failures = new Set<FailureCategory>();
+  const fail = (category: FailureCategory) => { failed = true; failures.add(category); };
   let closing = false;
   let closed = false;
   let html = 0;
@@ -77,7 +83,7 @@ async function observeDeniedDashboard(page: Page, forbidden: readonly string[]) 
   let totalBytes = 0;
   session.on("Fetch.requestPaused", (paused: PausedDashboardResponse) => {
     const inspect = !closing && pending.length < 8;
-    if (!inspect) failed = true;
+    if (!inspect) fail("RESPONSE_ADMISSION");
     const work = (async () => {
       let text = "";
       try {
@@ -85,42 +91,48 @@ async function observeDeniedDashboard(page: Page, forbidden: readonly string[]) 
         const url = new URL(paused.request.url);
         if (url.origin !== target.origin || url.pathname !== "/dashboard" ||
             paused.request.method !== "GET" || paused.responseStatusCode !== 200) {
-          failed = true;
+          fail("REQUEST_OR_STATUS");
           return;
         }
         const types = (paused.responseHeaders ?? []).filter(header => header.name.toLowerCase() === "content-type");
         const type = types.length === 1 ? types[0].value.split(";", 1)[0].trim().toLowerCase() : "";
         if (type !== "text/html" && type !== "text/x-component") {
-          failed = true;
+          fail("CONTENT_TYPE");
           return;
         }
         const body = await session.send("Fetch.getResponseBody", { requestId: paused.requestId });
         if (typeof body.body !== "string" || typeof body.base64Encoded !== "boolean") {
-          failed = true;
+          fail("BODY_SHAPE");
           return;
         }
         const bytes = Buffer.from(body.body, body.base64Encoded ? "base64" : "utf8");
         totalBytes += bytes.length;
         if (bytes.length === 0 || bytes.length > 1_048_576 || totalBytes > 4_194_304) {
-          failed = true;
+          fail("BODY_BOUNDS");
           return;
         }
         text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-        if (!text.includes("Dashboard") ||
-            !(type === "text/html" ? text.includes("Offertpipeline") : text.includes("sentCount")) ||
-            forbidden.some(value => text.includes(value))) {
-          failed = true;
+        if (!text.includes("Dashboard")) {
+          fail("DASHBOARD_MARKER");
+          return;
+        }
+        if (!(type === "text/html" ? text.includes("Offertpipeline") : text.includes("sentCount"))) {
+          fail("SURFACE_MARKER");
+          return;
+        }
+        if (forbidden.some(value => text.includes(value))) {
+          fail("EXCLUDED_DATA");
           return;
         }
         if (type === "text/html") html += 1;
         else rsc += 1;
       } catch {
-        failed = true;
+        fail("INSPECTION_EXCEPTION");
       } finally {
         text = "";
         // Never fulfill/substitute the body, headers, cookies, status or request.
         try { await session.send("Fetch.continueResponse", { requestId: paused.requestId }); }
-        catch { failed = true; }
+        catch { fail("CONTINUE_RESPONSE"); }
       }
     })();
     pending.push(work);
@@ -138,12 +150,16 @@ async function observeDeniedDashboard(page: Page, forbidden: readonly string[]) 
       if (closed) throw new Error("Dashboard observation already closed");
       closing = true;
       await Promise.all(pending);
-      try { await session.send("Fetch.disable"); } catch { failed = true; }
+      try { await session.send("Fetch.disable"); } catch { fail("DISABLE_OBSERVATION"); }
       await Promise.all(pending);
-      try { await session.detach(); } catch { failed = true; }
+      try { await session.detach(); } catch { fail("DETACH_SESSION"); }
       closed = true;
       // Fixed nonsecret facts only. Raw bodies are never returned, attached or logged.
-      return { valid: !failed && pending.length <= 8 && html > 0 && rsc > 0, htmlObserved: html > 0, rscObserved: rsc > 0 };
+      if (pending.length > 8) failures.add("RESPONSE_LIMIT");
+      if (html === 0) failures.add("HTML_MISSING");
+      if (rsc === 0) failures.add("RSC_MISSING");
+      return { valid: !failed && pending.length <= 8 && html > 0 && rsc > 0, htmlObserved: html > 0, rscObserved: rsc > 0,
+        failureCategories: [...failures].sort() };
     },
   };
 }
@@ -295,7 +311,7 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 800 
           const facts = await observation.close();
           expect(facts.htmlObserved, "Actual same-origin dashboard HTML must be observed").toBe(true);
           expect(facts.rscObserved, "Actual same-origin dashboard RSC must be observed").toBe(true);
-          expect(facts.valid, "Dashboard delivery observation must be complete and clean").toBe(true);
+          expect(facts.valid, "Dashboard delivery observation must be complete and clean: " + facts.failureCategories.join(",")).toBe(true);
         } finally {
           try { if (observed) await observed.close(); }
           finally { await page.close(); }
@@ -333,8 +349,12 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 800 
             "Fresh denial must be an HTML document").toBe(true);
           await expect(page).toHaveURL(new URL("/dashboard", origin).href);
           await expect(page.getByRole("heading", { name: "Ingen åtkomst", exact: true })).toBeVisible();
-          await expect(page.getByRole("alert")).toContainText(
-            "Ditt konto har ingen aktiv behörighet till ett företag. Kontakta din administratör.");
+          const denialMessage = "Ditt konto har ingen aktiv behörighet till ett företag. Kontakta din administratör.";
+          const denialAlert = page.getByRole("alert")
+            .filter({ has: page.getByRole("heading", { name: "Ingen åtkomst", exact: true }) })
+            .filter({ has: page.getByText(denialMessage, { exact: true }) });
+          await expect(denialAlert).toHaveCount(1);
+          await expect(denialAlert).toContainText(denialMessage);
           await expect(activeJobs(page)).toHaveCount(0);
           await expect(pipeline(page)).toHaveCount(0);
           await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toHaveCount(0);
