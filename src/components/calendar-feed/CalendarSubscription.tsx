@@ -13,12 +13,17 @@ export function CalendarSubscription({ initial, initialState = null }: { readonl
   const input = useRef<HTMLInputElement>(null);
   const uncertain = state?.status === "unknown", blocked = busy || uncertain;
   const copyGeneration = useRef(0);
-  async function refresh(attemptId?: string) {
-    copyGeneration.current += 1;
-    const read = await readCalendarFeedSettingsAction(attemptId);
-    if (!read.ok) throw new Error("Calendar status unavailable");
-    copyGeneration.current += 1;
-    setStatus(read.status); return read.status;
+  const issuanceRead = useRef<object | null>(null);
+  async function refresh(attemptId?: string, issuance?: Pick<CalendarFeedStatus, "membershipId" | "revision">) {
+    if (!issuance) copyGeneration.current += 1;
+    const copyOwner = issuance ? {} : null;
+    issuanceRead.current = copyOwner;
+    try {
+      const read = await readCalendarFeedSettingsAction(attemptId);
+      if (!read.ok) throw new Error("Calendar status unavailable");
+      if (!issuance || !read.status.active || read.status.membershipId !== issuance.membershipId || read.status.revision !== issuance.revision) copyGeneration.current += 1;
+      setStatus(read.status); return read.status;
+    } finally { if (issuanceRead.current === copyOwner) issuanceRead.current = null; }
   }
   async function mutate(action: CalendarFeedAction, retry = false) {
     if (!status || busy || (!retry && uncertain)) return;
@@ -35,7 +40,7 @@ export function CalendarSubscription({ initial, initialState = null }: { readonl
       } else if (result.outcome === "replayed") { setState(transitionCalendarFeed(pending, "reconciled-committed")); setMessage("Ändringen är sparad. Länken kan inte återhämtas. Rotera för att få en ny länk."); }
       else { setState(transitionCalendarFeed(pending, retry ? "unknown" : "denied")); setMessage("Ändringen kunde inte bekräftas. Kontrollera status och försök igen."); }
       try {
-        const current = await refresh();
+        const current = await refresh(undefined, result.outcome === "committed" && result.issuedPath && result.revision !== null ? { membershipId: status.membershipId, revision: result.revision } : undefined);
         if (result.outcome === "committed" && (!current.active && action !== "revoke" || current.revision !== result.revision)) {
           setState(previous => previous ? reconcileCalendarFeedIssuance(previous, current) : previous);
           setMessage("Statusen har ändrats. Välj en ny ändring utifrån aktuell status.");
@@ -62,7 +67,7 @@ export function CalendarSubscription({ initial, initialState = null }: { readonl
   }
   async function copy() {
     const generation = ++copyGeneration.current, field = input.current;
-    const eligible = !busy && confirm === null;
+    const eligible = (!busy || issuanceRead.current !== null) && confirm === null;
     const current = () => eligible && field !== null && generation === copyGeneration.current && input.current === field;
     try {
       await navigator.clipboard.writeText(state!.rawUrl!);

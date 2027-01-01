@@ -54,7 +54,7 @@ const status = (active = true, revision = 4, membershipId = "SYNTHETIC_MEMBER_A"
 const microtasks = async () => { await Promise.resolve(); await Promise.resolve(); };
 
 /** Real component handlers; modeled hooks/ref lifetime only. No DOM or clipboard API. */
-function setup() {
+function setup(initialOverride?: Record<string, unknown>) {
   const stateSlots: unknown[] = [], refSlots: Array<{ current: unknown }> = [];
   let stateIndex = 0, refIndex = 0, tree: unknown, mountedField: Field | null = null;
   const writes: Deferred[] = [], reads: Deferred[] = [], manages: Deferred[] = [];
@@ -112,7 +112,7 @@ function setup() {
     },
   };
   function render() {
-    stateIndex = 0; refIndex = 0; tree = Component(props);
+    stateIndex = 0; refIndex = 0; tree = Component(initialOverride ?? props);
     const fieldNode = nodes(tree).find(node => node.type === "input" && node.props.id === "calendar-feed-url");
     if (fieldNode) {
       if (!mountedField) {
@@ -284,3 +284,67 @@ test("controlled Copy handler boundary during confirmation preserves dispatch wi
   assert.equal(h.focused.length + h.selected.length, 0);
   assert.equal(h.message(), ""); assert.equal(h.manages.length + h.intents(), 0);
 });
+
+
+async function createWithAutomaticStatusHeld(h: ReturnType<typeof setup>) {
+  const task = h.start("Skapa kalenderlänk");
+  assert.equal(h.manages.length, 1);
+  assert.equal(h.field(), null);
+  h.manages[0].resolve({ outcome: "committed", revision: 4, issuedPath: "DISPLAY_B" });
+  await microtasks(); h.render();
+  assert.equal(h.reads.length, 1);
+  assert.ok(h.field(), "Fresh committed result exposes its field while the automatic read is held");
+  assert.equal(h.message(), "Arbetar…");
+  return { task, field: h.field() };
+}
+
+for (const failedRead of [false, true]) {
+  for (const copyFirst of [false, true]) {
+    for (const deniedCopy of [false, true]) {
+      test(`fresh CREATE Copy ${deniedCopy ? "denial" : "success"} ${copyFirst ? "before" : "after"} ${failedRead ? "failed" : "matching"} automatic status retains current feedback`, async () => {
+        const h = setup({ initial: status(false, 3), initialState: null });
+        const { task, field } = await createWithAutomaticStatusHeld(h);
+        const copy = h.start("Kopiera länk");
+        assert.equal(h.writes.length, 1, "Enabled Copy still dispatches exactly once");
+        const settleCopy = async () => {
+          if (deniedCopy) h.writes[0].reject(new Error("SYNTHETIC_COPY_FAILURE"));
+          else h.writes[0].resolve();
+          await h.finish(copy);
+        };
+        const settleRead = async () => {
+          h.reads[0].resolve(failedRead ? { ok: false } : { ok: true, status: status() });
+          await h.finish(task);
+        };
+
+        if (copyFirst) { await settleCopy(); await settleRead(); }
+        else { await settleRead(); await settleCopy(); }
+
+        // Existing failed-read append order remains intact; no new message ranking.
+        const expected = deniedCopy ? "Markera och kopiera länken i fältet." : "Länken är kopierad.";
+        assert.ok(h.message().startsWith(expected));
+        assert.equal(h.field(), field, "Same current field must retain its ref identity");
+        if (deniedCopy) {
+          assert.deepEqual(h.focused, [field]); assert.deepEqual(h.selected, [field]);
+        } else assert.equal(h.focused.length + h.selected.length, 0);
+        assert.equal(h.reads.length, 1); assert.equal(h.manages.length, 1); assert.equal(h.intents(), 1);
+      });
+    }
+  }
+}
+
+for (const replacement of ["revision", "membership"] as const) {
+  test(`fresh CREATE ${replacement} replacement still retires an older Copy completion`, async () => {
+    const h = setup({ initial: status(false, 3), initialState: null });
+    const { task } = await createWithAutomaticStatusHeld(h);
+    const copy = h.start("Kopiera länk");
+    const current = replacement === "revision" ? status(true, 5) : status(true, 4, "SYNTHETIC_MEMBER_B");
+    h.reads[0].resolve({ ok: true, status: current }); await h.finish(task);
+    const message = h.message();
+    h.writes[0].reject(new Error("SYNTHETIC_COPY_FAILURE")); await h.finish(copy);
+    assert.equal(h.message(), message);
+    assert.equal(h.focused.length + h.selected.length, 0);
+    if (replacement === "revision") assert.equal(h.field(), null);
+    // Membership display policy remains #320's independent scope; only old Copy is guarded here.
+    assert.equal(h.writes.length, 1); assert.equal(h.reads.length, 1); assert.equal(h.manages.length, 1);
+  });
+}
