@@ -135,3 +135,33 @@ test("denied, failed and successful empty jobs keep distinct messages without jo
     if (jobs.state === "failed") assert.match(html, /role="alert"/);
   }
 });
+
+// A failed embedded directory must reread the same successfully loaded customer.
+// IDs come from the detail route's authorized customer projection, not a return URL.
+test("failed directory retry retains each current customer detail destination", () => {
+  const failedDirectory = { ...directory, rows: [], error: "Försök igen" };
+  for (const id of [
+    "00000000-0000-4000-8000-000000000001",
+    "00000000-0000-4000-8000-000000000002",
+  ]) {
+    const html = renderToStaticMarkup(createElement(CustomerList, { directory: failedDirectory, currentCustomerId: id }));
+    assert.match(html, /data-testid="customers-failed"/);
+    const retries = html.match(/<a\b[^>]*>Försök igen<\/a>/g) ?? [];
+    assert.equal(retries.length, 1);
+    assert.ok(retries[0].includes(`href="/customers/${id}"`));
+    assert.doesNotMatch(retries[0], /href="\/customers"|target=|download=|aria-disabled/);
+    assert.doesNotMatch(html, /navigation-pending-hint|data-testid="customers-empty"/);
+  }
+});
+
+test("failed list-only directory retry keeps the native root destination", () => {
+  const html = renderToStaticMarkup(createElement(CustomerList, {
+    directory: { ...directory, rows: [], error: "Försök igen" },
+  }));
+  assert.match(html, /data-testid="customers-failed"/);
+  const retries = html.match(/<a\b[^>]*>Försök igen<\/a>/g) ?? [];
+  assert.equal(retries.length, 1);
+  assert.match(retries[0], /href="\/customers"/);
+  assert.doesNotMatch(retries[0], /href="\/customers\/|target=|download=|aria-disabled/);
+  assert.doesNotMatch(html, /navigation-pending-hint|data-testid="customers-empty"/);
+});

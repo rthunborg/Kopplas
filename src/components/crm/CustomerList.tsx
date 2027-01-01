@@ -59,9 +59,9 @@ export function CustomerList({ directory, currentCustomerId }: {
             Kundlistan kunde inte läsas in.
           </p>
           <p className="mt-1 text-body text-risk-text">{loadError}</p>
-          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- retry a failed same-route read with a fresh document, independent of client navigation */}
+          {/* Retry the current customer context with a fresh document, independent of client navigation. */}
           <a
-            href="/customers"
+            href={currentCustomerId ? `/customers/${encodeURIComponent(currentCustomerId)}` : "/customers"}
             className="mt-4 inline-flex min-h-control-lg items-center rounded-control border border-risk-text bg-card px-3 py-1.5 text-body font-medium text-risk-text hover:bg-risk-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
           >
             Försök igen
