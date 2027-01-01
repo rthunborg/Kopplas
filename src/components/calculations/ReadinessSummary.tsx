@@ -20,10 +20,13 @@ import type { ReadinessReport } from "@/features/calculations/readiness";
 export function ReadinessSummary({
   report,
   inline = false,
+  missingTaxPolicy = false,
 }: {
   readonly report: ReadinessReport;
   /** True → render as an inline block (narrow viewport) rather than a side panel. */
   readonly inline?: boolean;
+  /** Presentation only: a confirmed dated-policy failure must not blame VAT input. */
+  readonly missingTaxPolicy?: boolean;
 }) {
   const { blockers, warnings } = report;
 
@@ -53,7 +56,9 @@ export function ReadinessSummary({
                 key={`${issue.code}-${i}`}
                 data-testid={`readiness-blocker-${issue.code}`}
               >
-                {issue.message}
+                {missingTaxPolicy && issue.code === "INCOMPLETE_VAT_INPUT"
+                  ? "Momsuppgifterna kan inte kontrolleras eftersom skatteregel saknas för offertdatumet."
+                  : issue.message}
               </li>
             ))}
           </ul>

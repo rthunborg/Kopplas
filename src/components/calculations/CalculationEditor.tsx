@@ -205,6 +205,8 @@ export function CalculationEditor({
     ? resolveTotalDisplay(calcTotal.value, posture)
     : null;
 
+  const missingTaxPolicy = !calcTotal.ok && calcTotal.code === "TAX_POLICY_NO_MATCH";
+
   const taxRows = sections.flatMap((section) =>
     section.rows.map((row) => {
       const line = computeLineTotal({
@@ -438,7 +440,7 @@ export function CalculationEditor({
         {calcTotal.ok && view ? (
           <TotalsSummary total={calcTotal.value} view={view} />
         ) : (
-          <TotalsFailure />
+          <TotalsFailure missingTaxPolicy={missingTaxPolicy} />
         )}
       </div>
 
@@ -551,7 +553,7 @@ export function CalculationEditor({
           {calcTotal.ok && view ? (
             <TotalsSummary total={calcTotal.value} view={view} inline />
           ) : (
-            <TotalsFailure inline />
+            <TotalsFailure inline missingTaxPolicy={missingTaxPolicy} />
           )}
         </div>
 
@@ -564,7 +566,7 @@ export function CalculationEditor({
 
         {/* One mounted quote owner at every width, alongside its actual readiness report. */}
         <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-          <ReadinessSummary report={readinessReport} />
+          <ReadinessSummary report={readinessReport} missingTaxPolicy={missingTaxPolicy} />
           <PreQuotePreview
             // In Jobs, use the existing confirmed-version link. Automatic router.push
             // would bypass departure checks on other mounted job drafts.
@@ -613,7 +615,7 @@ export function CalculationEditor({
  * figure never reaches the admin. Mirrors the `.ok`-gated render of `TotalsSummary` and
  * `SectionEditor`'s section-total.
  */
-function TotalsFailure({ inline = false }: { readonly inline?: boolean }) {
+function TotalsFailure({ inline = false, missingTaxPolicy = false }: { readonly inline?: boolean; readonly missingTaxPolicy?: boolean }) {
   return (
     <aside
       role="alert"
@@ -624,7 +626,9 @@ function TotalsFailure({ inline = false }: { readonly inline?: boolean }) {
     >
       <h2 className="text-section font-medium text-risk-text">Summering</h2>
       <p className="text-label text-risk-text">
-        Totalsumman kunde inte beräknas. Kontrollera raderna och försök igen.
+        {missingTaxPolicy
+          ? "Skatteregel saknas för offertdatumet. Totalsumman kan inte beräknas."
+          : "Totalsumman kunde inte beräknas. Kontrollera raderna och försök igen."}
       </p>
     </aside>
   );
