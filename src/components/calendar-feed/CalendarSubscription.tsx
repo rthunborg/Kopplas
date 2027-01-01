@@ -12,13 +12,17 @@ export function CalendarSubscription({ initial, initialState = null }: { readonl
   const [confirm, setConfirm] = useState<CalendarFeedAction | null>(null), [busy, setBusy] = useState(false), [message, setMessage] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const uncertain = state?.status === "unknown", blocked = busy || uncertain;
+  const copyGeneration = useRef(0);
   async function refresh(attemptId?: string) {
+    copyGeneration.current += 1;
     const read = await readCalendarFeedSettingsAction(attemptId);
     if (!read.ok) throw new Error("Calendar status unavailable");
+    copyGeneration.current += 1;
     setStatus(read.status); return read.status;
   }
   async function mutate(action: CalendarFeedAction, retry = false) {
     if (!status || busy || (!retry && uncertain)) return;
+    copyGeneration.current += 1;
     const request = retry && state ? state.request : { action, revision: status.revision, attemptId: crypto.randomUUID() };
     const pending = pendingCalendarFeed(request); setState(pending); setBusy(true); setMessage("");
     try {
@@ -41,6 +45,7 @@ export function CalendarSubscription({ initial, initialState = null }: { readonl
     finally { setBusy(false); setConfirm(null); }
   }
   async function reconcile() {
+    copyGeneration.current += 1;
     setBusy(true); setMessage("");
     try {
       const current = await refresh(state?.request.attemptId);
@@ -56,8 +61,16 @@ export function CalendarSubscription({ initial, initialState = null }: { readonl
     finally { setBusy(false); }
   }
   async function copy() {
-    try { await navigator.clipboard.writeText(state!.rawUrl!); setMessage("Länken är kopierad."); }
-    catch { input.current?.focus(); input.current?.select(); setMessage("Markera och kopiera länken i fältet."); }
+    const generation = ++copyGeneration.current, field = input.current;
+    const eligible = !busy && confirm === null;
+    const current = () => eligible && field !== null && generation === copyGeneration.current && input.current === field;
+    try {
+      await navigator.clipboard.writeText(state!.rawUrl!);
+      if (current()) setMessage("Länken är kopierad.");
+    } catch {
+      if (!field || !current()) return;
+      field.focus(); field.select(); setMessage("Markera och kopiera länken i fältet.");
+    }
   }
   return <section aria-labelledby="calendar-subscription-title" className="mx-auto max-w-2xl space-y-5">
     <h1 id="calendar-subscription-title" className="text-2xl font-semibold text-zinc-900">Kalenderprenumeration</h1>
@@ -69,7 +82,7 @@ export function CalendarSubscription({ initial, initialState = null }: { readonl
     <p role="status" aria-live="polite" className="text-sm text-zinc-700">{busy ? "Arbetar…" : message || (uncertain ? "Resultatet är osäkert. Kontrollera resultatet." : state?.requiresRotation ? "Länken kan inte återhämtas. Rotera för en ny länk." : state?.status === "error" ? "Ändringen kunde inte bekräftas. Kontrollera status och försök igen." : "")}</p>
     <div className="flex flex-wrap gap-3">
       {status && !status.active && <button className={button} disabled={blocked || state?.status === "retry"} onClick={() => mutate("create")}>Skapa kalenderlänk</button>}
-      {status?.active && <><button className={button} disabled={blocked || state?.status === "retry"} onClick={() => setConfirm("rotate")}>Rotera länk</button><button className={button} disabled={blocked || state?.status === "retry"} onClick={() => setConfirm("revoke")}>Återkalla länk</button></>}
+      {status?.active && <><button className={button} disabled={blocked || state?.status === "retry"} onClick={() => { copyGeneration.current += 1; setConfirm("rotate"); }}>Rotera länk</button><button className={button} disabled={blocked || state?.status === "retry"} onClick={() => { copyGeneration.current += 1; setConfirm("revoke"); }}>Återkalla länk</button></>}
       <button className={button} disabled={busy} onClick={reconcile}>{uncertain ? "Kontrollera resultat" : "Uppdatera status"}</button>
       {state?.status === "retry" && <button className={button} disabled={busy} onClick={() => mutate(state.request.action, true)}>Försök igen med samma ändring</button>}
     </div>
