@@ -164,7 +164,7 @@ export const SCOPE_MANIFEST: ScopeManifest = {
       activatedAt: PHASE_A.E7,
       navItems: [{ route: "/jobs", group: "primary", requiredCapability: "Jobs.ViewAssigned" }],
       tenantTables: ["jobs", "job_events", "job_members", "job_required_work_roles", "job_access_windows", "job_dependencies", "work_orders", "work_order_assignees", "work_order_dependencies"],
-      widgets: [],
+      widgets: ["active-jobs"],
       notificationCategories: [],
       publicSurfaces: [],
       fileOwnerTypes: ["job", "work_order"],

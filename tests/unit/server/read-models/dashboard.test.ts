@@ -48,9 +48,9 @@ async function loadDashboard(): Promise<ReadDashboard> {
     headersResolved = true;
   }
   const name = "@/server/read-models/dashboard";
-  const source = await import(name) as { readDashboard: ReadDashboard };
+  const source = await import(name) as { readDashboard: (deps?: Deps, widget?: "quote-pipeline") => Promise<Dashboard> };
   assert.equal(typeof source.readDashboard, "function", "dashboard must expose its actual server adapter");
-  return source.readDashboard;
+  return deps => source.readDashboard(deps, "quote-pipeline");
 }
 function contextFactory(roles: readonly unknown[] = ["tenant_admin"], tenantId = "tenant-unit-a"): ContextResult {
   return {
@@ -601,3 +601,55 @@ for (const failureCompletes of ["first", "last"] as const) {
       }
     });
 }
+
+
+test("Aktiva jobb activates only under the jobs manifest and retains the healthy quote result on a read fault", async () => {
+  const { SCOPE_MANIFEST } = await import("@/scope/manifest");
+  const { eligibleWidgets } = await import("@/scope/widget-registry");
+  const { readDashboard: readAllWidgets } = await import("@/server/read-models/dashboard");
+  const manifest = { modules: SCOPE_MANIFEST.modules.map(module =>
+    module.id === "jobs" ? { ...module, widgets: ["active-jobs"] } : module) };
+  assert.deepEqual(eligibleWidgets(["montor"], manifest), []);
+  assert.deepEqual(eligibleWidgets(["ekonomi"], manifest), []);
+  assert.deepEqual(eligibleWidgets(["saljare"], manifest).map(widget => widget.id), ["quote-pipeline"]);
+  assert.deepEqual(eligibleWidgets(["montor", "projektledare"], manifest).map(widget => widget.id),
+    ["quote-pipeline", "active-jobs"]);
+
+  let authorityReads = 0;
+  let activeReads = 0;
+  const query = {
+    select: () => query, eq: () => query, is: () => query, in: () => query, order: () => query,
+    limit: () => { throw new Error("Synthetic jobs read error"); },
+  };
+  const client = { from(table: string) {
+    assert.equal(authorityReads, 1);
+    assert.equal(table, "jobs");
+    activeReads += 1;
+    return query;
+  } } as unknown as NonNullable<Parameters<typeof readAllWidgets>[0]>["client"];
+
+  const pipelineData = await resultFactory(["projektledare"]);
+  const deps = {
+    manifest, client, resolveContext: async () => {
+      authorityReads += 1;
+      return {
+        ok: true as const, data: { tenantId: "tenant-unit-a", userId: "user-unit-a", role: "montor" as const,
+          roles: ["montor", "projektledare"] as ("montor" | "projektledare")[],
+          status: "active" as const, userEmail: null, tenantName: null },
+      };
+    },
+    readPipeline: async () => pipelineData as import("@/server/read-models/quote-pipeline").QuotePipelineResult,
+  };
+  const { widgets } = await readAllWidgets(deps);
+  assert.equal(authorityReads, 1);
+  assert.equal(activeReads, 1);
+  assert.deepEqual(widgets.map(widget => [widget.id, widget.result.ok]),
+    [["quote-pipeline", true], ["active-jobs", false]]);
+  assert.doesNotMatch(JSON.stringify(widgets), /Synthetic jobs read error/);
+
+  authorityReads = 0;
+  activeReads = 0;
+  const pipelineOnly = await readAllWidgets(deps, "quote-pipeline");
+  assert.deepEqual(pipelineOnly.widgets.map(widget => widget.id), ["quote-pipeline"]);
+  assert.equal(activeReads, 0, "One card boundary cannot issue its sibling's query");
+});

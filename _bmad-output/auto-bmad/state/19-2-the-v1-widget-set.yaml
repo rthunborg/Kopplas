@@ -1,0 +1,96 @@
+# Historical redacted snapshot; not resumable controller state or a custody grant.
+# auto-bmad per-story state — written by scripts/state_update.py (full stable schema;
+# see references/state-and-resume.md). Prose belongs in reports/{key}.md, not here.
+story_key: 19-2-the-v1-widget-set
+epic_num: 19
+story_num: 2
+story_suffix: ""
+story_source: sprint
+spec_folder: null
+story_id: null
+branch: null
+status: blocked
+updated_at: "2026-12-11T20:09:59Z"
+started_at: "2026-12-11T19:46:34Z"
+completed_at: null
+active_seconds: 0
+timing_anchor: null
+is_first_in_epic: false
+is_last_in_epic: false
+git_mode: null
+base_branch: null
+selected_phase: null
+selected_role: null
+selected_profile: null
+selected_model: null
+selected_effort: null
+selected_host: null
+selected_tier: null
+selected_route: null
+escalation_reason: null
+routing_ledger: []
+tea_risk: null
+tea_selected: []
+tea_rationale: null
+epic_story_count: null
+stories_after_in_epic: null
+completed_phases: []
+spec_path: "_bmad-output/implementation-artifacts/spec-19-2-the-v1-widget-set.md"
+spec_approved: true
+build:
+  status: blocked
+  blocking_condition: "Required active-jobs-rls evidence is unexecuted: no isolated DB/fixture execution admission was granted. This is an unattempted verification gate, not a database failure."
+  followup_review_recommended: false
+  review_loop_iteration: 1
+  deferred_count: 0
+  warnings: ["Source and local unit/static proof only; mandatory live gates not attempted"]
+followup_passes: 0
+hitl_halt: null
+review_unverified: true
+story_trace: null
+legacy_review_resume: false
+legacy_review_iteration: null
+legacy_review_loop_done: false
+legacy_external_review_iterations: null
+legacy_convergence_unverified: false
+legacy_artifact_path: null
+commits: []
+phase8_steps:
+  trace_gate: null
+  nfr: null
+  test_review: null
+  reconcile: null
+  archive: null
+  retro: null
+gate_decision: null
+gate_iterations: 0
+deferred_work_archived: 0
+retro:
+  doc: null
+  verdict: null
+  open_action_items: 0
+bmad_status_flipped_at: null
+pr_url: null
+ci_run_url: null
+ci_status: unknown
+pr_merged: false
+merge_method: null
+merge_commit: null
+branch_deleted: false
+open_questions: []
+deferred_work:
+  - "Retained19.2 scope not implemented by SliceA: Uppfoljningar, Veckans bokningar, Konflikter, Tidlaget"
+blockers:
+  - "Required active-jobs-rls evidence is unexecuted: no isolated DB/fixture execution admission was granted. This is an unattempted verification gate, not a database failure."
+  - "Coordinator-owned manifest plus paired registry/quote-pipeline cohort activation is pending; source remains inactive pre-manifest."
+  - Production build and generated Next verification were not run under this source/unit-only assignment.
+  - General/dedicated browser runtime and revision-bound visual acceptance remain separately held/unexecuted.
+overrides:
+  verification: "Owner-authorized source+unit/static only; no DB/browser/build/resource launch"
+  completion: No native submit/integration or live/completion acceptance
+  manifest: "Coordinator-only shared path, no worker edit"
+constraints:
+  - "Slice A only; manifest Coordinator-only; no DB/browser/resources/provider; General held35.6"
+spec: "_bmad-output/implementation-artifacts/spec-19-2-the-v1-widget-set.md"
+parallel_run_id: null
+baseline_revision: e5b452094ba0914ed2fc96916289c608f30bf7d1

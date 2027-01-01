@@ -1,7 +1,9 @@
 import { resolveTenantContext } from "@/server/auth/resolve-tenant-context";
 import { normalizeRoles } from "@/server/authz/roles";
 import { resolveSensitiveFieldEntitlement } from "@/server/authz/permission-matrix";
-import { eligibleWidgets } from "@/scope/widget-registry";
+import { eligibleWidgets, type DashboardWidgetId } from "@/scope/widget-registry";
+import type { ScopeManifest } from "@/scope/manifest-schema";
+import { activeJobsUnavailable, type DashboardActiveJobsResult } from "./dashboard-active-jobs";
 import type { QuotePipelineDeps, QuotePipelineResult } from "./quote-pipeline";
 import type { PipelineDescriptor } from "./entitlements";
 
@@ -12,15 +14,15 @@ export type DashboardDescriptor = {
 export type DashboardPipelineResult =
   | { readonly ok: true; readonly data: { readonly descriptor: DashboardDescriptor; readonly completedAt: string } }
   | { readonly ok: false; readonly code: "SERVER_ERROR"; readonly message: string };
-export interface DashboardWidget {
-  readonly id: string;
-  readonly title: string;
-  readonly href: string;
-  readonly span: number;
-  readonly result: DashboardPipelineResult;
-}
+type WidgetMetadata = { readonly title: string; readonly href: string; readonly span: number };
+export type DashboardWidget = WidgetMetadata & (
+  | { readonly id: "quote-pipeline"; readonly result: DashboardPipelineResult }
+  | { readonly id: "active-jobs"; readonly result: DashboardActiveJobsResult }
+);
 export interface DashboardDeps extends QuotePipelineDeps {
   readonly resolveContext?: typeof resolveTenantContext;
+  /** Server-side synthetic activation seam. The page uses the deployed manifest. */
+  readonly manifest?: ScopeManifest;
   readonly readPipeline?: (period?: Parameters<typeof import("./quote-pipeline").readQuotePipelineResult>[0],
     entitlement?: Parameters<typeof import("./quote-pipeline").readQuotePipelineResult>[1],
     deps?: QuotePipelineDeps) => Promise<QuotePipelineResult>;
@@ -30,24 +32,37 @@ const unavailable = (): DashboardPipelineResult => ({
 });
 
 /** Resolve authority for every request/refresh before selecting or invoking any loader. */
-export async function readDashboard(deps: DashboardDeps = {}): Promise<{ readonly widgets: DashboardWidget[] }> {
+export async function readDashboard(
+  deps: DashboardDeps = {}, requestedWidget?: DashboardWidgetId,
+): Promise<{ readonly widgets: DashboardWidget[] }> {
   let context;
   try { context = await (deps.resolveContext ?? resolveTenantContext)({ client: deps.client }); }
   catch { return { widgets: [] }; }
   if (!context.ok) return { widgets: [] };
   const roles = normalizeRoles(context.data.roles);
-  const registrations = eligibleWidgets(roles);
-  const widgets = await Promise.all(registrations.map(async registration => {
+  const registrations = eligibleWidgets(roles, deps.manifest)
+    .filter(registration => requestedWidget === undefined || registration.id === requestedWidget);
+  const widgets = await Promise.all(registrations.map(async (registration): Promise<DashboardWidget | null> => {
+    const { title, href, span } = registration;
+    if (registration.id === "active-jobs") {
+      let result: DashboardActiveJobsResult | null;
+      try {
+        result = await registration.load({ client: deps.client, resolveContext: async () => context });
+      } catch {
+        result = activeJobsUnavailable();
+      }
+      return result === null ? null : { id: registration.id, title, href, span, result };
+    }
+
     let result: DashboardPipelineResult;
     try {
       const read = deps.readPipeline ?? registration.load;
       const pipeline = await read(undefined, { roles }, { client: deps.client, now: deps.now });
       result = browserPipeline(pipeline, roles);
     } catch { result = unavailable(); }
-    return { id: registration.id, title: registration.title, href: registration.href,
-      span: registration.span, result };
+    return { id: registration.id, title, href, span, result };
   }));
-  return { widgets };
+  return { widgets: widgets.filter(widget => widget !== null) };
 }
 
 /** Allowlist the actual browser DTO; sensitive authority remains server-derived. */

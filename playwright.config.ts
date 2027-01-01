@@ -35,7 +35,7 @@ export default defineConfig({
   testDir: "./tests/e2e",
   testMatch: "**/*.e2e.spec.ts",
   // Required dashboard-e2e CI partition supplies its dedicated fixtures and read proxy.
-  testIgnore: "**/dashboard/dashboard-pipeline.e2e.spec.ts",
+  testIgnore: ["**/dashboard/dashboard-pipeline.e2e.spec.ts", "**/dashboard/dashboard-active-jobs.e2e.spec.ts"],
   fullyParallel: false,
   workers: 1,
   forbidOnly: !!process.env.CI,

@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "kind": "STORY_TEA_RISK_TRIAGE",
+  "storyKey": "19-2-the-v1-widget-set",
+  "admittedSlice": "A Aktiva jobb only",
+  "workflow": "bmad-testarch-test-design edit/reuse",
+  "route": "historical focused test-design adoption",
+  "designStatus": "FOCUSED_E2_ADOPTION_COMPLETE_NO_EXECUTION",
+  "originalDesignGitBlob": "c8844d54ab463be7ea065483cbdf1f280df5dd4a",
+  "protectedBase": "7fd8808842f6bfd5cd2ad56f5f3f72d282484e40",
+  "finalSpecSha256": "ea7d8976d01985cde965fd59dc386bf462e1507cef4749acc2648aa7d0236661",
+  "addendum": {
+    "path": "_bmad-output/test-artifacts/test-design-epic-19-slice-a-addendum.md",
+    "sha256": "6a14ef2df5cd7950313d9c710704cca2dd429b74c06ca92e063b551ded173370"
+  },
+  "adoptedRisk": "R19-D3 SEC2x3=6,P0,OPEN",
+  "triage": [
+    "R19-A1 DATA3x3=9 P0 OPEN: source-side filter/order before bound, no falseempty/partial success",
+    "R19-A2 TECH2x2=4 P1 OPEN: actual registry/manifest/custody coherence",
+    "R19-A3 BUS2x2=4 P1 OPEN: pipeline/onboarding/loading/focus/phone regression",
+    "R19-A4 OPS2x3=6 P0 OPEN: executed currenthead evidence and held General gate"
+  ],
+  "requiredTestFiles": [
+    "tests/unit/server/read-models/dashboard-active-jobs.test.ts",
+    "tests/unit/server/read-models/dashboard.test.ts",
+    "tests/unit/components/dashboard/widget-state.test.ts",
+    "tests/integration/rls/dashboard-active-jobs.rls.test.ts",
+    "tests/e2e/dashboard/dashboard-active-jobs.e2e.spec.ts"
+  ],
+  "supportingExistingCoherence": "tests/unit/scope/manifest-coherence.test.ts",
+  "integrationProject": "integration-parallel",
+  "requiredDatabaseFlag": "SUPABASE_TEST_REQUIRED=1",
+  "dbGate": "separate guard-owned DB/fixture readiness; withWorkspaceFixture -> withJobsDepthFixture; executed/skipped counts",
+  "browserGate": "General/CRM domain retained by blocked35.6; separate actual holder-specific serialized admission; productionmode config; independent visualinspection",
+  "acceptanceState": "NOT_EVALUATED",
+  "executionCount": 0,
+  "canonicalWrites": 0,
+  "claimChanges": 0,
+  "newAuthority": false,
+  "selfValidation": "Compared against finalspec ea7d and existingprotected design/runners; checked P*I arithmetic, ACcoverage, custody and pendingevidence. This is planning author-validation, not implementation acceptance or a new independent source review. Historical provenance: finalSpecSha256 identifies the original approved spec and already differs from the retained specification snapshot. addendum.sha256 identifies the original unredacted addendum. Neither authenticates these redacted mirrors or the changed specification; redaction byte identities are recorded separately."
+}

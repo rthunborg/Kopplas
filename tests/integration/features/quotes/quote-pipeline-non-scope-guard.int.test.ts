@@ -67,7 +67,7 @@ describe("10.4-INT-03: non-scope guard — no new analytics surface / no email-s
     const widgets = SCOPE_MANIFEST.modules
       .filter((m) => m.status === "active")
       .flatMap((m) => m.widgets);
-    expect(widgets).toEqual(["quote-pipeline"]);
+    expect(widgets).toEqual(["quote-pipeline", "active-jobs"]);
   });
 
   it("the governed tenant-table inventory derives from the active manifest modules", () => {
