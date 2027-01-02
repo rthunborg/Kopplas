@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { TextField, SelectField } from "@/components/crm/FormField";
@@ -28,7 +28,7 @@ const control = "w-full min-w-0 min-h-control-lg rounded-control border-0 bg-sun
 const action = "max-lg:min-h-control-lg";
 
 /** Explicit consent may replace a draft; successful saves preserve the mounted form. */
-export function JobCardForm({jobId, initial = {}, options}: {jobId?:string;initial?:JobCardInitial;options:JobCardOptions}) {
+export function JobCardForm({jobId, initial = {}, options, optionsRecovery}: {jobId?:string;initial?:JobCardInitial;options:JobCardOptions;optionsRecovery?:ReactNode}) {
   const [loaded,setLoaded] = useState(initial);
   const [generation,setGeneration] = useState(0);
   const [confirmed,setConfirmed] = useState(false);
@@ -39,14 +39,14 @@ export function JobCardForm({jobId, initial = {}, options}: {jobId?:string;initi
       setLoaded(initial);setGeneration(value => value + 1);
     }
   },[initial]);
-  return <JobCardDraft key={`${jobId ?? "new"}:${generation}`} jobId={jobId} initial={loaded} freshInitial={initial} options={options} confirmed={confirmed}
+  return <JobCardDraft key={`${jobId ?? "new"}:${generation}`} jobId={jobId} initial={loaded} freshInitial={initial} options={options} optionsRecovery={optionsRecovery} confirmed={confirmed}
     onFreshRead={(saved) => {setConfirmed(saved);refreshFrom.current = saved ? null : initial;}}
     onDraftChange={() => {setConfirmed(false);refreshFrom.current = null;}} />;
 }
 
 /** Presentation retains one immutable loaded revision and attempt until explicitly resolved. */
-function JobCardDraft({ jobId, initial = {}, freshInitial, options, confirmed, onFreshRead, onDraftChange }: {
-  jobId?: string; initial?: JobCardInitial; freshInitial:JobCardInitial; options: JobCardOptions; confirmed:boolean;onFreshRead:(saved:boolean)=>void;onDraftChange:()=>void;
+function JobCardDraft({ jobId, initial = {}, freshInitial, options, optionsRecovery, confirmed, onFreshRead, onDraftChange }: {
+  jobId?: string; initial?: JobCardInitial; freshInitial:JobCardInitial; options: JobCardOptions; optionsRecovery?:ReactNode; confirmed:boolean;onFreshRead:(saved:boolean)=>void;onDraftChange:()=>void;
 }) {
   const router = useRouter();
   const leaveRequired = useRef(false);
@@ -195,7 +195,10 @@ function JobCardDraft({ jobId, initial = {}, freshInitial, options, confirmed, o
   // field. Same-route refresh preserves this island, so the edit event starts the
   // next draft explicitly; unresolved attempts remain disabled and untouched.
   return <form onSubmit={submit} onChangeCapture={requireLeave} onChange={() => { if (saved) setSaved(false); }} data-testid="job-card-form" className={`flex w-full min-w-0 flex-col gap-4 [&_input[type=checkbox]]:accent-ink [&_input:not([type=checkbox])]:min-w-0 [&_select]:min-w-0 lg:pointer-fine:[&_input:not([type=checkbox])]:min-h-control-md lg:pointer-fine:[&_input:not([type=checkbox])]:py-1 lg:pointer-fine:[&_select]:min-h-control-md lg:pointer-fine:[&_select]:py-1 ${jobId ? "[&_input:not([type=checkbox])]:bg-sunken [&_select]:bg-sunken" : "max-w-2xl"}`}>
-    {options.error && <p role="alert">Valen kunde inte läsas. Ladda om sidan för att försöka igen.</p>}
+    {options.error && <>
+      <p role="alert">{optionsRecovery ? "Valen kunde inte läsas." : "Valen kunde inte läsas. Ladda om sidan för att försöka igen."}</p>
+      {optionsRecovery}
+    </>}
     {error && <p role="alert" data-testid="job-card-unsent" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800">Inte bekräftat sparat. {error} Dina uppgifter finns kvar.</p>}
     {conflict && <div role="alert" data-testid="job-card-stale"><p>Jobbet har ändrats sedan kortet lästes. Utkastet har inte sparats. Läs aktuella uppgifter och granska dem innan du sparar igen.</p><Button size="md" type="button" data-testid="job-card-read-current" className={action} onClick={() => {
       if (window.confirm("Läs aktuellt jobbkort? Ditt osparade utkast ersätts med de aktuella uppgifterna som du behöver granska.")) {onFreshRead(false);router.refresh();}
