@@ -1,7 +1,7 @@
 import { createSupabaseServerClient } from "@/server/db/supabase-server-client";
 import { resolveTenantContext } from "@/server/auth/resolve-tenant-context";
 import { buildRoleCatalogue, effectivePermissionsForMembership, resolveMembershipRoles, type EffectivePermissionGrant, type RoleCatalogue } from "@/server/authz/role-catalogue";
-import { isTenantRole, type TenantRole } from "@/server/authz/roles";
+import type { TenantRole } from "@/server/authz/roles";
 import { readAdminUsersForTenant, type AdminUserRow, type AdminUsersReadClient } from "./read-model";
 
 export type { AdminUserRow } from "./read-model";
@@ -14,7 +14,7 @@ function activeRoleCounts(rows: readonly { status?: unknown; role?: unknown; rol
   const counts: Partial<Record<TenantRole, number>> = {};
   for (const row of rows) {
     if (row.status !== "active") continue;
-    for (const role of new Set([row.role, ...(row.roles ?? [])].filter(isTenantRole))) counts[role] = (counts[role] ?? 0) + 1;
+    for (const role of new Set(resolveMembershipRoles(row.role, row.roles ?? []))) counts[role] = (counts[role] ?? 0) + 1;
   }
   return counts;
 }
