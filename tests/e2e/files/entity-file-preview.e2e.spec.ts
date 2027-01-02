@@ -195,7 +195,7 @@ test.describe("Entity file preview/download UX (Story 8.3 E2E)", () => {
     await expect(reopen).toBeVisible();
     // Cross an actual server issuance second so the new expiry schedules its timer.
     await expect.poll(() => Date.now()).toBeGreaterThan(firstIssuanceObservedAt + 1_100);
-    // Fixed Date time lets timers advance without replaying a day-old cached tick.
+    // Restore the browser clock to real issuance time before re-authorizing.
     // Both issuance calls remain real; no signer response or expiry is substituted.
     await page.clock.setFixedTime(new Date());
     const refreshed = page.waitForResponse(response =>
@@ -204,16 +204,219 @@ test.describe("Entity file preview/download UX (Story 8.3 E2E)", () => {
       && !!response.request().headers()["next-action"]);
     await reopen.click();
     expect((await refreshed).ok()).toBe(true);
-    await expect(reopen).toBeEnabled();
-    // Settle the new bounded timer with Date still at real issuance time, resetting
-    // the hook's cached tick after the earlier deliberate browser-only time jump.
-    await page.clock.fastForward(86_401_000);
+    // The new result must become usable without advancing the browser clock again.
     // Fresh full authorization issues a usable link; stale URLs stayed hidden.
-    await expect(page.getByTestId("file-preview-link").first()).toBeVisible();
+    await expect(link).toBeVisible();
+    await expect(row.getByTestId("file-preview-expired")).toHaveCount(0);
+    await expect(reopen).toHaveCount(0);
     await expect(row.getByTestId("file-preview-error")).toHaveCount(0);
     const refreshedHref = await row.getByTestId("file-preview-link").getAttribute("href");
     expect(refreshedHref).toMatch(/^https?:\/\//);
     expect(refreshedHref).not.toBe(firstHref);
     expect((await page.request.get(refreshedHref!)).ok()).toBe(true);
+  });
+});
+
+
+// One direct Jobb/Filer archive journey. Existing #306 cases above remain unchanged.
+// This ordinary local-CI fixture is not strict all-store retirement or hosted proof.
+test.use({ trace: "off", screenshot: "off", video: "off" });
+test.describe("Direct job file archive (Story 8.4)", () => {
+  test.describe.configure({ retries: 0 });
+
+  test("[8.4-E2E-JOB-ARCHIVE] keyboard archive persists without deleting the file, link or object", async ({ page }) => {
+    let stage = "fixture-validation";
+    let failed = false;
+    let cleanupFailed = false;
+    let setupAttempted = false;
+    let storageAttempted = false;
+    let tenantId = "";
+    let actorId = "";
+    let jobId = "";
+    let linkId = "";
+    const fileId = crypto.randomUUID();
+    const name = `job-archive-${crypto.randomUUID()}.txt`;
+    const body = new TextEncoder().encode("Synthetic direct job archive fixture.");
+    let objectPath = "";
+    let archivePosts = 0;
+    const onRequest = (request: import("@playwright/test").Request) => {
+      if (request.method() === "POST" && request.headers()["next-action"]
+        && new URL(request.url()).pathname === `/jobs/${jobId}`) archivePosts++;
+    };
+    const requireControl = (condition: boolean): void => {
+      if (!condition) throw new Error("Direct job archive control failed");
+    };
+    const record = (value: unknown): Record<string, unknown> | null =>
+      value !== null && typeof value === "object" && !Array.isArray(value)
+        ? value as Record<string, unknown> : null;
+    const uuid = (value: unknown): value is string => typeof value === "string"
+      && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+    async function openFiles(): Promise<Locator> {
+      const views = page.getByRole("tablist", { name: "Jobbets vyer", exact: true });
+      await waitForHydrated(views);
+      const files = views.getByRole("tab", { name: "Filer", exact: true });
+      if (!await files.isVisible()) {
+        const more = views.getByRole("button", { name: "Mer", exact: true });
+        await waitForHydrated(more); await more.click();
+      }
+      await waitForHydrated(files);
+      if (await files.getAttribute("aria-selected") !== "true") await files.click();
+      await expect(files).toHaveAttribute("aria-selected", "true");
+      const panel = page.locator("#job-panel-files").getByTestId("entity-file-panel");
+      await expect(panel).toBeVisible();
+      return panel;
+    }
+    try {
+      // Validate the existing file without echoing credentials, identifiers or raw data.
+      const fx = record(fixture());
+      const tenant = record(fx?.tenantA), otherTenant = record(fx?.tenantB);
+      const actor = record(fx?.adminA), accepted = record(fx?.acceptedJob);
+      requireControl(uuid(tenant?.id) && uuid(otherTenant?.id) && tenant?.id !== otherTenant?.id
+        && uuid(actor?.id) && uuid(accepted?.jobId)
+        && typeof actor?.email === "string" && actor.email.length > 0
+        && typeof actor.password === "string" && actor.password.length > 0);
+      tenantId = tenant!.id as string; actorId = actor!.id as string; jobId = accepted!.jobId as string;
+      objectPath = `${tenantId}/${fileId}/${name}`;
+      stage = "owned-fixture-preflight";
+      const [preflight] = await adminQuery<{ job_ok: boolean; actor_ok: boolean; target_unused: boolean }>(
+        `select exists(select 1 from public.jobs where id=$1 and tenant_id=$2 and archived_at is null) as job_ok,
+          exists(select 1 from public.tenant_memberships m join auth.users u on u.id=m.user_id
+            where m.tenant_id=$2 and m.user_id=$3 and m.status='active' and m.role='tenant_admin'
+              and lower(u.email)=lower($4)) as actor_ok,
+          not exists(select 1 from public.files where id=$5)
+            and not exists(select 1 from storage.objects where bucket_id='tenant-files' and name=$6) as target_unused`,
+        [jobId, tenantId, actorId, actor!.email, fileId, objectPath],
+      );
+      requireControl(preflight?.job_ok === true && preflight.actor_ok === true && preflight.target_unused === true);
+      // Known ID/path and finally coverage precede the first setup effect, including lost replies.
+      setupAttempted = true;
+      stage = "file-seed";
+      const seededId = await adminInsertFile({ id: fileId, tenant_id: tenantId, display_name: name,
+        object_path: objectPath, mime_type: "text/plain", size_bytes: body.byteLength,
+        uploaded_by: actorId, lifecycle_state: "linked" });
+      requireControl(seededId === fileId);
+      stage = "link-seed";
+      linkId = await adminInsertFileLink({ tenant_id: tenantId, file_id: fileId,
+        owner_type: "job", owner_id: jobId, purpose: "job_evidence" });
+      requireControl(uuid(linkId));
+      stage = "object-seed";
+      storageAttempted = true;
+      await adminUploadStorageObject({ bucket: "tenant-files", objectPath, body });
+      stage = "pre-archive-state";
+      const [initial] = await adminQuery<{ linked: boolean; object_present: boolean; audit_absent: boolean }>(
+        `select exists(select 1 from public.file_links where id=$1 and tenant_id=$2 and file_id=$3
+            and owner_type='job' and owner_id=$4 and purpose='job_evidence'
+            and not is_locked and locked_at is null and archived_at is null) as linked,
+          exists(select 1 from storage.objects where bucket_id='tenant-files' and name=$5) as object_present,
+          not exists(select 1 from public.audit_events where target_type='file' and target_id=$3
+            and event_type='file.archived') as audit_absent`,
+        [linkId, tenantId, fileId, jobId, objectPath],
+      );
+      requireControl(initial?.linked === true && initial.object_present === true && initial.audit_absent === true);
+      stage = "normal-sign-in";
+      await signIn(page, actor!.email as string, actor!.password as string);
+      await page.goto(`/jobs/${jobId}`);
+      const panel = await openFiles();
+      stage = "real-row-controls";
+      const row = panel.locator('[data-testid^="file-panel-file-item"]').filter({ hasText: name });
+      await expect(row).toHaveCount(1);
+      const archive = row.getByRole("button", { name: "Arkivera fil", exact: true });
+      const form = row.locator("form").filter({ has: page.getByRole("button", { name: "Arkivera fil", exact: true }) });
+      await expect(form).toHaveCount(1);
+      requireControl(await form.locator('input[name="file_id"]').inputValue() === fileId
+        && await form.locator('input[name="owner_type"]').inputValue() === "job"
+        && await form.locator('input[name="owner_id"]').inputValue() === jobId);
+      requireControl(await form.locator('[name="revalidate_path"],[name="object_path"],[name="bucket_id"]').count() === 0);
+      await expect(row.locator('[data-testid^="delete-file"]')).toHaveCount(0);
+      await waitForHydrated(archive); await expect(archive).toBeEnabled();
+      stage = "single-keyboard-archive";
+      page.on("request", onRequest);
+      await archive.focus(); await archive.press("Enter");
+      stage = "archive-persistence";
+      await expect.poll(async () => {
+        const [result] = await adminQuery<{ file_ok: boolean; link_ok: boolean; object_present: boolean; audit_ok: boolean }>(
+          `select exists(select 1 from public.files where id=$1 and tenant_id=$2 and bucket_id='tenant-files'
+              and object_path=$3 and display_name=$4 and uploaded_by=$5 and lifecycle_state='archived'
+              and archived_at is not null) as file_ok,
+            (select count(*)=1 from public.file_links where file_id=$1) and exists(
+              select 1 from public.file_links where id=$6 and file_id=$1 and tenant_id=$2
+                and owner_type='job' and owner_id=$7 and purpose='job_evidence'
+                and not is_locked and locked_at is null and archived_at is null) as link_ok,
+            exists(select 1 from storage.objects where bucket_id='tenant-files' and name=$3) as object_present,
+            (select count(*)=1 and bool_and(tenant_id=$2 and actor_user_id=$5 and command='file.archive'
+                and target_type='file' and jsonb_typeof(metadata)='object'
+                and not metadata ? 'reason' and (not metadata ? 'targetId' or metadata->>'targetId'=$1::text)
+                and not exists(select 1 from jsonb_object_keys(metadata) as keys(key) where key not in ('targetId','reason')))
+              from public.audit_events where target_id=$1 and event_type='file.archived') as audit_ok`,
+          [fileId, tenantId, objectPath, name, actorId, linkId, jobId],
+        );
+        return result?.file_ok === true && result.link_ok === true && result.object_present === true && result.audit_ok === true;
+      }, { timeout: 20_000, message: "Direct job archive persistence controls" }).toBe(true);
+      requireControl(archivePosts === 1);
+      stage = "revalidated-row-and-reload";
+      await expect(row).toHaveCount(0);
+      await expect(panel.getByTestId("file-panel-existing-list")).toBeVisible();
+      await expect(panel.getByTestId("file-panel-list-error")).toHaveCount(0);
+      await page.reload();
+      const restoredPanel = await openFiles();
+      await expect(restoredPanel.locator('[data-testid^="file-panel-file-item"]').filter({ hasText: name })).toHaveCount(0);
+      await expect(restoredPanel.getByTestId("file-panel-existing-list")).toBeVisible();
+      await expect(restoredPanel.getByTestId("file-panel-list-error")).toHaveCount(0);
+      const [audit] = await adminQuery<{ n: string }>(
+        "select count(*)::text as n from public.audit_events where target_id=$1 and event_type='file.archived'", [fileId],
+      );
+      requireControl(audit?.n === "1" && archivePosts === 1);
+    } catch {
+      // Errors from factories/Playwright may contain paths or credentials. Never forward them.
+      failed = true;
+    } finally {
+      page.off("request", onRequest);
+      if (setupAttempted) {
+        let owned = false;
+        try {
+          const [ownership] = await adminQuery<{ safe: boolean }>(
+            `select not exists(select 1 from public.files where id=$1 and
+                (tenant_id<>$2 or bucket_id<>'tenant-files' or object_path<>$3 or display_name<>$4
+                  or uploaded_by is distinct from $5::uuid or artifact_kind is not null))
+              and not exists(select 1 from public.file_links where file_id=$1 and
+                (tenant_id<>$2 or owner_type<>'job' or owner_id<>$6 or purpose<>'job_evidence' or is_locked)) as safe`,
+            [fileId, tenantId, objectPath, name, actorId, jobId],
+          );
+          owned = ownership?.safe === true;
+        } catch { cleanupFailed = true; }
+        if (!owned) cleanupFailed = true;
+        else {
+          if (storageAttempted) {
+            try { await adminRemoveStorageObject({ bucket: "tenant-files", objectPath }); }
+            catch { cleanupFailed = true; }
+          }
+          let linksCleared = false;
+          try {
+            await adminExec("delete from public.file_links where tenant_id=$1 and file_id=$2 and owner_type='job' and owner_id=$3 and purpose='job_evidence' and not is_locked", [tenantId, fileId, jobId]);
+            const [links] = await adminQuery<{ n: string }>("select count(*)::text as n from public.file_links where file_id=$1", [fileId]);
+            linksCleared = links?.n === "0";
+            if (!linksCleared) cleanupFailed = true;
+          } catch { cleanupFailed = true; }
+          if (linksCleared) {
+            try {
+              await adminExec("delete from public.files where id=$1 and tenant_id=$2 and bucket_id='tenant-files' and object_path=$3 and uploaded_by=$4 and artifact_kind is null", [fileId, tenantId, objectPath, actorId]);
+            } catch { cleanupFailed = true; }
+          }
+          try {
+            const [residue] = await adminQuery<{ clear: boolean }>(
+              `select not exists(select 1 from public.files where id=$1)
+                and not exists(select 1 from public.file_links where file_id=$1)
+                and not exists(select 1 from storage.objects where bucket_id='tenant-files' and name=$2) as clear`,
+              [fileId, objectPath],
+            );
+            if (residue?.clear !== true) cleanupFailed = true;
+          } catch { cleanupFailed = true; }
+        }
+      }
+    }
+    // Audit history belongs to unchanged ordinary global teardown, not this case's cleanup.
+    if (failed || cleanupFailed) {
+      throw new Error(`Direct job archive: ${stage}; scenario=${failed ? "failed" : "passed"}; cleanup=${cleanupFailed ? "unverified" : "clear"}`);
+    }
   });
 });
