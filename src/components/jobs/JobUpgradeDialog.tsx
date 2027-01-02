@@ -25,11 +25,11 @@ export function JobUpgradeDialog({jobId,expectedState,type}:{readonly jobId:stri
     try {
       const current=await refetchJobMembersAction(jobId);
       if(generation.current !== currentGeneration) return;
-      if(!current.ok) {setError(current.message);setState(value=>transitionJobUpgradeDraft(value,{type:"refetch-failed",revision:next.revision}));return;}
+      if(!current.ok) {setError(current.message === "Uppgifterna kunde inte hämtas. Försök igen." ? "Uppgifterna kunde inte hämtas. Välj ”Hämta aktuellt jobb och bekräfta igen”." : current.message);setState(value=>transitionJobUpgradeDraft(value,{type:"refetch-failed",revision:next.revision}));return;}
       baseline.current=current.projection.expectedState;request.current=null;setConsent(false);setStale(false);setError(null);
       setState(value=>transitionJobUpgradeDraft(value,{type:"refetched",revision:next.revision}));
     } catch {
-      if(generation.current === currentGeneration) {setError("Uppgifterna kunde inte hämtas. Behåll bekräftelsen och försök igen.");setState(value=>transitionJobUpgradeDraft(value,{type:"refetch-failed",revision:next.revision}));}
+      if(generation.current === currentGeneration) {setError("Uppgifterna kunde inte hämtas. Välj ”Hämta aktuellt jobb och bekräfta igen”.");setState(value=>transitionJobUpgradeDraft(value,{type:"refetch-failed",revision:next.revision}));}
     } finally {if(generation.current === currentGeneration)operation.current=null;}
   }
   async function save() {
@@ -54,10 +54,10 @@ export function JobUpgradeDialog({jobId,expectedState,type}:{readonly jobId:stri
         <p>Medlemmar och arbetsorder finns redan för både order och projekt. Betalningsplan är inte tillgänglig; ekonomi kräver separat behörighet och funktionalitet.</p>
         {state.status === "persisted" ? <p role="status" data-testid="job-upgrade-save-status">Sparad i systemet. Jobbet är nu ett projekt.</p> : <>
           <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="accent-ink" data-testid="job-upgrade-consent" checked={consent} disabled={busy || !!state.unresolved} onChange={e=>setConsent(e.target.checked)}/>Jag bekräftar uppgraderingen</label>
-          {error && <p role="alert" data-testid="job-upgrade-error">{error}</p>}
+          {error && state.status !== "refetching" && <p role="alert" data-testid="job-upgrade-error">{error}</p>}
           <div className="flex flex-wrap items-start gap-3">
             {stale && <Button type="button" size="md" variant="primary" className={button} data-testid="job-upgrade-refetch" disabled={busy || !!state.unresolved} onClick={refetch}>Hämta aktuellt jobb och bekräfta igen</Button>}
-            <Button type="button" size="md" variant={stale ? "secondary" : "primary"} className={button} data-testid={state.status === "failed" ? "job-upgrade-retry":"job-upgrade-confirm"} disabled={!consent || busy} onClick={save}>{state.status === "submitting" ? "Sparar…":state.status === "failed" ? "Försök igen":"Uppgradera"}</Button>
+            <Button type="button" size="md" variant={stale ? "secondary" : "primary"} className={button} data-testid={state.status === "failed" ? "job-upgrade-retry":"job-upgrade-confirm"} disabled={!consent || busy} onClick={save}>{state.status === "submitting" ? "Sparar…":state.status === "failed" ? "Försök uppgradera igen":"Uppgradera"}</Button>
           </div>
           {stale && <p role="status" aria-live="polite" aria-atomic="true" className="min-h-5 text-ds-13 text-text-secondary">{state.status === "refetching" ? "Hämtar aktuellt jobb…" : ""}</p>}
         </>}
