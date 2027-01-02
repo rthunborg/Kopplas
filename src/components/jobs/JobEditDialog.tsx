@@ -49,6 +49,8 @@ export function JobEditDialog({
     updateJobAction,
     JOB_ACTION_INITIAL,
   );
+  const session = useRef(0);
+  const submitted = useRef<{ session: number; prior: typeof state } | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const firstFieldRef = useRef<HTMLInputElement | null>(null);
 
@@ -59,11 +61,15 @@ export function JobEditDialog({
 
   // On a successful save, close the dialog (the server-revalidated detail re-renders the new values).
   useEffect(() => {
-    if (state.status === "success" && open) close();
+    const attempt = submitted.current;
+    if (!attempt || attempt.prior === state) return;
+    submitted.current = null;
+    if (state.status === "success" && open && attempt.session === session.current) close();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.status]);
+  }, [state]);
 
   function close(): void {
+    submitted.current = null;
     setOpen(false);
     // Restore focus to the trigger (predictable focus on close).
     triggerRef.current?.focus();
@@ -75,7 +81,7 @@ export function JobEditDialog({
         ref={triggerRef}
         type="button"
         data-testid="job-edit-open"
-        onClick={() => setOpen(true)}
+        onClick={() => { if (!open) session.current++; setOpen(true); }}
         className="max-lg:min-h-control-lg"
       >
         Redigera jobb
@@ -107,7 +113,7 @@ export function JobEditDialog({
             </p>
           )}
 
-          <form action={formAction} className="flex min-w-0 flex-col gap-3">
+          <form action={formAction} onSubmitCapture={() => { submitted.current = { session: session.current, prior: state }; }} className="flex min-w-0 flex-col gap-3">
             <input type="hidden" name="id" value={jobId} />
 
             <label className="flex min-w-0 flex-col gap-1 text-sm">
