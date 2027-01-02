@@ -8,6 +8,15 @@ vi.mock("@/features/admin-users/actions", () => ({
   inviteAdminUserAction: () => { throw new Error("Directory rendering must not submit an invitation"); },
 }));
 
+// Static rendering has no mounted App Router. Preserve real navigation exports and
+// links; any accidental refresh during render must fail rather than simulate a read.
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...await importOriginal<typeof import("next/navigation")>(),
+  useRouter: () => ({
+    refresh: () => { throw new Error("Static directory rendering must not refresh"); },
+  }),
+}));
+
 const membership = {
   status: "active", role: "admin", roles: ["admin"], createdAt: "2026-01-01",
 };
