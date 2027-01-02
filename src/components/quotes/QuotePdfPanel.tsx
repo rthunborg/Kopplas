@@ -70,10 +70,6 @@ export function QuotePdfPanel(props: QuotePdfPanelProps) {
     generateQuotePdfAction,
     QUOTE_PDF_ACTION_INITIAL,
   );
-  const [previewState, previewAction, previewPending] = useActionState(
-    previewQuotePdfAction,
-    QUOTE_PDF_PREVIEW_INITIAL,
-  );
 
   // The effective render state: `generating` while a generate/retry submit is pending so the
   // in-progress state is visible even before the server round-trip lands.
@@ -148,41 +144,57 @@ export function QuotePdfPanel(props: QuotePdfPanelProps) {
 
       {/* ── generated → preview + download via a short-lived signed URL. ── */}
       {isGenerated && (
-        <div className="mt-2 flex flex-col gap-2">
-          <form action={previewAction} className="flex flex-wrap items-center gap-3">
-            <input type="hidden" name="file_id" value={props.pdfFileId ?? ""} />
-            <input type="hidden" name="quote_version_id" value={props.quoteVersionId} />
-            <button
-              type="submit"
-              disabled={previewPending}
-              data-testid="quote-pdf-preview"
-              className="rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60"
-            >
-              {previewPending ? "Hämtar…" : "Förhandsgranska"}
-            </button>
-          </form>
-
-          {previewState.status === "error" && previewState.formError && (
-            <p role="alert" data-testid="quote-pdf-preview-error" className="text-red-800">
-              {previewState.formError}
-            </p>
-          )}
-
-          {/* The download link is the ACCESSIBLE FALLBACK for the inline preview (6.3-E2E-02):
-              a keyboard-operable link with an accessible name, shown after a successful sign. */}
-          {previewState.status === "success" && previewState.signedUrl && (
-            <a
-              href={previewState.signedUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="quote-pdf-download"
-              className="inline-flex w-fit rounded-md border border-blue-300 bg-white px-4 py-2 text-sm font-medium text-blue-800 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-            >
-              Ladda ner PDF
-            </a>
-          )}
-        </div>
+        <QuotePdfPreview
+          key={JSON.stringify([props.quoteId, props.quoteVersionId, props.pdfFileId])}
+          quoteVersionId={props.quoteVersionId}
+          pdfFileId={props.pdfFileId}
+        />
       )}
     </section>
+  );
+}
+
+/** Preview state belongs to this generated file only; generation stays in the parent. */
+function QuotePdfPreview(props: Pick<QuotePdfPanelProps, "quoteVersionId" | "pdfFileId">) {
+  const [previewState, previewAction, previewPending] = useActionState(
+    previewQuotePdfAction,
+    QUOTE_PDF_PREVIEW_INITIAL,
+  );
+
+  return (
+    <div className="mt-2 flex flex-col gap-2">
+      <form action={previewAction} className="flex flex-wrap items-center gap-3">
+        <input type="hidden" name="file_id" value={props.pdfFileId ?? ""} />
+        <input type="hidden" name="quote_version_id" value={props.quoteVersionId} />
+        <button
+          type="submit"
+          disabled={previewPending}
+          data-testid="quote-pdf-preview"
+          className="rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-60"
+        >
+          {previewPending ? "Hämtar…" : "Förhandsgranska"}
+        </button>
+      </form>
+
+      {previewState.status === "error" && previewState.formError && (
+        <p role="alert" data-testid="quote-pdf-preview-error" className="text-red-800">
+          {previewState.formError}
+        </p>
+      )}
+
+      {/* The download link is the ACCESSIBLE FALLBACK for the inline preview (6.3-E2E-02):
+          a keyboard-operable link with an accessible name, shown after a successful sign. */}
+      {previewState.status === "success" && previewState.signedUrl && (
+        <a
+          href={previewState.signedUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="quote-pdf-download"
+          className="inline-flex w-fit rounded-md border border-blue-300 bg-white px-4 py-2 text-sm font-medium text-blue-800 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+        >
+          Ladda ner PDF
+        </a>
+      )}
+    </div>
   );
 }
