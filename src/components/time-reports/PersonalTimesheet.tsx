@@ -8,7 +8,7 @@ export function TimeReportLinks({report,onNavigate}:{readonly onNavigate?:(event
 
 export function PersonalTimesheet({result,weekStart,onRetry,onReport}:{readonly result:TimeReportReadResult|{ok:false;code:string};readonly weekStart:string;readonly onRetry:()=>void;readonly onReport?:(report:TimeReport)=>void}) {
  if (!result.ok) return <div role="alert" className="space-y-3 rounded-card border border-risk-text bg-risk-surface p-4 text-risk-text">
-   <p>Anslutning krävs. Veckan kunde inte läsas.</p>
+   <p>{result.code === "ACCESS_DENIED" || result.code === "INVALID_INPUT" ? "Tidrapporterna kan inte visas." : "Anslutning krävs. Veckan kunde inte läsas."}</p>
    <button type="button" className={timeReportButtonClass} onClick={onRetry}>Försök igen</button>
  </div>;
 
