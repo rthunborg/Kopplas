@@ -19,7 +19,7 @@ import { resolveCapability } from "@/server/authz/permission-matrix";
 export const dynamic = "force-dynamic";
 
 export default async function QuotesPage() {
-  const [{ rows, error }, context] = await Promise.all([
+  const [{ rows, error, followUpsUnavailable }, context] = await Promise.all([
     readQuoteList(),
     resolveTenantContext(),
   ]);
@@ -31,5 +31,5 @@ export default async function QuotesPage() {
     module: "calculations",
     capability: "Calculations.View",
   }).granted;
-  return <QuoteList rows={rows} loadError={error} canStartQuoteFromCalculation={canStartQuoteFromCalculation} />;
+  return <QuoteList rows={rows} loadError={error} followUpsUnavailable={followUpsUnavailable} canStartQuoteFromCalculation={canStartQuoteFromCalculation} />;
 }

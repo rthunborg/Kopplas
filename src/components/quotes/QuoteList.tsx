@@ -38,7 +38,7 @@ const STATUS_FILTER_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: "lost", label: "Förlorad/Avböjd" },
 ];
 
-function QuoteListReadFailure({ loadError }: { readonly loadError: string }) {
+function QuoteListReadFailure({ loadError, followUpsOnly = false }: { readonly loadError: string; readonly followUpsOnly?: boolean }) {
   const router = useRouter();
   const [isRetryPending, startRetry] = useTransition();
   const retryInFlight = useRef(false);
@@ -80,11 +80,11 @@ function QuoteListReadFailure({ loadError }: { readonly loadError: string }) {
       </Button>
       <p id="quote-list-retry-status" role="status" aria-live="polite" className="text-sm text-text-secondary">
         {isRetryPending
-          ? "Läser offerter igen…"
+          ? (followUpsOnly ? "Läser uppföljningar igen…" : "Läser offerter igen…")
           : retryFeedback?.offline
             ? "Du verkar vara offline. Kontrollera anslutningen och försök igen."
             : retryFeedback
-              ? "Kunde fortfarande inte läsa offerterna."
+              ? (followUpsOnly ? "Kunde fortfarande inte läsa uppföljningarna." : "Kunde fortfarande inte läsa offerterna.")
               : ""}
       </p>
     </div>
@@ -95,9 +95,11 @@ export function QuoteList({
   rows,
   loadError,
   canStartQuoteFromCalculation,
+  followUpsUnavailable = false,
 }: {
   readonly rows: readonly QuoteListRow[];
   readonly loadError: string | null;
+  readonly followUpsUnavailable?: boolean;
   /** Server-derived route entitlement; never client-side authorization. */
   readonly canStartQuoteFromCalculation: boolean;
 }) {
@@ -130,6 +132,9 @@ export function QuoteList({
       {loadError && (
         <QuoteListReadFailure loadError={loadError} />
       )}
+      {!loadError && followUpsUnavailable && (
+        <QuoteListReadFailure loadError="Uppföljningar kunde inte läsas in. Försök igen." followUpsOnly />
+      )}
 
       {/* Story 10.2 (AC4): the status filter. Selecting Förlorad/Avböjd (→ status='lost') switches the
           list to the Förlustorsak column view surfacing the joined reason. */}
@@ -159,6 +164,7 @@ export function QuoteList({
             <Button
               type="button"
               data-testid="quote-filter-has-follow-up"
+              disabled={followUpsUnavailable && followUpFilter !== "has"}
               aria-pressed={followUpFilter === "has"}
               onClick={() => setFollowUpFilter((f) => (f === "has" ? "" : "has"))}
               variant={followUpFilter === "has" ? "primary" : "secondary"}
@@ -169,6 +175,7 @@ export function QuoteList({
             <Button
               type="button"
               data-testid="quote-filter-overdue-follow-up"
+              disabled={followUpsUnavailable && followUpFilter !== "overdue"}
               aria-pressed={followUpFilter === "overdue"}
               onClick={() =>
                 setFollowUpFilter((f) => (f === "overdue" ? "" : "overdue"))
@@ -187,6 +194,8 @@ export function QuoteList({
         // version's status (the list projection already resolves it). Story 10.3 (AC2): additionally
         // narrow by the follow-up attribute filter — "has" (an open follow-up) / "overdue" (an overdue
         // open follow-up). The flags come from the list projection (UI-level; the read-model is 10.4).
+        // Retain the selected filter for a successful reload, without an unsupported result.
+        if (followUpsUnavailable && followUpFilter) return null;
         const filteredRows = rows.filter((r) => {
           if (statusFilter && r.latest_status !== statusFilter) return false;
           if (followUpFilter === "has" && !r.has_open_follow_up) return false;
@@ -298,7 +307,7 @@ export function QuoteList({
                         the tone + label are drawn from the SHARED status.ts follow-up authority (the
                         named 10-3 deferral); the hardcoded rose literal that byte-duplicated
                         QUOTE_STATUS_COLORS.lost is deleted. */}
-                    {row.overdue_follow_up && (
+                    {!followUpsUnavailable && row.overdue_follow_up && (
                       <span
                         data-testid="quote-row-overdue-follow-up-badge"
                         className={[

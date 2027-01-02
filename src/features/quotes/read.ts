@@ -97,6 +97,8 @@ export interface QuoteListRow {
 
 /** Result of the list read — rows OR a generic error message (never a leaked detail). */
 export interface QuoteListReadResult {
+  /** Any failed companion batch makes all follow-up flags unavailable, not confirmed absent. */
+  readonly followUpsUnavailable?: boolean;
   readonly rows: readonly QuoteListRow[];
   readonly error: string | null;
 }
@@ -191,6 +193,7 @@ export async function readQuoteList(
 
     const versions: Record<string, unknown>[] = [];
     const openFollowUps: Record<string, unknown>[] = [];
+    let followUpsUnavailable = false;
     for (const ids of chunkValues(quoteIds)) {
       const [versionsRes, followUpsRes] = await Promise.all([
         readAllPages((from, to) =>
@@ -214,12 +217,13 @@ export async function readQuoteList(
             .order("due_date", { ascending: true })
             .order("id", { ascending: true })
             .range(from, to),
-        ),
+        ).catch(() => ({ data: [], error: true })),
       ]);
       if (versionsRes.error) return { rows: [], error: GENERIC_READ_ERROR };
       versions.push(...(versionsRes.data as Record<string, unknown>[]));
-      // Follow-up flags remain a convenience surface: retain their established non-fatal degradation.
-      if (!followUpsRes.error) openFollowUps.push(...(followUpsRes.data as Record<string, unknown>[]));
+      // Keep ordinary quotes available, but never publish a partial follow-up projection.
+      if (followUpsRes.error) followUpsUnavailable = true;
+      else openFollowUps.push(...(followUpsRes.data as Record<string, unknown>[]));
     }
     const versionIds = versions
       .map((raw) => raw.id)
@@ -237,7 +241,7 @@ export async function readQuoteList(
       );
       if (!lostRes.error) lostReasons.push(...(lostRes.data as Record<string, unknown>[]));
     }
-    // An open-follow-up read fault is NON-FATAL to the list (the flags degrade to false — no badge).
+    // A companion fault is non-fatal; the separate unavailable flag withholds dependent filters/badges.
     const openFollowUpByQuoteId: Record<string, { due_date: string }> = {};
     for (const raw of openFollowUps) {
       const qId = raw.quote_id;
@@ -308,7 +312,7 @@ export async function readQuoteList(
       // The follow-up row still exists in the DB (auto-completion is a separate concern); the list
       // simply stops escalating it once the quote is terminal.
       const latestDecided = latest !== null && LATEST_DECIDED_STATUSES.has(latest.status);
-      const openFollowUp = latestDecided ? null : openFollowUpByQuoteId[rec.id] ?? null;
+      const openFollowUp = latestDecided || followUpsUnavailable ? null : openFollowUpByQuoteId[rec.id] ?? null;
       const hasOpenFollowUp = openFollowUp !== null;
       const overdueFollowUp =
         openFollowUp !== null &&
@@ -325,7 +329,7 @@ export async function readQuoteList(
         updated_at: rec.updated_at,
       };
     });
-    return { rows, error: null };
+    return { rows, error: null, ...(followUpsUnavailable ? { followUpsUnavailable: true } : {}) };
   } catch {
     return { rows: [], error: GENERIC_READ_ERROR };
   }
