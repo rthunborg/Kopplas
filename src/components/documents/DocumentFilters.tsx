@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { FileIndexUpload, type UploadOwnerOptions } from "@/components/files/FileIndexUpload";
 import { ownerCategoryLabel, OWNER_CATEGORY_ORDER } from "@/features/files/file-index";
@@ -33,6 +33,11 @@ interface Props { readonly authorityIdentity: string; readonly actions: readonly
 /** Server projection owns rows/counts; only transient drafts, selection and feedback live here. */
 export function DocumentsWorkspace({ authorityIdentity, documentContext, actions, rows, undoRows, initialFilters, facets, total, nextCursor, loadError, uploadOwnerOptions, uploadOptionsLoadError }: Props & { readonly documentContext?: DocumentContextResult | null }) {
   const router = useRouter();
+  const [readRetryPending, startReadRetry] = useTransition();
+  const readRetryStarted = useRef(false);
+  useEffect(() => {
+    if (!readRetryPending) readRetryStarted.current = false;
+  }, [readRetryPending]);
   const contextModule = documentContext?.state === "available" ? documentContext.data.ref.module : undefined;
   const contextOwnerType = documentContext?.state === "available" ? documentContext.data.ref.ownerType : undefined;
   const contextOwnerId = documentContext?.state === "available" ? documentContext.data.ref.ownerId : undefined;
@@ -157,6 +162,11 @@ export function DocumentsWorkspace({ authorityIdentity, documentContext, actions
       router.replace(`/files${params.size ? `?${params}` : ""}`, { scroll: false });
     } else router.refresh();
   }
+  function retryFailedListRead() {
+    if (readRetryStarted.current || readRetryPending || activeMutation.current) return;
+    readRetryStarted.current = true;
+    startReadRetry(() => retryRead());
+  }
   // Only a new server projection after explicit refresh enables confirmation; local renders do not.
   const currentReadCompleted = (operation: PendingOperation): boolean => operation.phase === "refreshing" && operation.readRows !== rows && !loadError && draftBinding === serverBinding;
   const mayRetry = (operation: PendingOperation): boolean => {
@@ -183,7 +193,11 @@ export function DocumentsWorkspace({ authorityIdentity, documentContext, actions
     <div inert={modalOpen} className="flex flex-col gap-3 [&>*]:shrink-0">
     <div className="sticky top-0 z-10 [&:has([aria-expanded=true])]:static flex flex-wrap items-center justify-between gap-2 bg-white py-2"><h1 id="documents-heading" className="text-title font-medium">Dokument</h1>{!initialFilters.ownerId || documentContext?.state === "available" ? <FileIndexUpload ownerOptions={uploadOwnerOptions} optionsLoadError={uploadOptionsLoadError} onUploadSuccess={uploadSuccess} /> : null}</div>
     {documentContext?.state === "available" ? <div className="flex min-w-0 flex-col items-start gap-2"><h2 data-testid="documents-context-heading" className="break-words text-heading font-medium">{documentContext.data.ownerLabel}</h2><a data-testid="documents-context-return" href={documentContext.data.contextReturnHref} className="flex min-h-11 max-w-full items-center gap-2 rounded-chip border border-border-default bg-sunken px-3 py-2 text-label text-text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="size-4 shrink-0"><path d="m10 7-5 5 5 5M5 12h14" /></svg><span className="min-w-0 break-words">Tillbaka till posten<span className="block text-caption text-text-secondary">{documentContext.data.ownerLabel}</span></span></a></div> : null}
-    {loadError ? <div data-testid="file-index-error" className={banner}><p role="alert">{loadError}</p>{(!initialFilters.ownerId || loadError.includes("Försök igen")) ? <button type="button" onClick={retryRead} className={control}>Försök igen</button> : null}{initialFilters.ownerId ? <a href="/files" data-testid="documents-context-root" className="flex min-h-11 items-center text-text-primary underline">Visa alla tillgängliga dokument</a> : null}</div> : <>
+    {loadError ? <div data-testid="file-index-error" className={banner}>
+      {readRetryPending ? <p role="status" aria-live="polite">Läser in dokument…</p> : <p role="alert">{loadError}</p>}
+      {(!initialFilters.ownerId || loadError.includes("Försök igen")) ? <button type="button" disabled={readRetryPending} onClick={retryFailedListRead} className={control}>Försök igen</button> : null}
+      {initialFilters.ownerId ? <a href="/files" data-testid="documents-context-root" className="flex min-h-11 items-center text-text-primary underline">Visa alla tillgängliga dokument</a> : null}
+    </div> : <>
       <DocumentFilters filters={filters} facets={facets} showCounts={draftBinding === serverBinding} onChange={changeFilters} />
       {draftBinding !== serverBinding ? <p role="status" data-testid="documents-projection-loading">Läser in dokument…</p> : null}
       <div hidden={draftBinding !== serverBinding}>
