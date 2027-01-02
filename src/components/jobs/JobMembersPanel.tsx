@@ -39,9 +39,26 @@ function receiveFields(fields: Fields, projection: JobMembersProjection, attempt
 type Attempt = { operation: Operation; input: Input; draft: JobMembersDraft };
 type Lane = {
   pending: boolean; error: string | null; saved: boolean; notice?: string;
+  feedbackSource?: "save" | "refresh";
   recovery: "uncertain" | "stale" | "ready" | null;
   attempt: Attempt | null;
 };
+/** Presentation only: a fresh read never confirms an unsaved change. */
+export function JobMemberReadWriteFeedback({state, prefix}: {
+  state: Pick<Lane, "pending" | "error" | "feedbackSource" | "recovery" | "attempt">; prefix: string;
+}) {
+  if (state.pending) return <p role="status" className="text-sm text-text-secondary">{state.feedbackSource === "refresh" ? "Hämtar aktuella uppgifter…" : "Sparar…"}</p>;
+  const reference = state.attempt && <p className="mt-2 break-words">Referens: {state.attempt.input.commandId}</p>;
+  if (state.feedbackSource === "refresh" && state.recovery === "ready" && !state.error) return <div role="status" data-testid={`${prefix}-read-status`} className="text-sm text-text-secondary">
+    <p>Aktuella uppgifter är hämtade. Hämtningen bekräftar inte om ändringen sparades. Kontrollera uppgifterna innan du försöker spara igen.</p>
+    {reference}
+  </div>;
+  if (!state.error) return null;
+  return <div role="alert" data-testid={`${prefix}-error`} className="min-w-0 rounded-control border border-risk-dot/30 bg-risk-surface p-3 text-sm text-risk-text [overflow-wrap:anywhere]">
+    <p>{state.feedbackSource !== "refresh" && "Inte bekräftat sparat. "}{state.error}</p>
+    {reference}
+  </div>;
+}
 const emptyLane: Lane = { pending: false, error: null, saved: false, recovery: null, attempt: null };
 const control = "min-h-control-md max-lg:min-h-control-lg w-full min-w-0 max-w-full rounded-control border border-border-default bg-card px-3 py-1 text-ds-13 text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:border-border-subtle disabled:bg-inset disabled:text-text-disabled";
 const action = "max-lg:min-h-control-lg shrink-0 whitespace-normal break-words";
@@ -78,7 +95,7 @@ export function JobMembersPanel({ jobId, initial }: { jobId: string; initial: Jo
     if (lock.current) return;
     lock.current = true;
     const update = lane === "crew" ? setCrew : setDates;
-    update((old) => ({ ...old, pending: true, error: null, saved: false, attempt }));
+    update((old) => ({ ...old, pending: true, error: null, saved: false, attempt, feedbackSource: "save" }));
     try {
       const result = await mutations[attempt.operation](attempt.input);
       if (result.ok) {
@@ -91,12 +108,12 @@ export function JobMembersPanel({ jobId, initial }: { jobId: string; initial: Jo
       } else {
         const stale = result.code === "PREVIEW_STALE" || result.code === "STALE_STATE" || result.code === "STALE" || result.code === "CONFLICT";
         const uncertain = result.code === "SERVER_ERROR";
-        update({ pending: false, saved: false, error: result.message,
+        update({ pending: false, saved: false, feedbackSource: "save", error: result.message,
           recovery: stale ? "stale" : uncertain ? "uncertain" : null,
           attempt: stale || uncertain ? { ...attempt, draft: transitionJobMembersDraft(attempt.draft, { type: stale ? "stale" : "uncertain", commandId: attempt.input.commandId }) } : null });
       }
     } catch {
-      update({ pending: false, saved: false, error: "Sparandet kunde inte bekräftas. Dina uppgifter finns kvar.", recovery: "uncertain", attempt: { ...attempt, draft: transitionJobMembersDraft(attempt.draft, { type: "uncertain", commandId: attempt.input.commandId }) } });
+      update({ pending: false, saved: false, feedbackSource: "save", error: "Sparandet kunde inte bekräftas. Dina uppgifter finns kvar.", recovery: "uncertain", attempt: { ...attempt, draft: transitionJobMembersDraft(attempt.draft, { type: "uncertain", commandId: attempt.input.commandId }) } });
     } finally { lock.current = false; }
   }
 
@@ -114,12 +131,12 @@ export function JobMembersPanel({ jobId, initial }: { jobId: string; initial: Jo
     if (lock.current) return;
     lock.current = true;
     const update = lane === "crew" ? setCrew : setDates;
-    update((old) => ({ ...old, pending: true, saved: false }));
+    update((old) => ({ ...old, pending: true, saved: false, error: null, feedbackSource: "refresh" }));
     try {
       const result = await refetchJobMembersAction(jobId);
       if (result.ok) {
         receive(result.projection, undefined, (lane === "crew" ? crew : dates).attempt?.operation);
-        update((old) => ({ ...old, pending: false, recovery: "ready", error: "Aktuella uppgifter är hämtade. Kontrollera ändringen och försök igen." }));
+        update((old) => ({ ...old, pending: false, recovery: "ready", error: null }));
       } else update((old) => ({ ...old, pending: false, error: result.message }));
     } catch { update((old) => ({ ...old, pending: false, error: "Aktuella uppgifter kunde inte hämtas. Försök igen." })); }
     finally { lock.current = false; }
@@ -149,10 +166,7 @@ export function JobMembersPanel({ jobId, initial }: { jobId: string; initial: Jo
   function feedback(state: Lane, lane: "crew" | "dates") {
     const prefix = lane === "crew" ? "job-members" : "job-plan-dates";
     return <>
-      {state.error && <div role="alert" data-testid={`${prefix}-error`} className="min-w-0 rounded-control border border-risk-dot/30 bg-risk-surface p-3 text-sm text-risk-text [overflow-wrap:anywhere]">
-        <p>Inte bekräftat sparat. {state.error}</p>
-        {state.attempt && <p className="mt-2 break-words">Referens: {state.attempt.input.commandId}</p>}
-      </div>}
+      <JobMemberReadWriteFeedback state={state} prefix={prefix} />
       {state.recovery && <div className="flex min-w-0 flex-wrap items-start gap-2 [&>p]:basis-full [&>p]:[overflow-wrap:anywhere]">
         {(state.recovery === "stale" || state.recovery === "ready") && <Button type="button" data-testid={`${prefix}-refetch`} disabled={busy} className={action} onClick={() => void refetch(lane)}>Hämta aktuella uppgifter</Button>}
         <Button type="button" data-testid={`${prefix}-retry`} disabled={busy || state.recovery === "stale" || (state.recovery === "ready" && state.attempt?.operation === "assign" && !canAssign)} className={action} onClick={() => retry(lane)}>Försök spara igen</Button>
