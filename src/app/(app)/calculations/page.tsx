@@ -20,11 +20,11 @@ export const dynamic = "force-dynamic";
 export default async function CalculationsPage() {
   // The list + the active-customer options for the `Ny kalkyl` create affordance (a calc
   // always needs a customer). Both reads run on the per-request RLS client.
-  const [{ rows, error }, { rows: customers }] = await Promise.all([
+  const [{ rows, error }, { rows: customers, error: customerOptionsError }] = await Promise.all([
     readCalculationList(),
     readCustomerList(),
   ]);
-  const customerOptions = customers.map((c) => ({
+  const customerOptions = (customerOptionsError === null ? customers : []).map((c) => ({
     id: c.id,
     label: c.display_name,
   }));
@@ -33,6 +33,7 @@ export default async function CalculationsPage() {
       rows={rows}
       loadError={error}
       customerOptions={customerOptions}
+      customerOptionsUnavailable={customerOptionsError !== null}
     />
   );
 }
