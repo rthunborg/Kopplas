@@ -12,6 +12,8 @@
  * The lock notice + the absence of replace/delete + the archive-only control are a UX convenience
  * over the DB truth — NEVER the guarantee (R-812; the command FILE_LINK_LOCKED + the FL823 trigger).
  */
+import { useEffect, useRef, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { FilePreviewRow } from "@/components/files/FilePreviewRow";
 import type { EntityFileRow } from "@/features/files/read";
 
@@ -54,13 +56,7 @@ export function CommitmentFilesPanel(props: CommitmentFilesPanelProps) {
         {props.heading}
       </h3>
       {props.readError ? (
-        <p
-          role="alert"
-          data-testid={tid("commitment-file-list-error")}
-          className="text-red-800"
-        >
-          {props.readError}
-        </p>
+        <CommitmentFilesReadError readError={props.readError} tid={tid} />
       ) : props.files.length === 0 ? (
         <p data-testid={tid("commitment-file-empty")} className="text-zinc-500">
           Inga filer.
@@ -88,5 +84,47 @@ export function CommitmentFilesPanel(props: CommitmentFilesPanelProps) {
         </ul>
       )}
     </section>
+  );
+}
+
+/** Route refresh feedback is local to the failed read, never to the file/action rows. */
+function CommitmentFilesReadError({ readError, tid }: {
+  readonly readError: string;
+  readonly tid: (base: string) => string;
+}) {
+  const router = useRouter();
+  const [pending, startRetry] = useTransition();
+  const retryStarted = useRef(false);
+  useEffect(() => {
+    if (!pending) retryStarted.current = false;
+  }, [pending]);
+
+  function retry() {
+    if (retryStarted.current || pending) return;
+    retryStarted.current = true;
+    startRetry(() => router.refresh());
+  }
+
+  return (
+    <div className="space-y-2">
+      {pending ? (
+        <p role="status" aria-live="polite" data-testid={tid("commitment-file-list-loading")} className="text-label text-text-secondary">
+          Läser in filer…
+        </p>
+      ) : (
+        <p role="alert" data-testid={tid("commitment-file-list-error")} className="text-red-800">
+          {readError}
+        </p>
+      )}
+      <button
+        type="button"
+        data-testid={tid("commitment-file-list-retry")}
+        aria-disabled={pending}
+        onClick={retry}
+        className="min-h-11 rounded-control border border-border-strong bg-white px-3 py-2 text-label font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink aria-disabled:text-text-disabled"
+      >
+        Försök igen
+      </button>
+    </div>
   );
 }
