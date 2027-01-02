@@ -220,9 +220,9 @@ test.describe("Entity file preview/download UX (Story 8.3 E2E)", () => {
 
 // One direct Jobb/Filer archive journey. Existing #306 cases above remain unchanged.
 // This ordinary local-CI fixture is not strict all-store retirement or hosted proof.
+test.use({ trace: "off", screenshot: "off", video: "off" });
 test.describe("Direct job file archive (Story 8.4)", () => {
   test.describe.configure({ retries: 0 });
-  test.use({ trace: "off", screenshot: "off", video: "off" });
 
   test("[8.4-E2E-JOB-ARCHIVE] keyboard archive persists without deleting the file, link or object", async ({ page }) => {
     let stage = "fixture-validation";
